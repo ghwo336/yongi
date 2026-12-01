@@ -50,7 +50,9 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <AppRoot services={services} queryClient={queryClient}>
           <StatusBar style="dark" />
-          <Stack screenOptions={{ headerShown: false }} />
+          <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="sign" options={{ presentation: "fullScreenModal", gestureEnabled: false }} />
+          </Stack>
         </AppRoot>
       </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -1,14 +1,22 @@
 import type { ChatHistoryItem, StoredChatEvent } from "@yongi/shared";
 
 /**
- * 대화 캐시 한 곳 (structure.md "카드 상태는 대화 캐시 하나에서"). 1a는 목록과 입력 중인 용이 말(draft)만 다룬다.
- * 카드 수명(살아 있음, 씀, 지남), busyKey, 보류 카드는 카드 컨테이너와 함께 1b에서 이 리듀서에 더한다.
- * 항목은 오래된 것부터. 확정된 항목은 eventId(UUID v7, 시간순) 순서. 아직 서버가 받았는지 모르는 내 말(pending)은
+ * 대화 캐시 한 곳 (structure.md "카드 상태는 대화 캐시 하나에서"): 목록, 입력 중인 용이 말(draft), 카드 수명
+ * (살아 있음, 씀, 지남, conversation.md "카드 수명"), 진행 중 버튼(busy), 보류 중인 새 카드, 서명 취소 표시.
+ * 카드 컨테이너는 이 상태를 읽기만 한다 (`cardLife`). 항목은 오래된 것부터. 확정된 항목은 eventId(UUID v7, 시간순) 순서. 아직 서버가 받았는지 모르는 내 말(pending)은
  * 보낼 때 마지막으로 받은 eventId(anchor) 바로 뒤에 둔다: 그 뒤에 온 용이 말이 내 말풍선 앞으로 끼어들지 않는다.
  */
 export type ChatItem =
   | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; anchor?: string }
-  | { kind: "event"; key: string; eventId: string; event: StoredChatEvent };
+  /** `latestEventId`: 같은 자리에서 바뀐 진행 카드(live_card)가 마지막으로 받은 사건 (순서는 처음 eventId, 멱등은 둘 다) */
+  | { kind: "event"; key: string; eventId: string; latestEventId?: string; event: StoredChatEvent }
+  /** 버튼 응답(`blocked`, `new_card`)으로 앱이 대화에 넣은 카드. 같은 카드가 스트림이나 기록으로 오면 그것으로 바뀐다 */
+  | { kind: "local"; key: string; eventId?: undefined; anchor?: string; event: StoredChatEvent };
+
+/** 카드 하나의 눌림 기록. 수명은 이 기록과 목록 순서로 `cardLife`가 정한다. */
+export type CardUse = { pressedLabel?: string; used?: boolean; expired?: boolean };
+export type CardBusy = { key: string; errandId: string; button: string };
+export type HeldEvent = { eventId: string; event: StoredChatEvent };
 
 export type ChatState = {
   items: ChatItem[];
@@ -16,9 +24,26 @@ export type ChatState = {
   lastEventId?: string;
   /** 토큰으로 오는 중인 용이 말 (저장되기 전). */
   draft: string;
+  /** 카드 키별 눌림 기록 */
+  cards: Record<string, CardUse>;
+  /** 진행 중인 버튼 하나 (서버나 파우치를 부르는 종류만). 같은 심부름의 새 카드는 그동안 보류 */
+  busy?: CardBusy;
+  held: HeldEvent[];
+  /** 파우치에서 취소하고 돌아온 심부름 (그 카드 버튼 아래 한 줄). 다시 누르면 지운다 */
+  signCancelled: Record<string, true>;
+  localSeq: number;
 };
 
-export const emptyChatState: ChatState = { items: [], draft: "" };
+export const emptyChatState: ChatState = { items: [], draft: "", cards: {}, held: [], signCancelled: {}, localSeq: 0 };
+
+/** 카드로 세는 사건 (같은 심부름의 새 카드가 오면 옛 카드가 지남이 되는 쪽) */
+type CardEvent = Extract<StoredChatEvent, { type: "confirm_card" | "blocked" }>;
+export function isCardEvent(event: StoredChatEvent): event is CardEvent {
+  return event.type === "confirm_card" || event.type === "blocked";
+}
+export function errandIdOf(event: StoredChatEvent): string | undefined {
+  return event.type === "confirm_card" ? event.card.errandId : "errandId" in event ? event.errandId : undefined;
+}
 
 export type ChatAction =
   | { type: "history"; messages: ChatHistoryItem[] }
@@ -27,9 +52,21 @@ export type ChatAction =
   | { type: "userSent"; clientMessageId: string; text: string }
   | { type: "sendFailed"; clientMessageId: string }
   | { type: "draftToken"; text: string }
-  | { type: "draftClear" };
+  | { type: "draftClear" }
+  /** 버튼을 눌렀다. busy가 참이면 이 버튼이 진행 중 (다른 버튼은 비활성) */
+  | { type: "pressed"; key: string; errandId: string; button: string; label: string; busy: boolean }
+  /** 눌러서 시작한 일이 끝났다: used 씀, expired 지남(새 카드), live 그대로 살아 있음(실패, 서명 취소), keep 누른 글을 남기고 살아 있음(open) */
+  | { type: "pressEnd"; key: string; outcome: "used" | "expired" | "live" | "keep" }
+  /** 응답으로 받은 카드를 대화에 넣는다 */
+  | { type: "localCard"; event: StoredChatEvent }
+  /** 서명 창에서 돌아왔다: 취소면 그 심부름 카드가 살아 있고 한 줄, 끝났으면 누른 카드가 씀 */
+  | { type: "signCancelled"; errandId: string }
+  | { type: "signDone"; errandId: string }
+  /** 서명 창 없이 닫혔다 (파우치가 바쁨, 서명 만료): 카드는 살아 있고 한 줄은 붙이지 않는다 (사용자가 취소한 것이 아니다) */
+  | { type: "signAborted"; errandId: string };
 
 const confirmed = (item: ChatItem): item is ChatItem & { eventId: string } => item.eventId !== undefined;
+const anchorOf = (item: ChatItem): string | undefined => (item.kind === "event" ? undefined : item.anchor);
 
 function bigger(a: string | undefined, b: string): string {
   return a === undefined || b > a ? b : a;
@@ -39,7 +76,7 @@ function normalize(items: ChatItem[]): ChatItem[] {
   const sure = items.filter(confirmed).sort((x, y) => (x.eventId < y.eventId ? -1 : x.eventId > y.eventId ? 1 : 0));
   const pending = items.filter((item) => !confirmed(item));
   const slot = (item: ChatItem): number => {
-    const anchor = item.kind === "user" ? item.anchor : undefined;
+    const anchor = anchorOf(item);
     return anchor === undefined ? 0 : sure.filter((other) => other.eventId <= anchor).length;
   };
   const slots = pending.map((item) => ({ item, at: slot(item) }));
@@ -52,8 +89,11 @@ function normalize(items: ChatItem[]): ChatItem[] {
   return out;
 }
 
+const seen = (state: ChatState, eventId: string): boolean =>
+  state.items.some((item) => item.eventId === eventId || (item.kind === "event" && item.latestEventId === eventId)) || state.held.some((held) => held.eventId === eventId);
+
 function addConfirmed(state: ChatState, eventId: string, build: () => ChatItem, clientMessageId?: string): ChatState {
-  if (state.items.some((item) => item.eventId === eventId)) return state;
+  if (seen(state, eventId)) return state;
   const lastEventId = bigger(state.lastEventId, eventId);
   // 내가 먼저 그린 말풍선은 clientMessageId로 맞춘다 (새로 쌓지 않고 그 자리를 확정한다)
   if (clientMessageId !== undefined) {
@@ -73,7 +113,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "history":
       return action.messages.reduce<ChatState>((acc, message) => chatReducer(acc, historyToAction(message)), state);
     case "event":
-      return addConfirmed(state, action.eventId, () => ({ kind: "event", key: action.eventId, eventId: action.eventId, event: action.event }));
+      return addEvent(state, action.eventId, action.event);
     case "userConfirmed":
       return addConfirmed(
         state,
@@ -106,11 +146,119 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         ...state,
         items: state.items.map((item) => (item.kind === "user" && item.clientMessageId === action.clientMessageId && item.eventId === undefined ? { ...item, pending: false, failed: true } : item)),
       };
+    case "pressed": {
+      const cards = { ...state.cards, [action.key]: { ...state.cards[action.key], pressedLabel: action.label } };
+      const signCancelled = { ...state.signCancelled };
+      delete signCancelled[action.errandId];
+      return { ...state, cards, signCancelled, ...(action.busy ? { busy: { key: action.key, errandId: action.errandId, button: action.button } } : {}) };
+    }
+    case "pressEnd":
+      return releaseBusy(endPress(state, action.key, action.outcome));
+    case "localCard": {
+      const key = "local:" + String(state.localSeq + 1);
+      const item: ChatItem = { kind: "local", key, event: action.event, ...(state.lastEventId !== undefined ? { anchor: state.lastEventId } : {}) };
+      return { ...state, localSeq: state.localSeq + 1, items: normalize([...state.items, item]) };
+    }
+    case "signCancelled": {
+      const key = state.busy?.errandId === action.errandId ? state.busy.key : pressedCardKey(state, action.errandId);
+      const ended = key === undefined ? state : endPress(state, key, "live");
+      return releaseBusy({ ...ended, signCancelled: { ...ended.signCancelled, [action.errandId]: true } });
+    }
+    case "signAborted": {
+      const key = state.busy?.errandId === action.errandId ? state.busy.key : pressedCardKey(state, action.errandId);
+      return releaseBusy(key === undefined ? state : endPress(state, key, "live"));
+    }
+    case "signDone": {
+      const key = state.busy?.errandId === action.errandId ? state.busy.key : pressedCardKey(state, action.errandId);
+      return releaseBusy(key === undefined ? state : endPress(state, key, "used"));
+    }
     case "draftToken":
       return { ...state, draft: state.draft + action.text };
     case "draftClear":
       return state.draft === "" ? state : { ...state, draft: "" };
   }
+}
+
+/** 사건 하나를 목록에 넣는다. 진행 카드는 같은 심부름이면 그 자리에서 바뀌고, 응답으로 먼저 넣은 같은 카드는 이것으로 바뀐다. */
+function addEvent(state: ChatState, eventId: string, event: StoredChatEvent): ChatState {
+  if (seen(state, eventId)) return state;
+  const errandId = errandIdOf(event);
+  // 같은 심부름의 카드 버튼이 진행 중이면 새 카드는 응답이 올 때까지 보류 (conversation.md "카드 수명")
+  if (isCardEvent(event) && state.busy !== undefined && state.busy.errandId === errandId) {
+    return { ...state, held: [...state.held, { eventId, event }], lastEventId: bigger(state.lastEventId, eventId) };
+  }
+  if (event.type === "live_card") {
+    const index = state.items.findIndex((item) => item.kind !== "user" && item.event.type === "live_card" && item.event.live.errandId === event.live.errandId);
+    const same = state.items[index];
+    if (same && same.kind !== "user") {
+      const items = [...state.items];
+      items[index] = same.kind === "event" ? { ...same, event, latestEventId: eventId } : { kind: "event", key: eventId, eventId, event };
+      return { ...state, items: normalize(items), lastEventId: bigger(state.lastEventId, eventId) };
+    }
+  }
+  let base = state;
+  if (isCardEvent(event)) {
+    const json = JSON.stringify(event.card);
+    base = { ...state, items: state.items.filter((item) => !(item.kind === "local" && isCardEvent(item.event) && JSON.stringify(item.event.card) === json)) };
+  }
+  return addConfirmed(base, eventId, () => ({ kind: "event", key: eventId, eventId, event }));
+}
+
+function endPress(state: ChatState, key: string, outcome: "used" | "expired" | "live" | "keep"): ChatState {
+  const use = { ...state.cards[key] };
+  if (outcome === "used") use.used = true;
+  if (outcome === "expired") {
+    use.expired = true;
+    delete use.pressedLabel;
+  }
+  if (outcome === "live") delete use.pressedLabel;
+  return { ...state, cards: { ...state.cards, [key]: use } };
+}
+
+/** 진행 중인 버튼을 풀고, 그동안 보류한 새 카드를 그린다 */
+function releaseBusy(state: ChatState): ChatState {
+  if (state.busy === undefined && state.held.length === 0) return state;
+  const { busy: _busy, ...rest } = state;
+  return state.held.reduce<ChatState>((acc, held) => addEvent(acc, held.eventId, held.event), { ...rest, held: [] });
+}
+
+/** 눌렀지만 아직 씀이 아닌, 그 심부름의 가장 최근 카드 (서명 창을 다녀온 카드) */
+function pressedCardKey(state: ChatState, errandId: string): string | undefined {
+  for (let i = state.items.length - 1; i >= 0; i -= 1) {
+    const item = state.items[i];
+    if (!item || item.kind === "user" || !isCardEvent(item.event) || errandIdOf(item.event) !== errandId) continue;
+    const use = state.cards[item.key];
+    if (use?.pressedLabel !== undefined && use.used !== true) return item.key;
+  }
+  return undefined;
+}
+
+export type CardLife = { life: "live" | "used" | "expired"; pressedLabel?: string; signCancelled: boolean; busyButton?: string; otherBusy: boolean };
+
+/**
+ * 카드 하나의 수명 (conversation.md "카드 수명"): 씀(눌러서 결과가 남), 지남(만료 뒤 눌러 새 카드가 옴, 또는 같은 심부름의 새 카드가 옴),
+ * 그 밖에는 살아 있음. 새 카드가 왔을 때 옛 카드를 눌러 둔 적이 있으면 지남이 아니라 씀(누른 글). 만료는 서버가 정하고 앱은 시간으로 끄지 않는다.
+ */
+export function cardLife(state: ChatState, key: string): CardLife {
+  const use = state.cards[key] ?? {};
+  const index = state.items.findIndex((item) => item.key === key);
+  const item = state.items[index];
+  const errandId = item && item.kind !== "user" ? errandIdOf(item.event) : undefined;
+  const superseded =
+    errandId !== undefined &&
+    state.items.slice(index + 1).some((later) => later.kind !== "user" && isCardEvent(later.event) && errandIdOf(later.event) === errandId);
+  let life: CardLife["life"] = "live";
+  if (use.used === true) life = "used";
+  else if (superseded) life = use.pressedLabel !== undefined ? "used" : "expired";
+  else if (use.expired === true) life = "expired";
+  const busyHere = state.busy?.key === key;
+  return {
+    life,
+    ...(use.pressedLabel !== undefined ? { pressedLabel: use.pressedLabel } : {}),
+    signCancelled: errandId !== undefined && state.signCancelled[errandId] === true && life === "live",
+    ...(busyHere && state.busy ? { busyButton: state.busy.button } : {}),
+    otherBusy: state.busy !== undefined && !busyHere,
+  };
 }
 
 /** 기록의 원소 하나를 같은 리듀서 길로 넣는다 (사용자 말은 userConfirmed, 나머지는 event). */

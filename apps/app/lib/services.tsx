@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
 import type { ReactNode } from "react";
 import type { ApiClient } from "./api";
+import type { ClipboardAdapter, HapticsAdapter, LinksAdapter } from "./device";
 import type { IdentityAdapter } from "./identity";
 import type { PouchiAdapter } from "./pouchi";
 import type { PushAdapter } from "./push";
@@ -16,6 +17,9 @@ export type AppServices = {
   pouchi: PouchiAdapter;
   push: PushAdapter;
   identity: IdentityAdapter;
+  haptics: HapticsAdapter;
+  clipboard: ClipboardAdapter;
+  links: LinksAdapter;
 };
 
 const ServicesContext = createContext<AppServices | null>(null);

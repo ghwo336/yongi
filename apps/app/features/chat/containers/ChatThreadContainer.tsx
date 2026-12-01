@@ -1,4 +1,5 @@
 import { Bubble, MessageList, PromptChip, SectionLabel } from "@yongi/ui";
+import type { StoredChatEvent } from "@yongi/shared";
 import type { ReactNode } from "react";
 import { home } from "../../../copy/Home";
 import { fill } from "../../../lib/fill";
@@ -6,12 +7,17 @@ import { useMe } from "../../me/hooks/use-me";
 import { useChatItems } from "../hooks/use-chat-state";
 import { useSendMessage } from "../hooks/use-send-message";
 import type { ChatState } from "../store/chat-state";
+import { ConsentCardContainer } from "./ConsentCardContainer";
+import { InfoCardContainer } from "./InfoCardContainer";
+import { LiveCardContainer } from "./LiveCardContainer";
+import { RatingContainer, ResultBubbleContainer } from "./ResultBubbleContainer";
 
 type Row = { key: string; node: ReactNode };
 
 /**
  * 대화 목록 (home.md). 기록과 스트림을 합친 항목을 아래가 가장 새로 그린다. 항목이 비었으면 인사와 예시 세 줄 (Home 보드).
- * 1a는 내 말풍선, 용이 말(say), 오는 중인 용이 말만 그린다. 카드 항목(확인, 진행, 막힘 등)은 카드 컨테이너가 생기는 1b에서 그린다.
+ * 내 말풍선, 용이 말(say), 오는 중인 용이 말, 카드(확인, 막힘, 진행, 다녀옴, 평가)를 시안 순서대로 그린다. 카드마다 컨테이너 하나
+ * (ConsentCardContainer, InfoCardContainer, LiveCardContainer, ResultBubbleContainer). 먼저 제안, 통화, 중고 카드는 그 단계에서 더한다.
  * 기록을 불러오는 중, 불러오기 실패는 해당 보드(StateLoading, StateFail)가 이 단계에 없어 아무것도 그리지 않는다.
  */
 export function ChatThreadContainer() {
@@ -48,8 +54,30 @@ function threadRows(state: ChatState, yongiName: string): Row[] {
   const rows: Row[] = [];
   for (const item of state.items) {
     if (item.kind === "user") rows.push({ key: item.key, node: <Bubble from="me" text={item.text} speakerLabel={home.speakerMe} /> });
-    else if (item.event.type === "say") rows.push({ key: item.key, node: <Bubble from="yongi" text={item.event.text} speakerLabel={yongiName} /> });
+    else {
+      const node = eventNode(item.key, item.event, yongiName);
+      if (node) rows.push({ key: item.key, node });
+    }
   }
   if (state.draft !== "") rows.push({ key: "draft", node: <Bubble from="yongi" text={state.draft} speakerLabel={yongiName} /> });
   return rows.reverse();
+}
+
+function eventNode(key: string, event: StoredChatEvent, yongiName: string): ReactNode {
+  switch (event.type) {
+    case "say":
+      return <Bubble from="yongi" text={event.text} speakerLabel={yongiName} />;
+    case "confirm_card":
+      return event.card.consentToken !== undefined ? <ConsentCardContainer itemKey={key} card={event.card} /> : <InfoCardContainer itemKey={key} card={event.card} />;
+    case "blocked":
+      return <InfoCardContainer itemKey={key} card={event.card} />;
+    case "live_card":
+      return <LiveCardContainer live={event.live} />;
+    case "result":
+      return <ResultBubbleContainer result={event} />;
+    case "rating":
+      return <RatingContainer itemKey={key} rating={event} />;
+    default:
+      return null; // errand(상태 사건)는 대화에 그리지 않는다. 먼저 제안은 단계 후반
+  }
 }
