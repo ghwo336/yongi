@@ -1,0 +1,132 @@
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { createTestApp, renderWithApp } from "../../../testing/render";
+import { ME } from "../../../testing/chat";
+import type { MockHandler } from "../../../testing/mock-api";
+import { emitRemove, mockRouter, resetRouter } from "../../../testing/router";
+import { useOnlineStore } from "../../net/use-online";
+import { SignContainer } from "../../sign/containers/SignContainer";
+import { useSignStore } from "../../sign/sign-store";
+import { GrantContainer } from "./GrantContainer";
+
+jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
+
+const perm = {
+  serviceId: "reservation-mock",
+  name: "예약 서비스",
+  icon: "reserve",
+  enabled: false,
+  perTxCap: "50000" + "0".repeat(18),
+  periodLimit: "150000" + "0".repeat(18),
+  windowSec: 604800,
+  expiresAtMs: 1,
+  used: "0",
+  resetAtMs: 1,
+  text: { until: "12월 7일까지", used: "0원", limit: "7일에 150,000원까지", perTx: "50,000원까지" },
+  ratio: 0,
+};
+const step = (id: string) => ({ next: "sign", step: { sign: { mode: "request", requestId: id, title: "쓸 돈 정하기", expiresAtMs: Date.now() + 600000 }, summary: [{ label: "서비스", value: "예약 서비스", tone: "strong" }, { label: "한 번에", value: "50,000원까지" }] } });
+
+beforeEach(() => {
+  resetRouter();
+  useSignStore.setState({ current: undefined, opened: {} });
+  useOnlineStore.setState({ online: true });
+});
+
+function Screen() {
+  return (
+    <>
+      <GrantContainer serviceId="reservation-mock" />
+      <SignContainer />
+    </>
+  );
+}
+
+async function renderGrant(extra: Record<string, MockHandler> = {}) {
+  const app = createTestApp({ handlers: { "GET /api/me": { body: ME }, "GET /api/perms/reservation-mock": { body: perm }, ...extra } });
+  const view = await renderWithApp(<Screen />, app, { me: ME });
+  mockRouter.back.mockClear(); // 서명 화면은 서명 정보가 없으면 닫으므로, 시험 틀에서는 처음 한 번 불린다 (실제 앱은 서명이 있을 때만 이 화면을 연다)
+  return { app, ...view };
+}
+
+describe("쓸 돈 정하기 시트 (Grant)", () => {
+  it("보드 글: 한마디, 제목(서비스 이름 채움), 설명, 줄 셋(서버 글), 방패 문장, 버튼 둘", async () => {
+    await renderGrant();
+    await waitFor(() => expect(screen.getByText("꽃용이가 물어봐용")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/예약 서비스에서 쓸 돈을/)).toBeTruthy());
+    expect(screen.getByText(/정해 주세용/)).toBeTruthy();
+    for (const text of ["정한 만큼 안에서만 다녀올게용. 다녀오기 전에는 매번 한 번 물어볼게용.", "한 번에", "50,000원까지", "합쳐서", "7일에 150,000원까지", "끝나는 날", "12월 7일까지", "이 약속은 마루 체인이 지켜요. 앱도 서버도 못 넘어요."]) expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "파우치로 승인" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "다음에" })).toBeTruthy();
+  });
+
+  it("파우치로 승인: prepare(enabled) → sign 화면 → 서명 → complete → 시트까지 닫고 대화로 (진동 impact light)", async () => {
+    const { app } = await renderGrant({
+      "POST /api/perms/reservation-mock/prepare": { body: step("grant-1") },
+      "POST /api/perms/reservation-mock/complete": { body: { perm: { ...perm, enabled: true } } },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "파우치로 승인" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "파우치로 승인" }));
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/sign"));
+    expect(app.mockApi.requests.find((r) => r.key === "POST /api/perms/reservation-mock/prepare")?.body).toEqual({ enabled: true });
+    expect(app.haptics.impactLight).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(app.mockApi.count("POST /api/perms/reservation-mock/complete")).toBe(1));
+    expect(app.pouchi.calls.sign).toEqual([{ requestId: "grant-1", title: "쓸 돈 정하기" }]);
+    await waitFor(() => expect(mockRouter.dismissAll).toHaveBeenCalled());
+    expect(mockRouter.back).not.toHaveBeenCalled();
+  });
+
+  it("서명을 취소하면 시트는 그대로 (한 줄 안내 없음)", async () => {
+    const { app } = await renderGrant({ "POST /api/perms/reservation-mock/prepare": { body: step("grant-1") } });
+    app.pouchi.queueSign("cancelled");
+    await waitFor(() => expect(screen.getByRole("button", { name: "파우치로 승인" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "파우치로 승인" }));
+    await waitFor(() => expect(app.pouchi.calls.sign).toHaveLength(1));
+    await waitFor(() => expect(useSignStore.getState().current).toBeUndefined());
+    expect(mockRouter.dismissAll).not.toHaveBeenCalled();
+    expect(app.mockApi.count("POST /api/perms/reservation-mock/complete")).toBe(0);
+    expect(screen.queryByText(/파우치에서 취소했어요/)).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "파우치로 승인" })).not.toBeDisabled());
+  });
+
+  it("다음에: 서버 호출 없이 시트만 닫는다", async () => {
+    const { app } = await renderGrant();
+    await waitFor(() => expect(screen.getByRole("button", { name: "다음에" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "다음에" }));
+    expect(mockRouter.back).toHaveBeenCalled();
+    expect(app.mockApi.requests.filter((r) => r.key.startsWith("POST"))).toHaveLength(0);
+  });
+
+  it("준비 중에는 끌어 닫기, 뒤로를 막는다 (busy)", async () => {
+    let release: () => void = () => undefined;
+    await renderGrant({ "POST /api/perms/reservation-mock/prepare": () => new Promise((resolve) => (release = () => resolve({ body: step("g") }))) });
+    await waitFor(() => expect(screen.getByRole("button", { name: "파우치로 승인" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "파우치로 승인" }));
+    await act(async () => undefined);
+    emitRemove("GO_BACK");
+    expect(mockRouter.back).not.toHaveBeenCalled();
+    await act(async () => release());
+  });
+
+  it("준비 실패는 busy만 풀고 다시 보내지 않는다", async () => {
+    const { app } = await renderGrant({ "POST /api/perms/reservation-mock/prepare": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "파우치로 승인" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "파우치로 승인" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/perms/reservation-mock/prepare")).toBe(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "파우치로 승인" })).not.toBeDisabled());
+    expect(app.mockApi.count("POST /api/perms/reservation-mock/prepare")).toBe(1);
+    expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+
+  it("끊김이면 승인만 비활성, 다음에는 누를 수 있다", async () => {
+    useOnlineStore.setState({ online: false });
+    await renderGrant();
+    await waitFor(() => expect(screen.getByRole("button", { name: "파우치로 승인" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "다음에" })).not.toBeDisabled();
+  });
+
+  it("값 읽기 실패는 시트 틀은 그대로 불러오지 못했어요와 다시 시도", async () => {
+    await renderGrant({ "GET /api/perms/reservation-mock": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
+    await waitFor(() => expect(screen.getByText("불러오지 못했어요")).toBeTruthy());
+    expect(screen.getByText("꽃용이가 물어봐용")).toBeTruthy();
+  });
+});

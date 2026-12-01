@@ -4,6 +4,7 @@ import { BackHandler } from "react-native";
 /** expo-router 목. 시험 파일 맨 위에서 `jest.mock("expo-router", () => jest.requireActual("../../testing/router").routerMock)` 로 쓴다. */
 export const mockRouter = {
   push: jest.fn(),
+  navigate: jest.fn(),
   replace: jest.fn(),
   back: jest.fn(),
   canGoBack: jest.fn(() => true),
@@ -53,7 +54,7 @@ export const routerMock = {
 };
 
 export function resetRouter(): void {
-  for (const fn of [mockRouter.push, mockRouter.replace, mockRouter.back, mockRouter.dismissAll]) fn.mockReset();
+  for (const fn of [mockRouter.push, mockRouter.navigate, mockRouter.replace, mockRouter.back, mockRouter.dismissAll]) fn.mockReset();
   mockRouter.canGoBack.mockReset();
   mockRouter.canGoBack.mockReturnValue(true);
   mockRouter.canDismiss.mockReset();

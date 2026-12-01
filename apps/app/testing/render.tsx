@@ -11,6 +11,7 @@ import type { AppServices } from "../lib/services";
 import type { SseTransport } from "../lib/sse";
 import type { PushAdapter } from "../lib/push";
 import type { IdentityAdapter } from "../lib/identity";
+import type { ClipboardAdapter, HapticsAdapter, LinksAdapter } from "../lib/device";
 import { createMockApi } from "./mock-api";
 import type { MockApi, MockHandler } from "./mock-api";
 
@@ -36,6 +37,9 @@ export type TestApp = {
   services: AppServices;
   push: jest.Mocked<PushAdapter>;
   identity: jest.Mocked<IdentityAdapter>;
+  haptics: jest.Mocked<HapticsAdapter>;
+  clipboard: jest.Mocked<ClipboardAdapter>;
+  links: jest.Mocked<LinksAdapter>;
   onAuthRequired: jest.Mock;
 };
 
@@ -48,6 +52,9 @@ export function createTestApp(overrides: { handlers?: Record<string, MockHandler
   pouchi.configure({ apiUrl: "x", tenantId: "t", returnUrl: "r", chainId: FAKE_CHAIN });
   const push: jest.Mocked<PushAdapter> = { hasAsked: jest.fn(async () => false), requestPermission: jest.fn(async () => ({ granted: true, token: "push-token", platform: "ios" as const })) };
   const identity: jest.Mocked<IdentityAdapter> = { open: jest.fn(async (_url: string): Promise<Record<string, string> | null> => ({ code: "ok" })) };
+  const haptics: jest.Mocked<HapticsAdapter> = { impactLight: jest.fn(), success: jest.fn(), warning: jest.fn(), selection: jest.fn() };
+  const clipboard: jest.Mocked<ClipboardAdapter> = { copy: jest.fn(async (_text: string) => undefined) };
+  const links: jest.Mocked<LinksAdapter> = { openExternal: jest.fn(async (_url: string) => undefined), openTel: jest.fn(async (_number: string) => undefined) };
   const services: AppServices = {
     api: mockApi.client,
     session,
@@ -55,8 +62,11 @@ export function createTestApp(overrides: { handlers?: Record<string, MockHandler
     pouchi,
     push,
     identity,
+    haptics,
+    clipboard,
+    links,
   };
-  return { mockApi, session, pouchi, services, push, identity, onAuthRequired };
+  return { mockApi, session, pouchi, services, push, identity, haptics, clipboard, links, onAuthRequired };
 }
 
 /** 컨테이너를 서비스, 쿼리 캐시와 함께 그린다. */

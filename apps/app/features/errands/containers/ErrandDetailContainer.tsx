@@ -1,0 +1,97 @@
+import { IconBox, KvRow, Panel, PillButton, StepTimeline, TextButton, TopBar, TranscriptBubble, color, fontFamily, fontSize } from "@yongi/ui";
+import { useRouter } from "expo-router";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { common } from "../../../copy/common";
+import { detail as copy } from "../../../copy/Detail";
+import { fill } from "../../../lib/fill";
+import { useDraftStore } from "../../chat/store/draft-store";
+import { ReadState } from "../../layout/ReadState";
+import { useMe } from "../../me/hooks/use-me";
+import { useErrand } from "../hooks/use-errands";
+
+/**
+ * 심부름 상세 (detail.md): 어떤 단계를 거쳤는지, 돈과 취소 조건, 영수증. 읽기만 한다 (서버 호출 없는 버튼만).
+ * 단계, 줄, 조건 글은 서버가 사건을 사람 말로 바꾼 것이고 없는 줄은 그리지 않는다 (영수증 없음, 조건 없음, 통화 기록 없음).
+ * 취소할 수 없으면(`cancellable` 거짓) "예약 취소"를 빼고 "말하기" 하나가 줄 너비를 다 쓴다.
+ * 환불 판정 전에는 상태를 "환불됨"으로 바꾸지 않는다 (서버 글 그대로). 같은 심부름의 `errand` 사건이 오면 `useErrandSync`가 다시 읽는다.
+ */
+export function ErrandDetailContainer({ id }: { id: string }) {
+  const router = useRouter();
+  const me = useMe();
+  const query = useErrand(id);
+  const yongiName = me.data?.user.yongiName;
+  const data = query.data;
+
+  const talk = (): void => {
+    useDraftStore.getState().setContextErrandId(id);
+    router.navigate("/");
+  };
+
+  return (
+    <View style={styles.screen}>
+      <TopBar backLabel={copy.back} onBack={() => router.back()} />
+      <ReadState query={query} hasData={data !== undefined}>
+        {data ? (
+          <>
+            <ScrollView contentContainerStyle={styles.content}>
+              <View style={styles.head}>
+                <IconBox icon={data.errand.detail?.headerIcon ?? data.errand.icon} tone="gray" size={44} />
+                <Text accessibilityRole="header" style={styles.title}>
+                  {data.errand.title}
+                </Text>
+                {data.errand.detail ? <Text style={styles.subtitle}>{data.errand.detail.subtitle}</Text> : null}
+              </View>
+              {data.errand.detail ? <StepTimeline steps={data.errand.detail.steps} /> : null}
+              {data.call && data.call.transcript.length > 0 ? (
+                <View style={styles.transcript}>
+                  {data.call.transcript.map((line, index) => (
+                    <TranscriptBubble key={String(index)} side={line.side} text={line.text} speakerLabel={line.side === "yongi" ? (yongiName ?? "") : copy.otherSide} />
+                  ))}
+                </View>
+              ) : null}
+              {data.errand.detail && (data.errand.detail.lines.length > 0 || data.errand.detail.condition !== undefined || data.receipt !== undefined) ? (
+                <Panel tone="surface">
+                  <View style={styles.panel}>
+                    {data.errand.detail.lines.map((line, index) => (
+                      <KvRow key={String(index)} label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />
+                    ))}
+                    {data.errand.detail.condition !== undefined ? <Text style={styles.condition}>{data.errand.detail.condition}</Text> : null}
+                    {data.receipt !== undefined ? (
+                      <TextButton icon="shield" tone="ink" topBorder label={common.receiptLink} onPress={() => router.push({ pathname: "/errands/[id]/receipt", params: { id } })} />
+                    ) : null}
+                  </View>
+                </Panel>
+              ) : null}
+            </ScrollView>
+            <View style={styles.actions}>
+              {data.cancellable ? (
+                <View style={styles.slot}>
+                  <PillButton kind="dangerSoft" size="lg" label={copy.cancel} onPress={() => router.push({ pathname: "/errands/[id]/cancel", params: { id } })} />
+                </View>
+              ) : null}
+              {yongiName ? (
+                <View style={styles.slot}>
+                  <PillButton kind="primary" size="lg" label={fill(copy.talkTemplate, { name: yongiName })} onPress={talk} />
+                </View>
+              ) : null}
+            </View>
+          </>
+        ) : null}
+      </ReadState>
+    </View>
+  );
+}
+
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 Detail 값 그대로).
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: color.bg },
+  content: { paddingTop: 12, paddingHorizontal: 20, gap: 24, paddingBottom: 24 },
+  head: { gap: 6 },
+  title: { marginTop: 8, fontFamily, fontSize: fontSize.title2, lineHeight: 32, fontWeight: "700", letterSpacing: -0.3, color: color.ink },
+  subtitle: { fontFamily, fontSize: fontSize.body, color: color.ink },
+  transcript: { gap: 6 },
+  panel: { gap: 10 },
+  condition: { fontFamily, fontSize: fontSize.sub2, lineHeight: 19, color: color.muted },
+  actions: { flexDirection: "row", gap: 8, paddingTop: 12, paddingHorizontal: 20, paddingBottom: 40 },
+  slot: { flex: 1 },
+});

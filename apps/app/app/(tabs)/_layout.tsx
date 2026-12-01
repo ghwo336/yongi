@@ -1,11 +1,29 @@
 import { Tabs } from "expo-router";
 import { ChatTabBarContainer } from "../../features/chat/containers/ChatTabBarContainer";
+import { useErrandSync } from "../../features/chat/hooks/use-errand-sync";
+import { useResultHaptics } from "../../features/chat/hooks/use-result-haptics";
 
-/** 탭 틀: 떠 있는 메뉴바만 둔다. 단계 1은 대화 탭 하나 (useResultHaptics는 결과 사건이 생기는 1b). */
+const ROUTE_OF = { chat: "index", errands: "errands", perms: "perms", me: "me" } as const;
+type TabKey = keyof typeof ROUTE_OF;
+const TAB_OF = (route: string | undefined): TabKey => (Object.keys(ROUTE_OF) as TabKey[]).find((tab) => ROUTE_OF[tab] === route) ?? "chat";
+
+/** 탭 틀: 떠 있는 메뉴바, 결과 진동(한 곳), 스트림 사건으로 읽기 캐시 맞추기. 내 권한과 나 탭은 화면이 생기는 단계에서 더한다. */
 export default function TabsLayout() {
+  useResultHaptics();
+  useErrandSync();
   return (
-    <Tabs tabBar={() => <ChatTabBarContainer />} screenOptions={{ headerShown: false }}>
+    <Tabs
+      tabBar={(props) => (
+        <ChatTabBarContainer active={TAB_OF(props.state.routes[props.state.index]?.name)} onSelect={(tab) => {
+            const route = props.state.routes.find((candidate) => candidate.name === ROUTE_OF[tab]);
+            if (route) props.navigateToTab(route.key);
+          }}
+        />
+      )}
+      screenOptions={{ headerShown: false }}
+    >
       <Tabs.Screen name="index" />
+      <Tabs.Screen name="errands" />
     </Tabs>
   );
 }

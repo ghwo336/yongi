@@ -1,4 +1,12 @@
+import { cardStates } from "./CardStates";
 import { common } from "./common";
+import { detail } from "./Detail";
+import { errands } from "./Errands";
+import { grant } from "./Grant";
+import { pouchiSign } from "./PouchiSign";
+import { receipt } from "./Receipt";
+import { topUp } from "./TopUp";
+import { wallet } from "./Wallet";
 import { home } from "./Home";
 import { login } from "./Login";
 import { notify } from "./Notify";
@@ -20,7 +28,7 @@ function strings(value: unknown): string[] {
 
 describe("copy", () => {
   it("글에 em dash, en dash가 없다 (CLAUDE.md 1)", () => {
-    for (const text of strings([common, home, login, notify, pick, start, verify, wake, waking])) {
+    for (const text of strings([common, home, login, notify, pick, start, verify, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, topUp, wallet])) {
       expect(text).not.toContain(EM);
       expect(text).not.toContain(EN);
     }
@@ -30,5 +38,9 @@ describe("copy", () => {
     expect(wake.titleTemplate).toContain("{name}");
     expect(home.greetingTemplate).toContain("{name}");
     expect(home.placeholderTemplate).toContain("{yongiName}");
+    expect(grant.chipTemplate).toContain("{subject}");
+    expect(grant.titleTemplate).toContain("{service}");
+    expect(detail.talkTemplate).toContain("{name}");
+    expect(topUp.ctaTemplate).toContain("{amount}");
   });
 });

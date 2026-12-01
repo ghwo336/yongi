@@ -1,17 +1,30 @@
 import { FloatingTabBar } from "@yongi/ui";
+import type { ComponentProps } from "react";
 import { StyleSheet, View } from "react-native";
 import { home } from "../../../copy/Home";
+
+type Tab = ComponentProps<typeof FloatingTabBar>["active"];
 
 /** 시안 Home 보드: 메뉴바는 바닥에서 26 위, 가운데. */
 const BOTTOM = 26;
 
+/** 화면이 있는 탭 (나머지 탭은 그 단계의 화면이 생길 때까지 눌러도 아무 일 없다: 내 권한은 단계 8, 나는 나 화면과 함께) */
+export const AVAILABLE_TABS: readonly Tab[] = ["chat", "errands"];
+
 /**
- * 떠 있는 메뉴바 (탭 틀). 단계 1은 대화 탭만 있어 다른 탭을 눌러도 갈 곳이 없다 (errands, perms, me 화면은 단계 2 이후).
+ * 떠 있는 메뉴바 (탭 틀). 지금 탭은 `active`(탭 라우터가 알려 준다), 누르면 `onSelect`(그 탭 라우트로 간다).
+ * 화면이 없는 탭은 눌러도 아무 일 없다.
  */
-export function ChatTabBarContainer() {
+export function ChatTabBarContainer({ active = "chat", onSelect }: { active?: Tab; onSelect?: (tab: Tab) => void }) {
   return (
     <View pointerEvents="box-none" style={styles.dock}>
-      <FloatingTabBar active="chat" labels={home.tabLabels} onSelect={() => undefined} />
+      <FloatingTabBar
+        active={active}
+        labels={home.tabLabels}
+        onSelect={(tab) => {
+          if (AVAILABLE_TABS.includes(tab)) onSelect?.(tab);
+        }}
+      />
     </View>
   );
 }

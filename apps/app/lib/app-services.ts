@@ -1,5 +1,6 @@
 import { createApiClient } from "./api";
 import type { AppConfig } from "./config";
+import { clipboard, haptics, links } from "./device";
 import { identity } from "./identity";
 import { pouchi } from "./pouchi";
 import { push } from "./push";
@@ -16,5 +17,8 @@ export function createAppServices(config: AppConfig, onAuthRequired: () => void)
     pouchi,
     push,
     identity,
+    haptics,
+    clipboard,
+    links,
   };
 }

@@ -1,0 +1,175 @@
+import { KvRow, Divider, Panel, SignWait, TextButton } from "@yongi/ui";
+import { PouchiError } from "@yongi/pouchi-native";
+import type { SignResult } from "@yongi/shared";
+import { useRouter } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { pouchiSign } from "../../../copy/PouchiSign";
+import { useServices } from "../../../lib/services";
+import { useChatDispatch } from "../../chat/hooks/use-chat-state";
+import { useConfirmComplete } from "../../errands/hooks/use-errand-actions";
+import { useMe } from "../../me/hooks/use-me";
+import { useBackAction } from "../../onboarding/hooks/use-back-action";
+import { OnboardingFrame } from "../../onboarding/layout/OnboardingFrame";
+import { useOnline } from "../../net/use-online";
+import { usePauseComplete, usePermsComplete } from "../hooks";
+import { useSignStore } from "../sign-store";
+import type { SignCurrent } from "../sign-store";
+
+/**
+ * 파우치 서명 기다림 (pouchi-sign.md, pouchi-sign-pay.md): 전체 화면 모달, 뜨자마자 파우치 창을 연다. 요약 줄은 서버가 준 `summary` 그대로.
+ * 창에서 돌아오면 결과를 서버에 보내고 스스로 닫힌다. 성공을 이 화면에 그리지 않는다 (판정은 서버, 대화의 진행 카드와 다녀옴 말풍선).
+ * - approved, unknown(결과 모름): complete를 부른다 (unknown은 서버가 찾는다). 응답이 또 `next: sign`이면 같은 화면에서 요약을 바꿔 다음 창을 연다.
+ * - cancelled, rejected, 안드로이드 뒤로, iOS 쓸기: 서명 취소. 대화 카드에서 왔으면 그 카드에 한 줄, 그 밖은 그대로 닫는다.
+ * - 파우치가 바쁨(BUSY), 서명 만료: 글 없이 닫는다 (사용자가 취소한 것이 아니다).
+ * 자동 재시도는 없다 (CLAUDE.md 9): complete가 네트워크 오류를 두 번 받으면 결과를 쥐고 있다가 "파우치 다시 열기"를 누르면 같은 키로 complete만 다시 묻는다 (창을 새로 열지 않는다).
+ */
+export function SignContainer() {
+  const router = useRouter();
+  const { pouchi } = useServices();
+  const me = useMe();
+  const online = useOnline();
+  const dispatch = useChatDispatch();
+  const current = useSignStore((store) => store.current);
+  const confirmComplete = useConfirmComplete();
+  const permsComplete = usePermsComplete();
+  const pauseComplete = usePauseComplete();
+  const [busy, setBusy] = useState(false);
+  const windowOpen = useRef(false);
+  const completing = useRef(false);
+  const pendingResult = useRef<SignResult | undefined>(undefined);
+  const gone = useRef(false);
+
+  const errandOf = (c: SignCurrent): string | undefined => (c.complete.kind === "errand" ? c.complete.errandId : c.complete.kind === "pause" ? c.complete.errandId : undefined);
+
+  const close = useCallback(
+    (c: SignCurrent, how: "done" | "cancelled" | "aborted"): void => {
+      gone.current = true;
+      const errandId = errandOf(c);
+      if (errandId !== undefined) {
+        if (how === "done") dispatch({ type: "signDone", errandId });
+        else if (how === "cancelled") dispatch({ type: "signCancelled", errandId });
+        else dispatch({ type: "signAborted", errandId });
+      }
+      useSignStore.getState().clear();
+      if (how === "done" && c.complete.kind === "perms") router.dismissAll(); // 쓸 돈 시트도 닫고 대화로
+      else router.back();
+    },
+    [dispatch, router],
+  );
+
+  const complete = useCallback(
+    async (c: SignCurrent, result: SignResult): Promise<void> => {
+      completing.current = true;
+      setBusy(true);
+      try {
+        if (c.complete.kind === "errand") {
+          const response = await confirmComplete({ errandId: c.complete.errandId, result });
+          if ("next" in response) {
+            // 서명이 둘인 일(한도 올리고 결제): 같은 화면에서 요약만 바꿔 다음 창을 연다
+            pendingResult.current = undefined;
+            useSignStore.getState().replaceStep(response.step);
+            return;
+          }
+        } else if (c.complete.kind === "perms") await permsComplete(c.complete.serviceId, result);
+        else await pauseComplete(result);
+        pendingResult.current = undefined;
+        close(c, "done");
+      } catch {
+        // 서버가 오류로 답했거나 응답을 두 번 못 받았다: 결과를 쥐고 화면에 남는다. 사람이 다시 눌러야 한다
+        pendingResult.current = result;
+      } finally {
+        completing.current = false;
+        if (!gone.current) setBusy(false);
+      }
+    },
+    [confirmComplete, permsComplete, pauseComplete, close],
+  );
+
+  const openWindow = useCallback(
+    async (c: SignCurrent): Promise<void> => {
+      if (windowOpen.current || completing.current) return;
+      const { sign } = c.step;
+      // 호출 묶음 서명(길 NB)은 pouchi-native에 아직 API가 없다. 서명 창을 열 수 없어 글 없이 닫는다
+      if (sign.mode !== "request" || Date.now() >= sign.expiresAtMs) return close(c, "aborted");
+      windowOpen.current = true;
+      let result: SignResult = {};
+      try {
+        const outcome = await pouchi.openSignRequest({ requestId: sign.requestId, title: sign.title });
+        if (gone.current) return;
+        if (outcome.status === "cancelled" || outcome.status === "rejected") return close(c, "cancelled");
+        result = outcome.resultHandle ? { resultHandle: outcome.resultHandle } : {};
+      } catch (error) {
+        if (gone.current) return;
+        if (error instanceof PouchiError && error.code === "BUSY") return close(c, "aborted");
+        // 결과를 모르는 실패: 서버에 물어 찾는다 (돈이 안 나갔다고 잘못 말하지 않는다)
+      } finally {
+        windowOpen.current = false;
+      }
+      await complete(c, result);
+    },
+    [pouchi, close, complete],
+  );
+
+  // 처음 뜰 때, 그리고 서명이 둘일 때 다음 step이 오면 창을 연다
+  const stepId = current?.step.sign.mode === "request" ? current.step.sign.requestId : current ? "calls" : undefined;
+  useEffect(() => {
+    if (current === undefined) return;
+    gone.current = false; // 새 서명 (같은 화면에서 이어지는 다음 서명도 포함)
+    // 서명이 둘이면 앞 complete가 끝나 busy가 풀린 뒤에 연다
+    void Promise.resolve().then(() => openWindow(current));
+    // current는 stepId가 바뀔 때만 다시 본다
+  }, [stepId]);
+
+  // 파우치 창이 떠 있지 않은 채로 서명이 만료되면 글 없이 닫는다 (pouchi-sign.md "서명 만료", 다시 열지 않는다)
+  const expiresAtMs = current?.step.sign.expiresAtMs;
+  useEffect(() => {
+    if (current === undefined || expiresAtMs === undefined) return;
+    const timer = setTimeout(() => {
+      if (!windowOpen.current && !completing.current && !gone.current) close(current, "aborted");
+    }, Math.max(0, expiresAtMs - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expiresAtMs]);
+
+  // 서명 정보가 없으면(앱이 다시 켜짐 등) 화면을 바로 닫는다
+  useEffect(() => {
+    if (current === undefined && !gone.current) router.back();
+  }, [current, router]);
+
+  // 뒤로, 쓸기 = 서명 취소 (창이 떠 있어도 같다). 결과를 보내는 중에는 막는다
+  useBackAction(() => {
+    if (current && !completing.current) close(current, "cancelled");
+  });
+
+  const reopen = (): void => {
+    if (!current || windowOpen.current || completing.current) return;
+    if (pendingResult.current !== undefined) void complete(current, pendingResult.current);
+    else void openWindow(current);
+  };
+
+  const species = me.data?.user.species;
+  if (!current || !species) return null;
+  return (
+    <OnboardingFrame
+      centered
+      gap={0}
+      bottom={<TextButton tone="muted" label={pouchiSign.reopen} onPress={reopen} disabled={!online || busy} />}
+    >
+      <SignWait species={species} title={pouchiSign.title}>
+        <Panel tone="surface">
+          {current.step.summary.map((line, index) => (
+            <FragmentLine key={String(index)} line={line} />
+          ))}
+        </Panel>
+      </SignWait>
+    </OnboardingFrame>
+  );
+}
+
+function FragmentLine({ line }: { line: { label: string; value: string; tone?: "default" | "strong" | "danger" | "accent" | undefined; divider?: boolean | undefined } }) {
+  return (
+    <>
+      {line.divider === true ? <Divider /> : null}
+      <KvRow label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />
+    </>
+  );
+}

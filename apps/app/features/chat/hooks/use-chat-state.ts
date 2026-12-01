@@ -1,8 +1,9 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { API_ROUTES } from "@yongi/shared";
 import { useCallback, useEffect } from "react";
 import { AppState } from "react-native";
 import { useServices } from "../../../lib/services";
+import { emitChatEvent } from "../events";
 import { createChatStreamController } from "../stream";
 import { chatReducer, emptyChatState } from "../store/chat-state";
 import type { ChatAction, ChatState } from "../store/chat-state";
@@ -14,7 +15,11 @@ export function useChatDispatch(): (action: ChatAction) => void {
   const queryClient = useQueryClient();
   return useCallback(
     (action) => {
-      queryClient.setQueryData<ChatState>(chatKey, (state) => chatReducer(state ?? emptyChatState, action));
+      const before = queryClient.getQueryData<ChatState>(chatKey) ?? emptyChatState;
+      const after = chatReducer(before, action);
+      queryClient.setQueryData<ChatState>(chatKey, after);
+      // 새로 들어온 사건만 알린다 (이미 있던 사건, 기록 이어받기는 알리지 않는다)
+      if (action.type === "event" && after !== before) emitChatEvent(action.event);
     },
     [queryClient],
   );
@@ -60,4 +65,12 @@ export function useChatItems() {
   }, [loaded, api, sse, queryClient, dispatch]);
 
   return { status: query.status, state: query.data, refetch: query.refetch };
+}
+
+/**
+ * 대화 상태 읽기 전용 (카드 컨테이너용). 스트림을 붙이지 않는다: 연결은 `useChatItems` 한 곳(대화 목록)만 가진다.
+ * 상태는 같은 캐시 키의 리듀서 결과라 카드가 수명, busy를 바로 본다.
+ */
+export function useChatState(): ChatState | undefined {
+  return useQuery<ChatState>({ queryKey: chatKey, queryFn: skipToken, staleTime: Infinity, gcTime: Infinity }).data;
 }

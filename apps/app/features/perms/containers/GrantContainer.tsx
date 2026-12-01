@@ -1,0 +1,93 @@
+import { BlockButton, FactNote, KvRow, ListGroup, Sheet, TextButton, YongiChip, color, fontFamily, fontSize } from "@yongi/ui";
+import { ServiceId } from "@yongi/shared";
+import { useRouter } from "expo-router";
+import { useRef, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { grant as copy } from "../../../copy/Grant";
+import { fill } from "../../../lib/fill";
+import { useServices } from "../../../lib/services";
+import { ReadState } from "../../layout/ReadState";
+import { useMe } from "../../me/hooks/use-me";
+import { useOnline } from "../../net/use-online";
+import { useBackAction } from "../../onboarding/hooks/use-back-action";
+import { useSignStore } from "../../sign/sign-store";
+import { usePerm, usePermsPrepare } from "../hooks/use-perms";
+
+/**
+ * 쓸 돈 정하기 시트 (grant.md): 처음 쓰는 서비스의 한 번에, 합쳐서, 끝나는 날을 보이고 파우치로 승인한다.
+ * 값은 서버가 쓴 글(`ServicePerm.text`) 그대로. 승인은 prepare 뒤 서명 지시를 서명 스토어에 넣고 sign 화면으로 간다 (판정 뒤 sign 화면이 이 시트도 닫는다).
+ * "다음에"는 시트만 닫는다 (서버 호출 없음). 승인이 진행 중이면 끌어 닫기, 뒤로를 막고, 끊김이면 승인만 비활성.
+ * 줄 "바꾸기"(GrantEdit 단계)는 시안 부품이 없어 만들지 않았다 (보고).
+ */
+export function GrantContainer({ serviceId }: { serviceId: string }) {
+  const router = useRouter();
+  const { haptics } = useServices();
+  const me = useMe();
+  const online = useOnline();
+  const parsed = ServiceId.safeParse(serviceId);
+  const id = parsed.success ? parsed.data : undefined;
+  const query = usePerm(id);
+  const prepare = usePermsPrepare();
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const user = me.data?.user;
+
+  const close = (): void => {
+    if (!sending.current) router.back();
+  };
+  useBackAction(close);
+
+  const approve = async (): Promise<void> => {
+    if (sending.current || id === undefined) return;
+    sending.current = true;
+    setBusy(true);
+    haptics.impactLight();
+    try {
+      const result = await prepare(id, { enabled: true });
+      if (result.next === "sign") {
+        useSignStore.getState().begin({ step: result.step, complete: { kind: "perms", serviceId: id } });
+        router.push("/sign");
+      }
+    } catch {
+      // 서버가 거절했거나 응답을 못 받았다: 시트 그대로 busy만 푼다 (자동 재시도 없음)
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  };
+
+  const perm = query.data;
+  if (id === undefined || !user?.yongiNameForms || !user.species) return null;
+  return (
+    <Sheet onClose={close}>
+      <View accessibilityLabel={copy.sheetLabel} style={styles.body}>
+        <YongiChip species={user.species} text={fill(copy.chipTemplate, { subject: user.yongiNameForms.subject })} />
+        <ReadState query={query} hasData={perm !== undefined}>
+          {perm ? (
+            <>
+              <Text accessibilityRole="header" style={styles.title}>
+                {fill(copy.titleTemplate, { service: perm.name })}
+              </Text>
+              <Text style={styles.desc}>{copy.desc}</Text>
+              <ListGroup>
+                <KvRow size="lg" label={copy.perTxLabel} value={perm.text.perTx} />
+                <KvRow size="lg" label={copy.limitLabel} value={perm.text.limit} />
+                <KvRow size="lg" label={copy.untilLabel} value={perm.text.until} />
+              </ListGroup>
+              <FactNote icon="shield" tone="muted" size={13} text={copy.note} />
+              <BlockButton size="sheet" label={copy.approve} busy={busy} disabled={!online} onPress={() => void approve()} />
+              <TextButton tone="muted" label={copy.later} disabled={busy} onPress={close} />
+            </>
+          ) : null}
+        </ReadState>
+      </View>
+    </Sheet>
+  );
+}
+
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 Grant 값 그대로).
+const styles = StyleSheet.create({
+  body: { gap: 14, padding: 20 },
+  title: { fontFamily, fontSize: fontSize.title3, lineHeight: 30, fontWeight: "700", color: color.ink },
+  desc: { fontFamily, fontSize: fontSize.sub, lineHeight: 21, color: color.muted },
+});

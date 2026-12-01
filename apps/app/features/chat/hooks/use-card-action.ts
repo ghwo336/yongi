@@ -1,0 +1,176 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { AppError } from "@yongi/shared";
+import type { AppRoute, CardAction, ConfirmCard } from "@yongi/shared";
+import { useRouter } from "expo-router";
+import { useCallback } from "react";
+import { useServices } from "../../../lib/services";
+import { useCancel, useConfirm, useDecline, usePausePrepare, useRate, useResume } from "../../errands/hooks/use-errand-actions";
+import { useOnlineStore } from "../../net/use-online";
+import { useSignStore } from "../../sign/sign-store";
+import { emptyChatState } from "../store/chat-state";
+import type { ChatState } from "../store/chat-state";
+import { chatKey, useChatDispatch } from "./use-chat-state";
+import { useSendMessage } from "./use-send-message";
+
+/** 누른 버튼: 어느 카드의 어느 버튼인가, 카드에 남길 글, 카드가 가진 확인 토큰 */
+export type CardPress = { cardKey: string; button: string; label: string; card?: Pick<ConfirmCard, "consentToken"> };
+
+/** 서버나 파우치를 부르는 종류 (끊김이면 못 누른다). `focus`, `open`, `dial`은 서버를 부르지 않는다 (conversation.md "보내기"). */
+const CALLS_SERVER: ReadonlySet<CardAction["do"]> = new Set(["confirm", "decline", "send", "resume", "rate", "cancel", "unpause"]);
+
+export const callsServer = (action: CardAction): boolean => CALLS_SERVER.has(action.do);
+
+/** `open`의 `to`를 expo-router 경로와 칸 값으로 (structure.md "대화 카드" 표). 동적 칸이 있는데 `id`가 없으면 열지 않는다 (서버 버그). */
+export function routeFor(to: AppRoute, id: string | undefined): { pathname: string; params?: Record<string, string> } | undefined {
+  const slot = /\[([A-Za-z]+)\]/.exec(to)?.[1];
+  if (slot === undefined) return { pathname: "/" + to };
+  if (id === undefined || id === "") return undefined;
+  return { pathname: "/" + to, params: { [slot]: id } };
+}
+
+/**
+ * 카드 버튼의 `CardAction` 실행 한 곳 (structure.md "대화 카드" 표). 화면마다 버튼 동작을 따로 정하지 않는다.
+ * 눌린 버튼 하나만 busy, 결과가 오면 푼다. 결제와 전화는 자동으로 다시 하지 않는다 (CLAUDE.md 9): 서버가 오류로 답했거나
+ * 네트워크 오류가 두 번이면 카드는 살아 있는 채로 busy만 풀고, 사람이 다시 누르면 같은 키로 다시 한다.
+ * 만든 종류: confirm, decline, focus, send, open, resume, rate, cancel, unpause. 나머지(accept, dismiss, hangup, handoff, dial,
+ * answer, connect, pick, market)는 그 단계의 화면과 함께 만든다.
+ */
+export function useCardAction(errandId: string) {
+  const { haptics } = useServices();
+  const queryClient = useQueryClient();
+  const router = useRouter();
+  const dispatch = useChatDispatch();
+  const confirm = useConfirm();
+  const decline = useDecline();
+  const resume = useResume();
+  const rate = useRate();
+  const cancel = useCancel();
+  const pausePrepare = usePausePrepare();
+  const send = useSendMessage();
+
+  return useCallback(
+    async (action: CardAction, press: CardPress): Promise<void> => {
+      const state = queryClient.getQueryData<ChatState>(chatKey) ?? emptyChatState;
+      if (state.busy !== undefined) return; // 두 번 눌러도 한 번, 다른 버튼이 진행 중이면 못 누른다
+      if (CALLS_SERVER.has(action.do) && !useOnlineStore.getState().online) return;
+      const base = { key: press.cardKey, errandId, button: press.button, label: press.label };
+      const end = (outcome: "used" | "expired" | "live" | "keep"): void => dispatch({ type: "pressEnd", key: press.cardKey, outcome });
+
+      switch (action.do) {
+        case "focus":
+          return; // 카드는 살아 있다. 입력칸 초점은 Composer가 초점 신호를 받는 prop이 생기면 잇는다
+        case "open": {
+          dispatch({ type: "pressed", ...base, busy: false });
+          const target = routeFor(action.to, action.id);
+          if (target) router.push(target as Parameters<typeof router.push>[0]);
+          return;
+        }
+        case "send":
+          dispatch({ type: "pressed", ...base, busy: false });
+          end("used");
+          void send(action.text);
+          return;
+        case "confirm": {
+          const consentToken = press.card?.consentToken;
+          if (consentToken === undefined) return;
+          haptics.impactLight();
+          dispatch({ type: "pressed", ...base, busy: true });
+          try {
+            const result = await confirm({ errandId, consentToken });
+            switch (result.next) {
+              case "sign": {
+                // 서명 창 동안 이 버튼은 busy로 남고, 결과는 sign 화면이 대화 상태에 알린다
+                useSignStore.getState().begin({ step: result.step, complete: { kind: "errand", errandId } });
+                useSignStore.getState().markOpened(errandId);
+                router.push("/sign");
+                return;
+              }
+              case "grant":
+                end("keep");
+                router.push({ pathname: "/grant/[serviceId]", params: { serviceId: result.serviceId } });
+                return;
+              case "blocked":
+                dispatch({ type: "localCard", event: { type: "blocked", errandId, code: result.code, card: result.card, ...(result.serviceId !== undefined ? { serviceId: result.serviceId } : {}) } });
+                end("keep");
+                return;
+              case "new_card":
+                dispatch({ type: "localCard", event: { type: "confirm_card", card: result.card } });
+                end("expired");
+                return;
+              case "call_started":
+              case "call_scheduled":
+              case "done":
+                end("used");
+                return;
+            }
+          } catch (error) {
+            // 서버가 오류로 답했거나 응답을 두 번 못 받았다: 카드는 그대로, 자동으로 다시 하지 않는다
+            if (error instanceof Error) end("live");
+            return;
+          }
+          return;
+        }
+        case "decline": {
+          dispatch({ type: "pressed", ...base, busy: true });
+          try {
+            await decline(errandId);
+            end("used");
+          } catch {
+            end("live");
+          }
+          return;
+        }
+        case "resume": {
+          dispatch({ type: "pressed", ...base, busy: true });
+          try {
+            const result = await resume(errandId);
+            dispatch({ type: "localCard", event: { type: "confirm_card", card: result.card } });
+            end("used");
+          } catch {
+            end("live");
+          }
+          return;
+        }
+        case "rate": {
+          dispatch({ type: "pressed", ...base, busy: true });
+          try {
+            await rate(errandId, action.face);
+            end("used");
+          } catch {
+            end("live");
+          }
+          return;
+        }
+        case "cancel": {
+          const consentToken = press.card?.consentToken;
+          if (consentToken === undefined) return;
+          haptics.impactLight();
+          dispatch({ type: "pressed", ...base, busy: true });
+          try {
+            await cancel({ errandId, consentToken });
+            end("used");
+          } catch {
+            end("live");
+          }
+          return;
+        }
+        case "unpause": {
+          haptics.impactLight();
+          dispatch({ type: "pressed", ...base, busy: true });
+          try {
+            const step = await pausePrepare(false);
+            useSignStore.getState().begin({ step, complete: { kind: "pause", errandId } });
+            router.push("/sign");
+          } catch (error) {
+            // POUCHI_BUSY 같은 거절은 sign 화면을 열지 않고 카드를 그대로 둔다 (pouchi-sign.md)
+            if (error instanceof AppError || error instanceof Error) end("live");
+          }
+          return;
+        }
+        default:
+          return; // 이 단계에서 만들지 않은 종류
+      }
+    },
+    [queryClient, dispatch, router, haptics, confirm, decline, resume, rate, cancel, pausePrepare, send, errandId],
+  );
+}

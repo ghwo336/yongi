@@ -1,0 +1,127 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { API_ROUTES } from "@yongi/shared";
+import type { RequestBody, ResponseBody } from "@yongi/shared";
+import { useCallback } from "react";
+import { forgetIdempotencyKey, idempotencyKeyFor } from "../../../lib/idempotency";
+import { askAgainOnceOnNetworkError } from "../../../lib/retry";
+import { useServices } from "../../../lib/services";
+
+export type ConfirmResult = ResponseBody<typeof API_ROUTES.errandsConfirm>;
+export type ConfirmCompleteResult = ResponseBody<typeof API_ROUTES.errandsConfirmComplete>;
+type SignResultBody = RequestBody<typeof API_ROUTES.errandsConfirmComplete>["result"];
+
+/**
+ * 같은 일을 같은 키로: 사람이 다시 누르면 같은 `Idempotency-Key`, 서버가 답하면(성공이든 오류든) 키를 지운다.
+ * 응답을 네트워크 오류로 못 받았을 때만 한 번 자동으로 다시 묻는다 (CLAUDE.md 9의 예외). 그 밖의 자동 재시도는 없다.
+ */
+function useKeyed() {
+  return useCallback(async <T>(operation: string, run: (key: string) => Promise<T>): Promise<T> => {
+    const key = idempotencyKeyFor(operation);
+    try {
+      const result = await askAgainOnceOnNetworkError(() => run(key));
+      forgetIdempotencyKey(operation);
+      return result;
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "ApiNetworkError")) forgetIdempotencyKey(operation);
+      throw error;
+    }
+  }, []);
+}
+
+/** `POST /errands/:id/confirm` (결제와 전화의 유일한 입구). 확인 토큰은 서버가 준 것을 그대로 돌려보낸다. */
+export function useConfirm() {
+  const { api } = useServices();
+  const keyed = useKeyed();
+  return useCallback(
+    (input: { errandId: string; consentToken: string; shared?: string[] }): Promise<ConfirmResult> =>
+      keyed("confirm:" + input.errandId + ":" + input.consentToken, (key) =>
+        api.call(API_ROUTES.errandsConfirm, {
+          params: { id: input.errandId },
+          body: { consentToken: input.consentToken, ...(input.shared ? { shared: input.shared } : {}) },
+          idempotencyKey: key,
+        }),
+      ),
+    [api, keyed],
+  );
+}
+
+/** `POST /errands/:id/confirm/complete`. 서버가 영수증으로 판정한다. 서명 결과(해시, 핸들)는 찾는 길일 뿐이다. */
+export function useConfirmComplete() {
+  const { api } = useServices();
+  const queryClient = useQueryClient();
+  const keyed = useKeyed();
+  return useCallback(
+    async (input: { errandId: string; result: SignResultBody }): Promise<ConfirmCompleteResult> => {
+      const result = await keyed("complete:" + input.errandId, (key) =>
+        api.call(API_ROUTES.errandsConfirmComplete, { params: { id: input.errandId }, body: { result: input.result }, idempotencyKey: key }),
+      );
+      void queryClient.invalidateQueries({ queryKey: ["errands"] });
+      void queryClient.invalidateQueries({ queryKey: ["wallet"] });
+      return result;
+    },
+    [api, keyed, queryClient],
+  );
+}
+
+/** `POST /errands/:id/decline` */
+export function useDecline() {
+  const { api } = useServices();
+  const queryClient = useQueryClient();
+  return useCallback(
+    async (errandId: string) => {
+      const result = await api.call(API_ROUTES.errandsDecline, { params: { id: errandId }, idempotencyKey: idempotencyKeyFor("decline:" + errandId) });
+      forgetIdempotencyKey("decline:" + errandId);
+      void queryClient.invalidateQueries({ queryKey: ["errands"] });
+      return result;
+    },
+    [api, queryClient],
+  );
+}
+
+/** `POST /errands/:id/resume` (한 번에 쓸 돈 막힘의 "한도 늘리기": 같은 심부름의 새 카드) */
+export function useResume() {
+  const { api } = useServices();
+  return useCallback((errandId: string) => api.call(API_ROUTES.errandsResume, { params: { id: errandId } }), [api]);
+}
+
+/** `POST /errands/:id/rate` */
+export function useRate() {
+  const { api } = useServices();
+  return useCallback((errandId: string, face: 1 | 2 | 3) => api.call(API_ROUTES.errandsRate, { params: { id: errandId }, body: { face } }), [api]);
+}
+
+/** `POST /errands/:id/cancel` (취소 시트 카드의 확인 토큰) */
+export function useCancel() {
+  const { api } = useServices();
+  const queryClient = useQueryClient();
+  const keyed = useKeyed();
+  return useCallback(
+    async (input: { errandId: string; consentToken: string }) => {
+      const result = await keyed("cancel:" + input.errandId + ":" + input.consentToken, (key) =>
+        api.call(API_ROUTES.errandsCancel, { params: { id: input.errandId }, body: { consentToken: input.consentToken }, idempotencyKey: key }),
+      );
+      void queryClient.invalidateQueries({ queryKey: ["errands"] });
+      return result;
+    },
+    [api, keyed, queryClient],
+  );
+}
+
+/** `POST /perms/pause/prepare { paused: false }` (막힘 카드 "다시 깨우기", 서명은 sign 화면) */
+export function usePausePrepare() {
+  const { api } = useServices();
+  return useCallback((paused: boolean) => api.call(API_ROUTES.permsPausePrepare, { body: { paused } }), [api]);
+}
+
+/** `POST /errands/:id/cancel/prepare` (취소 시트가 열릴 때 한 번. 응답을 네트워크 오류로 못 받으면 같은 키로 한 번 더). */
+export function useCancelPrepare() {
+  const { api } = useServices();
+  const keyed = useKeyed();
+  return useCallback(
+    async (errandId: string, signal?: AbortSignal) => {
+      const { card } = await keyed("cancel-prepare:" + errandId, (key) => api.call(API_ROUTES.errandsCancelPrepare, { params: { id: errandId }, idempotencyKey: key, ...(signal ? { signal } : {}) }));
+      return card;
+    },
+    [api, keyed],
+  );
+}
