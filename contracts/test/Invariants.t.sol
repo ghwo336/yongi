@@ -331,7 +331,7 @@ contract InvariantsTest is RouterBase {
         for (uint256 i = 0; i < 3; i++) {
             for (uint256 j = 0; j < 2; j++) {
                 bytes32 sid = handler.services(j);
-                (, uint128 used) = router.usage(actors[i], sid);
+                (, uint128 used,) = router.usage(actors[i], sid);
                 assertLe(used, handler.maxLimitEver(actors[i], sid), "used");
                 bytes32 key = handler.lastKey(actors[i], sid);
                 assertEq(used, key == bytes32(0) ? 0 : handler.ghostSum(key), "ledger");

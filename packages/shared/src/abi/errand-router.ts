@@ -498,6 +498,11 @@ export const errandRouterAbi = [
         "name": "used",
         "type": "uint128",
         "internalType": "uint128"
+      },
+      {
+        "name": "windowSetAt",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"

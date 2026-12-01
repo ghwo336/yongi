@@ -28,6 +28,7 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
     struct Usage {
         uint64 windowStart;
         uint128 used;
+        uint64 windowSetAt; // windowSec 을 마지막으로 바꾼 시각
     }
 
     struct Payment {
@@ -133,7 +134,7 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
         if (periodLimit > 0 && windowSec == 0) revert BadWindow();
         UserService storage us = userServices[msg.sender][serviceId];
         if (us.windowSec != windowSec) {
-            delete usage[msg.sender][serviceId];
+            usage[msg.sender][serviceId] = Usage({windowStart: 0, used: 0, windowSetAt: uint64(block.timestamp)});
         }
         us.enabled = enabled;
         us.perTxCap = perTxCap;
@@ -230,12 +231,13 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
         p.status = STATUS_REFUNDED;
         address payer = p.payer;
 
-        // 결제와 같은 창이면 사용량을 그만큼 돌려준다
+        // 결제가 지금 창 안에 있고 창 길이를 바꾼 뒤의 결제일 때만 사용량을 돌려준다.
+        // (창을 바꾸기 전 결제는 지금 창 사용량에 들어간 적이 없다.)
         UserService storage us = userServices[payer][p.serviceId];
         uint64 windowSec = us.windowSec;
         if (windowSec != 0) {
             Usage storage u = usage[payer][p.serviceId];
-            if (u.windowStart == uint64((uint256(p.paidAt) / windowSec) * windowSec)) {
+            if (u.windowStart == uint64((uint256(p.paidAt) / windowSec) * windowSec) && p.paidAt >= u.windowSetAt) {
                 u.used = u.used > amount ? u.used - amount : 0;
             }
         }

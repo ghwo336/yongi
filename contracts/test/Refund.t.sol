@@ -142,4 +142,29 @@ contract RefundTest is RouterBase {
         (,,,,, uint128 used,) = router.serviceStatus(user, sid);
         assertEq(used, 0);
     }
+
+    // 회귀: 창 길이를 바꾼 뒤 옛 결제를 환불해도 새 창 사용량이 줄지 않는다 (불변식 5)
+    function test_refund_afterWindowChange_doesNotReduceNewWindowUsage() public {
+        bytes32 first = keccak256("first");
+        vm.prank(user);
+        router.setServiceLimit(SERVICE, true, 0, 10 ether, 1 hours, 0);
+        vm.prank(user);
+        router.pay{value: 10 ether}(SERVICE, first, QUOTE);
+        vm.warp(block.timestamp + 10);
+        vm.prank(user);
+        router.setServiceLimit(SERVICE, true, 0, 10 ether, 1 days, 0);
+        vm.warp(block.timestamp + 10);
+        vm.prank(user);
+        router.pay{value: 10 ether}(SERVICE, keccak256("second"), QUOTE);
+        vm.prank(payee);
+        router.refund{value: 10 ether}(first);
+        (,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
+        assertEq(used, 10 ether);
+        uint256 resetAt = ((block.timestamp / 1 days) + 1) * 1 days;
+        vm.prank(user);
+        vm.expectRevert(
+            abi.encodeWithSelector(ErrandRouter.ExceededServicePeriodLimit.selector, 10 ether, 20 ether, resetAt)
+        );
+        router.pay{value: 10 ether}(SERVICE, keccak256("third"), QUOTE);
+    }
 }
