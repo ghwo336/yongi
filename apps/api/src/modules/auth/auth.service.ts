@@ -77,6 +77,6 @@ export class AuthService implements SessionVerifier {
 
   private hash(token: string): string {
     if (token.length === 0) throw new AppError("AUTH_REQUIRED", "세션 토큰이 없다");
-    return keyedHash(this.config.sessionSecret, token);
+    return keyedHash(this.config.sessionSecret, "session", token);
   }
 }

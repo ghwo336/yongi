@@ -4,6 +4,7 @@ import { createTestDb } from "../../../test/db";
 import type { TestDb } from "../../../test/db";
 import { testConfig } from "../../../test/config";
 import { insertErrand, insertUser } from "../../../test/fixtures";
+import { keyedHash } from "../../common/crypto";
 import { consents } from "../../db/schema";
 import { JobsService } from "../jobs/jobs.service";
 import { ConsentRepository } from "./consent.repository";
@@ -91,6 +92,30 @@ describe("ConsentService (확인 토큰, 실제 Postgres)", () => {
     clock.now = expiresAtMs - 1;
     await expect(svc.consume(early.token, { userId: userA, errandId: errand1, payloadHash: "early" })).resolves.toBeDefined();
     clock.now = 1_800_000_000_000;
+  });
+
+  it("같은 심부름에 새 카드를 내면 아직 안 쓴 앞선 토큰은 만료된다 (쓴 토큰은 그대로 USED, 다른 심부름은 그대로)", async () => {
+    const e = await insertErrand(t.db, userA);
+    const first = await svc.issue({ userId: userA, errandId: e, action: "pay", payloadHash: "v1" });
+    const used = await svc.issue({ userId: userA, errandId: e, action: "pay", payloadHash: "v2" });
+    await svc.consume(used.token, { userId: userA, errandId: e, payloadHash: "v2" });
+    await expect(svc.consume(first.token, { userId: userA, errandId: e, payloadHash: "v1" })).rejects.toMatchObject({ code: "CONSENT_EXPIRED" });
+    const third = await svc.issue({ userId: userA, errandId: e, action: "pay", payloadHash: "v3" });
+    await expect(svc.consume(used.token, { userId: userA, errandId: e, payloadHash: "v2" })).rejects.toMatchObject({ code: "CONSENT_USED" });
+    const otherErrand = await insertErrand(t.db, userA);
+    const keep = await svc.issue({ userId: userA, errandId: otherErrand, action: "pay", payloadHash: "k" });
+    await svc.issue({ userId: userA, errandId: e, action: "pay", payloadHash: "v4" });
+    await expect(svc.consume(third.token, { userId: userA, errandId: e, payloadHash: "v3" })).rejects.toMatchObject({ code: "CONSENT_EXPIRED" });
+    await expect(svc.consume(keep.token, { userId: userA, errandId: otherErrand, payloadHash: "k" })).resolves.toBeDefined();
+  });
+
+  it("해시는 도메인마다 다르다 (세션 해시를 확인 토큰으로 내밀 수 없다)", () => {
+    const a = keyedHash("secret", "session", "token");
+    const b = keyedHash("secret", "consent", "token");
+    expect(a).not.toBe(b);
+    expect(a).toBe(keyedHash("secret", "session", "token"));
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(keyedHash("other", "session", "token")).not.toBe(a);
   });
 
   it("두 번 쓰면 두 번째는 CONSENT_USED", async () => {

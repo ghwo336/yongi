@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { eq, lt } from "drizzle-orm";
+import { and, eq, gt, isNull, lt } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { consents } from "../../db/schema";
@@ -11,8 +11,18 @@ export type ConsentRow = typeof consents.$inferSelect;
 export class ConsentRepository {
   constructor(@Inject(DB) private readonly db: Db) {}
 
-  async insert(row: typeof consents.$inferInsert): Promise<void> {
-    await this.db.insert(consents).values(row);
+  /**
+   * 새 카드의 토큰을 넣는다. 같은 심부름에서 아직 안 쓴 앞선 토큰은 같은 트랜잭션에서 지금 만료시킨다 (카드가 바뀌면 옛 카드는 무효).
+   * 이미 쓴 토큰은 그대로 둔다 (두 번 쓰면 CONSENT_USED로 답해야 한다).
+   */
+  async insertSupersedingOlder(row: typeof consents.$inferInsert, now: Date): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(consents)
+        .set({ expiresAt: now })
+        .where(and(eq(consents.errandId, row.errandId), isNull(consents.usedAt), gt(consents.expiresAt, now)));
+      await tx.insert(consents).values(row);
+    });
   }
 
   /** 트랜잭션 안에서 행을 잠그고 읽은 뒤 `run`이 판정하고 `markUsed`로 사용 처리한다. 한 번만 성공한다. */
