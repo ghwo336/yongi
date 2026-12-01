@@ -1,0 +1,85 @@
+import { act, render, screen, userEvent } from "@testing-library/react-native";
+import { Text } from "react-native";
+import { HIDDEN } from "../../testing";
+import { color, radius, species } from "../../tokens";
+import { LiveCard } from "./LiveCard";
+import { formatElapsed } from "./LiveCard.elapsed";
+
+const base = { icon: "order" as const, title: "점심 들고 오는 중", sub: "주문 서비스, 9,500원" };
+
+describe("formatElapsed", () => {
+  test("분:초, 한 시간이 넘으면 시:분:초", () => {
+    expect(formatElapsed(12_000)).toBe("0:12");
+    expect(formatElapsed(252_000)).toBe("4:12");
+    expect(formatElapsed(3_725_000)).toBe("1:02:05");
+    expect(formatElapsed(-5)).toBe("0:00");
+  });
+});
+
+describe("LiveCard", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_000_000);
+  });
+  afterEach(() => jest.useRealTimers());
+
+  test("진행 중: 시간을 부품 안에서 1초마다 센다", async () => {
+    await render(<LiveCard {...base} state="waiting" startedAtMs={1_000_000 - 252_000} />);
+    expect(screen.getByTestId("live-card-time")).toHaveTextContent("4:12");
+    await act(async () => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(screen.getByTestId("live-card-time")).toHaveTextContent("4:15");
+    expect(screen.getAllByTestId("pulse-dot", HIDDEN)).toHaveLength(1);
+  });
+
+  test("카드 라벨은 제목과 부제뿐이고 시간은 읽지 않는다", async () => {
+    await render(<LiveCard {...base} state="paying" startedAtMs={1_000_000} />);
+    expect(screen.getByLabelText("점심 들고 오는 중, 주문 서비스, 9,500원")).toBeTruthy();
+  });
+
+  test("멈춤: 시간도 점도 없다", async () => {
+    await render(<LiveCard {...base} state="paused" startedAtMs={1_000_000} />);
+    expect(screen.queryByTestId("live-card-time")).toBeNull();
+    expect(screen.queryByTestId("pulse-dot", HIDDEN)).toBeNull();
+  });
+
+  test("끝: 걸린 시간 글과 체크, 점 없음, 아래 여백 10", async () => {
+    await render(<LiveCard {...base} state="done" doneLabel="6분" />);
+    expect(screen.getByText("6분")).toHaveStyle({ color: color.muted });
+    expect(screen.getByTestId("icon-check", HIDDEN)).toBeTruthy();
+    expect(screen.queryByTestId("pulse-dot", HIDDEN)).toBeNull();
+    expect(screen.getByTestId("live-card")).toHaveStyle({ paddingBottom: 10, borderRadius: radius.card });
+  });
+
+  test("넘기는 중: 점 셋", async () => {
+    await render(<LiveCard {...base} state="handoff" />);
+    expect(screen.getAllByTestId("pulse-dot", HIDDEN)).toHaveLength(3);
+  });
+
+  test("statusLabel이 있으면 시간 대신 점과 그 글", async () => {
+    await render(<LiveCard {...base} state="waiting" startedAtMs={1_000_000} statusLabel="진행 중" />);
+    expect(screen.getByText("진행 중")).toHaveStyle({ color: species.flower.accent });
+    expect(screen.queryByTestId("live-card-time")).toBeNull();
+  });
+
+  test("작게: 상자 40, 안쪽 메모를 흰 판에 그리고 누르면 콜백", async () => {
+    const onPress = jest.fn();
+    await render(
+      <LiveCard {...base} state="paying" compact startedAtMs={1_000_000} inlineNote={<Text>자리 확인하는 중</Text>} onPress={onPress} />,
+    );
+    expect(screen.getByText("자리 확인하는 중")).toBeTruthy();
+    await userEvent.press(screen.getByRole("button", { name: "점심 들고 오는 중, 주문 서비스, 9,500원" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  test("기본 크기에서는 안쪽 메모를 그리지 않고 children은 그대로 그린다", async () => {
+    await render(
+      <LiveCard {...base} state="waiting" inlineNote={<Text>메모</Text>}>
+        <Text>안쪽 줄</Text>
+      </LiveCard>,
+    );
+    expect(screen.queryByText("메모")).toBeNull();
+    expect(screen.getByText("안쪽 줄")).toBeTruthy();
+  });
+});

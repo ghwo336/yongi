@@ -1,0 +1,57 @@
+import { render, screen, userEvent } from "@testing-library/react-native";
+import { SPECIES_ART } from "../YongiAvatar/YongiAvatar.art";
+import { faceArt } from "./FaceRating.art";
+import { FaceRating } from "./FaceRating";
+
+const items = [
+  { face: 1 as const, label: "좋아" },
+  { face: 2 as const, label: "그저 그래" },
+  { face: 3 as const, label: "별로" },
+];
+
+describe("FaceRating", () => {
+  test("radiogroup 안에 radio 셋, 얼굴마다 라벨", async () => {
+    await render(<FaceRating species="flower" items={items} onPick={jest.fn()} />);
+    expect(screen.getByTestId("face-rating").props.accessibilityRole).toBe("radiogroup");
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    expect(screen.getByRole("radio", { name: "별로" })).toBeTruthy();
+  });
+
+  test("누른 얼굴 번호를 콜백으로 준다", async () => {
+    const onPick = jest.fn();
+    await render(<FaceRating species="flower" items={items} onPick={onPick} />);
+    await userEvent.press(screen.getByRole("radio", { name: "그저 그래" }));
+    expect(onPick).toHaveBeenCalledWith(2);
+  });
+
+  test("하나가 진행 중이면 모두 눌리지 않고 그 하나만 busy", async () => {
+    const onPick = jest.fn();
+    await render(<FaceRating species="flower" items={items} onPick={onPick} busyFace={1} />);
+    await userEvent.press(screen.getByRole("radio", { name: "별로" }));
+    await userEvent.press(screen.getByRole("radio", { name: "좋아" }));
+    expect(onPick).not.toHaveBeenCalled();
+    expect(screen.getByRole("radio", { name: "좋아" })).toBeBusy();
+    expect(screen.getByRole("radio", { name: "별로" })).not.toBeBusy();
+  });
+
+  test("비활성에서는 콜백을 부르지 않는다", async () => {
+    const onPick = jest.fn();
+    await render(<FaceRating species="flower" items={items} onPick={onPick} disabled />);
+    await userEvent.press(screen.getByRole("radio", { name: "좋아" }));
+    expect(onPick).not.toHaveBeenCalled();
+    expect(screen.getByRole("radio", { name: "좋아" })).toBeDisabled();
+  });
+});
+
+describe("faceArt", () => {
+  test("모든 종에서 기본 입만 표정 입으로 바뀐다", () => {
+    for (const species of ["forest", "water", "flower", "star"] as const) {
+      const base = SPECIES_ART[species];
+      for (const face of [1, 2, 3] as const) {
+        const next = faceArt(species, face);
+        expect(next).toHaveLength(base.length);
+        expect(next.filter((node, index) => node !== base[index])).toHaveLength(1);
+      }
+    }
+  });
+});

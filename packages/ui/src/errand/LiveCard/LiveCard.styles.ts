@@ -1,0 +1,41 @@
+import { StyleSheet } from "react-native";
+import { color, fontSize, radius } from "../../tokens";
+import { weight } from "../../typography";
+
+/**
+ * 시안 Main, OrderLive, OrderDone, Errands 보드.
+ * 껍데기: 모서리 20, 안쪽 6, 사이 6 (끝은 아래 10). 머리: 안쪽 8 / 10 / 4, 사이 10.
+ * 상자: 기본 36 (모서리 10), 작게 40 (모서리 12). 이름 15 / 600, 부제 12, 시간 13 / 600 (끝은 13 회색).
+ * 작게(내역)의 안쪽 한 줄 메모: 흰 알약 안쪽 10 / 12, 모서리 15, 사이 8.
+ */
+export const BOX = { normal: 36, compact: 40 } as const;
+export const BOX_RADIUS = { normal: 10, compact: radius.iconBox } as const;
+export const ICON_IN_BOX = 20;
+export const DONE_ICON = 14;
+export const DONE_ICON_STROKE = 2;
+export const HANDOFF_DOT = 8;
+export const TIME_DOT = 6;
+/** 시간과 꽃색 점 사이: 기본 3, 작게 4 */
+export const TIME_GAP = { normal: 3, compact: 4 } as const;
+
+export const styles = StyleSheet.create({
+  shell: { alignSelf: "stretch", gap: 6, padding: 6, borderRadius: radius.card, backgroundColor: color.surface },
+  shellDone: { paddingBottom: 10 },
+  head: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 8, paddingHorizontal: 10, paddingBottom: 4 },
+  box: { alignItems: "center", justifyContent: "center", flexShrink: 0, backgroundColor: color.bg },
+  texts: { flexGrow: 1, flexShrink: 1, gap: 1 },
+  title: { fontSize: fontSize.body, fontWeight: weight.semibold, color: color.ink },
+  sub: { fontSize: fontSize.small, color: color.muted },
+  right: { flexDirection: "row", alignItems: "center" },
+  time: { fontSize: fontSize.sub2, fontWeight: weight.semibold },
+  doneLabel: { fontSize: fontSize.sub2, color: color.muted, fontWeight: weight.regular },
+  inlineNote: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: radius.cardInner,
+    backgroundColor: color.bg,
+  },
+});
