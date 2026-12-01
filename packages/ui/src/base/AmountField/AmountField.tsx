@@ -20,6 +20,18 @@ export function parseWonInput(text: string): bigint | null {
   return digits === "" ? null : BigInt(digits);
 }
 
+/**
+ * 입력 글이 바뀌었을 때 다음 값. 표시 글("50,000원")에서 "원"만 지우면 숫자가 그대로라
+ * 글이 줄었는데 숫자가 같으면 마지막 숫자를 지운 것으로 본다 (backspace).
+ */
+export function nextWonValue(previous: bigint | null, text: string): bigint | null {
+  if (previous !== null && text === formatWon(wonToAokrw(previous)).slice(0, -1)) {
+    const digits = previous.toString();
+    return digits.length > 1 ? BigInt(digits.slice(0, -1)) : null;
+  }
+  return parseWonInput(text);
+}
+
 /** 원 단위 금액 입력. 값은 원 단위 정수 bigint (aokrw 변환은 쓰는 쪽). 숫자 키패드, 읽을 때 "N원". */
 export function AmountField({ label, value, onChange, help, error, variant = "field" }: AmountFieldProps) {
   const text = value === null ? "" : formatWon(wonToAokrw(value));
@@ -32,7 +44,7 @@ export function AmountField({ label, value, onChange, help, error, variant = "fi
         accessibilityValue={{ text: value === null ? undefined : text }}
         keyboardType="number-pad"
         value={text}
-        onChangeText={(next) => onChange(parseWonInput(next))}
+        onChangeText={(next) => onChange(nextWonValue(value, next))}
         placeholderTextColor={color.muted}
         style={
           hero
