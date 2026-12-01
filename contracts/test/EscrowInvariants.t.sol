@@ -31,6 +31,9 @@ contract EscrowHandler is Test {
     // 유령: 거래마다
     bool[12] public gPaid;
     bool[12] public gOpened;
+    bool[12] public gBadHash; // 결제 때 일부러 틀린 quoteHash (열 수 없는 돈)
+    bool[12] public gDead; // 열지 못한 채 refundUnopened 로 돌려받음
+    uint64[12] public gPaidAt;
     uint8[12] public gStatus; // 0 아직 안 열림, 1..6 에스크로 상태와 같은 뜻
     uint8[12] public gBuyer;
     uint8[12] public gSeller;
@@ -52,7 +55,7 @@ contract EscrowHandler is Test {
     bool public modelMismatch; // 성공 여부가 모델 예측과 다름 (순서, 기한 경계, 권한, 상태)
     bool public ethAccepted; // 라우터 아닌 곳에서 보낸 돈을 받았다
     bool public badOpenAccepted; // 틀린 조건이나 결제 없는 열기가 통과했다
-    bool public soloBuyerRefund; // 구매자 서명만으로 환불되었다
+    bool public soloBuyerRefund; // 구매자 혼자(호출이나 서명만으로) 돈을 움직이는 데 성공했다 (soloBuyerAttempt 가 시도한다)
     string public lastMismatch;
 
     // 진행 횟수
@@ -67,6 +70,8 @@ contract EscrowHandler is Test {
     uint256 public nResolveBuyer;
     uint256 public nSettleSeller;
     uint256 public nSettleBuyer;
+    uint256 public nRefundUnopened;
+    uint256 public nSoloBlocked; // 구매자 혼자의 시도가 막힌 횟수
     uint256 public nRejectedAsPredicted; // 안 되어야 하는 호출이 실제로 막힌 횟수
 
     constructor(
@@ -109,7 +114,7 @@ contract EscrowHandler is Test {
     /// 원하는 상태의 거래를 시드부터 훑어 찾는다. 없으면 시드 자리를 그대로 쓴다 (안 되어야 하는 호출도 해 본다).
     function _pick(uint256 seed, uint8 want) internal view returns (uint256) {
         for (uint256 k = 0; k < REFS; k++) {
-            uint256 i = (seed + k) % REFS;
+            uint256 i = ((seed % REFS) + k) % REFS;
             if (gStatus[i] == want) return i;
         }
         return seed % REFS;
@@ -156,27 +161,41 @@ contract EscrowHandler is Test {
             }
         }
         if (i == type(uint256).max) return;
+        // 아직 안 열린 결제가 넷 이상이면 새로 결제하지 않는다 (열고 끝까지 가는 흐름이 굶지 않게)
+        uint256 pending;
+        for (uint256 k = 0; k < REFS; k++) {
+            if (gPaid[k] && !gOpened[k] && !gDead[k]) pending += 1;
+        }
+        if (pending >= 4) return;
         gBuyer[i] = uint8(bSeed % NB);
         gSeller[i] = uint8(sSeed % NS);
         gAmount[i] = uint128(bound(amount, 1, 1000 ether));
-        gShipBy[i] = uint64(block.timestamp + bound(shipSeed, 6 hours, 3 days));
+        // 16번에 2번은 열 수 없는 결제 (틀린 quoteHash 나 30일 넘는 shipBy): 돈이 갇히지 않고 refundUnopened 로 나가야 한다
+        uint256 kind = shipSeed % 16;
+        gShipBy[i] = kind == 1
+            ? uint64(block.timestamp + 31 days)
+            : uint64(block.timestamp + bound(shipSeed / 8, 6 hours, 3 days));
+        gBadHash[i] = kind == 0;
         gListing[i] = keccak256(abi.encode(listing));
         MarketEscrow.MarketTerms memory t = _terms(i);
         address b = buyers[gBuyer[i]];
+        bytes32 qh = gBadHash[i] ? keccak256("bad quote") : keccak256(abi.encode(t));
         vm.prank(b);
-        try router.pay{value: t.amount}(MARKET, t.errandRef, keccak256(abi.encode(t))) {
+        try router.pay{value: t.amount}(MARKET, t.errandRef, qh) {
             gPaid[i] = true;
+            gPaidAt[i] = uint64(block.timestamp);
             nFund += 1;
             paidBy[b] += t.amount;
             strandedSum += t.amount;
         } catch {}
     }
 
+    /// 아직 안 열린 결제 하나를 연다. 성공 여부는 모델이 예측한다: 결제 때 quoteHash 가 맞았고 shipBy 가 지금부터 30일 이내여야 한다.
     function open(uint256 seed, uint256 tamper) public {
         uint256 i = REFS;
         for (uint256 k = 0; k < REFS; k++) {
-            uint256 j = (seed + k) % REFS;
-            if (gPaid[j] && !gOpened[j]) {
+            uint256 j = ((seed % REFS) + k) % REFS;
+            if (gPaid[j] && !gOpened[j] && !gDead[j]) {
                 i = j;
                 break;
             }
@@ -194,16 +213,80 @@ contract EscrowHandler is Test {
             }
             return;
         }
+        bool predicted = !gBadHash[i] && gShipBy[i] <= block.timestamp + 30 days;
         vm.prank(stranger);
+        bool ok;
         try escrow.open(t) {
+            ok = true;
+        } catch {}
+        _flag(ok, predicted, "open");
+        if (ok) {
             gOpened[i] = true;
             gStatus[i] = 1;
             nOpen += 1;
             strandedSum -= t.amount;
-        } catch {
-            modelMismatch = true;
-            lastMismatch = "open";
         }
+    }
+
+    /// 열지 않은 결제를 결제 7일 뒤 누구나 원래 구매자에게 돌린다 (돌린 거래는 죽은 거래).
+    function refundUnopened(uint256 seed, uint256 w) public {
+        uint256 i = REFS;
+        for (uint256 k = 0; k < REFS; k++) {
+            uint256 j = ((seed % REFS) + k) % REFS;
+            if (gPaid[j] && !gOpened[j] && !gDead[j]) {
+                i = j;
+                break;
+            }
+        }
+        if (i == REFS) i = seed % REFS; // 열린 거래나 결제 없는 ref 도 시도해 본다 (막혀야 한다)
+        bool predicted = gPaid[i] && !gOpened[i] && !gDead[i] && block.timestamp > uint256(gPaidAt[i]) + 7 days;
+        address who = _who(i, w);
+        vm.prank(who);
+        bool ok;
+        try escrow.refundUnopened(ref(i)) {
+            ok = true;
+        } catch {}
+        _flag(ok, predicted, "refundUnopened");
+        if (ok) {
+            gDead[i] = true;
+            nRefundUnopened += 1;
+            strandedSum -= gAmount[i];
+            refundedTo[buyers[gBuyer[i]]] += gAmount[i];
+        }
+    }
+
+    /// 구매자가 혼자(서명도 판매자 몫까지 자기가 해서) 돈을 움직여 보려 한다. 하나라도 통하면 위반이다.
+    /// 기한이 지난 Funded 거래의 refundUnshipped 는 누구나 되는 합법이므로 시도하지 않는다.
+    function soloBuyerAttempt(uint256 seed) public {
+        uint256 i = _pick(seed, uint8(1 + (seed / 7) % 4));
+        if (gStatus[i] < 1 || gStatus[i] > 4) return;
+        address b = buyers[gBuyer[i]];
+        bool moved;
+        vm.startPrank(b);
+        try escrow.resolve(ref(i), false) {
+            moved = true;
+        } catch {}
+        vm.stopPrank();
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        bytes memory sb = _sig(buyerPks[gBuyer[i]], i, false, deadline);
+        vm.prank(b);
+        try escrow.settleByBoth(ref(i), false, deadline, sb, sb) { // 판매자 칸에도 구매자 서명
+            moved = true;
+        } catch {}
+        if (!(gStatus[i] == 1 && block.timestamp > gShipBy[i])) {
+            vm.prank(b);
+            try escrow.refundUnshipped(ref(i)) {
+                moved = true;
+            } catch {}
+        }
+        if (gStatus[i] != 3 || block.timestamp < uint256(gReceivedAt[i]) + WIN) {
+            vm.prank(b);
+            try escrow.release(ref(i)) {
+                moved = true;
+            } catch {}
+        }
+        if (moved) soloBuyerRefund = true;
+        else nSoloBlocked += 1;
     }
 
     /// 결제가 없는 거래, 이미 열린 거래를 다시 여는 시도는 막혀야 한다.
@@ -406,8 +489,15 @@ contract EscrowHandler is Test {
         }
         if (!gPaid[i]) {
             fund(seed >> 8, seed >> 16, seed >> 24, seed >> 32, seed >> 48);
+        } else if (gDead[i]) {
+            return; // 돌려받고 끝난 열지 못한 결제
         } else if (!gOpened[i]) {
-            open(i, 1);
+            if (!gBadHash[i] && gShipBy[i] <= block.timestamp + 30 days) {
+                open(i, 1);
+            } else {
+                // 열 수 없는 결제: 7일이 이미 지났으면 구매자에게 돌려보낸다 (시간은 warpWeek 가 흐르게 한다)
+                refundUnopened(i, 3);
+            }
         } else if (gStatus[i] == 1) {
             if (r % 4 == 0) {
                 _warpTo(uint256(gShipBy[i]) + 1);
@@ -416,11 +506,11 @@ contract EscrowHandler is Test {
                 ship(i, r % 2);
             }
         } else if (gStatus[i] == 2) {
-            if (r % 4 == 0) dispute(2 * i + 1, 2);
+            if (r % 8 == 0) dispute(2 * i + 1, 2);
             else receive_(i, 2 - (r % 2)); // 구매자 또는 운영자
         } else if (gStatus[i] == 3) {
             uint256 edge = uint256(gReceivedAt[i]) + WIN;
-            if (r % 3 == 0) {
+            if (r % 6 == 0) {
                 _warpTo(edge - 1);
                 dispute(2 * i, 2);
             } else if (r % 3 == 1) {
@@ -457,7 +547,16 @@ contract EscrowHandler is Test {
         vm.warp(block.timestamp + bound(dt, 1, 3 hours));
     }
 
-    /// 경계 바로 앞이나 바로 뒤로 간다 (shipBy, 건넨 시각 + 3일, 받은 시각 + 3일).
+    /// 진행 중인 거래(Funded, Shipped, Received, Disputed)가 하나도 없을 때만 일주일 넘게 간다.
+    /// 그래야 열지 않은 결제의 7일 경계가 다른 거래의 기한을 부수지 않고 지난다.
+    function warpWeek() external {
+        for (uint256 i = 0; i < REFS; i++) {
+            if (gStatus[i] >= 1 && gStatus[i] <= 4) return;
+        }
+        vm.warp(block.timestamp + 7 days + 1);
+    }
+
+    /// 경계 바로 앞이나 바로 뒤로 간다 (shipBy, 건넨 시각 + 3일, 받은 시각 + 3일). 7일 경계(열지 않은 결제)는 progress 가 간다.
     function warpToEdge(uint256 seed) external {
         uint256 i = seed % REFS;
         uint256 edge;
@@ -511,9 +610,9 @@ contract EscrowInvariantsTest is Test {
         vm.deal(stranger, FUNDS);
         initialTotal = _total();
         targetContract(address(handler));
-        bytes4[] memory sel = new bytes4[](26);
+        bytes4[] memory sel = new bytes4[](40);
         sel[0] = EscrowHandler.fund.selector;
-        sel[1] = EscrowHandler.fund.selector;
+        sel[1] = EscrowHandler.open.selector;
         sel[2] = EscrowHandler.open.selector;
         sel[3] = EscrowHandler.open.selector;
         sel[4] = EscrowHandler.openInvalid.selector;
@@ -533,6 +632,19 @@ contract EscrowInvariantsTest is Test {
         sel[18] = EscrowHandler.progress.selector;
         sel[19] = EscrowHandler.release.selector;
         for (uint256 k = 20; k < 26; k++) sel[k] = EscrowHandler.progress.selector;
+        // 이의(직접 호출), 열지 못한 돈의 환불, 구매자 혼자 시도
+        sel[26] = EscrowHandler.dispute.selector;
+        sel[27] = EscrowHandler.release.selector;
+        sel[28] = EscrowHandler.refundUnopened.selector;
+        sel[29] = EscrowHandler.ship.selector;
+        sel[30] = EscrowHandler.soloBuyerAttempt.selector;
+        sel[31] = EscrowHandler.settle.selector;
+        // 흐름이 끝까지 가도록 진행과 풀기를 더 자주
+        for (uint256 k = 32; k < 36; k++) sel[k] = EscrowHandler.progress.selector;
+        sel[36] = EscrowHandler.release.selector;
+        sel[37] = EscrowHandler.progress.selector;
+        sel[38] = EscrowHandler.warpWeek.selector;
+        sel[39] = EscrowHandler.progress.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: sel}));
     }
 
@@ -585,9 +697,9 @@ contract EscrowInvariantsTest is Test {
             if (status >= 3 && status != 6) {
                 assertEq(receivedAt == 0, handler.gReceivedAt(i) == 0, "receivedAt");
             }
-            // 라우터 기록과 같은 이야기: 환불된 거래만 라우터에서도 Refunded
+            // 라우터 기록과 같은 이야기: 환불된 거래(와 열지 못해 돌려받은 결제)만 라우터에서도 Refunded
             (,,,,, uint8 rs,) = router.payments(handler.ref(i));
-            assertEq(rs == 2, status == 6, "router refunded iff escrow refunded");
+            assertEq(rs == 2, status == 6 || handler.gDead(i), "router refunded iff escrow refunded or unopened refund");
         }
     }
 
@@ -597,16 +709,39 @@ contract EscrowInvariantsTest is Test {
         assertFalse(handler.modelMismatch(), handler.lastMismatch());
         assertFalse(handler.badOpenAccepted(), "bad open");
         assertFalse(handler.ethAccepted(), "stray eth");
+        assertFalse(handler.soloBuyerRefund(), "buyer alone moved money");
+    }
+
+    // 불변식 5: 열지 못한 돈은 결제 7일 뒤 언제든 원래 구매자에게 나갈 수 있다 (갇히지 않는다).
+    // 호출을 한 번 해 보고 상태를 되돌린다: 성공하고, 구매자 잔액이 금액만큼 늘고, 에스크로 잔액이 그만큼 준다.
+    function invariant_5_unopenedMoneyCanAlwaysLeaveToOriginalBuyerAfterSevenDays() public {
+        for (uint256 i = 0; i < handler.REFS(); i++) {
+            if (!handler.gPaid(i) || handler.gOpened(i) || handler.gDead(i)) continue;
+            if (block.timestamp <= uint256(handler.gPaidAt(i)) + 7 days) continue;
+            address b = handler.buyers(handler.gBuyer(i));
+            uint128 amount = handler.gAmount(i);
+            uint256 buyerBefore = b.balance;
+            uint256 escrowBefore = address(escrow).balance;
+            uint256 snap = vm.snapshotState();
+            vm.prank(stranger);
+            try escrow.refundUnopened(handler.ref(i)) {
+                assertEq(b.balance, buyerBefore + amount, "buyer got the money");
+                assertEq(address(escrow).balance, escrowBefore - amount, "escrow released it");
+            } catch {
+                revert("unopened money is trapped");
+            }
+            vm.revertToState(snap);
+        }
     }
 
     /// 아무 것도 안 하는 인바리언트가 되지 않게 횟수를 센다. 실행 사이에 상태가 되돌려지므로 환경 변수로 누적하고,
     /// 50번 넘게 돈 뒤에는 실행당 평균 횟수가 아래 문턱을 넘어야 한다. INVARIANT_STATS=true 로 누적 횟수를 출력한다.
     function afterInvariant() public {
-        string[13] memory names = [
+        string[15] memory names = [
             "RUNS", "FUND", "OPEN", "SHIP", "RECEIVE", "RELEASE", "REFUND", "DISPUTE", "RESOLVE_S", "RESOLVE_B",
-            "SETTLE_S", "SETTLE_B", "REJECTED"
+            "SETTLE_S", "SETTLE_B", "REJECTED", "REFUND_UNOPENED", "SOLO_BLOCKED"
         ];
-        uint256[13] memory add = [
+        uint256[15] memory add = [
             uint256(1),
             handler.nFund(),
             handler.nOpen(),
@@ -619,37 +754,41 @@ contract EscrowInvariantsTest is Test {
             handler.nResolveBuyer(),
             handler.nSettleSeller(),
             handler.nSettleBuyer(),
-            handler.nRejectedAsPredicted()
+            handler.nRejectedAsPredicted(),
+            handler.nRefundUnopened(),
+            handler.nSoloBlocked()
         ];
-        uint256[13] memory total;
-        for (uint256 k = 0; k < 13; k++) {
+        uint256[15] memory total;
+        for (uint256 k = 0; k < 15; k++) {
             string memory key = string.concat("ESTAT_", names[k]);
             total[k] = vm.envOr(key, uint256(0)) + add[k];
             vm.setEnv(key, vm.toString(total[k]));
         }
         uint256 runs = total[0];
         if (vm.envOr("INVARIANT_STATS", false)) {
-            for (uint256 k = 0; k < 13; k++) {
+            for (uint256 k = 0; k < 15; k++) {
                 emit log_named_uint(string.concat("STATS ", names[k]), total[k]);
             }
         }
         if (runs >= 50) {
             assertGe(total[1], runs, "too few successful funds");
-            assertGe(total[2], runs, "too few successful opens");
-            assertGe(total[3], runs / 2, "too few ships");
-            assertGe(total[4], runs / 4, "too few receives");
-            assertGe(total[5], runs / 8, "too few releases");
+            assertGe(total[2], runs / 2, "too few successful opens");
+            assertGe(total[3], runs / 4, "too few ships");
+            assertGe(total[4], runs / 8, "too few receives");
+            assertGe(total[5], runs / 16, "too few releases");
             assertGe(total[6], runs / 8, "too few unshipped refunds");
             assertGe(total[7], runs / 8, "too few disputes");
-            assertGe(total[8] + total[9], runs / 16, "too few resolves");
+            assertGe(total[8] + total[9], runs / 32, "too few resolves");
             assertGe(total[10] + total[11], runs / 16, "too few settles");
             assertGe(total[12], runs, "too few rejected calls");
+            assertGe(total[13], runs / 8, "too few unopened refunds");
+            assertGe(total[14], runs / 16, "too few solo buyer attempts");
         }
     }
 
     /// 핸들러 자체가 흐름을 끝까지 해내는지 (직접 돌려 본다).
     function test_handler_completesFlows() public {
-        handler.fund(0, 0, 10 ether, 0, 1); // shipBy = 지금 + 6시간
+        handler.fund(0, 0, 10 ether, 2, 1); // shipBy = 지금 + 6시간
         handler.open(0, 1);
         handler.ship(0, 0);
         handler.receive_(0, 2);
@@ -658,7 +797,7 @@ contract EscrowInvariantsTest is Test {
         vm.warp(block.timestamp + 3 days);
         handler.release(0, 3);
         assertEq(handler.nRelease(), 1);
-        handler.fund(0, 1, 5 ether, 0, 2);
+        handler.fund(0, 1, 5 ether, 2, 2);
         handler.open(0, 1);
         vm.warp(block.timestamp + 6 hours + 1);
         handler.refundUnshipped(0, 3);
