@@ -104,6 +104,31 @@ class R4Test(unittest.TestCase):
         )
         self.assertEqual(sorted(v[1] for v in verify.rule_r4(root)), ["a.ts", "b.ts", "c.ts", "d.ts"])
 
+    def test_float_checks_fail(self) -> None:
+        root = make_repo(
+            {
+                "a.ts": "const n = parseFloat(text);\n",
+                "b.ts": "const w = x * 1e18;\n",
+                "c.ts": "const w = x * 10 ** 18;\n",
+                "d.ts": "const s = z.object({ dailyLimit: z.number() });\n",
+                "e.ts": "const n = Number(req.body.amountAokrw);\n",
+                "f.ts": "const n = Number(row.price);\n",
+                "g.ts": "const w = Math.pow(10, 18);\n",
+            }
+        )
+        self.assertEqual(sorted(v[1] for v in verify.rule_r4(root)), ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "g.ts"])
+
+    def test_float_checks_allow_safe_code(self) -> None:
+        root = make_repo(
+            {
+                "a.ts": "const w = x * 10n ** 18n;\nconst r = Number(row.retryCount);\n"
+                "const s = z.object({ capture: z.number(), reused: z.number(), expiresAtMs: z.number() });\n"
+                "const e = 1e3;\n",
+                "b.ts": "const n = parseFloat(t); // verify-allow: R4 화면 비율\n",
+            }
+        )
+        self.assertEqual(verify.rule_r4(root), [])
+
     def test_bigint_and_other_numbers_pass(self) -> None:
         root = make_repo(
             {

@@ -129,7 +129,22 @@ def rule_r1(root: Path) -> List[Violation]:
 
 # ---------------------------------------------------------------- R4
 AMOUNT_NAME = r"[A-Za-z0-9_]*(?:Aokrw|aokrw|[Aa]mount|[Bb]alance|[Pp]rice|[Ww]on)[A-Za-z0-9_]*"
+# 이름 안의 금액 단어 (camelCase 단어 경계: reused, capture는 걸리지 않는다)
+MONEY_WORD = (
+    r"(?:(?<![A-Za-z0-9_])(?:aokrw|amount|price|limit|cap|balance|floor|used)"
+    r"|(?:Aokrw|Amount|Price|Limit|Cap|Balance|Floor|Used))(?![a-z])"
+)
+MONEY_NAME = r"[A-Za-z0-9_]*" + MONEY_WORD + r"[A-Za-z0-9_]*"
 R4_PATTERNS = [
+    (re.compile(r"\bparseFloat\("), "parseFloat (부동소수점)"),
+    (re.compile(r"(?<![0-9A-Za-z_.])1e\+?18(?![0-9A-Za-z_])"), "1e18 (부동소수점 금액 계산, bigint 10n ** 18n을 쓴다)"),
+    (re.compile(r"(?<![0-9A-Za-z_])10\s*\*\*\s*18(?![0-9A-Za-z_])"), "10 ** 18 (number 거듭제곱, 10n ** 18n을 쓴다)"),
+    (re.compile(r"\bMath\.pow\(\s*10\s*,\s*18\s*\)"), "Math.pow(10, 18)"),
+    (re.compile(r"\b" + MONEY_NAME + r"\??\s*:\s*z\.number\("), "금액 이름에 z.number() (AokrwStringSchema를 쓴다)"),
+    (
+        re.compile(r"\b(?:Number|parseInt)\(\s*(?:[A-Za-z0-9_$]+\??\.)+" + MONEY_NAME + r"\b"),
+        "금액 멤버에 Number, parseInt",
+    ),
     (
         re.compile(r"\b" + AMOUNT_NAME + r"\??\s*:\s*number\b"),
         "금액 이름에 number 타입 (aokrw는 bigint)",
