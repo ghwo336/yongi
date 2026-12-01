@@ -163,7 +163,8 @@ describe("users 접근 목록", () => {
   it("getPhoneForHandoff, setServerPaused, remove는 적힌 모듈만 부른다", () => {
     const violations: string[] = [];
     for (const file of sourceFiles(modulesDir)) {
-      const module = file.slice(modulesDir.length + 1).split("/")[0] ?? "";
+      // modulesDir는 "/"로 끝난다 (fileURLToPath)
+      const module = file.slice(modulesDir.length).split("/")[0] ?? "";
       if (module === "users") continue;
       const text = readFileSync(file, "utf8");
       for (const [method, allowed] of Object.entries(USERS_RESTRICTED_METHODS)) {
