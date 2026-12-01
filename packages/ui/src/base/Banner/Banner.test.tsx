@@ -1,4 +1,4 @@
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, Platform } from "react-native";
 import { render, screen } from "@testing-library/react-native";
 import { color, size } from "../../tokens";
 import { Banner } from "./Banner";
@@ -20,5 +20,16 @@ describe("Banner", () => {
   test("아이콘은 토큰 크기 18", async () => {
     await render(<Banner icon="offline" text="가" />);
     expect(screen.getByTestId("icon-offline", { includeHiddenElements: true }).props.width).toBe(size.icon[3]);
+  });
+
+  test("Android는 announce 없이 live region만", async () => {
+    const restore = jest.replaceProperty(Platform, "OS", "android");
+    const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
+    announce.mockClear();
+    await render(<Banner text="가" />);
+    expect(announce).not.toHaveBeenCalled();
+    expect(screen.getByTestId("banner").props.accessibilityLiveRegion).toBe("polite");
+    announce.mockRestore();
+    restore.restore();
   });
 });
