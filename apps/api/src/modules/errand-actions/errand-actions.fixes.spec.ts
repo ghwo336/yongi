@@ -118,6 +118,7 @@ describe("결제 흐름 검토 반영 (실제 Postgres, 실제 연결과 목 모
   const users = {
     walletOf: async () => WALLET,
     pouchiWalletIdOf: async () => "wallet-1",
+    pouchiAppIdOf: async (): Promise<string | undefined> => "app-1",
     isServerPaused: async () => paused,
     get: async () => ({ yongiName: "꽃용이" }),
   };
@@ -258,14 +259,16 @@ describe("결제 흐름 검토 반영 (실제 Postgres, 실제 연결과 목 모
     const create = vi.spyOn(pouchi, "createSignRequest");
     const { errand, card } = await orderDraft();
     const first = sign(await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) }));
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ walletId: "wallet-1" }));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ walletId: "wallet-1", appId: "app-1" }));
     pouchi.reject(first.requestId);
     await svc.complete(userId, errand.id, { result: {} });
     expect((await errands.get(userId, errand.id)).status).toBe("failed");
     expect(pouchi.list()).toHaveLength(1); // 자동으로 새 요청을 만들지 않았다
     const second = sign(await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) }));
     expect(second.requestId).not.toBe(first.requestId);
-    expect(pouchi.list().map((r) => r.idempotencyKey)).toEqual([errandRefToBytes32(errand.id), errandRefToBytes32(errand.id) + ":r1"]);
+    const base = pouchi.list()[0]?.idempotencyKey ?? "";
+    expect(base).toMatch(new RegExp("^" + errandRefToBytes32(errand.id) + ":[0-9a-f]{8}$"));
+    expect(pouchi.list().map((r) => r.idempotencyKey)).toEqual([base, base + ":r1"]);
     // 새 요청이 승인되고 체인에 결제가 있으면 판정이 이 요청을 이 심부름의 것으로 본다
     await remember(errand.id);
     pouchi.approve(second.requestId, chainPaid(errand.id, "order-mock"));
@@ -554,5 +557,192 @@ describe("결제 흐름 검토 반영 (실제 Postgres, 실제 연결과 목 모
     const done = await svc.complete(userId, d.errand.id, { result: {} });
     expect(done.errand.status).toBe("waiting_external");
     expect((await errands.get(userId, d.errand.id)).substep).not.toBe("cancel_requested");
+  });
+
+  // ---------------------------------------------------------------- 재검토 반영
+
+  it("재검토 1: 확인 기다림 중에 결제가 닿아 기록만 한 뒤 누르면(ErrandExists) 이동이 적용되고 접수가 따른다 (서명 중에 영영 남지 않는다)", async () => {
+    const { errand, card } = await orderDraft();
+    await remember(errand.id);
+    chainPaid(errand.id, "order-mock");
+    await svc.onChainLog(errand.id, "paid");
+    expect((await errands.get(userId, errand.id)).status).toBe("awaiting_confirm");
+    // 돈이 이미 나갔으니 그만둘 수 없다
+    await expect(svc.decline(userId, errand.id)).rejects.toMatchObject({ code: "VALIDATION" });
+    f.simulate = { ok: false, error: { source: "router", name: "ErrandExists", args: [], code: "CHAIN_DUPLICATE_ERRAND", named: {} } };
+    expect(await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) })).toEqual({ next: "done" });
+    expect(await errands.get(userId, errand.id)).toMatchObject({ status: "waiting_external", substep: "accepted" });
+    const paidEvents = (await errands.eventsOf(errand.id)).filter((e) => e.type === "paid");
+    expect(paidEvents).toHaveLength(1);
+    expect(paidEvents[0]?.toStatus).toBe("waiting_external");
+    const row = await t.pool.query("select 1 from mock_orders where errand_ref = $1", [errand.id]);
+    expect(row.rowCount).toBe(1);
+  });
+
+  it("재검토 1: 막힘 상태에서 결제가 닿아 기록만 한 경우도 같다 (resume 뒤 누르면 접수)", async () => {
+    f.simulate = { ok: false, error: { source: "router", name: "WalletPaused", args: [], code: "CHAIN_PAUSED", named: {} } };
+    const { errand, card } = await orderDraft();
+    await remember(errand.id);
+    await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) });
+    chainPaid(errand.id, "order-mock");
+    await svc.onChainLog(errand.id, "paid");
+    expect((await errands.get(userId, errand.id)).status).toBe("blocked");
+    const next = await svc.resume(userId, errand.id);
+    f.simulate = { ok: false, error: { source: "router", name: "ErrandExists", args: [], code: "CHAIN_DUPLICATE_ERRAND", named: {} } };
+    expect(await svc.confirm(userId, errand.id, { consentToken: tokenOf(next.card) })).toEqual({ next: "done" });
+    expect((await errands.get(userId, errand.id)).status).toBe("waiting_external");
+  });
+
+  it("재검토 2: 승인됐는데 userOp이 되돌려졌으면 죽은 요청이다: 그만둘 수 있고, 새 카드를 누르면 새 서명 요청이 열린다", async () => {
+    const { errand, card } = await orderDraft();
+    const first = sign(await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) }));
+    const tx = keccak256(toBytes("reverted-tx-2"));
+    f.receipts.set(tx, { status: "success", logs: userOpLogs(WALLET, false, encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: "ServiceDisabled", args: [onchainServiceId("order-mock")] })) });
+    pouchi.approve(first.requestId, tx);
+    await svc.complete(userId, errand.id, { result: { txHash: tx } });
+    expect((await errands.get(userId, errand.id)).status).toBe("blocked");
+    const next = await svc.resume(userId, errand.id);
+    const second = sign(await svc.confirm(userId, errand.id, { consentToken: tokenOf(next.card) }));
+    expect(second.requestId).not.toBe(first.requestId);
+    expect(pouchi.list()).toHaveLength(2);
+  });
+
+  it("재검토 2: 되돌려진 요청이 남은 막힘 심부름은 그만둘 수 있다", async () => {
+    const { errand, card } = await orderDraft();
+    const first = sign(await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) }));
+    const tx = keccak256(toBytes("reverted-tx-3"));
+    f.receipts.set(tx, { status: "success", logs: userOpLogs(WALLET, false) });
+    pouchi.approve(first.requestId, tx);
+    await svc.complete(userId, errand.id, { result: {} });
+    expect((await errands.get(userId, errand.id)).status).toBe("blocked");
+    expect((await svc.decline(userId, errand.id)).errand.status).toBe("cancelled");
+  });
+
+  it("작업: 접수나 환불 요청으로 이어질 수 있는 errand 작업은 자동 재시도하지 않는다 (retryLimit 0)", () => {
+    svc.onModuleInit();
+    const names = jobs.register.mock.calls.map((c: unknown[]) => [c[0], (c[2] as { retryLimit?: number } | undefined)?.retryLimit]);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        ["errand.chain_log", 0],
+        ["errand.status_poll", 0],
+        ["errand.refund_watch", 0],
+        ["errand.sign_watch", 0],
+        ["errand.place_recover", 0],
+      ]),
+    );
+  });
+
+  it("그만둔 심부름에 결제가 닿으면 환불 확인 작업을 건다. 환불 요청이 실패했으면 확인 때 다시 요청하고, 이미 환불됐으면 다시 요청하지 않는다", async () => {
+    refundFails = true;
+    const { errand } = await orderDraft();
+    await remember(errand.id);
+    await svc.decline(userId, errand.id);
+    chainPaid(errand.id, "order-mock");
+    await svc.onChainLog(errand.id, "paid");
+    expect(refunds).toHaveLength(0);
+    expect(jobs.enqueue).toHaveBeenCalledWith(JOB_REFUND_WATCH, expect.any(String), expect.objectContaining({ reason: "orphan", requested: false }), expect.any(Date));
+    refundFails = false;
+    await svc.watchRefund(errand.id, 0, "orphan", false);
+    expect(refunds).toHaveLength(1);
+    // 체인이 이미 환불됨이면 다시 요청하지 않는다 (거짓 알림 없음)
+    const ref = errandRefToBytes32(errand.id);
+    f.payments.set(ref, { ...(f.payments.get(ref) as RouterPayment), status: "refunded" });
+    alerts.mockClear();
+    await svc.watchRefund(errand.id, 1, "orphan", false);
+    expect(refunds).toHaveLength(1);
+    expect(alerts.mock.calls.some((c: unknown[]) => String(c[0]).includes("환불 요청에 실패"))).toBe(false);
+  });
+
+  it("진행 사건은 취소 요청 단계를 덮어쓰지 않는다", async () => {
+    const { errand, card } = await orderDraft();
+    await remember(errand.id);
+    const s = sign(await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) }));
+    pouchi.approve(s.requestId, chainPaid(errand.id, "order-mock"));
+    await svc.complete(userId, errand.id, { result: {} });
+    await errands.applyEvent(errand.id, { type: "cancel_requested", source: "server", payload: { refundable: true, reason: "user" } });
+    await errands.applyEvent(errand.id, { type: "progressed", source: "server", substep: "cooking" });
+    expect((await errands.get(userId, errand.id)).substep).toBe("cancel_requested");
+  });
+
+  it("멈춘 접수 이어받기는 처음 접수가 진행 중인 동안에는 하지 않는다 (잡은 지 충분히 지나야 한다)", async () => {
+    const { errand, card } = await orderDraft();
+    await remember(errand.id);
+    const s = sign(await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) }));
+    const tx = chainPaid(errand.id, "order-mock");
+    pouchi.approve(s.requestId, tx);
+    await errands.applyEvent(errand.id, { type: "paid", source: "chain", txHash: tx, logIndex: 1 });
+    expect(await errands.claimPlacement(errand.id)).toBe(true);
+    clock.now = Date.now(); // 방금 잡았다 (행의 갱신 시각은 실제 시계)
+    await svc.recoverPlacing(errand.id);
+    expect((await errands.get(userId, errand.id)).substep).toBe("placing");
+    clock.now = Date.now() + 120_000;
+    await svc.recoverPlacing(errand.id);
+    expect((await errands.get(userId, errand.id)).substep).toBe("accepted");
+  });
+
+  it("앞선 요청이 뒤늦게 승인돼 결제가 나가도 (현재 요청이 아니어도) 키가 이 심부름 것이면 판정한다", async () => {
+    const { errand, card } = await orderDraft();
+    await remember(errand.id);
+    const first = sign(await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) }));
+    pouchi.reject(first.requestId);
+    await svc.complete(userId, errand.id, { result: {} });
+    const second = sign(await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) }));
+    expect(second.requestId).not.toBe(first.requestId);
+    // 첫 요청이 뒤늦게 승인됐고 그 거래로 결제가 나갔다
+    pouchi.approve(first.requestId, chainPaid(errand.id, "order-mock"));
+    const done = await svc.complete(userId, errand.id, { result: {} });
+    expect(done.errand.status).toBe("waiting_external");
+  });
+
+  it("실패한 심부름은 옛 토큰이 지워진 뒤에도 resume으로 새 카드를 받는다", async () => {
+    const { errand, card } = await orderDraft();
+    const s = sign(await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) }));
+    pouchi.reject(s.requestId);
+    await svc.complete(userId, errand.id, { result: {} });
+    await t.pool.query("delete from consents where errand_id = $1", [errand.id]);
+    await expect(svc.confirm(userId, errand.id, { consentToken: tokenOf(card) })).rejects.toMatchObject({ code: "CONSENT_INVALID" });
+    const next = await svc.resume(userId, errand.id);
+    expect(next.card.consentToken).toBeDefined();
+    expect((await errands.get(userId, errand.id)).status).toBe("awaiting_confirm");
+    expect(sign(await svc.confirm(userId, errand.id, { consentToken: tokenOf(next.card) })).requestId).not.toBe(s.requestId);
+  });
+
+  it("쓴 토큰을 다시 눌렀는데 그 사이 새 카드가 나갔으면 첫 결과(그 카드)를 그대로 준다, 새 카드를 또 내지 않는다", async () => {
+    f.status = { ...f.status, enabled: false, periodLimit: 0n };
+    f.simulate = { ok: false, error: decodeChainError(encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: "ServiceDisabled", args: [onchainServiceId("order-mock")] })) };
+    const u = await insertUser(t.db);
+    const q = await connectors.quote(u, "order-mock", "gimbap", { kind: "order", qty: 2, optionIds: [] } as never);
+    const d = await svc.draft({ userId: u, kind: "order", serviceId: "order-mock", quote: storedOf(q, { quoteParams: { kind: "order", qty: 2, optionIds: [] } }) });
+    expect((await svc.confirm(u, d.errand.id, { consentToken: tokenOf(d.card) })).next).toBe("grant");
+    await svc.onPermsChanged({ userId: u, serviceId: "order-mock" });
+    const issued = published.filter((e) => e.type === "confirm_card");
+    const again = await svc.confirm(u, d.errand.id, { consentToken: tokenOf(d.card) });
+    if (again.next !== "new_card") throw new Error("새 카드가 아니다: " + again.next);
+    const last = issued.at(-1);
+    if (last?.type !== "confirm_card") throw new Error();
+    expect(again.card.consentToken).toBe(last.card.consentToken);
+    expect(published.filter((e) => e.type === "confirm_card")).toHaveLength(issued.length);
+  });
+
+  it("전화 심부름(call_shop, call_refund)의 확인은 calls.confirmAndStart의 결과를 그대로 돌려준다 (결제 길과 상태 사건을 건드리지 않는다)", async () => {
+    const confirmAndStart = vi.fn(async (): Promise<unknown> => ({ next: "call_started", callRef: "call-1" }));
+    const forCalls = new ErrandActionsService(errands, cards, consent, new PaymentService(f.chain, pouchi), { confirmAndStart } as never, connectors, users as never, {} as never, jobs as unknown as JobsService, {} as never, events, clock);
+    for (const kind of ["call_shop", "call_refund"] as const) {
+      const made = await errands.create({ userId, kind });
+      const res = await forCalls.confirm(userId, made.id, { consentToken: "토큰" });
+      expect(res).toEqual({ next: "call_started", callRef: "call-1" });
+      expect(confirmAndStart).toHaveBeenLastCalledWith(userId, made.id, { consentToken: "토큰" });
+      // 상태는 calls가 정한다: 여기서 consent_used를 적용하지 않았다
+      expect((await errands.get(userId, made.id)).status).toBe("draft");
+    }
+    // 시간대 밖(새 카드), 막힘 응답도 그대로
+    confirmAndStart.mockResolvedValueOnce({ next: "call_scheduled", atMs: NOW + 1000 });
+    const again = await errands.create({ userId, kind: "call_shop" });
+    expect(await forCalls.confirm(userId, again.id, { consentToken: "t" })).toEqual({ next: "call_scheduled", atMs: NOW + 1000 });
+    // 결제 심부름은 calls를 부르지 않는다
+    confirmAndStart.mockClear();
+    const { errand, card } = await orderDraft();
+    await forCalls.confirm(userId, errand.id, { consentToken: tokenOf(card) });
+    expect(confirmAndStart).not.toHaveBeenCalled();
   });
 });
