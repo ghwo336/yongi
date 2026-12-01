@@ -45,7 +45,7 @@ function setup(scene: Scene) {
     telephony: new ScriptedTelephony(clock, () => scene),
     sink,
     clock,
-    allowedNumbers: [SHOP_NUMBER, USER_NUMBER],
+    allowedCallNumbers: [SHOP_NUMBER], allowedHandoffNumbers: [USER_NUMBER],
     log: silentLogger,
   });
   return { clock, sink, manager };
@@ -124,11 +124,58 @@ describe("연출 모드 장면", () => {
   });
 
   it("장면 중에도 통화 상한이 코드로 끊는다", async () => {
-    const { clock, sink, manager } = setup(FIXTURE_SHOP);
-    await manager.start({ to: SHOP_NUMBER, plan: makePlan({ limits: { maxDurationSec: 1, maxHoldSec: 10, maxDigits: 3 } }) });
+    const long: Scene = {
+      id: "fixture-long",
+      mode: "shop",
+      steps: [
+        { afterMs: 0, kind: "status", status: "in_call" },
+        { afterMs: 100_000, kind: "other", text: "(시험) 긴 침묵 뒤" },
+      ],
+    };
+    const { clock, sink, manager } = setup(long);
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan({ limits: { maxDurationSec: 3, maxHoldSec: 10, maxDigits: 3 } }) });
     clock.advance(10_000);
     await manager.flush();
     expect(sink.types().at(-1)).toBe("ended:max_duration");
+  });
+
+  it("장면의 번호 누르기도 maxDigits를 넘으면 누르지 않고 끊는다 (포트 문)", async () => {
+    const digits: Scene = {
+      id: "fixture-digits",
+      mode: "support",
+      steps: [
+        { afterMs: 0, kind: "status", status: "ivr" },
+        { afterMs: 100, kind: "dtmf", digits: "1" },
+        { afterMs: 100, kind: "dtmf", digits: "2" },
+        { afterMs: 100, kind: "dtmf", digits: "3" },
+      ],
+    };
+    const { clock, sink, manager } = setup(digits);
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan({ mode: "support", limits: { maxDurationSec: 900, maxHoldSec: 100, maxDigits: 2 } }) });
+    clock.advance(5000);
+    await manager.flush();
+    expect(sink.types()).toEqual(["status:ivr", "dtmf", "dtmf", "status:wrapping_up", "ended:ivr_stuck"]);
+  });
+
+  it("고지 전에 용이가 말하는 장면 줄은 포트가 보내지 않는다 (받는 쪽 줄은 간다)", async () => {
+    const early: Scene = {
+      id: "fixture-early",
+      mode: "shop",
+      steps: [
+        { afterMs: 0, kind: "status", status: "ringing" },
+        { afterMs: 100, kind: "yongi_question", index: 0 },
+        { afterMs: 100, kind: "other", text: "(시험) 여보세요" },
+        { afterMs: 100, kind: "status", status: "in_call" },
+        { afterMs: 100, kind: "yongi_question", index: 0 },
+      ],
+    };
+    const { clock, sink, manager } = setup(early);
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan() });
+    clock.advance(1000);
+    await manager.flush();
+    expect(sink.types()).toEqual(["status:ringing", "line", "status:in_call", "line", "line"]);
+    expect(sink.events.map((e) => (e.type === "line" ? e.side : "-"))).toEqual(["-", "other", "-", "yongi", "yongi"]);
+    expect(sink.events[3]).toMatchObject({ text: FIRST_LINE });
   });
 
   it("안 받음 장면(글 없음)은 그대로 재생된다", async () => {
@@ -144,7 +191,7 @@ describe("연출 모드 장면", () => {
     const { clock, sink, manager } = setup(FIXTURE_REFUND);
     await manager.start({ to: SHOP_NUMBER, plan: makePlan({ mode: "support", handoffTo: USER_NUMBER }) });
     clock.advance(4000);
-    expect(manager.handoff("call-1")).toBe("ok");
+    expect(manager.requestHandoff("call-1")).toBe("ok");
     clock.advance(20_000);
     await manager.flush();
     expect(sink.types().slice(-2)).toEqual(["status:handoff", "ended:handed_off"]);
@@ -161,7 +208,7 @@ describe("위키에 없는 장면 글", () => {
       telephony: new ScriptedTelephony(clock),
       sink,
       clock,
-      allowedNumbers: [SHOP_NUMBER],
+      allowedCallNumbers: [SHOP_NUMBER], allowedHandoffNumbers: [],
       log: silentLogger,
     });
     await manager.start({ to: SHOP_NUMBER, plan: makePlan() });

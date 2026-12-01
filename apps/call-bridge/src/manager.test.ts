@@ -5,11 +5,11 @@ import { silentLogger } from "./log";
 import { MockTelephony } from "./telephony/mock";
 import { FakeClock, FIRST_LINE, MemorySink, makePlan, SHOP_NUMBER, USER_NUMBER } from "../test/helpers";
 
-function setup(opts: { allowed?: string[] } = {}) {
+function setup(opts: { allowed?: string[]; handoff?: string[] } = {}) {
   const clock = new FakeClock();
   const sink = new MemorySink();
   const telephony = new MockTelephony();
-  const manager = new CallManager({ telephony, sink, clock, allowedNumbers: opts.allowed ?? [SHOP_NUMBER, USER_NUMBER], log: silentLogger });
+  const manager = new CallManager({ telephony, sink, clock, allowedCallNumbers: opts.allowed ?? [SHOP_NUMBER], allowedHandoffNumbers: opts.handoff ?? [USER_NUMBER], log: silentLogger });
   return { clock, sink, telephony, manager };
 }
 
@@ -37,7 +37,7 @@ describe("계획 받기", () => {
   });
 
   it("넘기기 번호가 목록 밖이면 계획 전체를 거절한다", async () => {
-    const { manager, telephony } = setup({ allowed: [SHOP_NUMBER] });
+    const { manager, telephony } = setup({ allowed: [SHOP_NUMBER, USER_NUMBER], handoff: [] }); // 거는 목록에 있어도 넘기기 목록에 없으면 안 된다
     const r = await manager.start({ to: SHOP_NUMBER, plan: makePlan({ mode: "support", handoffTo: USER_NUMBER }) });
     expect(r).toMatchObject({ ok: false, code: "number_not_allowed" });
     expect(telephony.calls).toHaveLength(0);
@@ -82,7 +82,7 @@ describe("첫마디", () => {
     await manager.start({ to: SHOP_NUMBER, plan: makePlan({ mode: "support" }) });
     const call = telephony.calls[0]!;
     call.emit({ type: "status", status: "ivr" });
-    call.emit({ type: "dtmf", digits: "2" });
+    expect(call.pressDigits("2")).toBe(true);
     call.emit({ type: "status", status: "with_agent" });
     await manager.flush();
     expect(sink.types()).toEqual(["status:ivr", "dtmf", "status:with_agent", "line"]);
@@ -113,6 +113,8 @@ describe("끼어들기와 질문", () => {
   it("interject는 통화에 들어간다", async () => {
     const { manager, telephony } = setup();
     await manager.start({ to: SHOP_NUMBER, plan: makePlan() });
+    expect(manager.inject("call-1", { kind: "interject", text: "7시 반도 괜찮다고 해 줘" })).toBe("not_ready"); // 첫마디 고지 전
+    telephony.calls[0]!.emit({ type: "status", status: "in_call" });
     expect(manager.inject("call-1", { kind: "interject", text: "7시 반도 괜찮다고 해 줘" })).toBe("ok");
     expect(telephony.calls[0]!.interjected).toEqual(["7시 반도 괜찮다고 해 줘"]);
     expect(manager.inject("nope", { kind: "interject", text: "x" })).toBe("unknown_call");
@@ -180,7 +182,7 @@ describe("상한", () => {
     await manager.start({ to: SHOP_NUMBER, plan: makePlan({ mode: "support", limits: { maxDurationSec: 900, maxHoldSec: 2400, maxDigits: 2 } }) });
     const call = telephony.calls[0]!;
     call.emit({ type: "status", status: "ivr" });
-    for (const d of ["1", "2", "3"]) call.emit({ type: "dtmf", digits: d });
+    expect(["1", "2", "3"].map((d) => call.pressDigits(d))).toEqual([true, true, false]); // 셋째는 누르기 전에 막힌다
     await manager.flush();
     expect(sink.events.filter((e) => e.type === "dtmf")).toHaveLength(2);
     expect(sink.types().at(-1)).toBe("ended:ivr_stuck");
@@ -203,15 +205,15 @@ describe("끊기와 넘기기", () => {
   it("handoffTo가 없거나 shop이면 넘기지 못한다", async () => {
     const { manager } = setup();
     await manager.start({ to: SHOP_NUMBER, plan: makePlan({ callRef: "a" }) });
-    expect(manager.handoff("a")).toBe("not_possible");
+    expect(manager.requestHandoff("a")).toBe("not_possible");
     await manager.start({ to: SHOP_NUMBER, plan: makePlan({ callRef: "b", mode: "support" }) });
-    expect(manager.handoff("b")).toBe("not_possible");
+    expect(manager.requestHandoff("b")).toBe("not_possible");
   });
 
   it("넘기기: 포트가 사용자 번호(handoffTo)로 이어 준다", async () => {
     const { manager, telephony } = setup();
     await manager.start({ to: SHOP_NUMBER, plan: makePlan({ mode: "support", handoffTo: USER_NUMBER }) });
-    expect(manager.handoff("call-1")).toBe("ok");
+    expect(manager.requestHandoff("call-1")).toBe("ok");
     expect(telephony.calls[0]!.handoffTo).toBe(USER_NUMBER);
   });
 
@@ -227,6 +229,173 @@ describe("끊기와 넘기기", () => {
     b.emit({ type: "handoff_requested", reason: "본인 통화 요구" });
     await manager.flush();
     expect(sink.events.filter((e) => e.type === "handoff_requested").map((e) => e.callRef)).toEqual(["b"]);
+  });
+});
+
+describe("고지 전 사건 (M1)", () => {
+  it("받는 쪽 말(자동응답 안내, 여보세요)은 고지 전에도 올라오고 통화는 이어진다", async () => {
+    const { manager, telephony, sink } = setup();
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan() });
+    const call = telephony.calls[0]!;
+    call.emit({ type: "status", status: "ringing" });
+    call.emit({ type: "line", side: "other", text: "(시험) 여보세요" });
+    call.emit({ type: "status", status: "in_call" });
+    await manager.flush();
+    expect(sink.types()).toEqual(["status:ringing", "line", "status:in_call", "line"]);
+    expect(sink.events[1]).toMatchObject({ side: "other" });
+    expect(sink.events[3]).toMatchObject({ side: "yongi", text: FIRST_LINE });
+  });
+
+  it("자동응답 중 받는 쪽 안내 줄도 통화를 끊지 않는다", async () => {
+    const { manager, telephony, sink } = setup();
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan({ mode: "support" }) });
+    const call = telephony.calls[0]!;
+    call.emit({ type: "status", status: "ivr" });
+    call.emit({ type: "line", side: "other", text: "(시험) 안내" });
+    await manager.flush();
+    expect(sink.types()).toEqual(["status:ivr", "line"]);
+    expect(call.hungUp).toBe(false);
+  });
+
+  it("고지 전 용이 말, 질문, 넘기기 요청은 각각 규칙 위반으로 끊는다", async () => {
+    for (const draft of [
+      { type: "ask_user", questionId: "a", question: "q" },
+      { type: "handoff_requested", reason: "r" },
+    ] as const) {
+      const { manager, telephony, sink } = setup();
+      await manager.start({ to: SHOP_NUMBER, plan: makePlan({ mode: "support", handoffTo: USER_NUMBER }) });
+      telephony.calls[0]!.emit({ type: "status", status: "ivr" });
+      telephony.calls[0]!.emit(draft);
+      await manager.flush();
+      expect(sink.types().at(-1)).toBe("ended:error");
+    }
+  });
+});
+
+describe("포트 문 (M2)", () => {
+  it("첫마디 전에는 용이 말을 보내지 않고, 뒤에는 보낸다", async () => {
+    const { manager, telephony, sink } = setup();
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan() });
+    const call = telephony.calls[0]!;
+    expect(call.say("모델 말")).toBe(false);
+    call.emit({ type: "status", status: "in_call" });
+    expect(call.say("모델 말")).toBe(true);
+    await manager.flush();
+    expect(sink.types()).toEqual(["status:in_call", "line", "line"]);
+    expect(sink.events.map((e) => (e.type === "line" ? e.text : ""))).toEqual(["", FIRST_LINE, "모델 말"]);
+  });
+
+  it("승인 없이 올라온 번호 누르기는 규칙 위반으로 끊는다", async () => {
+    const { manager, telephony, sink } = setup();
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan({ mode: "support" }) });
+    const call = telephony.calls[0]!;
+    call.emit({ type: "status", status: "ivr" });
+    call.emit({ type: "dtmf", digits: "1" });
+    await manager.flush();
+    expect(sink.types()).toEqual(["status:ivr", "status:wrapping_up", "ended:error"]);
+  });
+
+  it("끝난 통화에는 번호도 말도 승인하지 않는다", async () => {
+    const { manager, telephony } = setup();
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan() });
+    const call = telephony.calls[0]!;
+    call.emit({ type: "status", status: "in_call" });
+    manager.hangup("call-1");
+    expect(call.pressDigits("1")).toBe(false);
+    expect(call.say("x")).toBe(false);
+  });
+});
+
+describe("검토 반영 (minor)", () => {
+  it("받기 전(dialing, ringing)에 plan.limits.maxDurationSec이 지나면 no_answer로 끝난다", async () => {
+    const { manager, telephony, sink, clock } = setup();
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan({ limits: { maxDurationSec: 30, maxHoldSec: 10, maxDigits: 3 } }) });
+    telephony.calls[0]!.emit({ type: "status", status: "ringing" });
+    clock.advance(29_000);
+    expect(telephony.calls[0]!.hungUp).toBe(false);
+    clock.advance(1_000);
+    await manager.flush();
+    expect(sink.events.at(-1)).toMatchObject({ type: "ended", reason: "no_answer", durationSec: 0 });
+    expect(telephony.calls[0]!.hungUp).toBe(true);
+  });
+
+  it("대기는 구간마다 따로 세지 않고 통화 전체에서 누적한다", async () => {
+    const { manager, telephony, sink, clock } = setup();
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan({ mode: "support", limits: { maxDurationSec: 900, maxHoldSec: 100, maxDigits: 3 } }) });
+    const call = telephony.calls[0]!;
+    call.emit({ type: "status", status: "ivr" });
+    call.emit({ type: "status", status: "on_hold" });
+    clock.advance(60_000);
+    call.emit({ type: "status", status: "ivr" });
+    call.emit({ type: "status", status: "on_hold" });
+    clock.advance(39_000);
+    expect(call.hungUp).toBe(false);
+    clock.advance(1_000);
+    await manager.flush();
+    expect(sink.events.at(-1)).toMatchObject({ type: "ended", reason: "hold_timeout" });
+  });
+
+  it("허락은 물은 shareKey 하나만 더한다, 다른 키가 섞이면 거절하고 대기를 유지한다", async () => {
+    const { manager, telephony } = setup();
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan({ mode: "support", shareable: {} }) });
+    const call = telephony.calls[0]!;
+    call.emit({ type: "status", status: "with_agent" });
+    call.emit({ type: "ask_user", questionId: "ask-1", question: "q", shareKey: "생년월일" });
+    expect(manager.inject("call-1", { kind: "answer", questionId: "ask-1", allow: true, share: { 생년월일: "a", 예약번호: "b" } })).toBe("share_not_allowed");
+    expect(call.answers).toEqual([]);
+    expect(manager.inject("call-1", { kind: "answer", questionId: "ask-1", allow: true, share: { 생년월일: "a" } })).toBe("ok");
+    expect(call.answers).toEqual([{ questionId: "ask-1", allow: true }]);
+  });
+
+  it("shareKey 없이 물은 질문에는 값을 더할 수 없다", async () => {
+    const { manager, telephony } = setup();
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan({ mode: "support" }) });
+    const call = telephony.calls[0]!;
+    call.emit({ type: "status", status: "with_agent" });
+    call.emit({ type: "ask_user", questionId: "ask-1", question: "q" });
+    expect(manager.inject("call-1", { kind: "answer", questionId: "ask-1", allow: true, share: { 아무거나: "x" } })).toBe("share_not_allowed");
+    expect(manager.inject("call-1", { kind: "answer", questionId: "ask-1", allow: false })).toBe("ok");
+  });
+
+  it("브리지가 내려가면 진행 중 통화는 user_hangup이 아니라 error로 끝난다", async () => {
+    const { manager, telephony, sink } = setup();
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan() });
+    telephony.calls[0]!.emit({ type: "status", status: "in_call" });
+    manager.shutdown();
+    await manager.flush();
+    expect(sink.types().at(-1)).toBe("ended:error");
+    expect(telephony.calls[0]!.hungUp).toBe(true);
+  });
+
+  it("dial 실패 로그에 번호 전문이 없다", async () => {
+    const logs: string[] = [];
+    const clock = new FakeClock();
+    const telephony = new MockTelephony();
+    telephony.dial = () => Promise.reject(new Error("failed to reach +821012345678 and 010-1234-5678"));
+    const manager = new CallManager({
+      telephony,
+      sink: new MemorySink(),
+      clock,
+      allowedCallNumbers: [SHOP_NUMBER],
+      allowedHandoffNumbers: [],
+      log: { info: (m) => logs.push(m), warn: (m) => logs.push(m), error: (m) => logs.push(m) },
+    });
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan() });
+    const all = logs.join("\n");
+    expect(all).not.toContain("1012345678");
+    expect(all).not.toContain("1234-5678");
+    expect(all).toContain("5678");
+  });
+
+  it("모양이 틀린 사건은 seq를 쓰지 않는다", async () => {
+    const { manager, telephony, sink } = setup();
+    await manager.start({ to: SHOP_NUMBER, plan: makePlan() });
+    const call = telephony.calls[0]!;
+    call.emit({ type: "status", status: "ringing" });
+    call.emit({ type: "line", side: "other", text: undefined as unknown as string });
+    await manager.flush();
+    expect(sink.types()).toEqual(["status:ringing", "ended:error"]);
+    expect(sink.events.map((e) => e.seq)).toEqual([1, 2]);
   });
 });
 

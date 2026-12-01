@@ -1,6 +1,6 @@
 import { BRIDGE_SIGNATURE_HEADER, BRIDGE_TIMESTAMP_HEADER } from "@yongi/shared";
 import { describe, expect, it } from "vitest";
-import { computeSignature, signHeaders, verifyRequest } from "../src/hmac";
+import { computeSignature, signHeaders, verifyRequest } from "./hmac";
 
 const SECRET = "s3cret-for-test";
 const NOW = 1_800_000_000_000;
