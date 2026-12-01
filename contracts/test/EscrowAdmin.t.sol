@@ -113,7 +113,7 @@ contract EscrowAdminTest is EscrowBase {
         bytes[5] memory calls = [
             abi.encodeCall(escrow.refundUnshipped, (REF)),
             abi.encodeCall(escrow.resolve, (REF, true)),
-            abi.encodeCall(escrow.settleByBoth, (REF, true, bytes(""), bytes(""))),
+            abi.encodeCall(escrow.settleByBoth, (REF, true, DEADLINE, bytes(""), bytes(""))),
             abi.encodeCall(escrow.dispute, (REF)),
             abi.encodeCall(escrow.markReceived, (REF))
         ];

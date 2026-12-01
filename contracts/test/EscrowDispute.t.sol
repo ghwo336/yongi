@@ -11,6 +11,7 @@ contract EscrowDisputeTest is EscrowBase {
     event Resolved(bytes32 indexed errandRef, address indexed by, bool toSeller);
     event Released(bytes32 indexed errandRef, address indexed seller, uint128 amount);
     event Refunded(bytes32 indexed errandRef, address indexed buyer, uint128 amount);
+    event Settled(bytes32 indexed errandRef, bool toSeller);
 
     uint256 internal buyerPk;
     uint256 internal sellerPk;
@@ -27,7 +28,11 @@ contract EscrowDisputeTest is EscrowBase {
     }
 
     function _sign(uint256 pk, bytes32 ref, bool toSeller) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, escrow.settleDigest(ref, toSeller));
+        return _signDl(pk, ref, toSeller, DEADLINE);
+    }
+
+    function _signDl(uint256 pk, bytes32 ref, bool toSeller, uint64 deadline) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, escrow.settleDigest(ref, toSeller, deadline));
         return abi.encodePacked(r, s, v);
     }
 
@@ -306,7 +311,7 @@ contract EscrowDisputeTest is EscrowBase {
                 escrow.dispute(refs[i]);
             }
             uint256 before = seller.balance;
-            escrow.settleByBoth(refs[i], true, _sign(buyerPk, refs[i], true), _sign(sellerPk, refs[i], true));
+            escrow.settleByBoth(refs[i], true, DEADLINE, _sign(buyerPk, refs[i], true), _sign(sellerPk, refs[i], true));
             assertEq(seller.balance, before + PRICE);
             assertEq(_status(refs[i]), escrow.STATUS_RELEASED());
         }
@@ -317,41 +322,41 @@ contract EscrowDisputeTest is EscrowBase {
         _funded();
         uint256 before = buyer.balance;
         vm.prank(stranger); // 누구나 제출
-        escrow.settleByBoth(REF, false, _sign(buyerPk, REF, false), _sign(sellerPk, REF, false));
+        escrow.settleByBoth(REF, false, DEADLINE, _sign(buyerPk, REF, false), _sign(sellerPk, REF, false));
         assertEq(buyer.balance, before + PRICE);
         assertEq(_status(REF), escrow.STATUS_REFUNDED());
         (,,,,, uint8 routerStatus,) = router.payments(REF);
         assertEq(routerStatus, router.STATUS_REFUNDED());
     }
 
-    function test_settle_missingOrWrongSignature_NotResolver() public {
+    function test_settle_missingOrWrongSignature_BadSignature() public {
         _funded();
         bytes memory good = _sign(buyerPk, REF, true);
         bytes memory goodS = _sign(sellerPk, REF, true);
         // 판매자 서명 없음
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
-        escrow.settleByBoth(REF, true, good, "");
+        vm.expectRevert(MarketEscrow.BadSignature.selector);
+        escrow.settleByBoth(REF, true, DEADLINE, good, "");
         // 구매자 서명 없음
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
-        escrow.settleByBoth(REF, true, "", goodS);
+        vm.expectRevert(MarketEscrow.BadSignature.selector);
+        escrow.settleByBoth(REF, true, DEADLINE, "", goodS);
         // 서명 자리를 바꿈
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
-        escrow.settleByBoth(REF, true, goodS, good);
+        vm.expectRevert(MarketEscrow.BadSignature.selector);
+        escrow.settleByBoth(REF, true, DEADLINE, goodS, good);
         // 구매자가 두 번 서명
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
-        escrow.settleByBoth(REF, true, good, good);
+        vm.expectRevert(MarketEscrow.BadSignature.selector);
+        escrow.settleByBoth(REF, true, DEADLINE, good, good);
         // 방향이 다른 서명: 합의한 쪽과 다르게 제출할 수 없다
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
-        escrow.settleByBoth(REF, false, good, goodS);
+        vm.expectRevert(MarketEscrow.BadSignature.selector);
+        escrow.settleByBoth(REF, false, DEADLINE, good, goodS);
         // 제3자 키의 서명
         (, uint256 otherPk) = makeAddrAndKey("other");
         bytes memory thirdParty = _sign(otherPk, REF, true);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
-        escrow.settleByBoth(REF, true, good, thirdParty);
+        vm.expectRevert(MarketEscrow.BadSignature.selector);
+        escrow.settleByBoth(REF, true, DEADLINE, good, thirdParty);
         // 다른 거래의 서명
         bytes memory otherDeal = _sign(buyerPk, keccak256("x"), true);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
-        escrow.settleByBoth(REF, true, otherDeal, goodS);
+        vm.expectRevert(MarketEscrow.BadSignature.selector);
+        escrow.settleByBoth(REF, true, DEADLINE, otherDeal, goodS);
         assertEq(_status(REF), escrow.STATUS_FUNDED());
         assertEq(address(escrow).balance, PRICE);
     }
@@ -362,32 +367,32 @@ contract EscrowDisputeTest is EscrowBase {
         vm.prank(owner);
         escrow.setOperator(op);
         bytes memory forged = _sign(opPk, REF, true);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
-        escrow.settleByBoth(REF, true, forged, forged);
+        vm.expectRevert(MarketEscrow.BadSignature.selector);
+        escrow.settleByBoth(REF, true, DEADLINE, forged, forged);
     }
 
     function test_settle_wrongStates() public {
         vm.expectRevert(MarketEscrow.WrongState.selector); // 안 열림
-        escrow.settleByBoth(REF, true, "", "");
+        escrow.settleByBoth(REF, true, DEADLINE, "", "");
         _funded();
         bytes memory b = _sign(buyerPk, REF, true);
         bytes memory s = _sign(sellerPk, REF, true);
-        escrow.settleByBoth(REF, true, b, s);
+        escrow.settleByBoth(REF, true, DEADLINE, b, s);
         vm.expectRevert(MarketEscrow.WrongState.selector); // 끝난 거래: 같은 서명을 다시 쓸 수 없다
-        escrow.settleByBoth(REF, true, b, s);
+        escrow.settleByBoth(REF, true, DEADLINE, b, s);
         // 환불로 끝난 거래도
         bytes32 ref2 = keccak256("errand-2");
         _fund(_terms(ref2, PRICE, uint64(T0 + 1 days)));
         bytes memory b2 = _sign(buyerPk, ref2, false);
         bytes memory s2 = _sign(sellerPk, ref2, false);
-        escrow.settleByBoth(ref2, false, b2, s2);
+        escrow.settleByBoth(ref2, false, DEADLINE, b2, s2);
         vm.expectRevert(MarketEscrow.WrongState.selector);
-        escrow.settleByBoth(ref2, false, b2, s2);
+        escrow.settleByBoth(ref2, false, DEADLINE, b2, s2);
     }
 
     function test_settle_checkOrder_WrongStateBeforeSignatures() public {
         vm.expectRevert(MarketEscrow.WrongState.selector);
-        escrow.settleByBoth(REF, true, hex"01", hex"02");
+        escrow.settleByBoth(REF, true, DEADLINE, hex"01", hex"02");
     }
 
     function test_settle_smartWalletBuyer_erc1271() public {
@@ -403,7 +408,7 @@ contract EscrowDisputeTest is EscrowBase {
         MarketEscrow.MarketTerms memory t = _defaultTerms();
         w.exec(address(router), PRICE, abi.encodeCall(router.pay, (MARKET, REF, keccak256(abi.encode(t)))));
         escrow.open(t);
-        escrow.settleByBoth(REF, false, _sign(signerPk, REF, false), _sign(sellerPk, REF, false));
+        escrow.settleByBoth(REF, false, DEADLINE, _sign(signerPk, REF, false), _sign(sellerPk, REF, false));
         assertEq(address(w).balance, PRICE);
     }
 
@@ -416,11 +421,87 @@ contract EscrowDisputeTest is EscrowBase {
         bytes memory b = _sign(buyerPk, REF, true);
         bytes memory s = _sign(sellerPk, REF, true);
         vm.expectRevert(MarketEscrow.TransferFailed.selector);
-        escrow.settleByBoth(REF, true, b, s);
+        escrow.settleByBoth(REF, true, DEADLINE, b, s);
         assertEq(_status(REF), escrow.STATUS_FUNDED());
     }
 
     function sellerPkAddr() internal view returns (address) {
         return vm.addr(sellerPk);
+    }
+
+    // ------------------------------------------------------------ settleByBoth 기한과 서명 (1 WrongState, 2 TooLate, 3 구매자 BadSignature, 4 판매자 BadSignature)
+    function test_settle_deadlineBoundary() public {
+        _funded();
+        uint64 dl = uint64(block.timestamp + 100);
+        vm.warp(dl); // 기한과 같은 초는 아직 된다
+        escrow.settleByBoth(REF, true, dl, _signDl(buyerPk, REF, true, dl), _signDl(sellerPk, REF, true, dl));
+        assertEq(_status(REF), escrow.STATUS_RELEASED());
+    }
+
+    function test_settle_deadlinePassed_TooLate() public {
+        _funded();
+        uint64 dl = uint64(block.timestamp + 100);
+        bytes memory sb = _signDl(buyerPk, REF, true, dl);
+        bytes memory ss = _signDl(sellerPk, REF, true, dl);
+        vm.warp(uint256(dl) + 1);
+        vm.expectRevert(MarketEscrow.TooLate.selector);
+        escrow.settleByBoth(REF, true, dl, sb, ss);
+        assertEq(_status(REF), escrow.STATUS_FUNDED());
+        assertEq(address(escrow).balance, PRICE);
+    }
+
+    function test_settle_checkOrder_WrongState_before_TooLate_before_BadSignature() public {
+        // 1 이 2 보다 먼저: 안 열린 거래 + 지난 기한
+        vm.expectRevert(MarketEscrow.WrongState.selector);
+        escrow.settleByBoth(REF, true, uint64(block.timestamp - 1), "", "");
+        _funded();
+        // 2 가 3 보다 먼저: 지난 기한 + 엉터리 서명
+        vm.expectRevert(MarketEscrow.TooLate.selector);
+        escrow.settleByBoth(REF, true, uint64(block.timestamp - 1), hex"01", hex"02");
+        // 3 구매자 서명이 4 판매자 서명보다 먼저 (둘 다 틀려도 BadSignature 이므로 구매자만 틀린 경우와 판매자만 틀린 경우를 따로)
+        bytes memory sb = _sign(buyerPk, REF, true);
+        bytes memory ss = _sign(sellerPk, REF, true);
+        vm.expectRevert(MarketEscrow.BadSignature.selector);
+        escrow.settleByBoth(REF, true, DEADLINE, "", ss);
+        vm.expectRevert(MarketEscrow.BadSignature.selector);
+        escrow.settleByBoth(REF, true, DEADLINE, sb, "");
+    }
+
+    // 서명은 기한에 묶여 있다: 다른 기한으로 제출할 수 없다
+    function test_settle_signatureBoundToDeadline() public {
+        _funded();
+        uint64 dl1 = uint64(block.timestamp + 100);
+        uint64 dl2 = uint64(block.timestamp + 10_000);
+        bytes memory sb = _signDl(buyerPk, REF, true, dl1);
+        bytes memory ss = _signDl(sellerPk, REF, true, dl1);
+        vm.expectRevert(MarketEscrow.BadSignature.selector);
+        escrow.settleByBoth(REF, true, dl2, sb, ss);
+        escrow.settleByBoth(REF, true, dl1, sb, ss);
+    }
+
+    function test_settle_emitsSettledAndPayout() public {
+        _funded();
+        vm.expectEmit(true, false, false, true, address(escrow));
+        emit Settled(REF, false);
+        escrow.settleByBoth(REF, false, DEADLINE, _sign(buyerPk, REF, false), _sign(sellerPk, REF, false));
+    }
+
+    function test_settle_domainIsMarketEscrowV1() public view {
+        (, string memory name, string memory version,, address verifying,,) = escrow.eip712Domain();
+        assertEq(name, "MarketEscrow");
+        assertEq(version, "1");
+        assertEq(verifying, address(escrow));
+        assertEq(escrow.SETTLE_TYPEHASH(), keccak256("Settle(bytes32 errandRef,bool toSeller,uint64 deadline)"));
+    }
+
+    function test_settle_smartWalletSeller_erc1271() public {
+        (address signer, uint256 signerPk) = makeAddrAndKey("seller-wallet-signer");
+        TestWallet w = new TestWallet(signer);
+        MarketEscrow.MarketTerms memory t = _defaultTerms();
+        t.seller = address(w);
+        _fund(t);
+        uint256 before = address(w).balance;
+        escrow.settleByBoth(REF, true, DEADLINE, _sign(buyerPk, REF, true), _sign(signerPk, REF, true));
+        assertEq(address(w).balance, before + PRICE);
     }
 }

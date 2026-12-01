@@ -46,7 +46,7 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
     /// shipBy 는 열 때 이 시간 안이어야 한다 (아주 먼 기한으로 돈을 묶지 못하게).
     uint64 public constant MAX_SHIP_WINDOW = 30 days;
 
-    bytes32 public constant SETTLE_TYPEHASH = keccak256("Settle(bytes32 errandRef,bool toSeller)");
+    bytes32 public constant SETTLE_TYPEHASH = keccak256("Settle(bytes32 errandRef,bool toSeller,uint64 deadline)");
 
     // ------------------------------------------------------------ 상태
     IErrandRouter public immutable router;
@@ -62,6 +62,7 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
     event Disputed(bytes32 indexed errandRef, address indexed by);
     event Resolved(bytes32 indexed errandRef, address indexed by, bool toSeller);
     event Refunded(bytes32 indexed errandRef, address indexed buyer, uint128 amount);
+    event Settled(bytes32 indexed errandRef, bool toSeller);
     event OperatorSet(address indexed operator);
     event ResolverSet(address indexed resolver);
 
@@ -74,6 +75,7 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
     error NotResolver();
     error NotParty();
     error ShipDeadlinePassed();
+    error BadSignature();
     error TransferFailed();
 
     constructor(address initialOwner, address router_, address operator_, address resolver_)
@@ -185,19 +187,25 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
         else _refundBuyer(errandRef, d);
     }
 
-    /// 두 사람이 EIP-712 로 서명한 합의대로 (구매자와 판매자 지갑은 스마트 지갑일 수 있어 ERC-1271 도 받는다).
-    /// 검사 순서: 1 끝나지 않은 거래인가(WrongState: Funded, Shipped, Received, Disputed), 2 구매자 서명(NotResolver), 3 판매자 서명(NotResolver).
-    /// 한 번 끝나면 상태가 바뀌어 같은 서명을 다시 쓸 수 없다.
-    function settleByBoth(bytes32 errandRef, bool toSeller, bytes calldata sigBuyer, bytes calldata sigSeller)
-        external
-        nonReentrant
-    {
+    /// 두 사람이 EIP-712 Settle(errandRef, toSeller, deadline) 에 서명한 합의대로 (도메인 "MarketEscrow", "1").
+    /// 구매자와 판매자 지갑은 스마트 지갑일 수 있어 ERC-1271 도 받는다 (파우치 지원은 확인 필요).
+    /// 검사 순서: 1 끝나지 않은 거래인가(WrongState: Funded, Shipped, Received, Disputed), 2 deadline 이 안 지났나(TooLate),
+    /// 3 구매자 서명(BadSignature), 4 판매자 서명(BadSignature). 한 번 끝나면 상태가 바뀌어 같은 서명을 다시 쓸 수 없다.
+    function settleByBoth(
+        bytes32 errandRef,
+        bool toSeller,
+        uint64 deadline,
+        bytes calldata sigBuyer,
+        bytes calldata sigSeller
+    ) external nonReentrant {
         Deal storage d = deals[errandRef];
         uint8 s = d.status;
         if (s < STATUS_FUNDED || s > STATUS_DISPUTED) revert WrongState();
-        bytes32 digest = _hashTypedDataV4(keccak256(abi.encode(SETTLE_TYPEHASH, errandRef, toSeller)));
-        if (!SignatureChecker.isValidSignatureNow(_buyer(errandRef), digest, sigBuyer)) revert NotResolver();
-        if (!SignatureChecker.isValidSignatureNow(d.seller, digest, sigSeller)) revert NotResolver();
+        if (block.timestamp > deadline) revert TooLate();
+        bytes32 digest = settleDigest(errandRef, toSeller, deadline);
+        if (!SignatureChecker.isValidSignatureNow(_buyer(errandRef), digest, sigBuyer)) revert BadSignature();
+        if (!SignatureChecker.isValidSignatureNow(d.seller, digest, sigSeller)) revert BadSignature();
+        emit Settled(errandRef, toSeller);
         if (toSeller) _payoutSeller(errandRef, d);
         else _refundBuyer(errandRef, d);
     }
@@ -234,8 +242,8 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
         return keccak256(abi.encode(terms));
     }
 
-    function settleDigest(bytes32 errandRef, bool toSeller) external view returns (bytes32) {
-        return _hashTypedDataV4(keccak256(abi.encode(SETTLE_TYPEHASH, errandRef, toSeller)));
+    function settleDigest(bytes32 errandRef, bool toSeller, uint64 deadline) public view returns (bytes32) {
+        return _hashTypedDataV4(keccak256(abi.encode(SETTLE_TYPEHASH, errandRef, toSeller, deadline)));
     }
 
     // ------------------------------------------------------------ 소유자: 열쇠 갈아 끼우기 (돈에 닿지 못한다)

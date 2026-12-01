@@ -536,6 +536,11 @@ export const marketEscrowAbi = [
         "internalType": "bool"
       },
       {
+        "name": "deadline",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
         "name": "sigBuyer",
         "type": "bytes",
         "internalType": "bytes"
@@ -562,6 +567,11 @@ export const marketEscrowAbi = [
         "name": "toSeller",
         "type": "bool",
         "internalType": "bool"
+      },
+      {
+        "name": "deadline",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "outputs": [
@@ -820,6 +830,25 @@ export const marketEscrowAbi = [
   },
   {
     "type": "event",
+    "name": "Settled",
+    "inputs": [
+      {
+        "name": "errandRef",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "toSeller",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "Shipped",
     "inputs": [
       {
@@ -836,6 +865,11 @@ export const marketEscrowAbi = [
       }
     ],
     "anonymous": false
+  },
+  {
+    "type": "error",
+    "name": "BadSignature",
+    "inputs": []
   },
   {
     "type": "error",

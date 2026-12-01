@@ -337,13 +337,15 @@ contract EscrowHandler is Test {
         }
     }
 
-    function _sig(uint256 pk, uint256 i, bool toSeller) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, escrow.settleDigest(ref(i), toSeller));
+    function _sig(uint256 pk, uint256 i, bool toSeller, uint64 deadline) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, escrow.settleDigest(ref(i), toSeller, deadline));
         return abi.encodePacked(r, s, v);
     }
 
     /// mode 0: 둘 다 맞게 서명, 1: 구매자만 맞음(판매자 칸에 구매자 키), 2: 판매자만 맞음, 3: 반대 방향 서명, 4: 서명 비어 있음.
-    function settle(uint256 seed, uint256 stateSeed, bool toSeller, uint256 mode) public {
+    /// dl: 0 이미 지난 기한(TooLate), 1 정확히 지금(된다), 그 밖에는 하루 뒤.
+    function settle(uint256 seed, uint256 stateSeed, bool toSeller, uint256 mode, uint256 dl) public {
+        uint64 deadline = dl % 8 == 0 ? uint64(block.timestamp - 1) : (dl % 8 == 1 ? uint64(block.timestamp) : uint64(block.timestamp + 1 days));
         uint256 i = _pick(seed, uint8(1 + (stateSeed % 4)));
         mode = mode % 5;
         uint256 bpk = buyerPks[gBuyer[i]];
@@ -352,23 +354,23 @@ contract EscrowHandler is Test {
         bytes memory ss;
         bool sigsOk = false;
         if (mode == 0) {
-            sb = _sig(bpk, i, toSeller);
-            ss = _sig(spk, i, toSeller);
+            sb = _sig(bpk, i, toSeller, deadline);
+            ss = _sig(spk, i, toSeller, deadline);
             sigsOk = true;
         } else if (mode == 1) {
-            sb = _sig(bpk, i, toSeller);
-            ss = _sig(bpk, i, toSeller);
+            sb = _sig(bpk, i, toSeller, deadline);
+            ss = _sig(bpk, i, toSeller, deadline);
         } else if (mode == 2) {
-            sb = _sig(spk, i, toSeller);
-            ss = _sig(spk, i, toSeller);
+            sb = _sig(spk, i, toSeller, deadline);
+            ss = _sig(spk, i, toSeller, deadline);
         } else if (mode == 3) {
-            sb = _sig(bpk, i, !toSeller);
-            ss = _sig(spk, i, !toSeller);
+            sb = _sig(bpk, i, !toSeller, deadline);
+            ss = _sig(spk, i, !toSeller, deadline);
         }
-        bool predicted = gStatus[i] >= 1 && gStatus[i] <= 4 && sigsOk;
+        bool predicted = gStatus[i] >= 1 && gStatus[i] <= 4 && sigsOk && block.timestamp <= deadline;
         vm.prank(stranger);
         bool ok;
-        try escrow.settleByBoth(ref(i), toSeller, sb, ss) {
+        try escrow.settleByBoth(ref(i), toSeller, deadline, sb, ss) {
             ok = true;
         } catch {}
         _flag(ok, predicted, "settle");
@@ -430,7 +432,7 @@ contract EscrowHandler is Test {
                 release(i, 3);
             }
         } else if (gStatus[i] == 4) {
-            if (r % 3 == 0) settle(i, 3, r % 2 == 0, 0);
+            if (r % 3 == 0) settle(i, 3, r % 2 == 0, 0, 2);
             else resolve(i, r % 2 == 0, 1);
         }
     }

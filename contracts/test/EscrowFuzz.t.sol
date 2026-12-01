@@ -168,7 +168,7 @@ contract EscrowFuzzTest is EscrowBase {
 
     // ------------------------------------------------------------ 합의 서명
     function _sign(uint256 pk, bool toSeller) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, escrow.settleDigest(REF, toSeller));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, escrow.settleDigest(REF, toSeller, DEADLINE));
         return abi.encodePacked(r, s, v);
     }
 
@@ -187,12 +187,12 @@ contract EscrowFuzzTest is EscrowBase {
         bytes memory sb = _sign(bPk, toSeller);
         bytes memory ss = _sign(sPk, toSeller);
         if (submitOpposite) {
-            vm.expectRevert(MarketEscrow.NotResolver.selector);
-            escrow.settleByBoth(REF, !toSeller, sb, ss);
+            vm.expectRevert(MarketEscrow.BadSignature.selector);
+            escrow.settleByBoth(REF, !toSeller, DEADLINE, sb, ss);
         } else {
             uint256 sellerBefore = sl.balance;
             uint256 buyerBefore = b.balance;
-            escrow.settleByBoth(REF, toSeller, sb, ss);
+            escrow.settleByBoth(REF, toSeller, DEADLINE, sb, ss);
             assertEq(sl.balance, sellerBefore + (toSeller ? PRICE : 0));
             assertEq(b.balance, buyerBefore + (toSeller ? 0 : PRICE));
         }
