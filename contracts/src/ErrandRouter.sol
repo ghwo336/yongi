@@ -3,6 +3,7 @@ pragma solidity 0.8.28;
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
+import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable/access/Ownable2StepUpgradeable.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {ReentrancyGuardUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardUpgradeable.sol";
 import {IIdentityRegistry} from "./interfaces/IIdentityRegistry.sol";
@@ -10,7 +11,7 @@ import {IIdentityRegistry} from "./interfaces/IIdentityRegistry.sol";
 /// 사용자 지갑이 서비스에 돈을 낼 때 지나는 유일한 길.
 /// 돈이 나가는 곳은 둘뿐이다: pay는 등록된 서비스 payee로, refund는 그 결제의 payer로.
 /// 컨트랙트는 돈을 보관하지 않는다 (받은 만큼 같은 호출 안에서 보낸다).
-contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, ReentrancyGuardUpgradeable {
+contract ErrandRouter is Initializable, Ownable2StepUpgradeable, UUPSUpgradeable, ReentrancyGuardUpgradeable {
     // ------------------------------------------------------------ 타입
     struct Service {
         address payee;
@@ -80,6 +81,7 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
     event ErrandRefunded(bytes32 indexed errandRef, address indexed payer, uint256 amount);
     event ServiceRegistered(bytes32 indexed serviceId, address payee);
     event ServiceActiveSet(bytes32 indexed serviceId, bool active);
+    event IdentityRegistrySet(address registry);
 
     // ------------------------------------------------------------ 오류
     error WalletPaused();
@@ -97,6 +99,8 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
     error NotPaid();
     error TransferFailed();
     error RegistryNotSet();
+    error ServiceExists(bytes32 serviceId);
+    error ZeroPayee();
 
     // ------------------------------------------------------------ 시작
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -104,10 +108,13 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
         _disableInitializers();
     }
 
-    function initialize(address initialOwner) external initializer {
+    /// 프록시를 만드는 같은 거래에서 부른다 (다른 사람이 먼저 불러 소유자가 되지 못하게).
+    function initialize(address initialOwner, address registry) external initializer {
         __Ownable_init(initialOwner);
+        __Ownable2Step_init();
         __UUPSUpgradeable_init();
         __ReentrancyGuard_init();
+        _setIdentityRegistry(registry);
     }
 
     // ------------------------------------------------------------ 사용자 지갑: 등록
@@ -287,8 +294,10 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
     }
 
     // ------------------------------------------------------------ 소유자(운영자): 서비스와 설정
-    /// 서비스 등록. 사용자 돈을 움직이지 못한다. 등록하면 켜진다.
+    /// 서비스 등록. 새 serviceId 만 받는다 (등록된 payee 를 바꿀 수 없다). 사용자 돈을 움직이지 못한다. 등록하면 켜진다.
     function registerService(bytes32 serviceId, address payee) external onlyOwner {
+        if (services[serviceId].payee != address(0)) revert ServiceExists(serviceId);
+        if (payee == address(0)) revert ZeroPayee();
         services[serviceId] = Service({payee: payee, active: true});
         emit ServiceRegistered(serviceId, payee);
         emit ServiceActiveSet(serviceId, true);
@@ -301,7 +310,17 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
     }
 
     function setIdentityRegistry(address registry) external onlyOwner {
+        _setIdentityRegistry(registry);
+    }
+
+    function _setIdentityRegistry(address registry) internal {
         identityRegistry = registry;
+        emit IdentityRegistrySet(registry);
+    }
+
+    /// 소유권을 버리면 업그레이드와 서비스 등록이 영영 막히므로 막는다. 넘기기는 두 단계(transferOwnership, acceptOwnership).
+    function renounceOwnership() public view override onlyOwner {
+        revert OwnableInvalidOwner(address(0));
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}

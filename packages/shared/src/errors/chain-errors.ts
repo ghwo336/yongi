@@ -5,7 +5,7 @@ import type { AppErrorCode } from "./codes";
  * 사용자 원인이 아닌 것(서버 버그, 배포 설정, 목 서비스 키)은 INTERNAL.
  */
 
-/** ErrandRouter 오류 15개 (contracts/errand-router.md 오류 이름 전부). */
+/** ErrandRouter 오류 17개 (contracts/errand-router.md 오류 이름 전부). */
 export const ROUTER_ERROR_CODES = {
   WalletPaused: "CHAIN_PAUSED",
   NotEnrolled: "CHAIN_NOT_ENROLLED",
@@ -22,6 +22,8 @@ export const ROUTER_ERROR_CODES = {
   NotPaid: "INTERNAL",
   TransferFailed: "INTERNAL",
   RegistryNotSet: "INTERNAL",
+  ServiceExists: "INTERNAL",
+  ZeroPayee: "INTERNAL",
 } as const satisfies Record<string, AppErrorCode>;
 export type RouterErrorName = keyof typeof ROUTER_ERROR_CODES;
 

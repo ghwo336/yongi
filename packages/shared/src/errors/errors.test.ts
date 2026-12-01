@@ -14,7 +14,7 @@ import {
 } from "./index";
 
 describe("체인 오류 대응표 (errors.md 표 전부)", () => {
-  it("ErrandRouter 15개", () => {
+  it("ErrandRouter 17개", () => {
     expect(ROUTER_ERROR_CODES).toEqual({
       WalletPaused: "CHAIN_PAUSED",
       NotEnrolled: "CHAIN_NOT_ENROLLED",
@@ -31,8 +31,10 @@ describe("체인 오류 대응표 (errors.md 표 전부)", () => {
       NotPaid: "INTERNAL",
       TransferFailed: "INTERNAL",
       RegistryNotSet: "INTERNAL",
+      ServiceExists: "INTERNAL",
+      ZeroPayee: "INTERNAL",
     });
-    expect(Object.keys(ROUTER_ERROR_CODES)).toHaveLength(15);
+    expect(Object.keys(ROUTER_ERROR_CODES)).toHaveLength(17);
   });
 
   it("MarketEscrow 7개", () => {

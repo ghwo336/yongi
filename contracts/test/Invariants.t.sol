@@ -56,6 +56,7 @@ contract RouterHandler is Test {
     // 유령: 위반 표시 (참이 되면 안 된다)
     bool public periodViolation;
     bool public foreignRefundSucceeded;
+    bool public payeeChangeSucceeded;
     bool public gateViolation; // 멈춤, 꺼짐, 만료, 서비스 정지인데 결제가 지나감
     bool[2] public serviceActive = [true, true];
     // 진행 횟수 (핸들러가 실제로 일을 했는지 본다)
@@ -220,11 +221,13 @@ contract RouterHandler is Test {
     }
 
     // ---- 소유자 동작 (사용자 한도, 켜짐, 멈춤, 돈에 닿으면 안 된다)
-    function ownerRegister(uint256 s) external {
+    /// 이미 등록된 서비스의 payee 를 바꾸려 든다. 성공하면 위반.
+    function ownerRegister(uint256 s, uint256 newPayee) external {
         bytes32 sid = _service(s);
         vm.prank(owner);
-        router.registerService(sid, _payeeOf(sid));
-        serviceActive[s % services.length] = true;
+        try router.registerService(sid, address(uint160(bound(newPayee, 1, type(uint160).max)))) {
+            payeeChangeSucceeded = true;
+        } catch {}
     }
 
     function ownerSetActive(uint256 s, uint256 flip) external {
@@ -389,6 +392,11 @@ contract InvariantsTest is RouterBase {
     // 불변식 6: 소유자(운영자)는 서비스를 정지할 수 있지만 사용자 돈을 옮기거나 남의 결제를 환불시킬 수 없다.
     function invariant_6_ownerCannotMoveMoneyOrRefund() public view {
         assertFalse(handler.foreignRefundSucceeded(), "foreign refund");
+        assertFalse(handler.payeeChangeSucceeded(), "payee changed");
+        (address p0,) = router.services(handler.services(0));
+        (address p1,) = router.services(handler.services(1));
+        assertEq(p0, payee, "payee 0");
+        assertEq(p1, address(contractPayee), "payee 1");
         assertEq(owner.balance, FUNDS, "owner balance");
     }
 
