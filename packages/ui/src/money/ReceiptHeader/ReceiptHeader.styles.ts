@@ -11,7 +11,7 @@ export const styles = StyleSheet.create({
   column: { alignItems: "center", gap: 8, paddingTop: 8, paddingBottom: 4 },
   disc: { width: DISC, height: DISC, borderRadius: DISC / 2, alignItems: "center", justifyContent: "center" },
   label: { fontSize: fontSize.sub, color: color.muted },
-  amount: { fontSize: 30, fontWeight: weight.bold, letterSpacing: -0.5, color: color.ink, ...tabularNums },
+  amount: { fontSize: fontSize.display30, fontWeight: weight.bold, letterSpacing: -0.5, color: color.ink, ...tabularNums },
   amountRefund: { color: color.good },
   sub: { fontSize: fontSize.sub, color: color.ink },
 });

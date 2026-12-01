@@ -26,7 +26,7 @@ export function OfferRow({ icon, iconSize = 44, title, sub, price, note, photo }
       )}
       <View style={styles.texts}>
         <Text style={styles.title}>{title}</Text>
-        {sub ? <Text style={[styles.sub, price ? styles.subWithPrice : styles.subWithNote]}>{sub}</Text> : null}
+        {sub ? <Text style={[styles.sub, note ? styles.subWithNote : styles.subWithPrice]}>{sub}</Text> : null}
         {note ? <Text style={styles.note}>{note}</Text> : null}
       </View>
       {price ? <Text style={styles.price}>{price}</Text> : null}

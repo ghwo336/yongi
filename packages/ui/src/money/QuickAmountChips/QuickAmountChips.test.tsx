@@ -1,10 +1,11 @@
 import { render, screen, userEvent } from "@testing-library/react-native";
+import { wonToAokrw } from "@yongi/shared";
 import { color, size } from "../../tokens";
 import { QuickAmountChips } from "./QuickAmountChips";
 
 const items = [
-  { label: "+1만", add: 10000n },
-  { label: "+5만", add: 50000n },
+  { label: "+1만", add: wonToAokrw(10000n) },
+  { label: "+5만", add: wonToAokrw(50000n) },
 ];
 
 describe("QuickAmountChips", () => {
@@ -12,7 +13,7 @@ describe("QuickAmountChips", () => {
     const onAdd = jest.fn();
     await render(<QuickAmountChips items={items} onAdd={onAdd} />);
     await userEvent.press(screen.getByRole("button", { name: "+5만" }));
-    expect(onAdd).toHaveBeenCalledWith(50000n);
+    expect(onAdd).toHaveBeenCalledWith(wonToAokrw(50000n));
     expect(typeof onAdd.mock.calls[0]?.[0]).toBe("bigint");
   });
 
