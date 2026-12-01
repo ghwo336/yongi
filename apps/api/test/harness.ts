@@ -3,6 +3,7 @@ import type { DynamicModule, ModuleMetadata, Type } from "@nestjs/common";
 import { Global, Module } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test } from "@nestjs/testing";
+import type { ResponseBody, RouteDef } from "@yongi/shared";
 import { CommonModule } from "../src/common/common.module";
 import { APP_CONFIG } from "../src/config/config";
 import type { AppConfig } from "../src/config/config";
@@ -71,4 +72,27 @@ export async function startApp(
       return { status: res.status, json, headers: res.headers };
     },
   };
+}
+
+/** 경로 정의(`API_ROUTES.xxx`)로 요청하고, 상태와 응답 본문이 그 정의와 같은지 검사한다 (스키마 왕복). */
+export async function callRoute<R extends RouteDef>(
+  t: TestApp,
+  route: R,
+  init: { token?: string; params?: Record<string, string>; query?: Record<string, string>; body?: unknown; headers?: Record<string, string> } = {},
+): Promise<{ status: number; data: ResponseBody<R> }> {
+  let path: string = route.path;
+  for (const [k, v] of Object.entries(init.params ?? {})) path = path.replace(":" + k, encodeURIComponent(v));
+  const qs = init.query === undefined ? "" : "?" + new URLSearchParams(init.query).toString();
+  const res = await t.call(route.method, path + qs, {
+    ...(init.token === undefined ? {} : { token: init.token }),
+    ...(init.body === undefined ? {} : { body: init.body }),
+    ...(init.headers === undefined ? {} : { headers: init.headers }),
+  });
+  if (res.status !== route.response.status) {
+    throw new Error("상태 " + res.status + " (기대 " + route.response.status + "): " + JSON.stringify(res.json));
+  }
+  if ("schema" in route.response) {
+    return { status: res.status, data: route.response.schema.parse(res.json) as ResponseBody<R> };
+  }
+  return { status: res.status, data: undefined as ResponseBody<R> };
 }

@@ -1,5 +1,7 @@
+export * from "./api.decorator";
 export * from "./clock";
 export * from "./crypto";
+export * from "./events";
 export * from "./filters/app-exception.filter";
 export * from "./guards/admin.guard";
 export * from "./guards/auth-user";
