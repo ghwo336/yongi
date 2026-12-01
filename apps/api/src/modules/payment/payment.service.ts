@@ -7,7 +7,7 @@ import { ChainReader, onchainServiceId } from "../chain/chain-reader";
 import { ERRAND_ROUTER_ABI } from "../chain/abi";
 import { POUCHI_PORT } from "../pouchi/pouchi.port";
 import type { PouchiPort } from "../pouchi/pouchi.port";
-import { shortHex } from "./payment.format";
+import { shortHex } from "../../common/short-hex";
 
 /** 결제 한 건의 값 (카드에 보인 값). `quoteHash`는 연결이 만든 값 그대로 쓴다 (payment.md). */
 export type PayInput = {

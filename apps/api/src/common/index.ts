@@ -9,5 +9,6 @@ export * from "./guards/auth-user";
 export * from "./guards/internal-signature.guard";
 export * from "./guards/session.guard";
 export * from "./ids";
+export * from "./short-hex";
 export * from "./pipes/zod.pipe";
 export * from "./common.module";
