@@ -127,6 +127,16 @@ describe("JobsService (실제 Postgres, pg-boss)", () => {
     await waitFor(() => runs === 1, 8000);
   });
 
+  it("cron을 준 처리기는 작업자가 뜰 때 주기 작업으로 등록된다", async () => {
+    const jobs = make(true);
+    jobs.register("test.cron", async () => undefined, { cron: "* * * * *" });
+    await jobs.onApplicationBootstrap();
+    await waitFor(async () => {
+      const r = await t.pool.query("select cron from pgboss.schedule where name = 'test.cron'");
+      return r.rows.length === 1 && r.rows[0].cron === "* * * * *";
+    });
+  });
+
   it("같은 이름의 처리기를 두 번 등록하면 던진다", () => {
     const jobs = make(true);
     jobs.register("test.twice", async () => undefined);

@@ -11,6 +11,8 @@ export type JobOptions = {
   retryLimit?: number;
   /** 첫 재시도 대기(초). 이후 지수로 늘어난다 (기본 2). */
   retryDelaySec?: number;
+  /** 주기 작업: 5칸 크론 식 (UTC). 작업자 프로세스가 시작할 때 등록한다. 넣는 키는 작업 이름이다. */
+  cron?: string;
 };
 
 /** 시험에서 폴링을 줄이는 자리. 운영에서는 제공하지 않는다. */
@@ -123,6 +125,7 @@ export class JobsService implements OnApplicationBootstrap, OnApplicationShutdow
     entry.started = true;
     const boss = this.boss;
     await this.ensureQueue(boss, name, entry.options);
+    if (entry.options.cron !== undefined) await boss.schedule(name, entry.options.cron, { key: name, payload: {} });
     const retryLimit = entry.options.retryLimit ?? DEFAULT_RETRY_LIMIT;
     await boss.work<{ key: string; payload: unknown }>(
       name,
