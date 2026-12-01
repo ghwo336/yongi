@@ -380,6 +380,22 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@26.1.0(supports-color@8.1.1))(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15))
 
+  packages/chain-ops:
+    dependencies:
+      '@maroo-chain/contracts':
+        specifier: 0.1.0
+        version: 0.1.0
+      '@yongi/shared':
+        specifier: workspace:*
+        version: link:../shared
+      viem:
+        specifier: ^2.58.8
+        version: 2.58.8(typescript@6.0.3)(zod@4.6.7)
+    devDependencies:
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+
   packages/connectors:
     dependencies:
       '@yongi/shared':
@@ -1943,6 +1959,9 @@ packages:
   '@lukeed/csprng@1.1.0':
     resolution: {integrity: sha512-Z7C/xXCiGWsg0KuKsHTKJxbWhpI3Vs5GwLfOean7MGyVFGqdRgBbAjOCh6u4bbjPc/8MJ2pZmK/0DLdCbivLDA==}
     engines: {node: '>=8'}
+
+  '@maroo-chain/contracts@0.1.0':
+    resolution: {integrity: sha512-jc73jqReJBLZCVsAspsjPENMlYxjvpp44wnBXU089SvDl7v/kpIETuX6+GMzUpDaFEvbxXOD7I1SvDIyM8hWNw==}
 
   '@napi-rs/wasm-runtime@1.2.7':
     resolution: {integrity: sha512-zJccwplOAbgfZju95IUHazLnx9RAPtPN2YGJXI6UbrgeaR9QfPjGrQL6ERkSAtnVCA4Q+83ApGyaX5zdpCaKkQ==}
@@ -8381,6 +8400,8 @@ snapshots:
   '@keyv/serialize@1.1.1': {}
 
   '@lukeed/csprng@1.1.0': {}
+
+  '@maroo-chain/contracts@0.1.0': {}
 
   '@napi-rs/wasm-runtime@1.2.7(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0)':
     dependencies:
