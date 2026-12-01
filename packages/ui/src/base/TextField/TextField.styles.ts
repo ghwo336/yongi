@@ -1,5 +1,5 @@
 import { StyleSheet } from "react-native";
-import { color, fontSize, radius } from "../../tokens";
+import { color, fontSize, radius, size } from "../../tokens";
 import { weight } from "../../typography";
 
 /**
@@ -12,7 +12,7 @@ export const styles = StyleSheet.create({
   field: { gap: 6 },
   label: { fontSize: fontSize.sub2, fontWeight: weight.semibold, color: color.muted },
   input: {
-    height: 52,
+    height: size.inputHeight,
     paddingHorizontal: 16,
     borderRadius: radius.fieldLg,
     borderWidth: 1,

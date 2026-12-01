@@ -1,6 +1,6 @@
 import { AccessibilityInfo } from "react-native";
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import { color } from "../../tokens";
+import { color, size } from "../../tokens";
 import { TextField } from "./TextField";
 
 describe("TextField", () => {
@@ -37,5 +37,10 @@ describe("TextField", () => {
     expect(screen.queryByText("자세히")).toBeNull();
     expect(screen.getByLabelText("자세히")).toBeTruthy();
     expect(screen.getByPlaceholderText("적어 주세요")).toBeTruthy();
+  });
+
+  test("입력칸 높이는 토큰 inputHeight", async () => {
+    await render(<TextField label="가" value="" onChangeText={() => undefined} />);
+    expect(screen.getByLabelText("가")).toHaveStyle({ height: size.inputHeight });
   });
 });

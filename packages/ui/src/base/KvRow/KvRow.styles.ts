@@ -1,5 +1,5 @@
 import { StyleSheet } from "react-native";
-import { color, fontSize, lineHeight } from "../../tokens";
+import { color, fontSize, lineHeight, size } from "../../tokens";
 import { tabularNums, weight } from "../../typography";
 
 /** md: 카드, 시트, 영수증 줄 (14). lg: 시트 안 줄 (이름 15, 값 16 600, 높이 52). 시안 Grant, Confirm 보드. */
@@ -8,7 +8,7 @@ export const ACTION_SLOP = { top: 13, bottom: 13, left: 12, right: 12 } as const
 
 export const styles = StyleSheet.create({
   row: { flexDirection: "row", justifyContent: "space-between", gap: 12 },
-  rowLg: { alignItems: "center", minHeight: 52 },
+  rowLg: { alignItems: "center", minHeight: size.blockHeight },
   rowMd: { alignItems: "flex-start" },
   group: { flexShrink: 1, flexDirection: "row", justifyContent: "space-between", flexGrow: 1, gap: 12 },
   labelMd: { flexShrink: 0, fontSize: fontSize.sub, lineHeight: 20, color: color.muted },

@@ -1,5 +1,5 @@
 import { StyleSheet } from "react-native";
-import { color, fontSize, radius, size, space } from "../../tokens";
+import { color, fontSize, size, space } from "../../tokens";
 import { weight } from "../../typography";
 
 /**
@@ -7,7 +7,7 @@ import { weight } from "../../typography";
  * 왼쪽 메뉴 버튼 44 (모서리 22, 테두리 line, 두 줄 아이콘 18 / 2). 위쪽 안전 영역은 이 부품이 채운다.
  */
 export const MENU_TOP_OFFSET = 4;
-export const MENU_ICON = 18;
+export const MENU_ICON = size.icon[3];
 export const MENU_ICON_STROKE = 2;
 export const AVATAR = 56;
 
@@ -29,7 +29,8 @@ export const styles = StyleSheet.create({
     marginTop: -8,
     paddingVertical: 3,
     paddingHorizontal: 10,
-    borderRadius: radius.iconBox,
+    // 이름 알약 모서리 12는 시안 값이다. 맞는 토큰 이름이 없어 숫자로 둔다 (디자인 요청 대상)
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.bg,

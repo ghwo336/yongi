@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { AccessibilityInfo, Text, View } from "react-native";
 import type { IconName } from "@yongi/shared";
+import { size } from "../../tokens";
 import { Icon } from "../Icon";
 import { styles } from "./Banner.styles";
 
@@ -16,7 +17,7 @@ export function Banner({ icon, text }: BannerProps) {
   }, [text]);
   return (
     <View testID="banner" accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.banner}>
-      {icon ? <Icon name={icon} size={18} color="bg" /> : null}
+      {icon ? <Icon name={icon} size={size.icon[3]} color="bg" /> : null}
       <Text style={styles.text}>{text}</Text>
     </View>
   );

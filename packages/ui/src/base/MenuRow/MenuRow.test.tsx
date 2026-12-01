@@ -1,6 +1,6 @@
 import { render, screen, userEvent } from "@testing-library/react-native";
 import { HIDDEN } from "../../testing";
-import { color } from "../../tokens";
+import { color, size } from "../../tokens";
 import { MenuRow } from "./MenuRow";
 
 describe("MenuRow", () => {
@@ -28,5 +28,11 @@ describe("MenuRow", () => {
     await render(<MenuRow icon="idCard" label="본인 인증" value="카카오로 됨" chevron={false} disabled onPress={onPress} />);
     await userEvent.press(screen.getByText("본인 인증"));
     expect(onPress).not.toHaveBeenCalled();
+  });
+
+  test("아이콘 20, 꺾쇠 16은 토큰 크기", async () => {
+    await render(<MenuRow icon="wallet" label="지갑" onPress={() => undefined} />);
+    expect(screen.getByTestId("icon-wallet", HIDDEN).props.width).toBe(size.icon[4]);
+    expect(screen.getByTestId("icon-chevron", HIDDEN).props.width).toBe(size.icon[2]);
   });
 });
