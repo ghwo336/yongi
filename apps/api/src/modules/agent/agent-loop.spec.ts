@@ -353,6 +353,14 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(result.errands[0]).toMatchObject({ status: "awaiting_confirm", amount: "3,500원" });
     });
 
+    it("만 원 안에서 같은 값 거르기(maxAmountWon): 원 단위 글자가 연결의 aokrw 상한이 된다 (결제 금액이 아니다)", async () => {
+      const llm = new RecordedLlmProvider([{ when: "m", steps: [[call("1", "search_services", { kind: "order", constraints: { maxAmountWon: "3000" } }), call("2", "search_services", { kind: "order", constraints: { maxAmountWon: 3000 } }), done], [text("ok"), done]] }]);
+      await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "m" }, []));
+      const [ok, bad] = toolResults(llm.requests.at(-1)).map((m) => m.content);
+      expect((JSON.parse(ok ?? "{}") as { candidates: { offerRef: string }[] }).candidates.map((c) => c.offerRef)).toEqual(["eomuk"]);
+      expect(bad).toContain("BAD_ARGUMENTS");
+    });
+
     it("늘 먹던 거(usual): 지난 심부름의 후보를 서버가 넘긴다 (모델은 후보를 만들 수 없다)", async () => {
       const id = "0190c0de-0000-7000-8000-0000000000bb";
       const quote = { title: "분식", serviceName: "주문 서비스", amountAokrw: "1", quoteHash: "0x" + "ab".repeat(32), offerRef: "eomuk", lines: [] };
@@ -369,7 +377,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       const D = String.fromCharCode(0x2014);
       const llm = new ScriptedLlm((req) => (req.tools.length > 0 && req.messages.length < 3 ? [text("잠깐 " + D + " 볼게용"), call("1", "get_context", {}), done] : [text("네 " + D + " 좋아용"), done]));
       const events = await drain(service(llm).runTurn(userId, { kind: "user_message", text: "d" }, []));
-      expect(textOf(events)).not.toMatch(/[–—]/);
+      expect(textOf(events)).not.toMatch(new RegExp("["+String.fromCharCode(0x2013, 0x2014)+"]"));
       expect(textOf(events)).toBe("잠깐, 볼게용\n네, 좋아용");
     });
 

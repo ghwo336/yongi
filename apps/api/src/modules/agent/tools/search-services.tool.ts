@@ -21,7 +21,7 @@ const ConstraintsSchema = z.object({
   seatCount: z.number().int().min(1).max(9).optional().describe("열차 장수"),
   depStation: z.string().max(20).optional(),
   arrStation: z.string().max(20).optional(),
-  maxAmountWon: z.number().int().min(0).max(100_000_000).optional().describe("이 금액(원) 안에서만 찾기"),
+  maxAmountWon: z.string().regex(/^[0-9]{1,9}$/).optional().describe("이 금액(원) 안에서만 찾기. 원 단위 정수를 글자로 (예: \"10000\")"),
 });
 
 /** 연결이 모르는 값(maxAmountWon)을 연결의 칸(maxAmountAokrw bigint)으로 옮긴다. 거르는 값일 뿐 결제 금액이 아니다. */
