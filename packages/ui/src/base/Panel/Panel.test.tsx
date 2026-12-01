@@ -22,4 +22,13 @@ describe("Panel", () => {
     );
     expect(screen.getByTestId("panel")).toHaveStyle({ backgroundColor: color.bg, borderRadius: radius.cardInner });
   });
+
+  test("padding lg는 md보다 아래 여백이 크다", async () => {
+    await render(
+      <Panel tone="surface" padding="lg">
+        <Text>안</Text>
+      </Panel>,
+    );
+    expect(screen.getByTestId("panel")).toHaveStyle({ paddingTop: 14, paddingHorizontal: 14, paddingBottom: 16 });
+  });
 });

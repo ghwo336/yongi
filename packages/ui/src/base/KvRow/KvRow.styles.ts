@@ -1,5 +1,5 @@
 import { StyleSheet } from "react-native";
-import { color, fontSize, lineHeight, size } from "../../tokens";
+import { color, fontSize, size } from "../../tokens";
 import { tabularNums, weight } from "../../typography";
 
 /** md: 카드, 시트, 영수증 줄 (14). lg: 시트 안 줄 (이름 15, 값 16 600, 높이 52). 시안 Grant, Confirm 보드. */
@@ -19,5 +19,4 @@ export const styles = StyleSheet.create({
   danger: { color: color.danger },
   actionBox: { flexDirection: "row", alignItems: "center", gap: 12 },
   action: { fontSize: fontSize.sub2, lineHeight: 18, color: color.muted },
-  actionPad: { minHeight: lineHeight.body, justifyContent: "center" },
 });
