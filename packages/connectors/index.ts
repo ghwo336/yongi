@@ -6,3 +6,5 @@ export { subscriptionMock } from "./subscription-mock";
 export { createTransportTimetable, fixtureTimetableSource, transportTimetable, unconfiguredTimetableSource } from "./transport-timetable";
 export type { TimetableSource, TrainRow } from "./transport-timetable";
 export { transportMock } from "./transport-mock";
+export { createGoogleCalendar, googleCalendar } from "./google-calendar";
+export type { GoogleCalendarConfig } from "./google-calendar";
