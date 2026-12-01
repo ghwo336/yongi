@@ -1,8 +1,8 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { Address, ServiceId } from "@yongi/shared";
-import { AppError } from "@yongi/shared";
+import { AppError, onchainServiceId } from "@yongi/shared";
 import type { AbiEvent, Hex, Log, PublicClient, TransactionReceipt } from "viem";
-import { decodeEventLog, decodeAbiParameters, defineChain, createPublicClient, keccak256, toBytes, TransactionReceiptNotFoundError } from "viem";
+import { decodeEventLog, decodeAbiParameters, defineChain, createPublicClient, TransactionReceiptNotFoundError } from "viem";
 import { EAS_ABI, ERRAND_ROUTER_ABI, IDENTITY_REGISTRY_ABI, REGISTERED_EVENT } from "./abi";
 import { decodeChainError } from "./decode-chain-error";
 import type { DecodedChainError } from "./decode-chain-error";
@@ -37,10 +37,6 @@ export type RouterLog = { name: RouterLogName; args: Record<string, unknown>; tx
 export type SimulatedCall = { to: Address; data: Hex; value: bigint };
 export type SimulateResult = { ok: true } | { ok: false; error: DecodedChainError };
 
-/** 서비스 id → 체인 id: `keccak256(toBytes(id))` (chain.md). */
-export function onchainServiceId(id: ServiceId | string): Hex {
-  return keccak256(toBytes(id));
-}
 
 const PAYMENT_STATUS = ["none", "paid", "refunded"] as const;
 const secToMs = (sec: bigint): number => Number(sec) * 1000;

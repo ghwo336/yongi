@@ -1,9 +1,9 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { Address, AppErrorCode, FactLine, Receipt, ServiceId, SignStep } from "@yongi/shared";
-import { explorer, formatKstDateTime, formatWon } from "@yongi/shared";
+import { explorer, formatKstDateTime, formatWon, onchainServiceId } from "@yongi/shared";
 import { encodeFunctionData } from "viem";
 import type { Hex } from "viem";
-import { ChainReader, onchainServiceId } from "../chain/chain-reader";
+import { ChainReader } from "../chain/chain-reader";
 import { ERRAND_ROUTER_ABI } from "../chain/abi";
 import { POUCHI_PORT } from "../pouchi/pouchi.port";
 import type { PouchiPort } from "../pouchi/pouchi.port";

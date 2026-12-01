@@ -1,7 +1,6 @@
 export * from "./api.decorator";
 export * from "./clock";
 export * from "./crypto";
-export * from "./errand-ref";
 export * from "./events";
 export * from "./filters/app-exception.filter";
 export * from "./guards/admin.guard";

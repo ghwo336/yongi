@@ -1,12 +1,11 @@
+import { errandRefToBytes32, onchainServiceId } from "@yongi/shared";
 import type { Address, ServiceId } from "@yongi/shared";
 import { decodeFunctionData, encodeErrorResult, keccak256, toBytes } from "viem";
 import type { Hex } from "viem";
 import { beforeEach, describe, expect, it } from "vitest";
-import { errandRefToBytes32 } from "../../common/errand-ref";
 import { uuidv7 } from "../../common/ids";
 import { ERRAND_ROUTER_ABI } from "../chain/abi";
 import type { ChainReader, RouterLog, RouterPayment, SimulateResult } from "../chain/chain-reader";
-import { onchainServiceId } from "../chain/chain-reader";
 import { decodeChainError } from "../chain/decode-chain-error";
 import { MockPouchiAdapter } from "../pouchi/mock-pouchi.adapter";
 import { PaymentService } from "./payment.service";

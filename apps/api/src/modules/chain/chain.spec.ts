@@ -1,11 +1,11 @@
-import { AppErrorCode, ESCROW_ERROR_CODES, PCL_ERROR_CODES, ROUTER_ERROR_CODES, TESTNET } from "@yongi/shared";
+import { onchainServiceId, AppErrorCode, ESCROW_ERROR_CODES, PCL_ERROR_CODES, ROUTER_ERROR_CODES, TESTNET } from "@yongi/shared";
 import type { Address, ServiceId } from "@yongi/shared";
 import { concat, encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionResult, keccak256, toBytes, zeroHash } from "viem";
 import type { Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { mockRpc, revertError } from "../../../test/mock-rpc";
 import { ERRAND_ROUTER_ABI, MARKET_ESCROW_ERRORS_ABI, PCL_ERRORS_ABI, IDENTITY_REGISTRY_ABI } from "./abi";
-import { ChainReader, onchainServiceId } from "./chain-reader";
+import { ChainReader } from "./chain-reader";
 import { decodeChainError } from "./decode-chain-error";
 
 // verify-allow: R10 시험용 가짜 주소 (체인 값 아님)
@@ -48,6 +48,14 @@ const ESCROW_TABLE: Array<{ name: string; code: AppErrorCode }> = [
   { name: "NotResolver", code: "INTERNAL" },
   { name: "TransferFailed", code: "INTERNAL" },
 ];
+
+describe("shared의 onchainServiceId는 viem keccak256과 같다", () => {
+  it("짧은 글, 한글, 한 블록(136바이트)을 넘는 글", () => {
+    for (const text of ["", "order-mock", "reservation-mock", "용이", "가".repeat(100), "a".repeat(136), "a".repeat(137), "b".repeat(1000)]) {
+      expect(onchainServiceId(text), text.slice(0, 12)).toBe(keccak256(toBytes(text)));
+    }
+  });
+});
 
 describe("decodeChainError: ErrandRouter 오류 17개", () => {
   it("표가 17줄이고 shared 대응표와 같은 이름 집합이다", () => {
