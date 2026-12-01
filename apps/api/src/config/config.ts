@@ -1,3 +1,4 @@
+import { getChainConfig } from "@yongi/shared";
 import { DatabaseEnvSchema, EnvSchema, MockShopKeysSchema } from "./env";
 import type { LlmProviderName, ReasoningEffort } from "./env";
 
@@ -42,6 +43,11 @@ export class ConfigError extends Error {
   }
 }
 
+/** 목 가게 키는 테스트넷에서만 (Y-21). 메인넷 설정에서 키가 있으면 뜨지 않는다. 프로필은 shared config가 정한다. */
+export function assertMockKeysAllowed(hasKeys: boolean, profile: string): void {
+  if (hasKeys && profile !== "testnet") throw new ConfigError(["MOCK_SHOP_KEYS"], "MOCK_SHOP_KEYS는 테스트넷에서만 쓴다 (메인넷 설정에서는 서버가 뜨지 않는다, Y-21)");
+}
+
 export function loadConfig(env: Record<string, string | undefined>): AppConfig {
   const parsed = EnvSchema.safeParse(env);
   if (!parsed.success) {
@@ -50,6 +56,7 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     throw new ConfigError(names, "환경 변수 오류 (apps/api/.env.example 참고)\n" + lines.join("\n"));
   }
   const e = parsed.data;
+  assertMockKeysAllowed(e.MOCK_SHOP_KEYS !== undefined, getChainConfig().profile);
   return {
     databaseUrl: e.DATABASE_URL,
     sessionSecret: e.SESSION_SECRET,

@@ -93,10 +93,10 @@ describe("MocksService (MockPort, Postgres)", () => {
       expect(sent).toEqual([{ key: KEY, router: ROUTER, ref: "0x" + "0".repeat(32) + REF.replace(/-/g, ""), amount: 7n }]);
     });
 
-    it("이미 환불됨이면 다시 보내지 않고, 결제가 없거나 다른 가게의 결제면 거절한다", async () => {
+    it("이미 환불됨(두 번째 환불)이면 NotPaid처럼 거절하고 다시 보내지 않으며, 결제가 없거나 다른 가게의 결제도 거절한다", async () => {
       sent.length = 0;
       payment = { status: "refunded", payee: SHOP, amount: 7n };
-      await withKey().refund("order-mock", REF);
+      await expect(withKey().refund("order-mock", REF)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("이미 환불") });
       payment = { status: "none", payee: SHOP, amount: 0n };
       await expect(withKey().refund("order-mock", REF)).rejects.toMatchObject({ code: "INTERNAL" });
       payment = { status: "paid", payee: "0x" + "99".repeat(20), amount: 7n };

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { MockPort } from "@yongi/connectors";
 import { AppError, errandRefToBytes32, getChainConfig, MockSwitchesSchema } from "@yongi/shared";
@@ -23,6 +23,8 @@ export const DEFAULT_SWITCHES: MockSwitches = { enabled: true, rejectRate: 0, so
  */
 @Injectable()
 export class MocksService implements MockPort {
+  private readonly logger = new Logger("Mocks");
+
   constructor(
     @Inject(ChainReader) protected readonly chain: ChainReader,
     @Inject(JobsService) protected readonly jobs: JobsService,
@@ -58,7 +60,7 @@ export class MocksService implements MockPort {
   /**
    * 목 가게 환불 (mock-services.md): 그 결제의 payee인 목 가게 EOA가 ErrandRouter `refund(errandRef)`를 같은 금액으로 보낸다.
    * 돈은 컨트랙트가 원래 결제한 지갑으로만 보낸다 (이 코드는 받는 곳을 정하지 않는다). 키가 없으면 설정 없음 오류로 거절하고, 테스트넷이 아니면 거절한다.
-   * 같은 errandRef를 다시 불러도 한 번만 보낸다: 체인이 이미 환불됨이면 보내지 않고 끝낸다.
+   * 같은 errandRef의 두 번째 환불은 체인이 이미 환불됨이라 보내지 않고 NotPaid처럼 거절한다 (INTERNAL + 운영 알림).
    * 환불 확인은 indexer가 `ErrandRefunded` 로그로 한다.
    */
   async refund(serviceId: MockServiceId, errandRef: string): Promise<void> {
@@ -67,7 +69,11 @@ export class MocksService implements MockPort {
     if (key === undefined) throw new AppError("INTERNAL", "설정 없음: MOCK_SHOP_KEYS에 " + serviceId + " 키가 없다 (apps/api/.env.example)");
     const ref = errandRefToBytes32(errandRef);
     const payment = await this.chain.router.payment(ref);
-    if (payment.status === "refunded") return;
+    // 두 번째 환불은 NotPaid처럼 거절한다 (mocks.md): 조용히 성공으로 치지 않고 운영 알림
+    if (payment.status === "refunded") {
+      this.logger.error("운영 알림: 이미 환불된 결제에 환불 요청 (심부름 " + errandRef + ", " + serviceId + ")");
+      throw new AppError("INTERNAL", "이미 환불된 결제다");
+    }
     if (payment.status !== "paid") throw new AppError("INTERNAL", "환불할 결제가 체인에 없다");
     // 이 서비스의 목 가게가 받은 결제인지 (다른 서비스 가게가 환불하지 못한다)
     if (this.sender.addressOf(key as Hex).toLowerCase() !== payment.payee.toLowerCase()) throw new AppError("INTERNAL", "이 결제를 받은 목 가게가 아니다");
