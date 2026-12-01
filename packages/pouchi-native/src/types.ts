@@ -1,0 +1,32 @@
+/** 파우치 네이티브 모듈의 JS API 경계 (docs/wiki/tech/app/pouchi-native.md "JS API"). 어느 길(NA, NB)이든 같다. */
+export type PouchiConfig = { apiUrl: string; tenantId: string; returnUrl: string; chainId: number };
+
+export type PouchiLoginResult = { kind: "session_handle" | "access_token"; value: string };
+
+export type SignRequestInput = { requestId: string; title: string };
+
+/** 창에서 무슨 일이 있었나일 뿐이다. 결제 성공은 서버가 영수증으로 판정한다 (approved여도 앱은 서버 답을 기다린다). */
+export type SignRequestResult = {
+  status: "approved" | "rejected" | "cancelled" | "unknown";
+  resultHandle?: string;
+};
+
+/** 바꿔 끼우는 구현. 1b에서 네이티브 SDK를 감싼 구현이 같은 모양으로 들어온다. */
+export type PouchiNative = {
+  configure(config: PouchiConfig): void;
+  login(): Promise<PouchiLoginResult>;
+  openSignRequest(input: SignRequestInput): Promise<SignRequestResult>;
+  logout(): Promise<void>;
+};
+
+export type PouchiErrorCode = "NOT_CONFIGURED" | "BUSY" | "LOGIN_CANCELLED";
+
+/** 문자열 throw 대신 코드를 가진 오류 (code-style.md). */
+export class PouchiError extends Error {
+  readonly code: PouchiErrorCode;
+  constructor(code: PouchiErrorCode, message: string) {
+    super(message);
+    this.name = "PouchiError";
+    this.code = code;
+  }
+}
