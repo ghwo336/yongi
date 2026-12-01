@@ -191,7 +191,7 @@ export class PaymentService {
 
   private async findLog(errandRef: Hex, name: "ErrandPaid" | "ErrandRefunded"): Promise<LogFact | null> {
     const latest = await this.chain.latestBlock();
-    const logs = await this.chain.router.logs({ fromBlock: 0n, toBlock: latest.number, errandRef, names: [name] });
+    const logs = await this.chain.router.logs({ fromBlock: this.chain.routerFromBlock(), toBlock: latest.number, errandRef, names: [name] });
     const log = logs[0];
     if (log === undefined) return null;
     return { txHash: log.txHash, logIndex: log.logIndex, blockNumber: log.blockNumber };

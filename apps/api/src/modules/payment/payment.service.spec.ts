@@ -46,6 +46,7 @@ function fakeChain(): Fake {
   };
   const chain = {
     routerAddress: () => ROUTER,
+    routerFromBlock: () => 10n,
     balance: async () => f.balance,
     simulate: async (calls: unknown, from: Address) => {
       f.simulateCalls.push({ calls, from });

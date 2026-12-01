@@ -72,9 +72,23 @@ export class ChainReader {
     return address;
   }
 
+  /** 8004 `Registered` 로그를 읽기 시작할 블록. 0부터 훑지 않는다 (설정에 없으면 설정 없음 오류). */
+  identityFromBlock(): bigint {
+    const block = this.settings.identityFromBlock;
+    if (block === undefined) throw new AppError("INTERNAL", "설정 없음: 8004 레지스트리 시작 블록 (packages/shared config deployments blocks.identityRegistry)");
+    return block;
+  }
+
   /** ERC-8004 IdentityRegistry 주소 (shared config). 깨우기 호출의 받는 곳. */
   identityRegistryAddress(): Address {
     return this.settings.config.contracts.identityRegistry;
+  }
+
+  /** ErrandRouter 로그를 읽기 시작할 블록 (배포 블록). 0부터 훑지 않는다: 설정에 없으면 설정 없음 오류. */
+  routerFromBlock(): bigint {
+    const block = this.settings.routerFromBlock;
+    if (block === undefined) throw new AppError("INTERNAL", "설정 없음: ErrandRouter 배포 블록 (packages/shared config deployments blocks.errandRouter)");
+    return block;
   }
 
   async balance(address: Address): Promise<bigint> {
@@ -191,7 +205,7 @@ export class ChainReader {
         address: this.settings.config.contracts.identityRegistry,
         event: REGISTERED_EVENT,
         args: { owner: wallet },
-        fromBlock: 0n,
+        fromBlock: this.identityFromBlock(),
       });
       const ids: bigint[] = [];
       for (const log of logs) ids.push(log.args.agentId as bigint);

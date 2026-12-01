@@ -248,6 +248,17 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
     expect(onlyPaid.map((l) => l.name)).toEqual(["ErrandPaid"]);
   });
 
+  it("로그는 0블록부터 훑지 않는다: 시작 블록이 설정에 없으면 설정 없음 오류, 있으면 그 값", async () => {
+    const bare = new ChainReader({ config: TESTNET, errandRouter: ROUTER }, mockRpc({}));
+    expect(() => bare.routerFromBlock()).toThrow(/ErrandRouter 배포 블록/);
+    await expect(bare.identity.agentIds(WALLET)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("시작 블록") });
+    const seen: unknown[][] = [];
+    const reader = new ChainReader({ ...settings, identityFromBlock: 77n, routerFromBlock: 12n }, mockRpc({ eth_getLogs: (p) => (seen.push(p), []) }));
+    expect(reader.routerFromBlock()).toBe(12n);
+    await reader.identity.agentIds(WALLET);
+    expect((seen[0]?.[0] as { fromBlock: string }).fromBlock).toBe("0x4d");
+  });
+
   it("라우터 주소가 설정에 없으면 설정 없음 오류로 실패한다 (조용히 다른 값으로 바꾸지 않는다)", async () => {
     const reader = new ChainReader({ config: TESTNET }, mockRpc({}));
     await expect(reader.router.paused(WALLET)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("ErrandRouter") });
