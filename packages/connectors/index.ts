@@ -3,3 +3,6 @@ export * from "./core";
 export { orderMock } from "./order-mock";
 export { reservationMock } from "./reservation-mock";
 export { subscriptionMock } from "./subscription-mock";
+export { createTransportTimetable, fixtureTimetableSource, transportTimetable, unconfiguredTimetableSource } from "./transport-timetable";
+export type { TimetableSource, TrainRow } from "./transport-timetable";
+export { transportMock } from "./transport-mock";
