@@ -24,7 +24,15 @@ export type PayInput = {
  */
 export type PreflightResult =
   | { ok: true }
-  | { ok: false; code: AppErrorCode; serviceId?: Hex; balanceAokrw?: bigint; chainArgs?: Readonly<Record<string, unknown>> };
+  | {
+      ok: false;
+      code: AppErrorCode;
+      serviceId?: Hex;
+      balanceAokrw?: bigint;
+      chainArgs?: Readonly<Record<string, unknown>>;
+      /** cards.blocked에 그대로 넘기는 읽은 값. 서비스 기간 한도의 "지금까지 씀"은 오류 인자(wouldBeUsed)에서 계산하지 않고 serviceStatus.used를 읽는다. */
+      blockedContext: { periodLimitAokrw?: bigint; usedAokrw?: bigint; perTxLimitAokrw?: bigint; balanceAokrw?: bigint };
+    };
 
 export type SignStepInput = PayInput & {
   /** 서명 창 제목. */
@@ -47,7 +55,7 @@ export type LogFact = { txHash: Hex; logIndex: number; blockNumber: bigint };
 
 /** 판정의 세 결과: 성공, 실패, 모름("확인하는 중"). 실패에는 코드가 붙는다. */
 export type Judgement =
-  | ({ outcome: "confirmed"; paidAtMs: number } & LogFact)
+  | ({ outcome: "confirmed"; paidAtMs: number; checked: { permission: true } } & LogFact)
   | { outcome: "failed"; code: AppErrorCode; reason: string }
   | { outcome: "unknown" };
 
@@ -59,7 +67,6 @@ export type RefundJudgement =
 export type ReceiptProof =
   | { kind: "permission"; serviceLabel: string }
   | { kind: "perTxLimit"; limitAokrw: bigint }
-  | { kind: "identity" }
   | { kind: "refundFrom"; serviceLabel: string }
   | { kind: "refundTo" }
   | { kind: "sameErrand" };
@@ -70,8 +77,6 @@ function proofText(p: ReceiptProof): string {
       return p.serviceLabel + "에 준 권한 안";
     case "perTxLimit":
       return "한 번에 쓸 돈 " + formatWon(p.limitAokrw) + " 안";
-    case "identity":
-      return "본인 인증한 사람의 용이";
     case "refundFrom":
       return "보낸 곳: " + p.serviceLabel;
     case "refundTo":
@@ -104,11 +109,18 @@ export class PaymentService {
   /** 결제 전 검사: 잔액, 그다음 ErrandRouter `pay` dry run. 보내지 않는다. */
   async preflight(input: PayInput): Promise<PreflightResult> {
     const balance = await this.chain.balance(input.wallet);
-    if (balance < input.amountAokrw) return { ok: false, code: "CHAIN_INSUFFICIENT_FUNDS", balanceAokrw: balance };
+    if (balance < input.amountAokrw) return { ok: false, code: "CHAIN_INSUFFICIENT_FUNDS", balanceAokrw: balance, blockedContext: { balanceAokrw: balance } };
     const result = await this.chain.simulate([this.payCall(input)], input.wallet);
     if (result.ok) return { ok: true };
     const { code, named, serviceId } = result.error;
-    return { ok: false, code, chainArgs: named, ...(serviceId === undefined ? {} : { serviceId }) };
+    const blockedContext: { periodLimitAokrw?: bigint; usedAokrw?: bigint; perTxLimitAokrw?: bigint } = {};
+    if (code === "CHAIN_SERVICE_PERIOD_LIMIT") {
+      const status = await this.chain.router.serviceStatus(input.wallet, input.serviceId as ServiceId);
+      blockedContext.usedAokrw = status.used;
+      blockedContext.periodLimitAokrw = status.periodLimit;
+    }
+    if (code === "CHAIN_PER_TX_LIMIT" && typeof named["max"] === "bigint") blockedContext.perTxLimitAokrw = named["max"];
+    return { ok: false, code, chainArgs: named, blockedContext, ...(serviceId === undefined ? {} : { serviceId }) };
   }
 
   /** 서명 지시 (길 NA): 파우치 서명 요청을 만들고 요약 줄을 붙인다. `errandRef`가 멱등 키라 같은 심부름은 같은 요청이다. */
@@ -155,8 +167,11 @@ export class PaymentService {
   async judge(input: JudgeInput): Promise<Judgement> {
     const payment = await this.chain.router.payment(input.errandRef);
     if (payment.status === "none") {
-      const signing = await this.requestStatusOf(input);
-      if (signing === "rejected") return { outcome: "failed", code: "POUCHI_USER_CANCELLED", reason: "서명을 거절했고 체인에 결제가 없다" };
+      // 이 심부름의 요청일 때만 그 상태를 쓴다 (남의 요청, 옛 요청의 거절로 심부름을 실패시키지 않는다)
+      const signing = await this.ownRequest(input);
+      if (signing !== "foreign" && signing !== null && signing.status === "rejected") {
+        return { outcome: "failed", code: "POUCHI_USER_CANCELLED", reason: "서명을 거절했고 체인에 결제가 없다" };
+      }
       return { outcome: "unknown" };
     }
 
@@ -184,13 +199,23 @@ export class PaymentService {
     if (!this.userOpSucceeded(receipt.logs, input.wallet)) return this.unresolved(input, "영수증에 이 지갑의 성공한 UserOperationEvent가 없다");
 
     if (input.requestId !== undefined || input.resultHandle !== undefined) {
-      const signing = await this.requestResult(input);
-      if (signing === null || signing.status !== "approved") return { outcome: "unknown" };
+      const signing = await this.ownRequest(input);
+      if (signing === "foreign") return this.unresolved(input, "앱이 보낸 서명 요청이 이 심부름의 것이 아니다");
+      if (signing === null) return this.unresolved(input, "체인에 결제가 있는데 파우치 요청 상태를 확인하지 못했다");
+      if (signing.status !== "approved") return this.unresolved(input, "체인에 결제가 있는데 파우치 요청이 승인 상태가 아니다 (" + signing.status + ")");
       if (signing.txHash === undefined || signing.txHash.toLowerCase() !== fact.txHash.toLowerCase()) {
         return this.unresolved(input, "파우치가 승인한 해시와 체인의 결제 해시가 다르다");
       }
     }
-    return { outcome: "confirmed", txHash: fact.txHash, logIndex: fact.logIndex, blockNumber: fact.blockNumber, paidAtMs: payment.paidAtMs };
+    return {
+      outcome: "confirmed",
+      txHash: fact.txHash,
+      logIndex: fact.logIndex,
+      blockNumber: fact.blockNumber,
+      paidAtMs: payment.paidAtMs,
+      // 서버가 이 판정에서 실제로 확인한 것 (영수증 확인 줄은 이것에서만 만든다)
+      checked: { permission: true },
+    };
   }
 
   /**
@@ -253,6 +278,11 @@ export class PaymentService {
     };
   }
 
+  /** 판정이 확인한 것에서만 만든 결제 영수증 확인 줄. 본인 인증처럼 이 흐름에서 서버가 확인하지 않은 줄은 만들지 않는다. */
+  proofsOf(judged: { checked: { permission: true } }, serviceLabel: string): ReceiptProof[] {
+    return judged.checked.permission ? [{ kind: "permission", serviceLabel }] : [];
+  }
+
   private unresolved(input: JudgeInput, why: string): Judgement {
     this.logger.error("운영 알림: 결제 판정을 풀지 못했다 (심부름 " + input.errandRef + "): " + why);
     return { outcome: "unknown" };
@@ -284,18 +314,19 @@ export class PaymentService {
     };
   }
 
-  private async requestResult(input: JudgeInput): Promise<{ status: "pending" | "approved" | "rejected" | "expired"; txHash?: Hex } | null> {
+  /**
+   * 앱이 보낸 요청 id, 결과 핸들을 그대로 믿지 않는다: 파우치가 알려 준 멱등 키가 이 심부름의 errandRef일 때만 그 요청의 상태를 쓴다.
+   * 키를 알려 주지 않거나 다르면 "foreign", 파우치가 답하지 못하면 null.
+   */
+  private async ownRequest(input: JudgeInput): Promise<{ status: "pending" | "approved" | "rejected" | "expired"; txHash?: Hex } | "foreign" | null> {
+    if (input.requestId === undefined && input.resultHandle === undefined) return null;
     try {
-      if (input.resultHandle !== undefined) return await this.pouchi.completeBridgeResult(input.resultHandle);
-      if (input.requestId !== undefined) return await this.pouchi.getSigningRequest(input.requestId);
+      const r = input.resultHandle !== undefined ? await this.pouchi.completeBridgeResult(input.resultHandle) : await this.pouchi.getSigningRequest(input.requestId ?? "");
+      if (r.idempotencyKey?.toLowerCase() !== input.errandRef.toLowerCase()) return "foreign";
+      return r.txHash === undefined ? { status: r.status } : { status: r.status, txHash: r.txHash };
     } catch {
-      // 파우치가 요청 상태를 못 알려 주면 모름으로 둔다 (체인만으로 NA 승인을 확인할 수 없다)
+      return null;
     }
-    return null;
-  }
-
-  private async requestStatusOf(input: JudgeInput): Promise<"pending" | "approved" | "rejected" | "expired" | "none"> {
-    return (await this.requestResult(input))?.status ?? "none";
   }
 
   private async findLog(errandRef: Hex, name: "ErrandPaid" | "ErrandRefunded"): Promise<(LogFact & { args: Record<string, unknown> }) | null> {

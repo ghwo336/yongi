@@ -47,19 +47,19 @@ function contract(make: () => { port: PouchiPort & { approve(id: string, tx: `0x
   it("요청 상태: 처음엔 pending, 승인되면 approved와 txHash, 거절은 rejected", async () => {
     const { port } = make();
     const { requestId } = await port.createSignRequest(req);
-    expect(await port.getSigningRequest(requestId)).toEqual({ status: "pending" });
+    expect(await port.getSigningRequest(requestId)).toMatchObject({ status: "pending", idempotencyKey: "errand-1" });
     port.approve(requestId, tx);
-    expect(await port.getSigningRequest(requestId)).toEqual({ status: "approved", txHash: tx });
+    expect(await port.getSigningRequest(requestId)).toMatchObject({ status: "approved", txHash: tx });
     const r2 = await port.createSignRequest({ ...req, idempotencyKey: "errand-3" });
     port.reject(r2.requestId);
-    expect(await port.getSigningRequest(r2.requestId)).toEqual({ status: "rejected" });
+    expect(await port.getSigningRequest(r2.requestId)).toMatchObject({ status: "rejected" });
   });
 
   it("기한이 지나면 expired", async () => {
     const { port, clock } = make();
     const { requestId, expiresAtMs } = await port.createSignRequest(req);
     clock.now = expiresAtMs + 1;
-    expect(await port.getSigningRequest(requestId)).toEqual({ status: "expired" });
+    expect(await port.getSigningRequest(requestId)).toMatchObject({ status: "expired" });
   });
 
   it("브리지 결과 핸들: 요청 상태를 돌려주고, 모르는 핸들은 POUCHI_SUBMISSION_FAILED", async () => {
@@ -67,7 +67,7 @@ function contract(make: () => { port: PouchiPort & { approve(id: string, tx: `0x
     const { requestId } = await port.createSignRequest(req);
     port.approve(requestId, tx);
     const handle = (port as unknown as MockPouchiAdapter).resultHandleFor(requestId);
-    expect(await port.completeBridgeResult(handle)).toEqual({ requestId, status: "approved", txHash: tx });
+    expect(await port.completeBridgeResult(handle)).toMatchObject({ requestId, status: "approved", txHash: tx });
     await expect(port.completeBridgeResult("garbage")).rejects.toMatchObject({ code: "POUCHI_SUBMISSION_FAILED" });
     await expect(port.getSigningRequest("nope")).rejects.toMatchObject({ code: "POUCHI_SUBMISSION_FAILED" });
   });

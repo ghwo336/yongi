@@ -5,7 +5,7 @@ import type { Hex } from "viem";
 import { Logger } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { uuidv7 } from "../../common/ids";
-import { ERRAND_ROUTER_ABI } from "../chain/abi";
+import { ERRAND_ROUTER_ABI, PCL_ERRORS_ABI } from "../chain/abi";
 import type { ChainReader, RouterLog, RouterPayment, SimulateResult } from "../chain/chain-reader";
 import { decodeChainError } from "../chain/decode-chain-error";
 import { MockPouchiAdapter } from "../pouchi/mock-pouchi.adapter";
@@ -80,6 +80,7 @@ function fakeChain(): Fake {
                 : [userOpLog(f.userOp === "other-wallet" ? OTHER_WALLET : WALLET, f.userOp !== "failed")],
           },
     router: {
+      serviceStatus: async () => ({ active: true, enabled: true, perTxCap: 0n, periodLimit: 100_000n * WON, windowSec: 604800, expiresAtMs: 0, used: 96_500n * WON, resetAtMs: 0 }),
       payment: async (ref: Hex): Promise<RouterPayment> =>
         f.payments.get(ref) ?? { payer: WALLET, serviceId: "0x" + "00".repeat(32) as Hex, payee: PAYEE, amount: 0n, paidAtMs: 0, status: "none", quoteHash: "0x" + "00".repeat(32) as Hex },
       logs: async (range: { errandRef?: Hex; names?: readonly string[] }) =>
@@ -154,6 +155,21 @@ describe("PaymentService", () => {
       if (!r.ok) expect(Object.keys(r.chainArgs ?? {})).toEqual(argNames);
     });
 
+    it("기간 한도 초과: 지금까지 쓴 돈은 serviceStatus.used에서 읽는다 (wouldBeUsed에서 계산하지 않는다)", async () => {
+      const data = encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: "ExceededServicePeriodLimit", args: [100_000n * WON, 777_000n * WON, 0n] });
+      f.simulateResult = { ok: false, error: decodeChainError(data) };
+      const r = await svc.preflight(input);
+      expect(r).toMatchObject({ ok: false, code: "CHAIN_SERVICE_PERIOD_LIMIT", blockedContext: { usedAokrw: 96_500n * WON, periodLimitAokrw: 100_000n * WON } });
+    });
+
+    it("한 번에 쓸 돈 초과와 잔액 부족도 읽은 값을 blockedContext로 준다", async () => {
+      const data = encodeErrorResult({ abi: PCL_ERRORS_ABI, errorName: "ExceededAgentTransferLimit", args: [50_000n * WON, 62_000n * WON] });
+      f.simulateResult = { ok: false, error: decodeChainError(data) };
+      expect(await svc.preflight(input)).toMatchObject({ code: "CHAIN_PER_TX_LIMIT", blockedContext: { perTxLimitAokrw: 50_000n * WON } });
+      f.balance = 1n;
+      expect(await svc.preflight(input)).toMatchObject({ code: "CHAIN_INSUFFICIENT_FUNDS", blockedContext: { balanceAokrw: 1n } });
+    });
+
     it("풀 수 없는 되돌림은 INTERNAL (이유를 지어내지 않는다)", async () => {
       f.simulateResult = { ok: false, error: decodeChainError("0xdeadbeef") };
       expect(await svc.preflight(input)).toMatchObject({ ok: false, code: "INTERNAL", chainArgs: {} });
@@ -189,7 +205,8 @@ describe("PaymentService", () => {
 
     it("성공: 결제 기록, ErrandPaid 로그 인자, 성공한 영수증, 이 지갑의 성공한 UserOperationEvent가 카드 값과 같을 때만", async () => {
       paid();
-      expect(await svc.judge(input)).toEqual({ outcome: "confirmed", txHash: TX, logIndex: 3, blockNumber: 42n, paidAtMs: 1_800_000_000_000 });
+      expect(await svc.judge(input)).toEqual({ outcome: "confirmed", txHash: TX, logIndex: 3, blockNumber: 42n, paidAtMs: 1_800_000_000_000, checked: { permission: true } });
+      expect(svc.proofsOf({ checked: { permission: true } }, "예약 서비스")).toEqual([{ kind: "permission", serviceLabel: "예약 서비스" }]);
     });
 
     it("길 NA: 파우치 요청이 approved이고 해시가 같을 때만 성공, 해시가 다르면 풀지 않고 운영 알림", async () => {
@@ -216,14 +233,43 @@ describe("PaymentService", () => {
       expect(await svc.judge({ ...input, txHash: TX })).toEqual({ outcome: "unknown" });
     });
 
-    it("파우치 거절은 체인에 결제가 없을 때만 POUCHI_USER_CANCELLED, 체인에 결제가 있으면 거절 말을 믿지 않는다", async () => {
+    it("파우치 거절은 체인에 결제가 없을 때만 POUCHI_USER_CANCELLED, 체인에 결제가 있으면 거절 말을 믿지 않고 풀지 않은 채 운영 알림", async () => {
       const { requestId } = await pouchi.createSignRequest({ to: ROUTER, value: 1n, data: "0x", idempotencyKey: ref, title: "t" });
       pouchi.reject(requestId);
       expect(await svc.judge({ ...input, requestId })).toMatchObject({ outcome: "failed", code: "POUCHI_USER_CANCELLED" });
       paid();
       const log = alerts();
-      const r = await svc.judge({ ...input, requestId });
-      expect(r.outcome).not.toBe("failed");
+      expect(await svc.judge({ ...input, requestId })).toEqual({ outcome: "unknown" });
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(String(log.mock.calls[0]?.[0])).toContain("운영 알림");
+      log.mockRestore();
+    });
+
+    it("체인에 결제가 있는데 파우치 요청이 아직 pending이어도 풀지 않고 운영 알림 (승인 상태가 아니다)", async () => {
+      const log = alerts();
+      paid();
+      const { requestId } = await pouchi.createSignRequest({ to: ROUTER, value: 1n, data: "0x", idempotencyKey: ref, title: "t" });
+      expect(await svc.judge({ ...input, requestId })).toEqual({ outcome: "unknown" });
+      expect(log).toHaveBeenCalledTimes(1);
+      log.mockRestore();
+    });
+
+    it("앱이 보낸 요청 id, 핸들이 이 심부름의 것이 아니면 쓰지 않는다: 남의 거절 요청으로 심부름을 실패시키지 않는다", async () => {
+      const own = await pouchi.createSignRequest({ to: ROUTER, value: 1n, data: "0x", idempotencyKey: ref, title: "t" });
+      const foreign = await pouchi.createSignRequest({ to: ROUTER, value: 1n, data: "0x", idempotencyKey: "errand-of-someone-else", title: "t" });
+      pouchi.reject(foreign.requestId);
+      // 체인에 결제 없음, 내 요청은 pending: 남의 거절 핸들이어도 실패가 아니다
+      expect(await svc.judge({ ...input, requestId: foreign.requestId })).toEqual({ outcome: "unknown" });
+      expect(await svc.judge({ ...input, resultHandle: pouchi.resultHandleFor(foreign.requestId) })).toEqual({ outcome: "unknown" });
+      expect(await svc.judge({ ...input, requestId: own.requestId })).toEqual({ outcome: "unknown" });
+      // 체인에 결제가 있으면 남의 요청은 승인이어도 인정하지 않고 알림
+      const log = alerts();
+      pouchi.approve(foreign.requestId, TX);
+      paid();
+      expect(await svc.judge({ ...input, requestId: foreign.requestId })).toEqual({ outcome: "unknown" });
+      expect(String(log.mock.calls.at(-1)?.[0])).toContain("이 심부름의 것이 아니다");
+      pouchi.approve(own.requestId, TX);
+      expect(await svc.judge({ ...input, requestId: own.requestId })).toMatchObject({ outcome: "confirmed" });
       log.mockRestore();
     });
 
@@ -328,10 +374,10 @@ describe("PaymentService", () => {
       const r = svc.toReceipt({
         ...base,
         kind: "pay",
-        proofs: [{ kind: "permission", serviceLabel: "예약 서비스" }, { kind: "perTxLimit", limitAokrw: 50_000n * WON }, { kind: "identity" }],
+        proofs: [{ kind: "permission", serviceLabel: "예약 서비스" }, { kind: "perTxLimit", limitAokrw: 50_000n * WON }],
       });
       expect(r).toMatchObject({ kind: "pay", amount: "20,000원", fromText: "내 지갑 0x0000…00b2", toText: "예약 서비스 0x0000…00d4" });
-      expect(r.proofs).toEqual(["예약 서비스에 준 권한 안", "한 번에 쓸 돈 50,000원 안", "본인 인증한 사람의 용이"]);
+      expect(r.proofs).toEqual(["예약 서비스에 준 권한 안", "한 번에 쓸 돈 50,000원 안"]);
       expect(r.txHashShort).toMatch(/^0x[0-9a-f]{4}…[0-9a-f]{4}$/);
       expect(r.explorerUrl).toContain("/tx/" + TX);
     });

@@ -68,12 +68,12 @@ export class MockPouchiAdapter implements PouchiPort {
     return { requestId, expiresAtMs: stored.expiresAtMs };
   }
 
-  async getSigningRequest(requestId: string): Promise<{ status: SigningStatus; txHash?: Hex }> {
+  async getSigningRequest(requestId: string): Promise<{ status: SigningStatus; txHash?: Hex; idempotencyKey?: string }> {
     const r = this.mustFind(requestId);
     return this.view(r);
   }
 
-  async completeBridgeResult(resultHandle: string): Promise<{ requestId: string; status: SigningStatus; txHash?: Hex }> {
+  async completeBridgeResult(resultHandle: string): Promise<{ requestId: string; status: SigningStatus; txHash?: Hex; idempotencyKey?: string }> {
     if (!resultHandle.startsWith(MOCK_RESULT_PREFIX)) throw new AppError("POUCHI_SUBMISSION_FAILED", "알 수 없는 결과 핸들");
     const r = this.mustFind(resultHandle.slice(MOCK_RESULT_PREFIX.length));
     return { requestId: r.requestId, ...this.view(r) };
@@ -99,9 +99,9 @@ export class MockPouchiAdapter implements PouchiPort {
     return MOCK_RESULT_PREFIX + requestId;
   }
 
-  private view(r: StoredRequest): { status: SigningStatus; txHash?: Hex } {
+  private view(r: StoredRequest): { status: SigningStatus; txHash?: Hex; idempotencyKey?: string } {
     const status: SigningStatus = r.status === "pending" && this.clock.nowMs() > r.expiresAtMs ? "expired" : r.status;
-    return r.txHash === undefined || status !== "approved" ? { status } : { status, txHash: r.txHash };
+    return r.txHash === undefined || status !== "approved" ? { status, idempotencyKey: r.idempotencyKey } : { status, txHash: r.txHash, idempotencyKey: r.idempotencyKey };
   }
 
   private mustFind(requestId: string): StoredRequest {
