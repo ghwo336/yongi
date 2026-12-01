@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type { ChatHistoryItem, StoredChatEvent } from "@yongi/shared";
+import { SseHttpError } from "../../../lib/sse";
 import type { SseFrame, SseRequest, SseTransport } from "../../../lib/sse";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
@@ -160,5 +161,70 @@ describe("Home (대화 화면)", () => {
     await waitFor(() => expect(useDraftStore.getState().draft).toBe("예약해 줘"));
     expect(screen.getAllByText("예약해 줘").length).toBeGreaterThanOrEqual(1);
     expect(requests.filter((r) => r.method === "POST")).toHaveLength(1);
+  });
+
+  it("네트워크 오류 뒤 같은 글을 다시 보내면 같은 clientMessageId, 말풍선은 하나 (사람이 다시 누를 때만)", async () => {
+    let attempts = 0;
+    const { requests } = await renderChat({
+      post: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new TypeError("network lost");
+      },
+    });
+    await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
+    await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "다시 보낼 말");
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(useDraftStore.getState().draft).toBe("다시 보낼 말"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(requests.filter((r) => r.method === "POST")).toHaveLength(1);
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(requests.filter((r) => r.method === "POST")).toHaveLength(2));
+    const ids = requests.filter((r) => r.method === "POST").map((r) => (JSON.parse(r.body ?? "{}") as { clientMessageId: string }).clientMessageId);
+    expect(ids[0]).toBe(ids[1]);
+    expect(screen.getAllByText("다시 보낼 말")).toHaveLength(1);
+  });
+
+  it("POST가 401이면 세션 거절로 알린다 (글은 입력칸에 돌아온다)", async () => {
+    const { app } = await renderChat({
+      post: async () => {
+        throw new SseHttpError(401);
+      },
+    });
+    await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
+    await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "세션 만료 시험");
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(app.onAuthRequired).toHaveBeenCalledTimes(1));
+    expect(useDraftStore.getState().draft).toBe("세션 만료 시험");
+  });
+
+  it("저장된 말이 오면 토큰 초안은 지워져 같은 글이 겹쳐 보이지 않는다", async () => {
+    await renderChat({
+      post: async (_request, onFrame) => {
+        onFrame({ data: JSON.stringify({ type: "token", text: "초안 글" }) });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        onFrame(frame("e7", say("m7", "초안 글")));
+        await new Promise<void>(() => undefined);
+      },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "점심 늘 먹던 걸로 시켜 줘" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "점심 늘 먹던 걸로 시켜 줘" }));
+    await waitFor(() => expect(screen.getByText("초안 글")).toBeTruthy());
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(screen.getAllByText("초안 글")).toHaveLength(1);
+  });
+
+  it("화면이 사라지면 진행 중인 보내기를 끊는다", async () => {
+    let signal: AbortSignal | undefined;
+    const view = await renderChat({
+      post: async (request) => {
+        signal = request.signal;
+        await new Promise<void>(() => undefined);
+      },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "점심 늘 먹던 걸로 시켜 줘" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "점심 늘 먹던 걸로 시켜 줘" }));
+    await waitFor(() => expect(signal).toBeDefined());
+    await view.unmount();
+    expect(signal?.aborted).toBe(true);
   });
 });

@@ -34,4 +34,15 @@ describe("토큰 묶기", () => {
     frames[0]?.();
     expect(flush.mock.calls).toEqual([["끝"]]);
   });
+
+  it("cancel은 모아 둔 것을 버린다", () => {
+    const flush = jest.fn();
+    const frames: (() => void)[] = [];
+    const batcher = createTokenBatcher(flush, (run) => frames.push(run));
+    batcher.push("버릴 것");
+    batcher.cancel();
+    frames[0]?.();
+    batcher.flushNow();
+    expect(flush).not.toHaveBeenCalled();
+  });
 });

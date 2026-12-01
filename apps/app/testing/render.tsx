@@ -36,11 +36,13 @@ export type TestApp = {
   services: AppServices;
   push: jest.Mocked<PushAdapter>;
   identity: jest.Mocked<IdentityAdapter>;
+  onAuthRequired: jest.Mock;
 };
 
 /** 목 서비스 묶음. 시험마다 필요한 것만 덮어쓴다. */
 export function createTestApp(overrides: { handlers?: Record<string, MockHandler>; sse?: SseTransport } = {}): TestApp {
-  const mockApi = createMockApi(overrides.handlers ?? {});
+  const onAuthRequired = jest.fn();
+  const mockApi = createMockApi(overrides.handlers ?? {}, { onAuthRequired });
   const session = createSessionStore(memoryStorage());
   const pouchi = createMockPouchi();
   pouchi.configure({ apiUrl: "x", tenantId: "t", returnUrl: "r", chainId: FAKE_CHAIN });
@@ -54,7 +56,7 @@ export function createTestApp(overrides: { handlers?: Record<string, MockHandler
     push,
     identity,
   };
-  return { mockApi, session, pouchi, services, push, identity };
+  return { mockApi, session, pouchi, services, push, identity, onAuthRequired };
 }
 
 /** 컨테이너를 서비스, 쿼리 캐시와 함께 그린다. */

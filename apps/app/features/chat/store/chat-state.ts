@@ -3,10 +3,11 @@ import type { ChatHistoryItem, StoredChatEvent } from "@yongi/shared";
 /**
  * 대화 캐시 한 곳 (structure.md "카드 상태는 대화 캐시 하나에서"). 1a는 목록과 입력 중인 용이 말(draft)만 다룬다.
  * 카드 수명(살아 있음, 씀, 지남), busyKey, 보류 카드는 카드 컨테이너와 함께 1b에서 이 리듀서에 더한다.
- * 항목은 오래된 것부터. 확정된 항목은 eventId(UUID v7, 시간순) 순서, 아직 서버가 받았는지 모르는 내 말(pending)은 맨 뒤.
+ * 항목은 오래된 것부터. 확정된 항목은 eventId(UUID v7, 시간순) 순서. 아직 서버가 받았는지 모르는 내 말(pending)은
+ * 보낼 때 마지막으로 받은 eventId(anchor) 바로 뒤에 둔다: 그 뒤에 온 용이 말이 내 말풍선 앞으로 끼어들지 않는다.
  */
 export type ChatItem =
-  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean }
+  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; anchor?: string }
   | { kind: "event"; key: string; eventId: string; event: StoredChatEvent };
 
 export type ChatState = {
@@ -37,7 +38,18 @@ function bigger(a: string | undefined, b: string): string {
 function normalize(items: ChatItem[]): ChatItem[] {
   const sure = items.filter(confirmed).sort((x, y) => (x.eventId < y.eventId ? -1 : x.eventId > y.eventId ? 1 : 0));
   const pending = items.filter((item) => !confirmed(item));
-  return [...sure, ...pending];
+  const slot = (item: ChatItem): number => {
+    const anchor = item.kind === "user" ? item.anchor : undefined;
+    return anchor === undefined ? 0 : sure.filter((other) => other.eventId <= anchor).length;
+  };
+  const slots = pending.map((item) => ({ item, at: slot(item) }));
+  const out: ChatItem[] = [];
+  for (let k = 0; k <= sure.length; k += 1) {
+    for (const entry of slots) if (entry.at === k) out.push(entry.item);
+    const next = sure[k];
+    if (next) out.push(next);
+  }
+  return out;
 }
 
 function addConfirmed(state: ChatState, eventId: string, build: () => ChatItem, clientMessageId?: string): ChatState {
@@ -70,9 +82,24 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         action.clientMessageId,
       );
     case "userSent": {
-      if (state.items.some((item) => item.kind === "user" && item.clientMessageId === action.clientMessageId)) return state;
-      const item: ChatItem = { kind: "user", key: "pending:" + action.clientMessageId, clientMessageId: action.clientMessageId, text: action.text, pending: true, failed: false };
-      return { ...state, items: [...state.items, item] };
+      const existing = state.items.findIndex((item) => item.kind === "user" && item.clientMessageId === action.clientMessageId);
+      if (existing !== -1) {
+        // 같은 clientMessageId로 다시 보냄 (네트워크 오류 뒤): 새 말풍선 없이 그 말풍선이 다시 보내는 중이 된다
+        const items = [...state.items];
+        const mine = items[existing];
+        if (mine && mine.kind === "user" && mine.eventId === undefined) items[existing] = { ...mine, pending: true, failed: false };
+        return { ...state, items };
+      }
+      const item: ChatItem = {
+        kind: "user",
+        key: "pending:" + action.clientMessageId,
+        clientMessageId: action.clientMessageId,
+        text: action.text,
+        pending: true,
+        failed: false,
+        ...(state.lastEventId !== undefined ? { anchor: state.lastEventId } : {}),
+      };
+      return { ...state, items: normalize([...state.items, item]) };
     }
     case "sendFailed":
       return {

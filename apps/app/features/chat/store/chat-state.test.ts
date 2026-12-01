@@ -44,10 +44,29 @@ describe("대화 리듀서", () => {
     expect(state.items[0]).toMatchObject({ kind: "user", eventId: "e1", pending: false });
   });
 
-  it("확정 전의 내 말은 항상 맨 뒤", () => {
-    let state = chatReducer(emptyChatState, { type: "userSent", clientMessageId: "c1", text: "또" });
-    state = chatReducer(state, { type: "event", eventId: "e1", event: say("m1", "a") });
-    expect(ids(state)).toEqual(["e1", "pending:c1"]);
+  it("확정 전의 내 말은 보낼 때까지 받은 것 뒤, 그 뒤에 온 용이 말 앞에 선다", () => {
+    let state = chatReducer(emptyChatState, { type: "event", eventId: "e1", event: say("m1", "옛 말") });
+    state = chatReducer(state, { type: "userSent", clientMessageId: "c1", text: "또" });
+    state = chatReducer(state, { type: "event", eventId: "e3", event: say("m3", "내 말에 대한 답") });
+    expect(ids(state)).toEqual(["e1", "pending:c1", "e3"]);
+    // 기록이 내 말을 확정하면 그 자리가 eventId로 굳는다
+    state = chatReducer(state, { type: "history", messages: [hist("e2", { type: "user", text: "또", clientMessageId: "c1" })] });
+    expect(ids(state)).toEqual(["e1", "e2", "e3"]);
+  });
+
+  it("빈 대화에서 보낸 말도 그 뒤에 온 답 앞에 선다, 말이 둘이면 보낸 순서", () => {
+    let state = chatReducer(emptyChatState, { type: "userSent", clientMessageId: "c1", text: "하나" });
+    state = chatReducer(state, { type: "userSent", clientMessageId: "c2", text: "둘" });
+    state = chatReducer(state, { type: "event", eventId: "e1", event: say("m1", "답") });
+    expect(ids(state)).toEqual(["pending:c1", "pending:c2", "e1"]);
+  });
+
+  it("같은 clientMessageId로 다시 보내면 말풍선은 하나, 다시 보내는 중이 된다", () => {
+    let state = chatReducer(emptyChatState, { type: "userSent", clientMessageId: "c1", text: "x" });
+    state = chatReducer(state, { type: "sendFailed", clientMessageId: "c1" });
+    state = chatReducer(state, { type: "userSent", clientMessageId: "c1", text: "x" });
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]).toMatchObject({ pending: true, failed: false });
   });
 
   it("보내기 실패는 말풍선을 두고 표시만 한다", () => {
