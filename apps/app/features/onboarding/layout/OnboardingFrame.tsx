@@ -1,3 +1,4 @@
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 폴더는 없어진다.
 import { StyleSheet, View } from "react-native";
 import type { ReactNode } from "react";
 import { color } from "@yongi/ui";
@@ -34,6 +35,7 @@ export function OnboardingFrame({ head, centered, gap, bottom, bottomGap = 4, ch
   );
 }
 
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.bg },
   content: { flex: 1 },

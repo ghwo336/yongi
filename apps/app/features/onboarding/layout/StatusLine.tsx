@@ -1,3 +1,4 @@
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 폴더는 없어진다.
 import { StyleSheet, Text, View } from "react-native";
 import { color, fontFamily, fontSize, size } from "@yongi/ui";
 
@@ -13,6 +14,7 @@ export function StatusLine({ text }: { text: string }) {
   );
 }
 
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
   status: { height: size.blockHeight, alignItems: "center", justifyContent: "center" },
   text: { fontFamily, fontSize: fontSize.body, color: color.muted },

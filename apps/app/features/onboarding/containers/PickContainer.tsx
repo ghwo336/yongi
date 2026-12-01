@@ -93,6 +93,7 @@ export function PickContainer() {
   );
 }
 
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
   intro: { gap: 8 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
