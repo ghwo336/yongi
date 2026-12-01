@@ -325,7 +325,11 @@ describe("브리지 결과 글자 모양", () => {
     for (const bad of ["a.b", "a.%%.c", envelopeOf({ flow: "sign" }), envelopeOf({ requestId: 1, flow: "sign" })]) expect(peekEnvelope(bad)).toBeNull();
   });
 
-  it("앱의 네이티브 모듈이 쓰는 접두사와 같다", () => {
+  it("앱의 네이티브 모듈이 같은 입력으로 만드는 글자와 같다 (packages/pouchi-native/src/real.test.ts가 같은 값을 쓴다)", () => {
     expect(BRIDGE_HANDLE_PREFIX).toBe("pouchi-bridge:v1:");
+    const fromApp = "pouchi-bridge:v1:eyJlbnZlbG9wZSI6ImEuYi5jIiwiY29kZVZlcmlmaWVyIjoidnYt7ZWc6riAIiwicmVxdWVzdElkIjoicDEuZXlKMElqb2lkR2t0TVNKOS5tYWMifQ";
+    const h = { envelope: "a.b.c", codeVerifier: "vv-한글", requestId: "p1.eyJ0IjoidGktMSJ9.mac" };
+    expect(encodeBridgeHandle(h)).toBe(fromApp);
+    expect(decodeBridgeHandle(fromApp)).toEqual(h);
   });
 });

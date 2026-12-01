@@ -1,0 +1,25 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.yongipouchi'
+version = '0.0.0'
+
+android {
+  namespace "expo.modules.yongipouchi"
+  defaultConfig {
+    versionCode 1
+    versionName '0.0.0'
+  }
+}
+
+repositories {
+  // 파우치 SDK 배포 저장소 (native-sdk.cjs의 android.maven과 같은 값, config plugin도 프로젝트 저장소에 같은 주소를 더한다)
+  maven { url = uri('https://auth.pouchi.io/downloads/maven') }
+}
+
+dependencies {
+  // native-sdk.cjs의 android.artifact와 같은 값 (시험이 맞는지 본다)
+  implementation 'io.pouchi:pouchi-bridge:0.1.0-beta.7'
+}
