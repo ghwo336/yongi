@@ -46,6 +46,8 @@ contract RouterHandler is Test {
     mapping(bytes32 => uint256) public ghostSum;
     mapping(address => mapping(bytes32 => bytes32)) public lastKey;
     bytes32[32] public payKey;
+    uint256[32] public payTime;
+    mapping(address => mapping(bytes32 => uint256)) public ghostSetAt; // 창 길이를 마지막으로 바꾼 시각
     // 유령: 돈 흐름
     mapping(address => uint256) public paidTo; // payee 가 결제로 받은 합계
     mapping(address => uint256) public refundedBy; // payee 가 환불로 낸 합계
@@ -85,6 +87,7 @@ contract RouterHandler is Test {
                 vm.prank(who);
                 router.setServiceLimit(sid, true, 0, 100 ether, 1 days, 0);
                 epoch[who][sid] += 1;
+                ghostSetAt[who][sid] = block.timestamp;
                 mirror[who][sid] = ErrandRouter.UserService(true, 0, 100 ether, 1 days, 0);
                 maxLimitEver[who][sid] = 100 ether;
             }
@@ -118,6 +121,7 @@ contract RouterHandler is Test {
             if (mirror[who][sid].windowSec != win) {
                 epoch[who][sid] += 1;
                 lastKey[who][sid] = bytes32(0);
+                ghostSetAt[who][sid] = block.timestamp;
             }
             mirror[who][sid] = ErrandRouter.UserService(enabled, c, l, win, e);
             if (l > maxLimitEver[who][sid]) maxLimitEver[who][sid] = l;
@@ -167,6 +171,7 @@ contract RouterHandler is Test {
             bytes32 key = keccak256(abi.encode(who, sid, win, (block.timestamp / win) * win, epoch[who][sid]));
             ghostSum[key] += v;
             payKey[i] = key;
+            payTime[i] = block.timestamp;
             lastKey[who][sid] = key;
             if (ghostSum[key] > mirror[who][sid].periodLimit) periodViolation = true;
         } catch {
@@ -194,7 +199,8 @@ contract RouterHandler is Test {
         if (!ok) refundFail += 1;
         if (ok) {
             refundOk += 1;
-            ghostSum[payKey[i]] -= amount;
+            // 창 길이를 바꾼 같은 초 이전의 결제는 지금 창 사용량에 들어간 적이 없다 (위키 규칙, 같은 초는 돌려주지 않음)
+            if (payTime[i] > ghostSetAt[payer][psid]) ghostSum[payKey[i]] -= amount;
             refundCount[i] += 1;
             refundedBy[p] += amount;
             refundedTo[payer] += amount;
@@ -386,20 +392,30 @@ contract InvariantsTest is RouterBase {
         assertEq(owner.balance, FUNDS, "owner balance");
     }
 
-    /// 한 번 돌 때마다 결제가 실제로 지나갔는지 본다 (아무 것도 안 하는 인바리언트가 되지 않게).
-    /// INVARIANT_STATS=true 로 돌리면 횟수를 출력한다.
+    /// 아무 것도 안 하는 인바리언트가 되지 않게 결제와 환불 횟수를 센다. 실행(run) 사이에 상태가 되돌려지므로
+    /// 환경 변수로 누적하고, 50번 넘게 돈 뒤에는 실행당 평균 결제 1회 이상, 환불 0.25회 이상을 요구한다.
+    /// INVARIANT_STATS=true 로 돌리면 누적 횟수를 출력한다.
     function afterInvariant() public {
-        assertGe(handler.payOk(), 1, "run had no successful pay");
+        uint256 runs = vm.envOr("STAT_RUNS", uint256(0)) + 1;
+        uint256 pays = vm.envOr("STAT_PAY_OK", uint256(0)) + handler.payOk();
+        uint256 payFails = vm.envOr("STAT_PAY_FAIL", uint256(0)) + handler.payFail();
+        uint256 refunds = vm.envOr("STAT_REFUND_OK", uint256(0)) + handler.refundOk();
+        uint256 refundFails = vm.envOr("STAT_REFUND_FAIL", uint256(0)) + handler.refundFail();
+        vm.setEnv("STAT_RUNS", vm.toString(runs));
+        vm.setEnv("STAT_PAY_OK", vm.toString(pays));
+        vm.setEnv("STAT_PAY_FAIL", vm.toString(payFails));
+        vm.setEnv("STAT_REFUND_OK", vm.toString(refunds));
+        vm.setEnv("STAT_REFUND_FAIL", vm.toString(refundFails));
+        if (runs >= 50) {
+            assertGe(pays, runs, "too few successful pays");
+            assertGe(refunds * 4, runs, "too few successful refunds");
+        }
         if (vm.envOr("INVARIANT_STATS", false)) {
-            // 실행(run) 사이에 상태가 되돌려지므로 환경 변수로 누적한다
-            vm.setEnv("STAT_PAY_OK", vm.toString(vm.envOr("STAT_PAY_OK", uint256(0)) + handler.payOk()));
-            vm.setEnv("STAT_PAY_FAIL", vm.toString(vm.envOr("STAT_PAY_FAIL", uint256(0)) + handler.payFail()));
-            vm.setEnv("STAT_REFUND_OK", vm.toString(vm.envOr("STAT_REFUND_OK", uint256(0)) + handler.refundOk()));
-            vm.setEnv("STAT_REFUND_FAIL", vm.toString(vm.envOr("STAT_REFUND_FAIL", uint256(0)) + handler.refundFail()));
-            emit log_named_uint("STATS payOk", vm.envUint("STAT_PAY_OK"));
-            emit log_named_uint("STATS payFail", vm.envUint("STAT_PAY_FAIL"));
-            emit log_named_uint("STATS refundOk", vm.envUint("STAT_REFUND_OK"));
-            emit log_named_uint("STATS refundFail", vm.envUint("STAT_REFUND_FAIL"));
+            emit log_named_uint("STATS runs", runs);
+            emit log_named_uint("STATS payOk", pays);
+            emit log_named_uint("STATS payFail", payFails);
+            emit log_named_uint("STATS refundOk", refunds);
+            emit log_named_uint("STATS refundFail", refundFails);
         }
     }
 

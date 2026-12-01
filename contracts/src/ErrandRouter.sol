@@ -232,12 +232,13 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
         address payer = p.payer;
 
         // 결제가 지금 창 안에 있고 창 길이를 바꾼 뒤의 결제일 때만 사용량을 돌려준다.
-        // (창을 바꾸기 전 결제는 지금 창 사용량에 들어간 적이 없다.)
+        // (창을 바꾸기 전 결제는 지금 창 사용량에 들어간 적이 없다. 창을 바꾼 같은 초의 결제는 앞뒤를 가릴 수 없어
+        // 돌려주지 않는다. 사용량이 한도를 넘게 되는 쪽보다 안전하다.)
         UserService storage us = userServices[payer][p.serviceId];
         uint64 windowSec = us.windowSec;
         if (windowSec != 0) {
             Usage storage u = usage[payer][p.serviceId];
-            if (u.windowStart == uint64((uint256(p.paidAt) / windowSec) * windowSec) && p.paidAt >= u.windowSetAt) {
+            if (u.windowStart == uint64((uint256(p.paidAt) / windowSec) * windowSec) && p.paidAt > u.windowSetAt) {
                 u.used = u.used > amount ? u.used - amount : 0;
             }
         }

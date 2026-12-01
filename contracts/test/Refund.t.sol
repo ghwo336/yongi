@@ -83,12 +83,23 @@ contract RefundTest is RouterBase {
     }
 
     function test_refund_restoresUsage_sameWindow() public {
+        vm.warp(block.timestamp + 1); // 한도를 쓴 초와 결제한 초가 같으면 돌려주지 않는다 (아래 시험)
+        vm.prank(user);
+        router.pay{value: 1 ether}(SERVICE, keccak256("later"), QUOTE);
+        vm.prank(payee);
+        router.refund{value: 1 ether}(keccak256("later"));
+        (,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
+        assertEq(used, 10 ether); // 11 에서 1 만큼 돌려받았다
+    }
+
+    // 창 길이를 바꾼 같은 초의 결제는 돌려주지 않는다 (보수적)
+    function test_refund_sameSecondAsWindowSet_doesNotRestore() public {
         (,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
         assertEq(used, 10 ether);
         vm.prank(payee);
         router.refund{value: 10 ether}(REF);
         (,,,,, used,) = router.serviceStatus(user, SERVICE);
-        assertEq(used, 0);
+        assertEq(used, 10 ether);
     }
 
     function test_refund_doesNotRestoreUsage_otherWindow() public {
