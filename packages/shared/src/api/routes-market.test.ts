@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import { ADMIN_ROUTES, AdminNumberCreateBodySchema, DisputeBodySchema, MARKET_ROUTES, PatchListingBodySchema, RateBodySchema } from "./routes-market";
+import { pathParamNames, routeKey } from "./route";
+import type { RouteDef } from "./route";
+
+function roundTrip<T>(schema: { parse(v: unknown): T }, value: T): T {
+  return schema.parse(JSON.parse(JSON.stringify(value)));
+}
+
+describe("중고, 용이끼리 요청", () => {
+  it("매물 고치기: 최저가는 aokrw 문자열, 응답에는 floorSet 표시만", () => {
+    const body = { title: "자전거", floor: "40000000000000000000000", slots: ["토 오후"], photoIds: ["p1"] };
+    expect(roundTrip(PatchListingBodySchema, body)).toEqual(body);
+    expect(PatchListingBodySchema.safeParse({ floor: 40000 }).success).toBe(false);
+    expect(PatchListingBodySchema.safeParse({ floor: "4만 원" }).success).toBe(false);
+  });
+
+  it("이의: 사유 네 가지", () => {
+    for (const reason of ["not_as_described", "broken", "missing_parts", "other"] as const) {
+      expect(roundTrip(DisputeBodySchema, { reason, note: "n", photoIds: ["p"] })).toEqual({ reason, note: "n", photoIds: ["p"] });
+    }
+    expect(DisputeBodySchema.safeParse({ reason: "changed_mind" }).success).toBe(false);
+  });
+
+  it("별점 1~5", () => {
+    expect(RateBodySchema.safeParse({ stars: 5 }).success).toBe(true);
+    expect(RateBodySchema.safeParse({ stars: 0 }).success).toBe(false);
+    expect(RateBodySchema.safeParse({ stars: 6 }).success).toBe(false);
+  });
+
+  it("막은 사람 응답에는 용이 이름, 종, 평판, userId뿐", () => {
+    const res = { blocked: [{ userId: "u2", yongiName: "별똥", species: "star" as const, reputation: { deals: 1, stars: 4, noShows: 0, verified: false } }] };
+    expect(roundTrip(MARKET_ROUTES.peerBlocksList.response.schema, res)).toEqual(res);
+  });
+
+  it("내 매물 화면 응답", () => {
+    const res = { listings: [], wants: [{ id: "w1", errandId: "e1", summary: "자전거", conditions: ["10만 원 이하"], area: "성수동", status: "wanting" as const }], deals: [] };
+    expect(roundTrip(MARKET_ROUTES.marketMine.response.schema, res)).toEqual(res);
+  });
+
+  it("사진 올리기는 multipart", () => {
+    expect(MARKET_ROUTES.marketPhotos.multipart).toBe(true);
+    expect("body" in MARKET_ROUTES.marketPhotos).toBe(false);
+  });
+});
+
+describe("운영 요청", () => {
+  it("번호 추가: E.164, 목적 셋", () => {
+    const body = { label: "성수 식당", e164: "+8221234567", purpose: "shop" as const, placeRef: "p1" };
+    expect(roundTrip(AdminNumberCreateBodySchema, body)).toEqual(body);
+    expect(AdminNumberCreateBodySchema.safeParse({ ...body, e164: "02-123-4567" }).success).toBe(false);
+    expect(AdminNumberCreateBodySchema.safeParse({ ...body, purpose: "spam" }).success).toBe(false);
+  });
+
+  it("번호 응답에는 원문이 없다 (끝 4자리만)", () => {
+    const parsed = ADMIN_ROUTES.adminNumbersList.response.schema.parse({
+      numbers: [{ id: "n1", label: "식당", last4: "4567", purpose: "shop", active: true, e164: "+8221234567" }],
+    }) as { numbers: Record<string, unknown>[] };
+    expect(Object.keys(parsed.numbers[0] ?? {}).sort()).toEqual(["active", "id", "label", "last4", "purpose"]);
+  });
+
+  it("번호 고치기: placeRef는 null로 지울 수 있다", () => {
+    expect(roundTrip(ADMIN_ROUTES.adminNumbersPatch.body, { placeRef: null, active: false })).toEqual({ placeRef: null, active: false });
+  });
+
+  it("목 스위치: 일부 칸만, serviceId는 -mock 넷만", () => {
+    const body = { rejectRate: 0.5, priceChanged: true };
+    expect(roundTrip(ADMIN_ROUTES.adminMocks.body, body)).toEqual(body);
+    expect(ADMIN_ROUTES.adminMocks.body.safeParse({ rejectRate: 2 }).success).toBe(false);
+    expect(ADMIN_ROUTES.adminMocks.params.safeParse({ serviceId: "order-mock" }).success).toBe(true);
+    expect(ADMIN_ROUTES.adminMocks.params.safeParse({ serviceId: "market" }).success).toBe(false);
+  });
+
+  it("분쟁 판정은 메모 필수 (audit_log)", () => {
+    expect(ADMIN_ROUTES.adminMarketResolve.body.safeParse({ toSeller: true, note: "" }).success).toBe(false);
+    expect(roundTrip(ADMIN_ROUTES.adminMarketResolve.body, { toSeller: false, note: "사진 확인" })).toEqual({ toSeller: false, note: "사진 확인" });
+  });
+
+  it("health는 인증 없음, deep은 운영자", () => {
+    expect(ADMIN_ROUTES.health.auth).toBe("none");
+    expect(ADMIN_ROUTES.healthDeep.auth).toBe("admin");
+    const deep = { ok: true, db: true, rpcLastBlockAtMs: 1, bridge: true, queueBacklog: 0 };
+    expect(roundTrip(ADMIN_ROUTES.healthDeep.response.schema, deep)).toEqual(deep);
+  });
+});
+
+describe("중고, 용이끼리, 운영 경로 목록 (api.md)", () => {
+  const market: RouteDef[] = Object.values(MARKET_ROUTES);
+  const admin: RouteDef[] = Object.values(ADMIN_ROUTES);
+  it("중고와 용이끼리 열여섯, 운영과 헬스 일곱", () => {
+    expect(market).toHaveLength(16);
+    expect(admin.map(routeKey).sort()).toEqual(
+      [
+        "api POST /admin/market/deals/:id/resolve", "api GET /health", "api GET /health/deep", "api GET /admin/numbers",
+        "api POST /admin/numbers", "api PATCH /admin/numbers/:id", "api POST /admin/mocks/:serviceId",
+      ].sort(),
+    );
+  });
+  it("동적 칸마다 params, 운영 경로는 운영자 가드 (health 제외)", () => {
+    for (const d of [...market, ...admin]) if (pathParamNames(d.path).length > 0) expect(d.params).toBeDefined();
+    for (const d of market) expect(d.auth).toBe("session");
+    for (const d of admin) if (d.path !== "/health") expect(d.auth).toBe("admin");
+  });
+});
