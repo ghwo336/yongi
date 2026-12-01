@@ -84,14 +84,11 @@ contract PayTest is RouterBase {
         router.pay{value: 1 ether}(OTHER_SERVICE, REF, QUOTE);
     }
 
-    function test_pay_3_serviceInactive_activeFlagWithoutPayee() public {
-        // 소유자가 등록 없이 켬 표시만 해도 payee 가 없으면 돈이 나가지 않는다
+    function test_pay_3_serviceInactive_cannotActivateUnregistered() public {
+        // 등록 없이 켬 표시만 하는 길은 없다
         vm.prank(owner);
-        router.setServiceActive(OTHER_SERVICE, true);
-        _grant(user, OTHER_SERVICE, 0, 100 ether, DAY, 0);
-        vm.prank(user);
         vm.expectRevert(abi.encodeWithSelector(ErrandRouter.ServiceInactive.selector, OTHER_SERVICE));
-        router.pay{value: 1 ether}(OTHER_SERVICE, REF, QUOTE);
+        router.setServiceActive(OTHER_SERVICE, true);
     }
 
     // 4 사용자 서비스 꺼짐

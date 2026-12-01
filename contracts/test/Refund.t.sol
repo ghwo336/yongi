@@ -199,4 +199,32 @@ contract RefundTest is RouterBase {
         );
         router.pay{value: 10 ether}(SERVICE, keccak256("third"), QUOTE);
     }
+
+    // 회귀 (08b9aef): 같은 초에 결제 p1, 창 길이 바꾸기, 결제 p2, p1 환불. 새 창 사용량은 줄지 않는다.
+    function test_refund_sameSecond_payChangeWindowPayRefund_keepsUsage() public {
+        vm.warp(block.timestamp + 1 hours); // setUp 의 결제와 다른 초에서 시작
+        bytes32 p1 = keccak256("p1");
+        bytes32 p2 = keccak256("p2");
+        vm.prank(user);
+        router.setServiceLimit(SERVICE, true, 0, 10 ether, 1 hours, 0);
+        vm.warp(block.timestamp + 5);
+        // 모두 같은 초
+        vm.prank(user);
+        router.pay{value: 6 ether}(SERVICE, p1, QUOTE);
+        vm.prank(user);
+        router.setServiceLimit(SERVICE, true, 0, 10 ether, 1 days, 0);
+        vm.prank(user);
+        router.pay{value: 6 ether}(SERVICE, p2, QUOTE);
+        vm.prank(payee);
+        router.refund{value: 6 ether}(p1);
+        (,,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
+        assertEq(used, 6 ether);
+        // 사용량이 줄었다면 5 ether 가 들어갔을 것이다
+        uint256 resetAt = ((block.timestamp / 1 days) + 1) * 1 days;
+        vm.prank(user);
+        vm.expectRevert(
+            abi.encodeWithSelector(ErrandRouter.ExceededServicePeriodLimit.selector, 10 ether, 11 ether, resetAt)
+        );
+        router.pay{value: 5 ether}(SERVICE, keccak256("p3"), QUOTE);
+    }
 }

@@ -276,7 +276,7 @@ contract ErrandRouter is Initializable, Ownable2StepUpgradeable, UUPSUpgradeable
             uint64 resetAt
         )
     {
-        active = services[serviceId].active;
+        active = services[serviceId].active && services[serviceId].payee != address(0);
         UserService memory us = userServices[wallet][serviceId];
         enabled = us.enabled;
         perTxCap = us.perTxCap;
@@ -307,6 +307,7 @@ contract ErrandRouter is Initializable, Ownable2StepUpgradeable, UUPSUpgradeable
 
     /// 서비스 정지와 재개. 사용자 돈을 움직이지 못한다.
     function setServiceActive(bytes32 serviceId, bool active) external onlyOwner {
+        if (services[serviceId].payee == address(0)) revert ServiceInactive(serviceId); // 등록한 적 없는 id
         services[serviceId].active = active;
         emit ServiceActiveSet(serviceId, active);
     }

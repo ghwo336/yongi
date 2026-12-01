@@ -159,4 +159,12 @@ contract LimitsTest is RouterBase {
         assertEq(used, 0);
         assertEq(resetAt, 11 * DAY);
     }
+
+    function test_setServiceActive_unregistered_reverts() public {
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(ErrandRouter.ServiceInactive.selector, OTHER_SERVICE));
+        router.setServiceActive(OTHER_SERVICE, true);
+        (bool active,,,,,,,) = router.serviceStatus(user, OTHER_SERVICE);
+        assertFalse(active);
+    }
 }
