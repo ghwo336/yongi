@@ -1,0 +1,9 @@
+{
+  "_note": "시험용 목 데이터. 앞 셋은 시안 reserve-options.md의 값(이름, 시간, 보증금)이다. 넷째 전화 확인 가게는 위키가 이름과 값을 정하지 않아 이 파일이 임시로 둔 값이다.",
+  "places": [
+    { "id": "gangnam-hwaro", "name": "강남 화로", "areas": ["강남역"], "slots": ["19:00"], "depositWon": "20000", "confirmBy": "online" },
+    { "id": "yeoksam-sutbul", "name": "역삼 숯불집", "areas": ["강남역"], "slots": ["19:00"], "depositWon": "30000", "confirmBy": "online" },
+    { "id": "nonhyeon-gogi", "name": "논현 고기상회", "areas": ["강남역"], "slots": ["19:30"], "depositWon": "0", "confirmBy": "online" },
+    { "id": "test-call-shop", "name": "테스트 전화 확인 가게", "areas": ["테스트"], "slots": ["19:00"], "depositWon": "10000", "confirmBy": "call" }
+  ]
+}

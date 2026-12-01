@@ -1,0 +1,23 @@
+# reservation-mock: 식당 예약 (목)
+
+- 무엇: 식당 예약 목. 후보 찾기, 자리 보류 10분, 보증금 견적과 접수, 가게 확인 단계, 취소와 환불.
+- 데이터 출처와 약관: 목 (`fixtures/places.json`). 실제 예약처 없음. 약관 해당 없음. 시험용 값: 강남 화로(보증금 20,000원, 19:00), 역삼 숯불집(30,000원, 19:00), 논현 고기상회(보증금 없음, 19:30)는 시안 reserve-options.md의 값이다. 넷째 "테스트 전화 확인 가게"(`confirmBy: 'call'`, 보증금 10,000원)는 위키에 이름과 값이 없어 이 파일이 임시로 둔 값이다. 지역 "강남역"은 앞 셋 모두에 붙였다 (시안의 "강남역 근처").
+- 인증: 없음
+- 읽기, 쓰기: 읽기는 목 장소와 빈 시간. 쓰기는 `ctx.mock.state`의 예약 한 줄(errandRef 키, 보류와 접수와 취소가 같은 줄). 패키지 메모리에는 아무것도 두지 않는다.
+- LLM에 넘기는 칸: `placeName`, `area`, `slots`, `depositAmount`, `cancelPolicy` (모두 `ExternalText`)
+- 호출 한도와 시간 제한: 외부 호출 없음. `ctx.signal`이 중단되면 UNAVAILABLE.
+- offerRef
+  - 검색이 주는 것: `<placeId>` 또는 날짜를 준 검색이면 `<placeId>@YYYY-MM-DD`.
+  - 견적이 묶은 것: `Quote.offerRef` = `r:<placeId>:<startAtMs>:<partySize>`. 고른 시간과 인원이 `quoteHash`에 묶이고, `hold`와 `place`는 이것에서 선택을 읽는다.
+- 목 스위치 (`ctx.mock.switches('reservation-mock')`):
+  - `enabled` false: search, getOffer, quote, hold, place가 `UNAVAILABLE`. 상태 조회와 취소는 계속 돈다.
+  - `soldOutRate` 0~1: 장소와 시각별 결정적 추첨. 걸리면 후보 `available: false`, 견적과 hold는 `SOLD_OUT`.
+  - `rejectRate` 0~1: `errandRef`로 정한 결정적 추첨. 걸리면 확인 지연이 지난 시점에 `outcome: 'rejected'`. 거절된 예약은 기한과 상관없이 환불.
+  - `confirmDelaySec`: 가게 확인 지연 (기본 30초, 위키가 정하지 않은 값).
+  - `priceChanged` true: 다음 견적의 보증금이 10% 오른다 (0원은 그대로). 해시가 바뀐다.
+- 동작 요약
+  - 시간이 없는 후보는 `available: false`와 "가능한 시간 19:30" 글 (다른 시간 제안의 재료).
+  - `hold`: 10분. 같은 errandRef와 견적이면 같은 보류를 돌려준다. 만료된 뒤엔 새 보류. 전화 확인 가게는 `UNAVAILABLE` (call-shop 심부름으로).
+  - `place`: 결제 증거가 견적과 맞아야 한다. 멱등. 단계: held(확인 지연까지) then confirmed_by_shop then upcoming(방문 전) then visited + done (방문 확인은 1차에 없어 자동).
+  - `cancel`: 결제 전 보류는 환불 없이 놓는다. 접수 뒤에는 방문 24시간 전까지(위키가 정하지 않은 목 기본값, `RESERVATION_REFUND_BEFORE_START_MS`)이거나 가게 거절이면 `refundable: true`와 `ctx.mock.refund`. 기한 뒤 취소는 되지만 `refundable: false`. 보증금 0원은 환불할 것이 없어 `refundable: false`. 방문 뒤는 `already_done`.
+- (확인) 계약은 `docs/wiki/tech/connectors/services/reservation-mock.md`, `product/errands/reservation.md`. (추론) 보증금 0원 견적이 ErrandRouter.pay로 갈 수 있는지는 확인 필요 (컨트랙트 담당).

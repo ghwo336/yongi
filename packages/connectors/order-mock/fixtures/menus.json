@@ -1,0 +1,13 @@
+{
+  "_note": "시험용 목 데이터. 위키가 정한 값은 김밥 2줄 7,000원, 어묵 2,500원(design/screens/chat/confirm.md 시안)뿐이다. 가게 이름 shopName은 위키에 없어 이 파일이 임시로 둔 값이다.",
+  "shopName": "테스트 분식집",
+  "menus": [
+    {
+      "id": "gimbap",
+      "name": "김밥",
+      "unitWon": "3500",
+      "options": [{ "id": "eomuk", "label": "어묵", "priceWon": "2500" }]
+    },
+    { "id": "eomuk", "name": "어묵", "unitWon": "2500", "options": [] }
+  ]
+}

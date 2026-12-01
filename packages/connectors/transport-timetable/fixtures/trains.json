@@ -1,0 +1,8 @@
+{
+  "_note": "시험용 목 데이터이고 실제 시간표가 아니다. 서울에서 부산 가는 KTX 셋과 시각(08:00 10:40, 08:30 11:05, 09:00 11:38)은 시안 train-pick.md의 값이다. 시간표 소스(스파이크 K1)가 정해지면 실제 소스가 이 파일을 대신한다.",
+  "trains": [
+    { "depStation": "서울", "arrStation": "부산", "trainType": "KTX", "dep": "08:00", "arr": "10:40" },
+    { "depStation": "서울", "arrStation": "부산", "trainType": "KTX", "dep": "08:30", "arr": "11:05" },
+    { "depStation": "서울", "arrStation": "부산", "trainType": "KTX", "dep": "09:00", "arr": "11:38" }
+  ]
+}

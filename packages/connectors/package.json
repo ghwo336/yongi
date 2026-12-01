@@ -1,0 +1,19 @@
+{
+  "name": "@yongi/connectors",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "서비스 연결: 연결 계약(인터페이스)과 목 서비스. 체인을 부르지 않고 돈을 옮기지 않는다. shared에만 기댄다",
+  "exports": {
+    ".": "./index.ts",
+    "./testing": "./core/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@yongi/shared": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}
