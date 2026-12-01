@@ -290,6 +290,23 @@ class R5Test(unittest.TestCase):
         self.assertEqual(found, [])
 
 
+class GateTest(unittest.TestCase):
+    def test_missing_example_env_files_fail(self) -> None:
+        root = make_repo({"apps/api/.env.example": "A=\n"})
+        found = verify.rule_e1(root)
+        self.assertEqual(len(found), 4)
+        self.assertNotIn("apps/api/.env.example", [v[1] for v in found])
+
+    def test_repo_has_all_example_files(self) -> None:
+        repo = Path(verify.__file__).resolve().parent.parent
+        self.assertEqual(verify.rule_e1(repo), [])
+
+    def test_missing_root_scripts_fail(self) -> None:
+        found = verify.missing_scripts({"lint": "x"})
+        self.assertEqual([v[3] for v in found], ["루트 scripts에 typecheck이 없다", "루트 scripts에 test이 없다"])
+        self.assertEqual(verify.missing_scripts({"lint": "a", "typecheck": "b", "test": "c"}), [])
+
+
 class R8Test(unittest.TestCase):
     def test_skipped_without_wiki(self) -> None:
         root = make_repo({"a.txt": "x\n"})

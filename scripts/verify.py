@@ -5,7 +5,8 @@
   --only        그 규칙만 본다 (check:dash는 R1, check:wiki는 R8)
   --rules-only  규칙만 보고 린트, 타입, 테스트는 건너뛴다
 
-지금 있는 규칙: R0 R1 R4 R5 R8 R10, 그리고 L0(lint, typecheck), T0(test).
+지금 있는 규칙: R0 R1 R4 R5 R8 R10, E1(예시 env 파일 5개),
+그리고 L0(lint, typecheck), T0(test). 루트 package.json에 lint, typecheck, test가 없으면 실패한다.
 나머지(R2, R3, R9, D0, C12, T1)는 대상 폴더가 생기는 커밋에서 더한다.
 예외 표식: 그 줄이나 윗줄에 `verify-allow: <규칙> <사유>` (사유 필수). R0은 예외를 받지 않는다.
 Python 3.9에서 돈다.
@@ -330,7 +331,27 @@ def rule_r10(root: Path) -> List[Violation]:
     return found
 
 
+# ---------------------------------------------------------------- E1
+EXAMPLE_ENV_FILES = (
+    "apps/api/.env.example",
+    "apps/api/pouchi.env.example",
+    "apps/api/escrow.env.example",
+    "apps/call-bridge/call.env.example",
+    "apps/app/.env.example",
+)
+
+
+def rule_e1(root: Path) -> List[Violation]:
+    """환경 변수 이름의 원본인 예시 파일 5개가 있어야 한다 (CLAUDE.md 5절)."""
+    return [
+        ("E1", rel, 0, "예시 env 파일이 없다")
+        for rel in EXAMPLE_ENV_FILES
+        if not (root / rel).is_file()
+    ]
+
+
 RULES: Dict[str, Callable[[Path], List[Violation]]] = {
+    "E1": rule_e1,
     "R0": rule_r0,
     "R1": rule_r1,
     "R4": rule_r4,
@@ -357,6 +378,14 @@ def run_step(root: Path, rule: str, script: str) -> List[Violation]:
     return []
 
 
+def missing_scripts(scripts: Dict[str, str]) -> List[Violation]:
+    return [
+        ("L0" if name != "test" else "T0", "package.json", 0, "루트 scripts에 " + name + "이 없다")
+        for name in ("lint", "typecheck", "test")
+        if name not in scripts
+    ]
+
+
 def run_gates(root: Path) -> List[Violation]:
     scripts = package_scripts(root)
     found: List[Violation] = []
@@ -364,6 +393,7 @@ def run_gates(root: Path) -> List[Violation]:
         for name in names:
             if name in scripts:
                 found.extend(run_step(root, rule, name))
+    found.extend(missing_scripts(scripts))
     return found
 
 
