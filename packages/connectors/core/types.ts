@@ -122,7 +122,7 @@ export interface MockPort {
     get(serviceId: MockServiceId, errandRef: string): Promise<unknown>;
     put(serviceId: MockServiceId, errandRef: string, value: unknown): Promise<void>;
   };
-  /** 원래 결제한 지갑으로만 돌아간다 (ErrandRouter.refund). 같은 errandRef로 두 번 불러도 한 번만 보낸다 (포트가 보장). */
+  /** 원래 결제한 지갑으로만 돌아간다 (ErrandRouter.refund). 두 번째 환불은 NotPaid로 거절된다 (mocks.md: INTERNAL). 연결은 상태로 환불 여부를 먼저 보고 다시 부르지 않는다. */
   refund(serviceId: MockServiceId, errandRef: string): Promise<void>;
 }
 

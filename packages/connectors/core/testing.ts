@@ -42,10 +42,11 @@ export function createMemoryMockPort(): MemoryMockPort {
       },
     },
     refund(serviceId, errandRef) {
-      // 포트가 보장하는 멱등: 같은 errandRef는 한 번만 센다
-      if (!refunds.some((r) => r.serviceId === serviceId && r.errandRef === errandRef)) {
-        refunds.push({ serviceId, errandRef });
+      // 실제 포트처럼: 이미 환불한 errandRef의 두 번째 환불은 거절한다 (ErrandRouter NotPaid, mocks.md: INTERNAL)
+      if (refunds.some((r) => r.serviceId === serviceId && r.errandRef === errandRef)) {
+        return Promise.reject(new Error("NotPaid: 이미 환불한 errandRef"));
       }
+      refunds.push({ serviceId, errandRef });
       return Promise.resolve();
     },
   };
