@@ -24,6 +24,7 @@ export const styles = StyleSheet.create({
   amount: { fontSize: fontSize.header, fontWeight: weight.semibold },
   multiline: {
     height: undefined,
+    borderWidth: 0,
     minHeight: 72,
     paddingVertical: 12,
     paddingHorizontal: 14,

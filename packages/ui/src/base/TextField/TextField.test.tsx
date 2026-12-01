@@ -53,4 +53,16 @@ describe("TextField", () => {
     announce.mockRestore();
     restore.restore();
   });
+
+  test("여러 줄은 1짜리 테두리가 없다 (오류일 때만 1.5)", async () => {
+    await render(<TextField label="자세히" value="" onChangeText={() => undefined} multiline />);
+    expect(screen.getByLabelText("자세히")).toHaveStyle({ borderWidth: 0 });
+    await render(<TextField label="자세히" value="" onChangeText={() => undefined} multiline error="안 돼요" />);
+    expect(screen.getByLabelText("자세히")).toHaveStyle({ borderWidth: 1.5 });
+  });
+
+  test("날짜 칸의 글자는 17, 600", async () => {
+    await render(<TextField label="끝나는 날" value="12월 7일까지" onChangeText={() => undefined} kind="date" />);
+    expect(screen.getByLabelText("끝나는 날")).toHaveStyle({ fontSize: 17, fontWeight: "600" });
+  });
 });
