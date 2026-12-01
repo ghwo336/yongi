@@ -1,11 +1,11 @@
-import { AppErrorCode, ESCROW_ERROR_CODES, PCL_ERROR_CODES, ROUTER_ERROR_CODES, TESTNET } from "@yongi/shared";
+import { onchainServiceId, AppErrorCode, ESCROW_ERROR_CODES, PCL_ERROR_CODES, ROUTER_ERROR_CODES, TESTNET } from "@yongi/shared";
 import type { Address, ServiceId } from "@yongi/shared";
 import { concat, encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionResult, keccak256, toBytes, zeroHash } from "viem";
 import type { Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { mockRpc, revertError } from "../../../test/mock-rpc";
 import { ERRAND_ROUTER_ABI, MARKET_ESCROW_ERRORS_ABI, PCL_ERRORS_ABI, IDENTITY_REGISTRY_ABI } from "./abi";
-import { ChainReader, onchainServiceId } from "./chain-reader";
+import { ChainReader } from "./chain-reader";
 import { decodeChainError } from "./decode-chain-error";
 
 // verify-allow: R10 시험용 가짜 주소 (체인 값 아님)
@@ -49,6 +49,14 @@ const ESCROW_TABLE: Array<{ name: string; code: AppErrorCode }> = [
   { name: "TransferFailed", code: "INTERNAL" },
 ];
 
+describe("shared의 onchainServiceId는 viem keccak256과 같다", () => {
+  it("짧은 글, 한글, 한 블록(136바이트)을 넘는 글", () => {
+    for (const text of ["", "order-mock", "reservation-mock", "용이", "가".repeat(100), "a".repeat(136), "a".repeat(137), "b".repeat(1000)]) {
+      expect(onchainServiceId(text), text.slice(0, 12)).toBe(keccak256(toBytes(text)));
+    }
+  });
+});
+
 describe("decodeChainError: ErrandRouter 오류 17개", () => {
   it("표가 17줄이고 shared 대응표와 같은 이름 집합이다", () => {
     expect(ROUTER_TABLE).toHaveLength(17);
@@ -64,23 +72,14 @@ describe("decodeChainError: ErrandRouter 오류 17개", () => {
     expect(AppErrorCode.safeParse(decoded.code).success).toBe(true);
   });
 
-  it("인자에서 사실 줄과 서비스 id를 만든다 (숫자는 오류 인자에서)", () => {
+  it("인자 이름과 값, 서비스 id를 준다 (화면 글은 cards가 만든다)", () => {
     const period = decodeChainError(
-      encodeErrorResult({
-        abi: ERRAND_ROUTER_ABI,
-        errorName: "ExceededServicePeriodLimit",
-        args: [10n * 10n ** 18n, 12n * 10n ** 18n, 1_700_086_400n],
-      }),
+      encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: "ExceededServicePeriodLimit", args: [10n * 10n ** 18n, 12n * 10n ** 18n, 1_700_086_400n] }),
     );
-    expect(period.facts.map((f) => f.label)).toEqual(["쓸 수 있는 돈", "이번 결제 뒤 합계", "다시 채워지는 때"]);
-    expect(period.facts[0]?.value).toBe("10원");
-    expect(period.facts[1]?.value).toBe("12원");
-    const zeroReset = decodeChainError(
-      encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: "ExceededServicePeriodLimit", args: [0n, 12n * 10n ** 18n, 0n] }),
-    );
-    expect(zeroReset.facts.map((f) => f.label)).toEqual(["쓸 수 있는 돈", "이번 결제 뒤 합계"]);
+    expect(period.named).toEqual({ periodLimit: 10n * 10n ** 18n, wouldBeUsed: 12n * 10n ** 18n, resetAt: 1_700_086_400n });
     const disabled = decodeChainError(encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: "ServiceDisabled", args: [SVC] }));
     expect(disabled.serviceId).toBe(SVC);
+    expect(Object.values(disabled.named)).toEqual([SVC]);
   });
 });
 
@@ -95,7 +94,7 @@ describe("decodeChainError: 에스크로, PCL, 모르는 바이트", () => {
   it("PCL 오류 두 개 (이름은 확인됨, 테스트넷 녹화는 1b)", () => {
     const per = decodeChainError(encodeErrorResult({ abi: PCL_ERRORS_ABI, errorName: "ExceededAgentTransferLimit", args: [10n ** 18n, 2n * 10n ** 18n] }));
     expect(per).toMatchObject({ source: "pcl", code: "CHAIN_PER_TX_LIMIT" });
-    expect(per.facts).toHaveLength(2);
+    expect(per.named).toEqual({ max: 10n ** 18n, value: 2n * 10n ** 18n });
     const unset = decodeChainError(
       encodeErrorResult({ abi: PCL_ERRORS_ABI, errorName: "AgentTransferLimitMetadataInvalid", args: ["empty metadata value"] }),
     );
@@ -108,10 +107,10 @@ describe("decodeChainError: 에스크로, PCL, 모르는 바이트", () => {
   it("모르는 바이트, 빈 데이터, 표준 Error(string), 16진수가 아닌 것은 INTERNAL", () => {
     for (const input of ["0xdeadbeef", "0x", "not hex", undefined, null, new Error("x")]) {
       const decoded = decodeChainError(input);
-      expect(decoded).toMatchObject({ source: "unknown", name: null, code: "INTERNAL", facts: [] });
+      expect(decoded).toMatchObject({ source: "unknown", name: null, code: "INTERNAL", named: {} });
     }
     const standard = decodeChainError("0x08c379a0" + "00".repeat(31) + "20" + "00".repeat(31) + "00");
-    expect(standard).toMatchObject({ source: "unknown", code: "INTERNAL", facts: [] });
+    expect(standard).toMatchObject({ source: "unknown", code: "INTERNAL", named: {} });
   });
 
   it("모든 라우터 오류 이름이 ABI에 있다 (표와 ABI가 어긋나면 잡는다)", () => {
@@ -207,20 +206,20 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
   it("router.logs: 이벤트를 이름과 인자로 풀고, errandRef로 거르고, 순서대로 준다", async () => {
     const paidTopic0 = encodeEventTopics({ abi: ERRAND_ROUTER_ABI, eventName: "ErrandPaid" })[0];
     const refundedTopics = encodeEventTopics({ abi: ERRAND_ROUTER_ABI, eventName: "ErrandRefunded", args: { errandRef: REF, payer: WALLET } });
-    const paidTopics = encodeEventTopics({ abi: ERRAND_ROUTER_ABI, eventName: "ErrandPaid", args: { errandRef: REF, payer: WALLET } });
+    const paidTopics = encodeEventTopics({ abi: ERRAND_ROUTER_ABI, eventName: "ErrandPaid", args: { errandRef: REF, payer: WALLET, serviceId: SVC } });
     expect(paidTopics[0]).toBe(paidTopic0);
     const paidLog = {
       address: ROUTER, blockHash: zeroHash, blockNumber: "0x5", logIndex: "0x1", transactionHash: keccak256(toBytes("tx-a")), transactionIndex: "0x0", removed: false,
       topics: paidTopics,
       data: encodeAbiParameters(
-        [{ type: "bytes32" }, { type: "address" }, { type: "uint128" }, { type: "bytes32" }],
-        [SVC, ROUTER, 9n * 10n ** 18n, REF],
+        [{ type: "address" }, { type: "uint256" }, { type: "bytes32" }],
+        [ROUTER, 9n * 10n ** 18n, REF],
       ),
     };
     const refundLog = {
       address: ROUTER, blockHash: zeroHash, blockNumber: "0x7", logIndex: "0x0", transactionHash: keccak256(toBytes("tx-b")), transactionIndex: "0x0", removed: false,
       topics: refundedTopics,
-      data: encodeAbiParameters([{ type: "uint128" }], [9n * 10n ** 18n]),
+      data: encodeAbiParameters([{ type: "uint256" }], [9n * 10n ** 18n]),
     };
     const seen: unknown[][] = [];
     const reader = make({
@@ -240,10 +239,22 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
     expect(onlyPaid.map((l) => l.name)).toEqual(["ErrandPaid"]);
   });
 
+  it("로그는 0블록부터 훑지 않는다: 시작 블록이 설정에 없으면 설정 없음 오류, 있으면 그 값", async () => {
+    const bare = new ChainReader({ config: TESTNET, errandRouter: ROUTER }, mockRpc({}));
+    expect(() => bare.routerFromBlock()).toThrow(/ErrandRouter 배포 블록/);
+    await expect(bare.identity.agentIds(WALLET)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("시작 블록") });
+    const seen: unknown[][] = [];
+    const reader = new ChainReader({ ...settings, identityFromBlock: 77n, routerFromBlock: 12n }, mockRpc({ eth_getLogs: (p) => (seen.push(p), []) }));
+    expect(reader.routerFromBlock()).toBe(12n);
+    await reader.identity.agentIds(WALLET);
+    expect((seen[0]?.[0] as { fromBlock: string }).fromBlock).toBe("0x4d");
+  });
+
   it("라우터 주소가 설정에 없으면 설정 없음 오류로 실패한다 (조용히 다른 값으로 바꾸지 않는다)", async () => {
     const reader = new ChainReader({ config: TESTNET }, mockRpc({}));
     await expect(reader.router.paused(WALLET)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("ErrandRouter") });
-    await expect(reader.eas.attestation(REF)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("EAS") });
+    await expect(reader.eas.attestation(REF)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", message: expect.stringContaining("EAS") });
+    expect(() => reader.eas.pinned()).toThrow(/스키마/);
   });
 
   it("identity.transferLimit: 빈 값은 null, 값이 있으면 uint256", async () => {
@@ -283,7 +294,7 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
       expect(result.ok).toBe(false);
       if (!result.ok) {
         expect(result.error.code).toBe("CHAIN_SERVICE_PER_TX");
-        expect(result.error.facts[0]?.value).toBe("5원");
+        expect(result.error.named).toEqual({ perTxCap: 5n * 10n ** 18n, amount: 9n * 10n ** 18n });
       }
     });
 

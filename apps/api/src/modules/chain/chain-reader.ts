@@ -1,8 +1,8 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { Address, ServiceId } from "@yongi/shared";
-import { AppError } from "@yongi/shared";
+import { AppError, onchainServiceId } from "@yongi/shared";
 import type { AbiEvent, Hex, Log, PublicClient, TransactionReceipt } from "viem";
-import { decodeEventLog, decodeAbiParameters, defineChain, createPublicClient, keccak256, toBytes, TransactionReceiptNotFoundError } from "viem";
+import { decodeEventLog, decodeAbiParameters, defineChain, createPublicClient, TransactionReceiptNotFoundError } from "viem";
 import { EAS_ABI, ERRAND_ROUTER_ABI, IDENTITY_REGISTRY_ABI, REGISTERED_EVENT } from "./abi";
 import { decodeChainError } from "./decode-chain-error";
 import type { DecodedChainError } from "./decode-chain-error";
@@ -37,10 +37,6 @@ export type RouterLog = { name: RouterLogName; args: Record<string, unknown>; tx
 export type SimulatedCall = { to: Address; data: Hex; value: bigint };
 export type SimulateResult = { ok: true } | { ok: false; error: DecodedChainError };
 
-/** 서비스 id → 체인 id: `keccak256(toBytes(id))` (chain.md). */
-export function onchainServiceId(id: ServiceId | string): Hex {
-  return keccak256(toBytes(id));
-}
 
 const PAYMENT_STATUS = ["none", "paid", "refunded"] as const;
 const secToMs = (sec: bigint): number => Number(sec) * 1000;
@@ -76,9 +72,28 @@ export class ChainReader {
     return address;
   }
 
+  /** 8004 `Registered` 로그를 읽기 시작할 블록. 0부터 훑지 않는다 (설정에 없으면 설정 없음 오류). */
+  identityFromBlock(): bigint {
+    const block = this.settings.identityFromBlock;
+    if (block === undefined) throw new AppError("INTERNAL", "설정 없음: 8004 레지스트리 시작 블록 (packages/shared config deployments blocks.identityRegistry)");
+    return block;
+  }
+
   /** ERC-8004 IdentityRegistry 주소 (shared config). 깨우기 호출의 받는 곳. */
   identityRegistryAddress(): Address {
     return this.settings.config.contracts.identityRegistry;
+  }
+
+  /** 파우치 4337 EntryPoint 주소 (shared config). UserOperationEvent를 낸 컨트랙트를 가려내는 데 쓴다. */
+  entryPointAddress(): Address {
+    return this.settings.config.contracts.entryPoint;
+  }
+
+  /** ErrandRouter 로그를 읽기 시작할 블록 (배포 블록). 0부터 훑지 않는다: 설정에 없으면 설정 없음 오류. */
+  routerFromBlock(): bigint {
+    const block = this.settings.routerFromBlock;
+    if (block === undefined) throw new AppError("INTERNAL", "설정 없음: ErrandRouter 배포 블록 (packages/shared config deployments blocks.errandRouter)");
+    return block;
   }
 
   async balance(address: Address): Promise<bigint> {
@@ -195,7 +210,7 @@ export class ChainReader {
         address: this.settings.config.contracts.identityRegistry,
         event: REGISTERED_EVENT,
         args: { owner: wallet },
-        fromBlock: 0n,
+        fromBlock: this.identityFromBlock(),
       });
       const ids: bigint[] = [];
       for (const log of logs) ids.push(log.args.agentId as bigint);
@@ -216,15 +231,24 @@ export class ChainReader {
   };
 
   readonly eas = {
-    /** 본인 인증 attestation (identity). EAS 주소가 설정에 없으면 설정 없음 오류 (Q-11). */
-    attestation: async (uid: Hex): Promise<{ recipient: Address; schema: Hex; revoked: boolean; expiresAtMs: number | null } | null> => {
-      const address = this.settings.eas;
-      if (address === undefined) throw new AppError("INTERNAL", "설정 없음: EAS 주소 (Q-11, packages/shared config)");
+    /**
+     * 고정해 둔 스키마와 발행자 (shared 설정). 없으면 본인 인증 확인은 거절한다: 아무 스키마, 아무 발행자의 attestation이나 믿지 않는다 (Q-11).
+     * 가장 가까운 코드로 SERVICE_UNAVAILABLE (errors.md에 새 코드를 만들지 않는다).
+     */
+    pinned: (): { address: Address; schema: Hex; attester: Address } => {
+      const eas = this.settings.eas;
+      if (eas === undefined) throw new AppError("SERVICE_UNAVAILABLE", "본인 인증을 아직 확인할 수 없다: EAS 주소, 스키마, 발행자가 설정에 없다 (Q-11)");
+      return eas;
+    },
+    /** 본인 인증 attestation (identity). 설정이 없으면 거절한다. */
+    attestation: async (uid: Hex): Promise<{ recipient: Address; schema: Hex; attester: Address; revoked: boolean; expiresAtMs: number | null } | null> => {
+      const { address } = this.eas.pinned();
       const a = await this.client.readContract({ address, abi: EAS_ABI, functionName: "getAttestation", args: [uid] });
       if (a.time === 0n) return null;
       return {
         recipient: a.recipient,
         schema: a.schema,
+        attester: a.attester,
         revoked: a.revocationTime !== 0n,
         expiresAtMs: a.expirationTime === 0n ? null : secToMs(a.expirationTime),
       };

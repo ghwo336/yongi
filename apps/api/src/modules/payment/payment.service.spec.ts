@@ -1,12 +1,12 @@
+import { errandRefToBytes32, onchainServiceId } from "@yongi/shared";
 import type { Address, ServiceId } from "@yongi/shared";
-import { decodeFunctionData, encodeErrorResult, keccak256, toBytes } from "viem";
+import { decodeFunctionData, encodeAbiParameters, encodeErrorResult, encodeEventTopics, keccak256, parseAbi, toBytes } from "viem";
 import type { Hex } from "viem";
-import { beforeEach, describe, expect, it } from "vitest";
-import { errandRefToBytes32 } from "../../common/errand-ref";
+import { Logger } from "@nestjs/common";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { uuidv7 } from "../../common/ids";
 import { ERRAND_ROUTER_ABI } from "../chain/abi";
 import type { ChainReader, RouterLog, RouterPayment, SimulateResult } from "../chain/chain-reader";
-import { onchainServiceId } from "../chain/chain-reader";
 import { decodeChainError } from "../chain/decode-chain-error";
 import { MockPouchiAdapter } from "../pouchi/mock-pouchi.adapter";
 import { PaymentService } from "./payment.service";
@@ -24,6 +24,17 @@ const SERVICE: ServiceId = "order-mock";
 const WON = 10n ** 18n;
 const QUOTE = keccak256(toBytes("quote-1"));
 const TX = keccak256(toBytes("tx-1"));
+// verify-allow: R10 시험용 가짜 주소 (체인 값 아님)
+const ENTRY_POINT = "0x00000000000000000000000000000000000000e7" as Address;
+const ENTRY_POINT_ABI = parseAbi(["event UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster, uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed)"]);
+
+function userOpLog(sender: Address, success: boolean) {
+  return {
+    address: ENTRY_POINT,
+    topics: encodeEventTopics({ abi: ENTRY_POINT_ABI, eventName: "UserOperationEvent", args: { userOpHash: keccak256(toBytes("op")), sender, paymaster: PAYEE } }),
+    data: encodeAbiParameters([{ type: "uint256" }, { type: "bool" }, { type: "uint256" }, { type: "uint256" }], [0n, success, 1n, 1n]),
+  };
+}
 
 type Fake = {
   balance: bigint;
@@ -32,6 +43,7 @@ type Fake = {
   payments: Map<Hex, RouterPayment>;
   logs: Map<string, RouterLog>;
   receiptStatus: "success" | "reverted" | null;
+  userOp: "ok" | "failed" | "none" | "other-wallet";
   chain: ChainReader;
 };
 
@@ -43,10 +55,13 @@ function fakeChain(): Fake {
     payments: new Map(),
     logs: new Map(),
     receiptStatus: "success",
+    userOp: "ok",
     chain: undefined as unknown as ChainReader,
   };
   const chain = {
     routerAddress: () => ROUTER,
+    routerFromBlock: () => 10n,
+    entryPointAddress: () => ENTRY_POINT,
     balance: async () => f.balance,
     simulate: async (calls: unknown, from: Address) => {
       f.simulateCalls.push({ calls, from });
@@ -54,7 +69,16 @@ function fakeChain(): Fake {
     },
     latestBlock: async () => ({ number: 99n, timestampMs: 0 }),
     blockTimestampMs: async () => 1_800_000_000_000,
-    receipt: async () => (f.receiptStatus === null ? null : { status: f.receiptStatus }),
+    receipt: async () =>
+      f.receiptStatus === null
+        ? null
+        : {
+            status: f.receiptStatus,
+            logs:
+              f.userOp === "none"
+                ? []
+                : [userOpLog(f.userOp === "other-wallet" ? OTHER_WALLET : WALLET, f.userOp !== "failed")],
+          },
     router: {
       payment: async (ref: Hex): Promise<RouterPayment> =>
         f.payments.get(ref) ?? { payer: WALLET, serviceId: "0x" + "00".repeat(32) as Hex, payee: PAYEE, amount: 0n, paidAtMs: 0, status: "none", quoteHash: "0x" + "00".repeat(32) as Hex },
@@ -86,15 +110,15 @@ describe("PaymentService", () => {
 
   const paid = (over: Partial<RouterPayment> = {}): void => {
     f.payments.set(ref, { payer: WALLET, serviceId: onchainServiceId(SERVICE), payee: PAYEE, amount: 9_000n * WON, paidAtMs: 1_800_000_000_000, status: "paid", quoteHash: QUOTE, ...over });
-    f.logs.set("paid", { name: "ErrandPaid", args: { errandRef: ref }, txHash: TX, logIndex: 3, blockNumber: 42n });
+    f.logs.set("paid", { name: "ErrandPaid", args: { errandRef: ref, payer: WALLET, serviceId: onchainServiceId(SERVICE), payee: PAYEE, amount: 9_000n * WON, quoteHash: QUOTE }, txHash: TX, logIndex: 3, blockNumber: 42n });
   };
 
   describe("preflight", () => {
     it("잔액이 모자라면 CHAIN_INSUFFICIENT_FUNDS와 사실 줄, dry run은 하지 않는다", async () => {
       f.balance = 5_000n * WON;
       const r = await svc.preflight(input);
-      expect(r).toMatchObject({ ok: false, code: "CHAIN_INSUFFICIENT_FUNDS" });
-      if (!r.ok) expect(r.facts.map((x) => x.value)).toEqual(["5,000원", "9,000원"]);
+      expect(r).toMatchObject({ ok: false, code: "CHAIN_INSUFFICIENT_FUNDS", balanceAokrw: 5_000n * WON });
+      if (!r.ok) expect(r.balanceAokrw).toBe(5_000n * WON);
       expect(f.simulateCalls).toHaveLength(0);
     });
 
@@ -111,28 +135,28 @@ describe("PaymentService", () => {
     });
 
     const SVC = onchainServiceId(SERVICE);
-    const cases: Array<{ name: string; args?: readonly unknown[] | ((ref: Hex) => readonly unknown[]); code: string; factLabels: string[] }> = [
-      { name: "ExceededServicePerTx", args: [5_000n * WON, 9_000n * WON], code: "CHAIN_SERVICE_PER_TX", factLabels: ["한 번에 쓸 수 있는 돈", "이번 금액"] },
-      { name: "ExceededServicePeriodLimit", args: [10_000n * WON, 12_000n * WON, 1_800_086_400n], code: "CHAIN_SERVICE_PERIOD_LIMIT", factLabels: ["쓸 수 있는 돈", "이번 결제 뒤 합계", "다시 채워지는 때"] },
-      { name: "ServiceDisabled", args: [SVC], code: "CHAIN_SERVICE_DISABLED", factLabels: [] },
-      { name: "ServiceExpired", args: [SVC, 1_800_000_000n], code: "CHAIN_SERVICE_EXPIRED", factLabels: ["끝난 때"] },
-      { name: "WalletPaused", code: "CHAIN_PAUSED", factLabels: [] },
-      { name: "NotEnrolled", code: "CHAIN_NOT_ENROLLED", factLabels: [] },
-      { name: "ServiceInactive", args: [SVC], code: "SERVICE_UNAVAILABLE", factLabels: [] },
-      { name: "ErrandExists", args: (r) => [r], code: "CHAIN_DUPLICATE_ERRAND", factLabels: [] },
+    const cases: Array<{ name: string; args?: readonly unknown[] | ((ref: Hex) => readonly unknown[]); code: string; argNames: string[] }> = [
+      { name: "ExceededServicePerTx", args: [5_000n * WON, 9_000n * WON], code: "CHAIN_SERVICE_PER_TX", argNames: ["perTxCap", "amount"] },
+      { name: "ExceededServicePeriodLimit", args: [10_000n * WON, 12_000n * WON, 1_800_086_400n], code: "CHAIN_SERVICE_PERIOD_LIMIT", argNames: ["periodLimit", "wouldBeUsed", "resetAt"] },
+      { name: "ServiceDisabled", args: [SVC], code: "CHAIN_SERVICE_DISABLED", argNames: ["serviceId"] },
+      { name: "ServiceExpired", args: [SVC, 1_800_000_000n], code: "CHAIN_SERVICE_EXPIRED", argNames: ["serviceId", "expiresAt"] },
+      { name: "WalletPaused", code: "CHAIN_PAUSED", argNames: [] },
+      { name: "NotEnrolled", code: "CHAIN_NOT_ENROLLED", argNames: [] },
+      { name: "ServiceInactive", args: [SVC], code: "SERVICE_UNAVAILABLE", argNames: ["serviceId"] },
+      { name: "ErrandExists", args: (r) => [r], code: "CHAIN_DUPLICATE_ERRAND", argNames: ["errandRef"] },
     ];
-    it.each(cases)("dry run 되돌림 $name -> $code", async ({ name, args, code, factLabels }) => {
+    it.each(cases)("dry run 되돌림 $name -> $code", async ({ name, args, code, argNames }) => {
       const resolved = typeof args === "function" ? args(ref) : args;
       const data = encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: name as never, args: resolved as never } as never);
       f.simulateResult = { ok: false, error: decodeChainError(data) };
       const r = await svc.preflight(input);
       expect(r).toMatchObject({ ok: false, code });
-      if (!r.ok) expect(r.facts.map((x) => x.label)).toEqual(factLabels);
+      if (!r.ok) expect(Object.keys(r.chainArgs ?? {})).toEqual(argNames);
     });
 
     it("풀 수 없는 되돌림은 INTERNAL (이유를 지어내지 않는다)", async () => {
       f.simulateResult = { ok: false, error: decodeChainError("0xdeadbeef") };
-      expect(await svc.preflight(input)).toMatchObject({ ok: false, code: "INTERNAL", facts: [] });
+      expect(await svc.preflight(input)).toMatchObject({ ok: false, code: "INTERNAL", chainArgs: {} });
     });
   });
 
@@ -161,32 +185,49 @@ describe("PaymentService", () => {
   });
 
   describe("judge (체인이 기준)", () => {
-    it("성공: 결제 기록, ErrandPaid 로그, 성공한 영수증이 카드 값과 같을 때만", async () => {
+    const alerts = () => vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+
+    it("성공: 결제 기록, ErrandPaid 로그 인자, 성공한 영수증, 이 지갑의 성공한 UserOperationEvent가 카드 값과 같을 때만", async () => {
       paid();
       expect(await svc.judge(input)).toEqual({ outcome: "confirmed", txHash: TX, logIndex: 3, blockNumber: 42n, paidAtMs: 1_800_000_000_000 });
     });
 
-    it("모름: 체인에 결제가 없으면, 승인했다고 앱이 말해도 모름 (앱 말은 증거가 아니다)", async () => {
+    it("길 NA: 파우치 요청이 approved이고 해시가 같을 때만 성공, 해시가 다르면 풀지 않고 운영 알림", async () => {
+      const log = alerts();
+      paid();
+      const { requestId } = await pouchi.createSignRequest({ to: ROUTER, value: 1n, data: "0x", idempotencyKey: ref, title: "t" });
+      expect(await svc.judge({ ...input, requestId })).toEqual({ outcome: "unknown" });
+      pouchi.approve(requestId, keccak256(toBytes("other-hash")));
+      expect(await svc.judge({ ...input, requestId })).toEqual({ outcome: "unknown" });
+      expect(log.mock.calls.some((c) => String(c[0]).includes("운영 알림"))).toBe(true);
+      pouchi.approve(requestId, TX);
+      expect(await svc.judge({ ...input, requestId })).toMatchObject({ outcome: "confirmed", txHash: TX });
+      expect(await svc.judge({ ...input, resultHandle: pouchi.resultHandleFor(requestId) })).toMatchObject({ outcome: "confirmed" });
+      log.mockRestore();
+    });
+
+    it("체인에 결제가 없으면 모름 (앱이 승인했다고 말해도, 다른 심부름의 해시를 내밀어도)", async () => {
       const { requestId } = await pouchi.createSignRequest({ to: ROUTER, value: 1n, data: "0x", idempotencyKey: ref, title: "t" });
       pouchi.approve(requestId, TX);
       expect(await svc.judge({ ...input, requestId, txHash: TX })).toEqual({ outcome: "unknown" });
-      expect(await svc.judge({ ...input, resultHandle: pouchi.resultHandleFor(requestId) })).toEqual({ outcome: "unknown" });
-    });
-
-    it("다른 해시로 complete: 남의 결제 해시를 내밀어도 이 심부름은 인정되지 않는다", async () => {
       const other = errandRefToBytes32(uuidv7());
       f.payments.set(other, { payer: WALLET, serviceId: onchainServiceId(SERVICE), payee: PAYEE, amount: 9_000n * WON, paidAtMs: 1, status: "paid", quoteHash: QUOTE });
       f.logs.set("other", { name: "ErrandPaid", args: { errandRef: other }, txHash: TX, logIndex: 0, blockNumber: 1n });
       expect(await svc.judge({ ...input, txHash: TX })).toEqual({ outcome: "unknown" });
     });
 
-    it("실패: 서명 요청이 거절되면 POUCHI_USER_CANCELLED", async () => {
+    it("파우치 거절은 체인에 결제가 없을 때만 POUCHI_USER_CANCELLED, 체인에 결제가 있으면 거절 말을 믿지 않는다", async () => {
       const { requestId } = await pouchi.createSignRequest({ to: ROUTER, value: 1n, data: "0x", idempotencyKey: ref, title: "t" });
       pouchi.reject(requestId);
       expect(await svc.judge({ ...input, requestId })).toMatchObject({ outcome: "failed", code: "POUCHI_USER_CANCELLED" });
+      paid();
+      const log = alerts();
+      const r = await svc.judge({ ...input, requestId });
+      expect(r.outcome).not.toBe("failed");
+      log.mockRestore();
     });
 
-    it("기한이 지난 요청에 체인 기록도 없으면 실패가 아니라 모름 (서버가 로그를 더 찾는다)", async () => {
+    it("기한이 지난 요청에 체인 기록도 없으면 실패가 아니라 모름", async () => {
       const clockNow = { now: 1_800_000_000_000, nowMs() { return this.now; } };
       const p = new MockPouchiAdapter(clockNow);
       const s = new PaymentService(f.chain, p);
@@ -195,22 +236,49 @@ describe("PaymentService", () => {
       expect(await s.judge({ ...input, requestId })).toEqual({ outcome: "unknown" });
     });
 
-    it("체인 기록이 카드와 다르면 인정하지 않는다 (금액, 서비스, 결제자, quoteHash)", async () => {
+    it("체인 기록이 카드와 다르면 실패로 쓰지 않고 풀지 않은 채 운영 알림 (금액, 서비스, 결제자, quoteHash)", async () => {
+      const log = alerts();
       for (const over of [{ amount: 9_001n * WON }, { payer: OTHER_WALLET }, { quoteHash: keccak256(toBytes("other")) }, { serviceId: onchainServiceId("reservation-mock") }]) {
+        log.mockClear();
         paid(over);
-        expect(await svc.judge(input), JSON.stringify(Object.keys(over))).toMatchObject({ outcome: "failed", code: "INTERNAL" });
+        expect(await svc.judge(input), JSON.stringify(Object.keys(over))).toEqual({ outcome: "unknown" });
+        expect(log).toHaveBeenCalledTimes(1);
       }
+      log.mockRestore();
     });
 
-    it("결제 기록은 있는데 로그나 영수증을 못 찾으면 모름, 영수증이 실패면 실패", async () => {
+    it("ErrandPaid 로그 인자가 카드와 다르면 (기록은 같아도) 풀지 않고 알림", async () => {
+      const log = alerts();
+      paid();
+      const l = f.logs.get("paid");
+      if (l) l.args = { ...l.args, amount: 1n };
+      expect(await svc.judge(input)).toEqual({ outcome: "unknown" });
+      expect(log).toHaveBeenCalled();
+      log.mockRestore();
+    });
+
+    it("결제 기록은 있는데 로그나 영수증이 아직 없으면 모름 (알림 없음)", async () => {
       paid();
       f.logs.clear();
       expect(await svc.judge(input)).toEqual({ outcome: "unknown" });
       paid();
       f.receiptStatus = null;
       expect(await svc.judge(input)).toEqual({ outcome: "unknown" });
+    });
+
+    it("영수증이 실패이거나 UserOperationEvent가 없음, 실패함, 다른 지갑의 것이면 성공으로 쓰지 않고 알림", async () => {
+      const log = alerts();
+      paid();
       f.receiptStatus = "reverted";
-      expect(await svc.judge(input)).toMatchObject({ outcome: "failed", code: "INTERNAL" });
+      expect(await svc.judge(input)).toEqual({ outcome: "unknown" });
+      f.receiptStatus = "success";
+      for (const userOp of ["none", "failed", "other-wallet"] as const) {
+        log.mockClear();
+        f.userOp = userOp;
+        expect(await svc.judge(input), userOp).toEqual({ outcome: "unknown" });
+        expect(log, userOp).toHaveBeenCalledTimes(1);
+      }
+      log.mockRestore();
     });
 
     it("같은 판정을 몇 번 해도 같고 새 서명 요청을 만들지 않는다", async () => {
@@ -227,35 +295,56 @@ describe("PaymentService", () => {
   });
 
   describe("judgeRefund", () => {
-    it("환불이 아직이면 모름, 환불됨이면 로그와 금액, 블록 시각", async () => {
+    it("환불이 아직이면 모름, 환불됨이면 로그와 금액, 블록 시각, 확인한 것", async () => {
       paid();
-      expect(await svc.judgeRefund(ref)).toEqual({ outcome: "unknown" });
+      expect(await svc.judgeRefund(ref, WALLET)).toEqual({ outcome: "unknown" });
       paid({ status: "refunded" });
-      f.logs.set("refund", { name: "ErrandRefunded", args: { errandRef: ref }, txHash: keccak256(toBytes("tx-r")), logIndex: 0, blockNumber: 50n });
-      expect(await svc.judgeRefund(ref)).toEqual({
+      f.logs.set("refund", { name: "ErrandRefunded", args: { errandRef: ref, payer: WALLET, amount: 9_000n * WON }, txHash: keccak256(toBytes("tx-r")), logIndex: 0, blockNumber: 50n });
+      expect(await svc.judgeRefund(ref, WALLET)).toEqual({
         outcome: "confirmed",
         txHash: keccak256(toBytes("tx-r")),
         logIndex: 0,
         blockNumber: 50n,
         amountAokrw: 9_000n * WON,
         atMs: 1_800_000_000_000,
+        checked: { fromPayee: true, toWallet: true, sameErrand: true },
       });
+    });
+
+    it("다른 지갑의 결제거나 로그 인자가 다르면 인정하지 않는다", async () => {
+      const log = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+      paid({ status: "refunded" });
+      f.logs.set("refund", { name: "ErrandRefunded", args: { errandRef: ref, payer: WALLET, amount: 1n }, txHash: TX, logIndex: 0, blockNumber: 50n });
+      expect(await svc.judgeRefund(ref, WALLET)).toEqual({ outcome: "unknown" });
+      expect(await svc.judgeRefund(ref, OTHER_WALLET)).toEqual({ outcome: "unknown" });
+      log.mockRestore();
     });
   });
 
-  describe("toReceipt", () => {
-    it("결제 영수증 글을 서버가 다 만든다 (짧은 주소, 시간, 탐색기 주소)", () => {
-      const r = svc.toReceipt({ kind: "pay", title: "강남 화로 보증금", amountAokrw: 20_000n * WON, wallet: WALLET, payeeLabel: "강남 화로", txHash: TX, atMs: 1_800_000_000_000 });
-      expect(r).toMatchObject({ kind: "pay", amount: "20,000원", title: "강남 화로 보증금", fromText: "내 지갑 0x0000…00b2", toText: "강남 화로" });
+  describe("toReceipt (보드 글 그대로, 확인한 줄만)", () => {
+    const base = { title: "강남 화로 보증금", amountAokrw: 20_000n * WON, wallet: WALLET, serviceLabel: "예약 서비스", payee: PAYEE, txHash: TX, atMs: 1_800_000_000_000 };
+
+    it("결제: 받은 곳은 서비스 이름과 짧은 정산 주소, 확인 줄은 넘긴 것만 (receipt.md 글 그대로)", () => {
+      const r = svc.toReceipt({
+        ...base,
+        kind: "pay",
+        proofs: [{ kind: "permission", serviceLabel: "예약 서비스" }, { kind: "perTxLimit", limitAokrw: 50_000n * WON }, { kind: "identity" }],
+      });
+      expect(r).toMatchObject({ kind: "pay", amount: "20,000원", fromText: "내 지갑 0x0000…00b2", toText: "예약 서비스 0x0000…00d4" });
+      expect(r.proofs).toEqual(["예약 서비스에 준 권한 안", "한 번에 쓸 돈 50,000원 안", "본인 인증한 사람의 용이"]);
       expect(r.txHashShort).toMatch(/^0x[0-9a-f]{4}…[0-9a-f]{4}$/);
       expect(r.explorerUrl).toContain("/tx/" + TX);
-      expect(r.atText.length).toBeGreaterThan(0);
-      expect(r.proofs.length).toBeGreaterThan(0);
     });
 
-    it("환불 영수증은 금액 앞에 +, 받는 곳이 내 지갑", () => {
-      const r = svc.toReceipt({ kind: "refund", title: "강남 화로", amountAokrw: 20_000n * WON, wallet: WALLET, payeeLabel: "강남 화로", txHash: TX, atMs: 1_800_000_000_000 });
-      expect(r).toMatchObject({ kind: "refund", amount: "+20,000원", fromText: "강남 화로", toText: "내 지갑 0x0000…00b2" });
+    it("확인하지 않은 줄은 보내지 않는다", () => {
+      expect(svc.toReceipt({ ...base, kind: "pay", proofs: [{ kind: "permission", serviceLabel: "예약 서비스" }] }).proofs).toEqual(["예약 서비스에 준 권한 안"]);
+      expect(svc.toReceipt({ ...base, kind: "pay", proofs: [] }).proofs).toEqual([]);
+    });
+
+    it("환불: 금액 앞에 +, 보낸 곳은 서비스, 받은 곳은 내 지갑, 확인 줄은 refund-receipt.md 글 그대로", () => {
+      const r = svc.toReceipt({ ...base, kind: "refund", proofs: [{ kind: "refundFrom", serviceLabel: "예약 서비스" }, { kind: "refundTo" }, { kind: "sameErrand" }] });
+      expect(r).toMatchObject({ kind: "refund", amount: "+20,000원", fromText: "예약 서비스 0x0000…00d4", toText: "내 지갑 0x0000…00b2" });
+      expect(r.proofs).toEqual(["보낸 곳: 예약 서비스", "받은 곳: 내 지갑", "결제했던 기록과 같은 심부름"]);
     });
   });
 });

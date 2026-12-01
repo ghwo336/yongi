@@ -499,7 +499,7 @@ def api_source_files(root: Path) -> List[str]:
 
 R2_PATTERNS = [
     (re.compile(r"\b(?:privateKeyToAccount|generatePrivateKey|mnemonicToAccount|createWalletClient)\b"), "서버가 지갑 키, 지갑 클라이언트를 만든다"),
-    (re.compile(r"\b(?:sendTransaction|sendRawTransaction|signTransaction|signTypedData|signMessage|writeContract)\b"), "서버가 서명하거나 거래를 보낸다"),
+    (re.compile(r"\b(?:sendTransaction|sendRawTransaction|signTransaction|signTypedData|signMessage|writeContract|signAuthorization|sendUserOperation|toAccount)\b"), "서버가 서명하거나 거래를 보낸다"),
     (re.compile(r"\bnew\s+Wallet\s*\(|\bWallet\.createRandom\b|\bfromMnemonic\b"), "ethers 지갑을 만든다"),
     (re.compile(r"[A-Za-z_]*[Pp]rivate_?[Kk]ey[A-Za-z_]*"), "개인 키 이름 (서버는 사용자 지갑 키도 대리 송금 키도 갖지 않는다)"),
 ]
@@ -566,12 +566,16 @@ def rule_r3(root: Path) -> List[Violation]:
     return found
 
 
-R9_DIRS = ("apps/api/src/modules/payment/", "apps/api/src/modules/errand-actions/", "apps/api/src/modules/calls/")
+R9_DIRS = tuple(
+    "apps/api/src/modules/" + name + "/" for name in ("payment", "errand-actions", "calls", "agents", "perms", "pouchi")
+)
+R9_ZERO = re.compile(r"retryLimit\s*[:=]\s*0\b")
 R9_PATTERN = re.compile(r"[Rr]etr(?:y|ies)|[Bb]ackoff")
 
 
 def rule_r9(root: Path) -> List[Violation]:
-    """결제와 전화 발신은 자동 재시도하지 않는다 (CLAUDE.md 9). payment, errand-actions, calls 소스에 재시도, 백오프 코드가 없어야 한다.
+    """결제와 전화 발신은 자동 재시도하지 않는다 (CLAUDE.md 9). payment, errand-actions, calls, agents, perms, pouchi 소스에
+    재시도, 백오프 코드가 없어야 한다 (retryLimit 0은 허용, 0보다 큰 값과 재시도 이름은 실패).
     예외(응답을 네트워크 오류로 못 받았을 때 같은 키로 한 번 다시 묻기)는 그 줄에 `verify-allow: R9 사유`."""
     found: List[Violation] = []
     for rel in api_source_files(root):
@@ -582,7 +586,8 @@ def rule_r9(root: Path) -> List[Violation]:
             continue
         lines = text.splitlines()
         for i, line in enumerate(lines):
-            if R9_PATTERN.search(line.split("//", 1)[0]) and not allowed(lines, i, "R9"):
+            code = R9_ZERO.sub("", line.split("//", 1)[0])  # retryLimit 0은 규칙을 지키는 표현이다
+            if R9_PATTERN.search(code) and not allowed(lines, i, "R9"):
                 found.append(("R9", rel, i + 1, "결제, 전화 경로에 재시도 코드 (사람이 다시 누를 때만 다시 시도한다)"))
     return found
 

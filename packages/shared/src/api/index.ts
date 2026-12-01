@@ -1,3 +1,4 @@
+export * from "./bridge-signature";
 export * from "./card";
 export * from "./internal";
 export * from "./market";

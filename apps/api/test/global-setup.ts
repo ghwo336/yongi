@@ -12,7 +12,8 @@ import { runMigrations } from "../src/db/migrate";
  */
 const DEFAULT_URL = "postgres://yongi_test:yongi_test@127.0.0.1:54329/yongi_test";
 const COMPOSE_FILE = fileURLToPath(new URL("../../../infra/compose.test.yml", import.meta.url));
-export const TEMPLATE_DB = "yongi_tpl";
+/** 실행마다 다른 이름: 같은 Postgres를 여러 작업 폴더나 실행이 함께 쓰므로 서로의 템플릿을 지우지 않게 한다. */
+export const TEMPLATE_DB = "yongi_tpl_" + process.pid.toString(36) + Date.now().toString(36);
 
 declare module "vitest" {
   export interface ProvidedContext {

@@ -197,4 +197,99 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
       for (const [kind, icon] of kinds) expect(svc.view(await errand({ kind })).icon).toBe(icon);
     });
   });
+
+  describe("blocked (보드 글 그대로, 토큰 없음)", () => {
+    const NOTE = { icon: "shield", text: "보내기 전에 마루 체인에 물어봐서 돈은 안 나갔어요", chain: true };
+    const quit = { label: "그만둘래", action: { do: "decline" } };
+    const orderOf = (amount: bigint) => errand({ amountAokrw: amount, quote: quote({ amountAokrw: amount.toString() }) });
+
+    it("기간 합계 초과: 합쳐서 쓸 돈, 지금까지 씀(serviceStatus used), 이번 주문 (blocked.md)", async () => {
+      const card = await svc.blocked(await orderOf(12_000n * WON), "CHAIN_SERVICE_PERIOD_LIMIT", { periodLimitAokrw: 100_000n * WON, usedAokrw: 96_500n * WON });
+      expect(ConfirmCardSchema.safeParse(card).success).toBe(true);
+      expect(card).toMatchObject({
+        action: "none",
+        variant: "blocked",
+        say: "못 갔어용. 주문 서비스에서 합쳐서 쓸 돈이 모자라용.",
+        lines: [
+          { label: "합쳐서 쓸 돈", value: "100,000원" },
+          { label: "지금까지 씀", value: "96,500원" },
+          { label: "이번 주문", value: "12,000원", tone: "danger" },
+        ],
+        notes: [NOTE],
+        primary: { label: "한도 늘리기", action: { do: "resume" } },
+        secondary: quit,
+      });
+      expect(card.consentToken).toBeUndefined();
+    });
+
+    it("값을 못 읽었으면 그 줄을 만들지 않는다 (지어내지 않는다)", async () => {
+      const card = await svc.blocked(await orderOf(12_000n * WON), "CHAIN_SERVICE_PERIOD_LIMIT", { periodLimitAokrw: 100_000n * WON });
+      expect(card.lines.map((l) => l.label)).toEqual(["합쳐서 쓸 돈", "이번 주문"]);
+    });
+
+    it("한 번에 쓸 돈 넘음 (blocked-more.md)", async () => {
+      const card = await svc.blocked(await orderOf(62_000n * WON), "CHAIN_PER_TX_LIMIT", { perTxLimitAokrw: 50_000n * WON });
+      expect(card.say).toBe("62,000원이라 한 번에 쓸 돈 50,000원을 넘어서 못 갔어용.");
+      expect(card.lines).toEqual([{ label: "한 번에 쓸 돈", value: "50,000원" }, { label: "이번 주문", value: "62,000원", tone: "danger" }]);
+      expect(card.notes).toEqual([NOTE]);
+    });
+
+    it("서비스 꺼짐: 켜러 가기는 그 서비스 권한 화면으로", async () => {
+      const card = await svc.blocked(await errand(), "CHAIN_SERVICE_DISABLED");
+      expect(card).toMatchObject({
+        say: "주문 서비스가 꺼져 있어서 못 갔어용.",
+        lines: [{ label: "주문 서비스", value: "꺼짐" }],
+        primary: { label: "켜러 가기", action: { do: "open", to: "perms/[serviceId]", id: "order-mock" } },
+        secondary: quit,
+      });
+    });
+
+    it("쉬는 중: 용이 이름과 조사 (사용자 이름은 users에서), 멈춘 때 줄은 만들지 않는다", async () => {
+      const named = new CardsService(consent, { get: async () => ({ yongiName: "꽃용이" }) } as unknown as UsersService, clock);
+      const card = await named.blocked(await errand(), "CHAIN_PAUSED");
+      expect(card).toMatchObject({ say: "꽃용이가 쉬는 중이라 못 갔어용.", lines: [{ label: "꽃용이", value: "쉬는 중" }], primary: { label: "다시 깨우기", action: { do: "unpause" } } });
+    });
+
+    it("본인 인증: 글과 방패 문장이 다르다 (마루 체인이 막아서)", async () => {
+      const card = await svc.blocked(await errand(), "CHAIN_KYC");
+      expect(card).toMatchObject({
+        say: "본인 인증을 해야 돈을 쓸 수 있어용.",
+        lines: [{ label: "본인 인증", value: "안 됨" }],
+        notes: [{ icon: "shield", text: "마루 체인이 막아서 돈은 안 나갔어요", chain: true }],
+        primary: { label: "인증하러 가기", action: { do: "open", to: "verify-identity" } },
+        secondary: { label: "나중에", action: { do: "decline" } },
+      });
+    });
+
+    it("잔액 부족: 지갑에 있는 돈, 모자란 돈 (no-funds.md), 방패 문장 없음", async () => {
+      const e = await errand({ kind: "reservation", amountAokrw: 20_000n * WON, quote: quote({ amountAokrw: (20_000n * WON).toString() }) }, { kind: "reservation" });
+      const card = await svc.blocked(e, "CHAIN_INSUFFICIENT_FUNDS", { balanceAokrw: 12_000n * WON });
+      expect(card).toMatchObject({
+        say: "지갑에 돈이 모자라서 못 갔어용.",
+        lines: [
+          { label: "보증금", value: "20,000원" },
+          { label: "지갑에 있는 돈", value: "12,000원" },
+          { label: "모자란 돈", value: "8,000원", tone: "danger", divider: true },
+        ],
+        notes: [],
+        primary: { label: "지갑 채우기", action: { do: "open", to: "me/topup" } },
+        secondary: quit,
+      });
+    });
+
+    it("시안에 카드가 없는 코드는 줄과 주 버튼 없이 말과 그만둘래만 (시안 요청 대상)", async () => {
+      for (const code of ["CHAIN_SERVICE_PER_TX", "CHAIN_SERVICE_EXPIRED", "CHAIN_NOT_ENROLLED", "CHAIN_LIMIT_UNSET"] as const) {
+        const card = await svc.blocked(await errand(), code);
+        expect(ConfirmCardSchema.safeParse(card).success, code).toBe(true);
+        expect(card.lines, code).toEqual([]);
+        expect(card.primary, code).toBeUndefined();
+        expect(card.secondary, code).toEqual(quit);
+      }
+    });
+
+    it("주문이 아닌 종류는 시안에 없는 '이번 ...' 줄을 만들지 않는다", async () => {
+      const card = await svc.blocked(await errand({ kind: "train" }, { kind: "train" }), "CHAIN_PER_TX_LIMIT", { perTxLimitAokrw: 5n * WON });
+      expect(card.lines.map((l) => l.label)).toEqual(["한 번에 쓸 돈"]);
+    });
+  });
 });

@@ -1,8 +1,16 @@
+import { bridgeSignatureMessage } from "@yongi/shared";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
-/** 서버 키로 묶은 해시 (세션, 확인 토큰). 원문 토큰은 저장하지 않는다. */
-export function keyedHash(secret: string, value: string): string {
-  return createHmac("sha256", secret).update(value).digest("hex");
+/** 해시를 쓰는 곳마다 다른 키를 쓴다 (한 곳에서 만든 해시를 다른 곳에 내밀 수 없게). */
+export type HashDomain = "session" | "consent";
+
+/**
+ * 서버 키로 묶은 해시 (세션 토큰, 확인 토큰). 원문 토큰은 저장하지 않는다.
+ * 도메인 분리: 쓰임마다 비밀에서 따로 키를 뽑는다 (HMAC(비밀, 도메인 이름)). 같은 값이라도 세션 해시와 확인 해시가 다르다.
+ */
+export function keyedHash(secret: string, domain: HashDomain, value: string): string {
+  const key = createHmac("sha256", secret).update(domain).digest();
+  return createHmac("sha256", key).update(value).digest("hex");
 }
 
 export function randomToken(bytes = 32): string {
@@ -46,9 +54,7 @@ export function decryptText(secret: string, sealed: string): string {
   return Buffer.concat([decipher.update(Buffer.from(body, "base64url")), decipher.final()]).toString("utf8");
 }
 
-/** 서버와 브리지 사이 HMAC (api.md 내부 API). 서명 대상: `<초 단위 타임스탬프>.<본문 그대로>`. */
+/** 서버와 브리지 사이 HMAC (api.md 내부 API). 서명 대상 글은 shared의 bridgeSignatureMessage가 정한다. */
 export function signInternal(secret: string, timestampSec: number, rawBody: string): string {
-  return createHmac("sha256", secret)
-    .update(String(timestampSec) + "." + rawBody)
-    .digest("hex");
+  return createHmac("sha256", secret).update(bridgeSignatureMessage(timestampSec, rawBody)).digest("hex");
 }

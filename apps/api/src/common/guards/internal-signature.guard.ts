@@ -1,15 +1,15 @@
 import type { CanActivate, ExecutionContext } from "@nestjs/common";
 import { Inject, Injectable } from "@nestjs/common";
-import { AppError } from "@yongi/shared";
+import { AppError, BRIDGE_SIGNATURE_HEADER, BRIDGE_TIMESTAMP_HEADER, isBridgeTimestampFresh } from "@yongi/shared";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import { CLOCK } from "../clock";
 import type { Clock } from "../clock";
 import { safeEqual, signInternal } from "../crypto";
 
-export const INTERNAL_SIGNATURE_HEADER = "x-signature";
-export const INTERNAL_TIMESTAMP_HEADER = "x-timestamp";
-export const INTERNAL_TOLERANCE_SEC = 300;
+// 서명 규칙(헤더 이름, 서명 대상 글, 시각 허용)은 @yongi/shared의 bridge-signature가 정한다. Node의 헤더 키는 소문자다.
+const SIGNATURE_HEADER = BRIDGE_SIGNATURE_HEADER.toLowerCase();
+const TIMESTAMP_HEADER = BRIDGE_TIMESTAMP_HEADER.toLowerCase();
 
 type RawRequest = { headers: Record<string, string | string[] | undefined>; rawBody?: Buffer };
 
@@ -32,13 +32,13 @@ export class InternalSignatureGuard implements CanActivate {
       const v = req.headers[name];
       return Array.isArray(v) ? v[0] : v;
     };
-    const signature = header(INTERNAL_SIGNATURE_HEADER);
-    const tsRaw = header(INTERNAL_TIMESTAMP_HEADER);
+    const signature = header(SIGNATURE_HEADER);
+    const tsRaw = header(TIMESTAMP_HEADER);
     if (secret === undefined || signature === undefined || tsRaw === undefined || !/^[0-9]{1,12}$/.test(tsRaw)) {
       throw new AppError("FORBIDDEN", "내부 서명이 없다");
     }
     const tsSec = Number.parseInt(tsRaw, 10);
-    if (Math.abs(Math.floor(this.clock.nowMs() / 1000) - tsSec) > INTERNAL_TOLERANCE_SEC) {
+    if (!isBridgeTimestampFresh(tsSec, this.clock.nowMs())) {
       throw new AppError("FORBIDDEN", "내부 서명 시각이 어긋났다");
     }
     const body = req.rawBody === undefined ? "" : req.rawBody.toString("utf8");

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import type { ConfirmCard, ErrandView, FactLine } from "@yongi/shared";
+import type { AppErrorCode, ConfirmCard, ErrandView, FactLine } from "@yongi/shared";
 import { AppError, formatDayLabel, formatWon, withParticle } from "@yongi/shared";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
@@ -7,6 +7,8 @@ import { sha256Hex } from "../../common/crypto";
 import { ConsentService } from "../consent/consent.service";
 import type { ConsentAction } from "../consent/consent.service";
 import { UsersService } from "../users/users.service";
+import { buildBlockedCard } from "./blocked-card";
+import type { BlockedContext } from "./blocked-card";
 import { KIND_ICON, StoredQuoteSchema } from "./errand-record";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
 
@@ -37,8 +39,7 @@ const LIVE: ReadonlySet<ErrandRecord["status"]> = new Set(["running", "waiting_e
 export class CardsService {
   constructor(
     @Inject(ConsentService) private readonly consent: ConsentService,
-    // 용이 이름과 조사를 쓰는 글(단계 2 이후)을 위한 의존이다 (structure.md 모듈 표)
-    @Inject(UsersService) protected readonly users: UsersService,
+    @Inject(UsersService) private readonly users: UsersService,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -74,6 +75,16 @@ export class CardsService {
       payloadHash: this.payloadHash(errand, action),
     });
     return action === "pay" ? this.payCard(errand, quote, token, expiresAtMs, options.withinPermission === true) : this.cancelCard(errand, quote, token, expiresAtMs);
+  }
+
+  /**
+   * 막힘 카드 (토큰 없음, 돈은 안 나갔다). 글과 줄은 시안 보드 그대로고 숫자는 `context`(체인에서 읽은 값)에서 온다.
+   * 시안에 줄이 없는 경우는 줄을 만들지 않는다 (blocked-card.ts).
+   */
+  async blocked(errand: ErrandRecord, code: AppErrorCode, context: BlockedContext = {}): Promise<ConfirmCard> {
+    const needsName = code === "CHAIN_PAUSED" && context.yongiName === undefined;
+    const yongiName = needsName ? ((await this.users.get(errand.userId)).yongiName ?? undefined) : context.yongiName;
+    return buildBlockedCard(errand, this.quoteOf(errand), code, yongiName === undefined ? context : { ...context, yongiName });
   }
 
   /** 심부름 한 건의 화면 모양 (내역 행, 상세). `detail`은 상세에서만 (단계별 글은 심부름 종류 명세와 함께 단계 2). */

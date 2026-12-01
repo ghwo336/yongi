@@ -46,15 +46,15 @@ export class ConsentService implements OnModuleInit {
   async issue(input: { userId: string; errandId: string; action: ConsentAction; payloadHash: string }): Promise<{ token: string; expiresAtMs: number }> {
     const token = randomToken(32);
     const expiresAtMs = this.clock.nowMs() + CONSENT_TTL_MS[input.action];
-    await this.repo.insert({
+    await this.repo.insertSupersedingOlder({
       id: uuidv7(),
       userId: input.userId,
       errandId: input.errandId,
       action: input.action,
-      tokenHash: keyedHash(this.config.sessionSecret, token),
+      tokenHash: keyedHash(this.config.sessionSecret, "consent", token),
       payloadHash: input.payloadHash,
       expiresAt: new Date(expiresAtMs),
-    });
+    }, new Date(this.clock.nowMs()));
     return { token, expiresAtMs };
   }
 
@@ -64,7 +64,7 @@ export class ConsentService implements OnModuleInit {
    * 같은 토큰 두 번째는 CONSENT_USED를 던진다 (첫 결과를 돌려주는 멱등은 errand-actions가 맡는다).
    */
   async consume(token: string, input: ConsumeInput): Promise<{ consentId: string; action: ConsentAction }> {
-    const tokenHash = keyedHash(this.config.sessionSecret, token);
+    const tokenHash = keyedHash(this.config.sessionSecret, "consent", token);
     return this.repo.withLockedToken(tokenHash, async (row, markUsed) => {
       if (
         row === undefined ||
