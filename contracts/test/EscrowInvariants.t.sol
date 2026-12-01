@@ -36,6 +36,7 @@ contract EscrowHandler is Test {
     uint8[12] public gSeller;
     uint128[12] public gAmount;
     uint64[12] public gShipBy;
+    uint64[12] public gShippedAt;
     uint64[12] public gReceivedAt;
     bytes32[12] public gListing;
     uint256[12] public releaseCount;
@@ -240,6 +241,7 @@ contract EscrowHandler is Test {
         _flag(ok, predicted, "ship");
         if (ok) {
             gStatus[i] = 2;
+            gShippedAt[i] = uint64(block.timestamp);
             nShip += 1;
         }
     }
@@ -299,7 +301,7 @@ contract EscrowHandler is Test {
         address who = _who(i, w);
         bool predicted;
         if (gStatus[i] == 2 || gStatus[i] == 3) {
-            uint256 until = gStatus[i] == 3 ? uint256(gReceivedAt[i]) + WIN : uint256(gShipBy[i]) + WIN;
+            uint256 until = (gStatus[i] == 3 ? uint256(gReceivedAt[i]) : uint256(gShippedAt[i])) + WIN;
             predicted = (who == buyers[gBuyer[i]] || who == operator) && block.timestamp < until;
         }
         vm.prank(who);
@@ -453,12 +455,12 @@ contract EscrowHandler is Test {
         vm.warp(block.timestamp + bound(dt, 1, 3 hours));
     }
 
-    /// 경계 바로 앞이나 바로 뒤로 간다 (shipBy, 받은 시각 + 3일, shipBy + 3일).
+    /// 경계 바로 앞이나 바로 뒤로 간다 (shipBy, 건넨 시각 + 3일, 받은 시각 + 3일).
     function warpToEdge(uint256 seed) external {
         uint256 i = seed % REFS;
         uint256 edge;
         if (gStatus[i] == 1) edge = gShipBy[i];
-        else if (gStatus[i] == 2) edge = uint256(gShipBy[i]) + WIN;
+        else if (gStatus[i] == 2) edge = uint256(gShippedAt[i]) + WIN;
         else if (gStatus[i] == 3) edge = uint256(gReceivedAt[i]) + WIN;
         else return;
         uint256 target = edge - 1 + (seed / REFS) % 3; // edge-1, edge, edge+1
@@ -562,7 +564,7 @@ contract EscrowInvariantsTest is Test {
     function invariant_2_escrowBalanceEqualsLiveDeals() public view {
         uint256 live;
         for (uint256 i = 0; i < handler.REFS(); i++) {
-            (, uint128 amount,,, uint8 status) = escrow.deals(handler.ref(i));
+            (, uint128 amount,,,, uint8 status) = escrow.deals(handler.ref(i));
             if (status >= 1 && status <= 4) live += amount;
             if (status != 0) assertEq(amount, handler.gAmount(i), "amount never changes");
         }
@@ -573,7 +575,7 @@ contract EscrowInvariantsTest is Test {
     function invariant_3_finishOnceAndStatusMatchesModel() public view {
         for (uint256 i = 0; i < handler.REFS(); i++) {
             assertLe(handler.releaseCount(i) + handler.refundCount(i), 1, "finished once");
-            (address s,,, uint64 receivedAt, uint8 status) = escrow.deals(handler.ref(i));
+            (address s,,,, uint64 receivedAt, uint8 status) = escrow.deals(handler.ref(i));
             assertEq(status, handler.gStatus(i), "status");
             if (status != 0) {
                 assertEq(s, handler.sellers(handler.gSeller(i)), "seller fixed by terms");

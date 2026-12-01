@@ -17,7 +17,8 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
         address seller;
         uint128 amount; // ErrandRouter 결제 기록의 금액과 같다
         uint64 shipBy; // 이때까지 판매자 "건넸어"
-        uint64 receivedAt; // 0 = 아직
+        uint64 shippedAt; // 건넨 시각, 0 = 아직
+        uint64 receivedAt; // 받은 시각, 0 = 아직
         uint8 status;
     }
 
@@ -40,8 +41,10 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
 
     uint8 internal constant ROUTER_STATUS_PAID = 1;
 
-    /// 받은 시각(Received)이나 건넨 기한(Shipped)부터 이 시간 안에만 이의를 걸 수 있고, 받은 시각부터 이 시간이 지나야 풀린다.
+    /// 건넨 시각(Shipped)이나 받은 시각(Received)부터 이 시간 안에만 이의를 걸 수 있고, 받은 시각부터 이 시간이 지나야 풀린다.
     uint64 public constant DISPUTE_WINDOW = 3 days;
+    /// shipBy 는 열 때 이 시간 안이어야 한다 (아주 먼 기한으로 돈을 묶지 못하게).
+    uint64 public constant MAX_SHIP_WINDOW = 30 days;
 
     bytes32 public constant SETTLE_TYPEHASH = keccak256("Settle(bytes32 errandRef,bool toSeller)");
 
@@ -69,6 +72,8 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
     error TooEarly();
     error TooLate();
     error NotResolver();
+    error NotParty();
+    error ShipDeadlinePassed();
     error TransferFailed();
 
     constructor(address initialOwner, address router_, address operator_, address resolver_)
@@ -90,7 +95,7 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
 
     // ------------------------------------------------------------ 열기
     /// 검사 순서: 1 이미 열렸나(WrongState), 2 Router 결제 기록이 Paid 이고 payee 가 이 컨트랙트이고 금액이 같나(NotFunded),
-    /// 3 조건 해시가 quoteHash 와 같고 판매자가 쓸 수 있는 주소인가(BadTerms). 그다음 기록한다.
+    /// 3 조건 해시가 quoteHash 와 같고, 판매자가 쓸 수 있는 주소이고, shipBy 가 지금부터 30일 이내인가(BadTerms). 그다음 기록한다.
     function open(MarketTerms calldata terms) external nonReentrant {
         bytes32 ref = terms.errandRef;
         // 1
@@ -101,29 +106,38 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
         // 3 (판매자가 0 이거나 이 컨트랙트면 풀 때 돈이 사라지거나 갇힌다)
         if (keccak256(abi.encode(terms)) != quoteHash) revert BadTerms();
         if (terms.seller == address(0) || terms.seller == address(this)) revert BadTerms();
+        if (terms.shipBy > block.timestamp + MAX_SHIP_WINDOW) revert BadTerms();
 
         // 효과
-        deals[ref] = Deal({seller: terms.seller, amount: amount, shipBy: terms.shipBy, receivedAt: 0, status: STATUS_FUNDED});
+        deals[ref] = Deal({
+            seller: terms.seller,
+            amount: amount,
+            shipBy: terms.shipBy,
+            shippedAt: 0,
+            receivedAt: 0,
+            status: STATUS_FUNDED
+        });
         emit DealOpened(ref, buyer, terms.seller, amount, terms.shipBy, terms.listingHash);
     }
 
     // ------------------------------------------------------------ 건넸어 / 받았어
-    /// 검사 순서: 1 Funded 인가(WrongState), 2 판매자 또는 운영자인가(NotResolver), 3 shipBy 이내인가(TooLate).
+    /// 검사 순서: 1 Funded 인가(WrongState), 2 판매자 또는 운영자인가(NotParty), 3 shipBy 이내인가(ShipDeadlinePassed).
     /// shipBy 가 지나면 누구나 환불시킬 수 있으므로, 그 뒤에 "건넸어"로 환불을 피할 수 없다.
     function markShipped(bytes32 errandRef) external {
         Deal storage d = deals[errandRef];
         if (d.status != STATUS_FUNDED) revert WrongState();
-        if (msg.sender != d.seller && msg.sender != operator) revert NotResolver();
-        if (block.timestamp > d.shipBy) revert TooLate();
+        if (msg.sender != d.seller && msg.sender != operator) revert NotParty();
+        if (block.timestamp > d.shipBy) revert ShipDeadlinePassed();
         d.status = STATUS_SHIPPED;
+        d.shippedAt = uint64(block.timestamp);
         emit Shipped(errandRef, msg.sender);
     }
 
-    /// 검사 순서: 1 Shipped 인가(WrongState), 2 구매자 또는 운영자인가(NotResolver).
+    /// 검사 순서: 1 Shipped 인가(WrongState), 2 구매자 또는 운영자인가(NotParty).
     function markReceived(bytes32 errandRef) external {
         Deal storage d = deals[errandRef];
         if (d.status != STATUS_SHIPPED) revert WrongState();
-        if (msg.sender != _buyer(errandRef) && msg.sender != operator) revert NotResolver();
+        if (msg.sender != _buyer(errandRef) && msg.sender != operator) revert NotParty();
         d.status = STATUS_RECEIVED;
         d.receivedAt = uint64(block.timestamp);
         emit Received(errandRef, msg.sender, uint64(block.timestamp));
@@ -148,14 +162,14 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
     }
 
     // ------------------------------------------------------------ 이의, 판정, 합의
-    /// 검사 순서: 1 Shipped 나 Received 인가(WrongState), 2 구매자 또는 운영자인가(NotResolver),
-    /// 3 기한 안인가(TooLate). Received 는 받은 시각부터 3일 안, Shipped 는 shipBy 부터 3일 안 (건넸어는 shipBy 안에만 되므로 건넨 뒤 최대 3일).
+    /// 검사 순서: 1 Shipped 나 Received 인가(WrongState), 2 구매자 또는 운영자인가(NotParty),
+    /// 3 기한 안인가(TooLate). Shipped 는 건넨 시각부터 3일 안, Received 는 받은 시각부터 3일 안.
     function dispute(bytes32 errandRef) external {
         Deal storage d = deals[errandRef];
         uint8 s = d.status;
         if (s != STATUS_SHIPPED && s != STATUS_RECEIVED) revert WrongState();
-        if (msg.sender != _buyer(errandRef) && msg.sender != operator) revert NotResolver();
-        uint256 until = s == STATUS_RECEIVED ? uint256(d.receivedAt) + DISPUTE_WINDOW : uint256(d.shipBy) + DISPUTE_WINDOW;
+        if (msg.sender != _buyer(errandRef) && msg.sender != operator) revert NotParty();
+        uint256 until = (s == STATUS_RECEIVED ? uint256(d.receivedAt) : uint256(d.shippedAt)) + DISPUTE_WINDOW;
         if (block.timestamp >= until) revert TooLate();
         d.status = STATUS_DISPUTED;
         emit Disputed(errandRef, msg.sender);

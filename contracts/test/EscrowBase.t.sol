@@ -76,10 +76,14 @@ abstract contract EscrowBase is RouterBase {
     }
 
     function _status(bytes32 ref) internal view returns (uint8 s) {
-        (,,,, s) = escrow.deals(ref);
+        (,,,,, s) = escrow.deals(ref);
     }
 
     function _receivedAt(bytes32 ref) internal view returns (uint64 r) {
-        (,,, r,) = escrow.deals(ref);
+        (,,,, r,) = escrow.deals(ref);
+    }
+
+    function _shippedAt(bytes32 ref) internal view returns (uint64 r) {
+        (,,, r,,) = escrow.deals(ref);
     }
 }

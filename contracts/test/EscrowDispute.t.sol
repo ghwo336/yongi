@@ -31,7 +31,7 @@ contract EscrowDisputeTest is EscrowBase {
         return abi.encodePacked(r, s, v);
     }
 
-    // ------------------------------------------------------------ dispute (1 WrongState, 2 NotResolver, 3 TooLate)
+    // ------------------------------------------------------------ dispute (1 WrongState, 2 NotParty, 3 TooLate)
     function test_dispute_fromReceived_byBuyer() public {
         _received();
         vm.expectEmit(true, true, false, true, address(escrow));
@@ -58,16 +58,16 @@ contract EscrowDisputeTest is EscrowBase {
         assertEq(_status(ref2), escrow.STATUS_DISPUTED());
     }
 
-    function test_dispute_notBuyerNorOperator_NotResolver() public {
+    function test_dispute_notBuyerNorOperator_NotParty() public {
         _received();
         vm.prank(seller);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
         escrow.dispute(REF);
         vm.prank(stranger);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
         escrow.dispute(REF);
         vm.prank(resolver);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
         escrow.dispute(REF);
     }
 
@@ -117,19 +117,40 @@ contract EscrowDisputeTest is EscrowBase {
         escrow.dispute(REF);
     }
 
-    function test_dispute_shippedWindow_untilShipByPlusThreeDays() public {
-        _shipped(); // shipBy = T0 + 1 day
-        vm.warp(T0 + 1 days + 3 days - 1);
+    // Shipped 의 이의 기한은 건넨 시각 + 3일 (shipBy 가 아니다)
+    function test_dispute_shippedWindow_untilShippedAtPlusThreeDays() public {
+        _funded(); // shipBy = T0 + 1 day
+        vm.warp(T0 + 10 hours);
+        vm.prank(seller);
+        escrow.markShipped(REF);
+        assertEq(_shippedAt(REF), T0 + 10 hours);
+        vm.warp(T0 + 10 hours + 3 days - 1);
         vm.prank(buyer);
         escrow.dispute(REF);
         assertEq(_status(REF), escrow.STATUS_DISPUTED());
     }
 
     function test_dispute_shippedWindowClosed_TooLate() public {
-        _shipped();
-        vm.warp(T0 + 1 days + 3 days);
+        _funded();
+        vm.warp(T0 + 10 hours);
+        vm.prank(seller);
+        escrow.markShipped(REF);
+        vm.warp(T0 + 10 hours + 3 days);
         vm.prank(buyer);
         vm.expectRevert(MarketEscrow.TooLate.selector);
+        escrow.dispute(REF);
+        vm.warp(T0 + 10 hours + 3 days + 1);
+        vm.prank(operator);
+        vm.expectRevert(MarketEscrow.TooLate.selector);
+        escrow.dispute(REF);
+    }
+
+    // 일찍 건네면 shipBy 가 한참 남아 있어도 기한은 건넨 시각부터 센다
+    function test_dispute_shippedEarly_windowFromShippedAt_notShipBy() public {
+        _shipped(); // shippedAt = T0, shipBy = T0 + 1 day
+        vm.warp(T0 + 3 days);
+        vm.prank(buyer);
+        vm.expectRevert(MarketEscrow.TooLate.selector); // shipBy + 3일 기준이면 아직 열려 있을 시각
         escrow.dispute(REF);
     }
 
@@ -161,7 +182,7 @@ contract EscrowDisputeTest is EscrowBase {
         _received();
         vm.warp(T0 + 3 days + 1);
         vm.prank(stranger); // 3 보다 2 가 먼저
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
         escrow.dispute(REF);
         escrow.release(REF);
         vm.prank(stranger); // 2 보다 1 이 먼저

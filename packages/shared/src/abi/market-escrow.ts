@@ -45,6 +45,19 @@ export const marketEscrowAbi = [
   },
   {
     "type": "function",
+    "name": "MAX_SHIP_WINDOW",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "SETTLE_TYPEHASH",
     "inputs": [],
     "outputs": [
@@ -177,6 +190,11 @@ export const marketEscrowAbi = [
       },
       {
         "name": "shipBy",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "shippedAt",
         "type": "uint64",
         "internalType": "uint64"
       },
@@ -836,6 +854,11 @@ export const marketEscrowAbi = [
   },
   {
     "type": "error",
+    "name": "NotParty",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "NotResolver",
     "inputs": []
   },
@@ -864,6 +887,11 @@ export const marketEscrowAbi = [
   {
     "type": "error",
     "name": "ReentrancyGuardReentrantCall",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ShipDeadlinePassed",
     "inputs": []
   },
   {

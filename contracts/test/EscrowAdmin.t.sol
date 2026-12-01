@@ -46,7 +46,7 @@ contract EscrowAdminTest is EscrowBase {
         escrow.setResolver(n);
         vm.stopPrank();
         vm.prank(operator);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
         escrow.markReceived(REF);
         vm.prank(n);
         escrow.markReceived(REF);

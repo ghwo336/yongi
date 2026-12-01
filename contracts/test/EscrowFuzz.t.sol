@@ -134,7 +134,7 @@ contract EscrowFuzzTest is EscrowBase {
         assertEq(canDispute, after_ < WIN, "dispute closes at receivedAt + 3 days");
     }
 
-    /// 건넨 상태에서의 이의는 shipBy + 3일 전까지.
+    /// 건넨 상태에서의 이의는 건넨 시각 + 3일 전까지.
     function testFuzz_shippedDisputeEdge(uint64 offset, uint64 at) public {
         offset = uint64(bound(offset, 1, 10 days));
         at = uint64(bound(at, 0, 20 days));
@@ -142,7 +142,7 @@ contract EscrowFuzzTest is EscrowBase {
         vm.prank(seller);
         escrow.markShipped(REF);
         vm.warp(T0 + at);
-        assertEq(_tryDispute(REF), T0 + at < T0 + offset + WIN);
+        assertEq(_tryDispute(REF), T0 + at < T0 + WIN); // 건넨 시각은 T0
     }
 
     /// 이의가 열려 있는 한 풀리지 않는다: Disputed 는 시간이 지나도 release 가 안 된다.

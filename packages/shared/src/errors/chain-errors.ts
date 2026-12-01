@@ -35,6 +35,8 @@ export const ESCROW_ERROR_CODES = {
   TooEarly: "INTERNAL",
   TooLate: "MARKET_DISPUTE_CLOSED",
   NotResolver: "INTERNAL",
+  NotParty: "INTERNAL",
+  ShipDeadlinePassed: "MARKET_DEAL_EXPIRED",
   TransferFailed: "INTERNAL",
 } as const satisfies Record<string, AppErrorCode>;
 export type EscrowErrorName = keyof typeof ESCROW_ERROR_CODES;
