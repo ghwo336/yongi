@@ -203,5 +203,51 @@ class R8Test(unittest.TestCase):
         self.assertEqual(verify.rule_r8(root), [])
 
 
+# ======================================================== UI1 시험 (레인 B: packages/ui 부품)
+class UI1Test(unittest.TestCase):
+    def test_color_and_text_in_part_fail(self) -> None:
+        hangul = chr(0xAC00) + chr(0xB098)
+        root = make_repo(
+            {
+                "packages/ui/src/base/A/A.styles.ts": "export const c = '#1E2320';\n",
+                "packages/ui/src/base/B/B.styles.ts": "export const c = 'rgba(0,0,0,0.4)';\n",
+                "packages/ui/src/base/C/C.tsx": "export const t = '" + hangul + "';\n",
+            }
+        )
+        found = verify.rule_ui1(root)
+        self.assertEqual(
+            sorted(v[1] for v in found),
+            ["packages/ui/src/base/A/A.styles.ts", "packages/ui/src/base/B/B.styles.ts", "packages/ui/src/base/C/C.tsx"],
+        )
+
+    def test_comments_tokens_stories_tests_and_art_are_exempt(self) -> None:
+        hangul = chr(0xAC00) + chr(0xB098)
+        root = make_repo(
+            {
+                "packages/ui/src/base/A/A.tsx": "// " + hangul + " #FFFFFF\n/** " + hangul + " */\n/*\n " + hangul + "\n*/\nexport const a = 1;\n",
+                "packages/ui/src/tokens.ts": "export const ink = '#1E2320';\n",
+                "packages/ui/src/base/A/A.stories.tsx": "export const s = '" + hangul + "';\n",
+                "packages/ui/src/base/A/A.test.tsx": "export const s = '#FFF';\n",
+                "packages/ui/src/yongi/Y/Y.art.ts": "export const s = '#FFFFFF';\n",
+                "packages/ui/src/testing/index.ts": "export const s = '#FFF';\n",
+                "apps/app/x.ts": "export const s = '#FFF';\n",
+            }
+        )
+        self.assertEqual(verify.rule_ui1(root), [])
+
+    def test_allow_marker_needs_reason(self) -> None:
+        root = make_repo(
+            {
+                "packages/ui/src/base/A/A.tsx": "// verify-allow: UI1 그림 에셋\nexport const c = '#FFF';\n",
+                "packages/ui/src/base/B/B.tsx": "// verify-allow: UI1\nexport const c = '#FFF';\n",
+            }
+        )
+        self.assertEqual([v[1] for v in verify.rule_ui1(root)], ["packages/ui/src/base/B/B.tsx"])
+
+    def test_repo_ui_parts_are_clean(self) -> None:
+        repo = Path(verify.__file__).resolve().parent.parent
+        self.assertEqual(verify.rule_ui1(repo), [])
+
+
 if __name__ == "__main__":
     unittest.main()
