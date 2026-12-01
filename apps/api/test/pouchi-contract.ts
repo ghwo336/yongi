@@ -12,6 +12,8 @@ export type PouchiHarness = {
   clock: { now: number };
   /** 이름마다 다른 지갑을 가리키는, 맞는 로그인 결과 글자. 같은 이름이면 같은 지갑. */
   loginValue(name: string): string;
+  /** 파우치의 세션 핸들은 한 번만 교환된다 (실제 구현은 참). 목은 아니다. */
+  oneTimeLogin: boolean;
   /** 이름이 비어 있는 로그인 결과 글자 (거절돼야 한다). */
   emptyLoginValue: string;
   approve(requestId: string, tx: Hex): void;
@@ -24,14 +26,20 @@ export function pouchiContract(make: () => PouchiHarness): void {
   const tx = keccak256(toBytes("tx"));
   const req = { to: ROUTER, value: 9n * 10n ** 18n, data: "0x1234" as const, idempotencyKey: "errand-1", title: "결제", walletId: "wallet-1" };
 
-  it("로그인 결과 검증: 맞으면 지갑 정보, 같은 결과는 같은 지갑, 위조는 AUTH_REQUIRED", async () => {
-    const { port, loginValue, emptyLoginValue } = make();
+  it("로그인 결과 검증: 맞으면 지갑 정보, 같은 사람의 새 로그인은 같은 지갑, 위조는 AUTH_REQUIRED", async () => {
+    const { port, loginValue, emptyLoginValue, oneTimeLogin } = make();
     const a = await port.verifyLogin({ kind: "session_handle", value: loginValue("alice") });
     const again = await port.verifyLogin({ kind: "session_handle", value: loginValue("alice") });
     const bob = await port.verifyLogin({ kind: "session_handle", value: loginValue("bob") });
     expect(a.walletAddress).toMatch(/^0x[0-9a-f]{40}$/);
     expect(again.walletAddress).toBe(a.walletAddress);
     expect(bob.walletAddress).not.toBe(a.walletAddress);
+    if (oneTimeLogin) {
+      // 한 번 교환한 핸들은 다시 쓰지 못한다 (훔쳐 본 로그인 결과로 다시 들어올 수 없다)
+      const used = loginValue("carol");
+      await port.verifyLogin({ kind: "session_handle", value: used });
+      await expect(port.verifyLogin({ kind: "session_handle", value: used })).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+    }
     await expect(port.verifyLogin({ kind: "session_handle", value: "forged" })).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
     await expect(port.verifyLogin({ kind: "session_handle", value: emptyLoginValue })).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
   });

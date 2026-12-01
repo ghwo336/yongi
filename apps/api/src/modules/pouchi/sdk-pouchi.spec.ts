@@ -1,19 +1,40 @@
 import { Logger } from "@nestjs/common";
-import { ServerBridgeError, ServerWaasApiError, ServerWaasBindingError } from "@pouchi/sdk/server";
-import type { CompleteBridgeResult } from "@pouchi/sdk/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Hex } from "viem";
 import { pouchiContract } from "../../../test/pouchi-contract";
 import type { PouchiHarness } from "../../../test/pouchi-contract";
 import { BRIDGE_HANDLE_PREFIX, decodeBridgeHandle, encodeBridgeHandle, peekEnvelope } from "./bridge-handle";
 import type { PouchiSdkClient, RealPouchiSettings } from "./sdk-client";
+import type { CompleteBridgeResult } from "./sdk-types";
+import { SDK_MISSING_MESSAGE, loadSdk } from "./sdk-loader";
 import { SdkPouchiAdapter } from "./sdk-pouchi.adapter";
 
 // verify-allow: R5 시험용 가짜 앱 키 (비밀 아님)
 const APP_KEY = "fake-app-key-for-tests";
 // verify-allow: R10 시험용 가짜 주소 (체인 값 아님)
 const ROUTER = "0x00000000000000000000000000000000000000a1" as const;
-const SETTINGS: RealPouchiSettings = { tenantId: "tenant-x", appKey: APP_KEY, apiUrl: "https://pouchi.invalid", appId: "app.example.test", appOrigin: "https://app.example.test", appName: "용이", environment: "sandbox" };
+const APP_ID = "app.example.test";
+const SECRET = "test-session-secret";
+const SETTINGS: RealPouchiSettings = { tenantId: "tenant-x", appKey: APP_KEY, apiUrl: "https://pouchi.invalid", appIds: [APP_ID], appOrigin: "https://app.example.test", appName: "용이", environment: "sandbox" };
+// SDK 파일 없이 시험하려고 같은 name을 가진 가짜 오류 (어댑터는 name으로 가른다)
+class ServerWaasApiError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+    this.name = "ServerWaasApiError";
+  }
+}
+class ServerBridgeError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+    this.name = "ServerBridgeError";
+  }
+}
+class ServerWaasBindingError extends Error {
+  constructor(readonly field: string) {
+    super(field);
+    this.name = "ServerWaasBindingError";
+  }
+}
 const HASH = ("0x" + "ab".repeat(32)) as Hex;
 
 /** 네트워크 없이 파우치 서버 SDK 모양만 흉내 내는 가짜. 호출 기록을 남긴다. */
@@ -24,6 +45,8 @@ class FakeSdk implements PouchiSdkClient {
   /** completeBridgeResult가 돌려줄 값을 바꾸고 싶을 때 */
   completeOverride: ((input: Parameters<PouchiSdkClient["completeBridgeResult"]>[0]) => CompleteBridgeResult) | undefined;
   private byKey = new Map<string, { sr: string; ti: string; expiresAt: number }>();
+  /** 세션 핸들은 한 번만 교환된다 */
+  private redeemed = new Set<string>();
   private seq = 0;
 
   constructor(private readonly clock: { now: number }) {}
@@ -54,44 +77,49 @@ class FakeSdk implements PouchiSdkClient {
     this.calls.complete.push(input);
     if (this.failWith !== undefined) throw this.failWith;
     if (this.completeOverride !== undefined) return this.completeOverride(input);
+    if (this.redeemed.has(input.envelope)) throw new ServerWaasApiError(409, "HANDLE_ALREADY_REDEEMED", "used");
     const [, payload, sig] = input.envelope.split(".");
     if (sig !== "good") throw new ServerBridgeError("BRIDGE_ENVELOPE_INVALID");
     const claims = JSON.parse(Buffer.from(payload ?? "", "base64url").toString("utf8")) as { name?: string; intent?: string };
     const name = claims.name ?? "";
     if (name === "") throw new ServerBridgeError("BRIDGE_ENVELOPE_CONTEXT");
+    this.redeemed.add(input.envelope);
     return okResult(input.flow, input.requestId, { walletId: "w-" + name, walletAddress: "0x" + "0".repeat(24) + Buffer.from(name).toString("hex").padStart(16, "0").slice(0, 16), intent: claims.intent ?? null });
   }
 }
 
 function okResult(flow: string, requestId: string, w: { walletId: string; walletAddress: string; intent: string | null; deviceStatus?: "registered" | "restore-required"; ownerVerified?: boolean; tenantId?: string; transactionHash?: string | null }): CompleteBridgeResult {
   const deviceStatus = w.deviceStatus ?? "registered";
-  const claims = { v: 1, typ: "pouchi.bridge.result", iss: "i", aud: SETTINGS.appId, tenantId: SETTINGS.tenantId, requestId, flow, outcome: "success", walletAddress: w.walletAddress, deviceStatus, transactionHash: w.transactionHash ?? null, error: null, sessionHandle: "h", iat: 1, exp: 2 };
+  const claims = { v: 1, typ: "pouchi.bridge.result", iss: "i", aud: APP_ID, tenantId: SETTINGS.tenantId, requestId, flow, outcome: "success", walletAddress: w.walletAddress, deviceStatus, transactionHash: w.transactionHash ?? null, error: null, sessionHandle: "h", iat: 1, exp: 2 };
   return {
     ok: true,
     ownerVerified: w.ownerVerified ?? deviceStatus === "registered",
     claims: claims as never,
-    wallet: { tenantId: w.tenantId ?? SETTINGS.tenantId, appId: SETTINGS.appId, requestId, flow, outcome: "success", walletId: w.walletId, walletAddress: w.walletAddress, deviceStatus, transactionHash: w.transactionHash ?? null, transferIntentId: w.intent, issuedAt: 1 } as never,
+    wallet: { tenantId: w.tenantId ?? SETTINGS.tenantId, appId: APP_ID, requestId, flow, outcome: "success", walletId: w.walletId, walletAddress: w.walletAddress, deviceStatus, transactionHash: w.transactionHash ?? null, transferIntentId: w.intent, issuedAt: 1 } as never,
   };
 }
 
 function envelopeOf(claims: Record<string, unknown>, sig = "good"): string {
-  return "h." + Buffer.from(JSON.stringify(claims), "utf8").toString("base64url") + "." + sig;
+  return "h." + Buffer.from(JSON.stringify({ aud: APP_ID, ...claims }), "utf8").toString("base64url") + "." + sig;
 }
 
 type Rig = PouchiHarness & { port: SdkPouchiAdapter; sdk: FakeSdk; makeCalls: { n: number } };
 
 function rig(): Rig {
+  let counter = 0;
   const clock = { now: 1_800_000_000_000 };
   const sdk = new FakeSdk(clock);
   const makeCalls = { n: 0 };
-  const port = new SdkPouchiAdapter(SETTINGS, async () => { makeCalls.n += 1; return sdk; }, () => clock.now);
+  const port = new SdkPouchiAdapter(SETTINGS, async () => { makeCalls.n += 1; return sdk; }, () => clock.now, SECRET);
   const srOf = (requestId: string): string => (JSON.parse(Buffer.from(requestId.split(".")[1] ?? "", "base64url").toString("utf8")) as { s: string }).s;
   return {
     port,
     sdk,
     makeCalls,
     clock,
-    loginValue: (name) => encodeBridgeHandle({ envelope: envelopeOf({ requestId: "b-" + name, flow: "login", name }), codeVerifier: "v".repeat(43) }),
+    oneTimeLogin: true,
+    // 로그인할 때마다 새 핸들이다 (requestId가 다르다)
+    loginValue: (name) => encodeBridgeHandle({ envelope: envelopeOf({ requestId: "b-" + name + "-" + String((counter += 1)), flow: "login", name }), codeVerifier: "v".repeat(43) }),
     emptyLoginValue: encodeBridgeHandle({ envelope: envelopeOf({ requestId: "b-x", flow: "login", name: "" }), codeVerifier: "v".repeat(43) }),
     approve(requestId, tx) {
       const r = sdk.requests.get(srOf(requestId));
@@ -119,7 +147,7 @@ describe("실제 어댑터: SDK 호출 모양", () => {
     const r = rig();
     await r.port.createSignRequest(REQ);
     expect(r.sdk.calls.create).toEqual([
-      { appId: SETTINGS.appId, walletId: "wallet-1", requester: { appName: "용이", origin: SETTINGS.appOrigin }, title: "결제", to: ROUTER, value: "9000000000000000000", data: "0x1234", idempotencyKey: "errand-1" },
+      { appId: APP_ID, walletId: "wallet-1", requester: { appName: "용이", origin: SETTINGS.appOrigin }, title: "결제", to: ROUTER, value: "9000000000000000000", data: "0x1234", idempotencyKey: "errand-1" },
     ]);
   });
 
@@ -142,7 +170,7 @@ describe("실제 어댑터: SDK 호출 모양", () => {
     const clock = { now: 1_800_000_000_000 };
     const sdk = new FakeSdk(clock);
     let n = 0;
-    const port = new SdkPouchiAdapter(SETTINGS, async () => { n += 1; if (n === 1) throw new ServerWaasBindingError("environment"); return sdk; }, () => clock.now);
+    const port = new SdkPouchiAdapter(SETTINGS, async () => { n += 1; if (n === 1) throw new ServerWaasBindingError("environment"); return sdk; }, () => clock.now, SECRET);
     await expect(port.createSignRequest(REQ)).rejects.toMatchObject({ code: "INTERNAL" });
     await port.createSignRequest(REQ);
     await port.createSignRequest({ ...REQ, idempotencyKey: "errand-2" });
@@ -151,7 +179,7 @@ describe("실제 어댑터: SDK 호출 모양", () => {
 });
 
 describe("실제 어댑터: 요청 id", () => {
-  it("위조한 요청 id(남의 멱등 키로 바꿈, 표시 없음, 다른 앱 키)는 모른다고 답한다", async () => {
+  it("위조한 요청 id(남의 멱등 키로 바꿈, 표시 없음, 다른 서버 비밀)는 모른다고 답한다", async () => {
     const r = rig();
     const { requestId } = await r.port.createSignRequest(REQ);
     const body = JSON.parse(Buffer.from(requestId.split(".")[1] ?? "", "base64url").toString("utf8")) as Record<string, string>;
@@ -160,7 +188,7 @@ describe("실제 어댑터: 요청 id", () => {
     for (const bad of ["p1." + forgedBody + "." + mark, "p1." + (requestId.split(".")[1] ?? ""), "sr-1", ""]) {
       await expect(r.port.getSigningRequest(bad)).rejects.toMatchObject({ code: "POUCHI_SUBMISSION_FAILED" });
     }
-    const other = new SdkPouchiAdapter({ ...SETTINGS, appKey: "another-fake-key" }, async () => r.sdk, () => r.clock.now);
+    const other = new SdkPouchiAdapter(SETTINGS, async () => r.sdk, () => r.clock.now, "another-session-secret");
     await expect(other.getSigningRequest(requestId)).rejects.toMatchObject({ code: "POUCHI_SUBMISSION_FAILED" });
     expect(r.sdk.calls.get).toHaveLength(0);
   });
@@ -170,6 +198,65 @@ describe("실제 어댑터: 요청 id", () => {
     const { requestId } = await r.port.createSignRequest(REQ);
     expect(requestId).not.toContain(APP_KEY);
     expect(Buffer.from(requestId.split(".")[1] ?? "", "base64url").toString("utf8")).not.toContain(APP_KEY);
+  });
+});
+
+describe("실제 어댑터: 요청 id 표시 키 (M1)", () => {
+  it("파우치 앱 키를 바꿔도 이미 낸 요청 id는 그대로 통한다. 서버 비밀이 다르면 통하지 않는다", async () => {
+    const r = rig();
+    const { requestId } = await r.port.createSignRequest(REQ);
+    const rotated = new SdkPouchiAdapter({ ...SETTINGS, appKey: "rotated-fake-app-key" }, async () => r.sdk, () => r.clock.now, SECRET);
+    expect(await rotated.getSigningRequest(requestId)).toMatchObject({ idempotencyKey: "errand-1" });
+    const otherSecret = new SdkPouchiAdapter(SETTINGS, async () => r.sdk, () => r.clock.now, "another-session-secret");
+    await expect(otherSecret.getSigningRequest(requestId)).rejects.toMatchObject({ code: "POUCHI_SUBMISSION_FAILED" });
+  });
+});
+
+describe("실제 어댑터: 앱 ID가 둘일 때 (iOS 번들 ID, Android 패키지)", () => {
+  function two() {
+    const clock = { now: 1_800_000_000_000 };
+    const sdk = new FakeSdk(clock);
+    const port = new SdkPouchiAdapter({ ...SETTINGS, appIds: ["ios.example.test", APP_ID] }, async () => sdk, () => clock.now, SECRET);
+    return { port, sdk };
+  }
+
+  it("로그인한 앱(봉투의 aud)을 쓰고 그 앱 ID를 돌려준다. 모르는 앱 ID의 봉투는 거절", async () => {
+    const { port, sdk } = two();
+    const mine = encodeBridgeHandle({ envelope: envelopeOf({ requestId: "b1", flow: "login", name: "a", aud: APP_ID }), codeVerifier: "v".repeat(43) });
+    expect(await port.verifyLogin({ kind: "session_handle", value: mine })).toMatchObject({ appId: APP_ID });
+    expect(sdk.calls.complete[0]?.appId).toBe(APP_ID);
+    const foreign = encodeBridgeHandle({ envelope: envelopeOf({ requestId: "b2", flow: "login", name: "a", aud: "evil.example" }), codeVerifier: "v".repeat(43) });
+    await expect(port.verifyLogin({ kind: "session_handle", value: foreign })).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+  });
+
+  it("서명 요청은 넘긴 appId를 쓰고, 안 넘기면 첫 앱 ID, 등록 안 된 값은 VALIDATION", async () => {
+    const { port, sdk } = two();
+    await port.createSignRequest(REQ);
+    await port.createSignRequest({ ...REQ, idempotencyKey: "e2", appId: APP_ID });
+    expect(sdk.calls.create.map((c) => c.appId)).toEqual(["ios.example.test", APP_ID]);
+    await expect(port.createSignRequest({ ...REQ, idempotencyKey: "e3", appId: "x.example" })).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+});
+
+describe("실제 어댑터: 서명 핸들은 한 번만 교환된다", () => {
+  it("같은 핸들로 판정이 여러 번 불러도 SDK 교환은 한 번이고 요청 상태는 매번 다시 본다", async () => {
+    const r = rig();
+    const { requestId } = await r.port.createSignRequest(REQ);
+    const handle = r.resultHandleFor(requestId);
+    expect(await r.port.completeBridgeResult(handle)).toMatchObject({ status: "pending" });
+    r.approve(requestId, HASH);
+    expect(await r.port.completeBridgeResult(handle)).toMatchObject({ status: "approved", txHash: HASH });
+    expect(r.sdk.calls.complete).toHaveLength(1);
+  });
+
+  it("SDK가 거절한 핸들은 기억하지 않는다 (다시 와도 SDK가 판단한다)", async () => {
+    const r = rig();
+    const { requestId } = await r.port.createSignRequest(REQ);
+    const handle = r.resultHandleFor(requestId);
+    r.sdk.failWith = new ServerWaasApiError(503, "UNAVAILABLE", "x");
+    await expect(r.port.completeBridgeResult(handle)).rejects.toMatchObject({ code: "POUCHI_TIMEOUT" });
+    r.sdk.failWith = undefined;
+    expect(await r.port.completeBridgeResult(handle)).toMatchObject({ status: "pending" });
   });
 });
 
@@ -199,7 +286,7 @@ describe("실제 어댑터: 로그인 확인", () => {
   it("SDK에 서버가 아는 값(앱 ID)과 봉투가 주장하는 requestId, flow를 넘기고, 주소는 소문자로", async () => {
     const r = rig();
     const out = await r.port.verifyLogin({ kind: "session_handle", value: r.loginValue("Alice") });
-    expect(r.sdk.calls.complete[0]).toMatchObject({ appId: SETTINGS.appId, requestId: "b-Alice", flow: "login", codeVerifier: "v".repeat(43) });
+    expect(r.sdk.calls.complete[0]).toMatchObject({ appId: APP_ID, requestId: "b-Alice-1", flow: "login", codeVerifier: "v".repeat(43) });
     expect(out.walletAddress).toBe(out.walletAddress.toLowerCase());
     expect(out).toMatchObject({ walletId: "w-Alice", tenantId: SETTINGS.tenantId });
   });
@@ -277,6 +364,7 @@ describe("실제 어댑터: 오류를 POUCHI_* 코드로", () => {
     ["멱등 키 재사용", new ServerWaasApiError(409, "IDEMPOTENCY_KEY_REUSED", "x"), "POUCHI_SUBMISSION_FAILED"],
     ["코드 없는 거절 (YF-03)", new ServerWaasApiError(400, "WAAS_REQUEST_FAILED", "x"), "POUCHI_SUBMISSION_FAILED"],
     ["네트워크", Object.assign(new TypeError("fetch failed"), { cause: new Error("ECONNRESET") }), "POUCHI_TIMEOUT"],
+    ["SDK 값 검사 TypeError", new TypeError("createSignRequest requires a recipient address"), "VALIDATION"],
     ["알 수 없는 오류", new RangeError("boom"), "INTERNAL"],
   ];
   it.each(cases)("서명 요청 만들기: %s", async (_name, error, code) => {
@@ -308,6 +396,13 @@ describe("실제 어댑터: 오류를 POUCHI_* 코드로", () => {
   });
 });
 
+describe("SDK 불러오기", () => {
+  it("SDK 파일이 없으면 받는 방법을 말하고 던진다 (목으로 바꾸지 않는다)", async () => {
+    await expect(loadSdk(new URL("file:///nonexistent/pouchi/server.js"))).rejects.toMatchObject({ code: "INTERNAL", message: SDK_MISSING_MESSAGE });
+    expect(SDK_MISSING_MESSAGE).toContain("pouchi:fetch-sdk");
+  });
+});
+
 describe("브리지 결과 글자 모양", () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -321,7 +416,7 @@ describe("브리지 결과 글자 모양", () => {
   });
 
   it("봉투에서 requestId와 flow만 읽고, 모양이 틀리면 null", () => {
-    expect(peekEnvelope(envelopeOf({ requestId: "r1", flow: "sign" }))).toEqual({ requestId: "r1", flow: "sign" });
+    expect(peekEnvelope(envelopeOf({ requestId: "r1", flow: "sign" }))).toEqual({ requestId: "r1", flow: "sign", aud: APP_ID });
     for (const bad of ["a.b", "a.%%.c", envelopeOf({ flow: "sign" }), envelopeOf({ requestId: 1, flow: "sign" })]) expect(peekEnvelope(bad)).toBeNull();
   });
 

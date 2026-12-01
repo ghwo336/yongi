@@ -9,7 +9,8 @@
  * 복귀 주소가 비어 있으면 아무것도 넣지 않고 알린다 (목 지갑 개발 빌드는 복귀 주소가 필요 없다).
  */
 const { execFileSync } = require("node:child_process");
-const console = require("node:console");
+// 시험이 console을 가로챌 수 있게 호출할 때 globalThis에서 꺼낸다
+const warn = (message) => globalThis.console.warn(message);
 const process = require("node:process");
 const { URL } = require("node:url");
 const path = require("node:path");
@@ -45,10 +46,12 @@ function addAssociatedDomain(entitlements, host) {
 function addCallbackActivity(manifest, parsed) {
   const app = manifest.manifest.application && manifest.manifest.application[0];
   if (!app) return manifest;
+  // 파우치 AAR도 같은 액티비티를 선언한다. 같은 이름의 선언은 manifest 병합이 합치도록 tools:node="merge"를 붙인다.
+  manifest.manifest.$ = { ...(manifest.manifest.$ || {}), "xmlns:tools": "http://schemas.android.com/tools" };
   const activities = app.activity || (app.activity = []);
   let activity = activities.find((a) => a.$["android:name"] === CALLBACK_ACTIVITY);
   if (!activity) {
-    activity = { $: { "android:name": CALLBACK_ACTIVITY, "android:exported": "true", "android:launchMode": "singleTask" } };
+    activity = { $: { "android:name": CALLBACK_ACTIVITY, "android:exported": "true", "android:launchMode": "singleTask", "tools:node": "merge" } };
     activities.push(activity);
   }
   const filters = activity["intent-filter"] || (activity["intent-filter"] = []);
@@ -75,21 +78,31 @@ function addMavenRepository(contents, url) {
   return contents.replace(pattern, (m) => m + line);
 }
 
-function fetchIosSdk() {
-  if (process.env.POUCHI_SKIP_SDK_FETCH === "1") return;
+/** 출시용 빌드인가: NODE_ENV=production이나 EAS 빌드 프로필 production. */
+function isReleaseBuild(env) {
+  return env.NODE_ENV === "production" || env.EAS_BUILD_PROFILE === "production";
+}
+
+/** SDK를 받는다. 못 받으면 개발 빌드는 알리고 계속하고(앱은 SDK_NOT_INSTALLED로 말한다), 출시 빌드는 빌드를 실패시킨다. */
+function fetchIosSdk(env = process.env, run = runFetch) {
+  if (env.POUCHI_SKIP_SDK_FETCH === "1" && !isReleaseBuild(env)) return;
   try {
-    execFileSync(process.execPath, [path.join(path.dirname(require.resolve("../native-sdk.cjs")), "scripts", "fetch-ios-sdk.mjs")], { stdio: "inherit" });
-  } catch {
-    // SDK를 못 받아도 prebuild는 계속한다. 앱은 SDK_NOT_INSTALLED로 이유를 말한다.
-    console.warn("[pouchi] iOS SDK를 받지 못했다 (scripts/fetch-ios-sdk.mjs). 로그인과 서명은 SDK_NOT_INSTALLED로 끝난다.");
+    run();
+  } catch (error) {
+    if (isReleaseBuild(env)) throw new Error("[pouchi] 출시 빌드인데 iOS 파우치 SDK를 받지 못했다 (scripts/fetch-ios-sdk.mjs): " + (error instanceof Error ? error.message : String(error)), { cause: error });
+    warn("[pouchi] iOS SDK를 받지 못했다 (scripts/fetch-ios-sdk.mjs). 로그인과 서명은 SDK_NOT_INSTALLED로 끝난다.");
   }
+}
+
+function runFetch() {
+  execFileSync(process.execPath, [path.join(path.dirname(require.resolve("../native-sdk.cjs")), "scripts", "fetch-ios-sdk.mjs")], { stdio: "inherit" });
 }
 
 function withPouchi(config, props) {
   const { withAndroidManifest, withDangerousMod, withEntitlementsPlist, withProjectBuildGradle } = require("expo/config-plugins");
   const parsed = parseReturnUrl((props && props.returnUrl) || process.env[RETURN_URL_ENV]);
   if (parsed === null) {
-    console.warn("[pouchi] " + RETURN_URL_ENV + "이 비어 있어 복귀 주소 설정을 넣지 않았다. 실제 파우치 로그인에는 필요하다.");
+    warn("[pouchi] " + RETURN_URL_ENV + "이 비어 있어 복귀 주소 설정을 넣지 않았다. 실제 파우치 로그인에는 필요하다.");
   } else {
     if (parsed.scheme === "https") {
       config = withEntitlementsPlist(config, (c) => {
@@ -121,3 +134,5 @@ module.exports.parseReturnUrl = parseReturnUrl;
 module.exports.addAssociatedDomain = addAssociatedDomain;
 module.exports.addCallbackActivity = addCallbackActivity;
 module.exports.addMavenRepository = addMavenRepository;
+module.exports.fetchIosSdk = fetchIosSdk;
+module.exports.isReleaseBuild = isReleaseBuild;

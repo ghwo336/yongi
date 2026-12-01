@@ -10,6 +10,7 @@ Pod::Spec.new do |s|
   s.license        = { :type => 'UNLICENSED' }
   s.author         = 'yongi'
   s.homepage       = 'https://example.invalid'
+  # 배포 대상은 16.4 (RN 최소). 단 파우치의 https 복귀 주소(Universal Link)는 iOS 17.4 이상에서만 동작한다: JS가 그보다 낮은 기기에서는 창을 열지 않고 이유를 말한다.
   s.platforms      = { :ios => '16.4' }
   s.swift_version  = '5.9'
   s.source         = { :git => 'https://example.invalid/yongi.git' }

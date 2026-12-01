@@ -7,6 +7,8 @@ import { createNativePouchi } from "./real";
 import { PouchiError } from "./types";
 
 const FAKE_CHAIN = 7;
+// 시험 환경의 Platform 값에 기대지 않는다
+const IOS17 = { os: "ios", version: "17.5" };
 const CONFIG = { apiUrl: "https://vault.example.test", tenantId: "tenant", returnUrl: "https://app.example.test/pouchi/callback", chainId: FAKE_CHAIN };
 const KEYS = { keys: [{ kty: "EC", crv: "P-256", kid: "k1", x: "xx", y: "yy", alg: "ES256", use: "sig" }] };
 
@@ -47,14 +49,14 @@ const tick = (): Promise<void> => new Promise<void>((resolve) => setTimeout(() =
 const keysOk = (): Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(KEYS) });
 
 function make(native: FakeNative | null, fetchImpl = jest.fn(keysOk)) {
-  const pouchi = createNativePouchi({ load: () => native, fetchImpl, allowNonHttpsReturn: false });
+  const pouchi = createNativePouchi({ load: () => native, fetchImpl, allowNonHttpsReturn: false, platform: IOS17 });
   pouchi.configure(CONFIG);
   return { pouchi, fetchImpl };
 }
 
 describe("실제 구현: 준비", () => {
   it("configure 전에는 NOT_CONFIGURED", async () => {
-    const pouchi = createNativePouchi({ load: () => fakeNative(), fetchImpl: keysOk });
+    const pouchi = createNativePouchi({ load: () => fakeNative(), fetchImpl: keysOk, platform: IOS17 });
     await expect(pouchi.login()).rejects.toMatchObject({ code: "NOT_CONFIGURED" });
   });
 
@@ -65,12 +67,12 @@ describe("실제 구현: 준비", () => {
 
   it("설정 값 검사: apiUrl은 경로 없는 https, 복귀 주소는 경로 있는 https (개발 빌드만 스킴 허용)", async () => {
     const native = fakeNative();
-    const a = createNativePouchi({ load: () => native, fetchImpl: keysOk, allowNonHttpsReturn: false });
+    const a = createNativePouchi({ load: () => native, fetchImpl: keysOk, allowNonHttpsReturn: false, platform: IOS17 });
     a.configure({ ...CONFIG, apiUrl: "http://vault.example.test" });
     await expect(a.login()).rejects.toMatchObject({ code: "NOT_CONFIGURED" });
     a.configure({ ...CONFIG, returnUrl: "yongi://pouchi" });
     await expect(a.login()).rejects.toMatchObject({ code: "NOT_CONFIGURED" });
-    const dev = createNativePouchi({ load: () => native, fetchImpl: keysOk, allowNonHttpsReturn: true });
+    const dev = createNativePouchi({ load: () => native, fetchImpl: keysOk, allowNonHttpsReturn: true, platform: IOS17 });
     dev.configure({ ...CONFIG, returnUrl: "yongi://pouchi" });
     await expect(dev.login()).resolves.toMatchObject({ kind: "session_handle" });
     expect(native.opens).toHaveLength(1);
@@ -114,6 +116,48 @@ describe("실제 구현: 로그인", () => {
     const bad = make(native, jest.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ keys: [{ kty: "RSA", kid: "k" }] }) })));
     await expect(bad.pouchi.login()).rejects.toMatchObject({ code: "NATIVE_FAILED" });
     expect(native.opens).toHaveLength(0);
+  });
+});
+
+describe("실제 구현: 키 고르기, 잠금 시간 초과, iOS 버전", () => {
+  it("서명용 ES256 키만 쓴다 (use, alg가 맞지 않는 키는 건너뛴다)", async () => {
+    const native = fakeNative();
+    const keys = { keys: [{ kty: "EC", crv: "P-256", kid: "enc", x: "a", y: "b", alg: "ES256", use: "enc" }, { kty: "EC", crv: "P-256", kid: "rs", x: "a", y: "b", alg: "RS256", use: "sig" }, ...KEYS.keys] };
+    const { pouchi } = make(native, jest.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(keys) })));
+    await pouchi.login();
+    expect(native.opens[0]?.config.keyKid).toBe("k1");
+  });
+
+  it("끝나지 않는 창은 시간이 지나면 잠금만 풀린다 (다시 열지는 않는다)", async () => {
+    const native = fakeNative();
+    native.open = (flow, transferIntentId, config) => {
+      native.opens.push({ flow, transferIntentId, config });
+      return new Promise<NativeOpenResult>(() => undefined);
+    };
+    let clock = 0;
+    const pouchi = createNativePouchi({ load: () => native, fetchImpl: keysOk, allowNonHttpsReturn: false, platform: IOS17, now: () => clock, busyTimeoutMs: 1000 });
+    pouchi.configure(CONFIG);
+    void pouchi.login();
+    await tick();
+    await expect(pouchi.login()).rejects.toMatchObject({ code: "BUSY" });
+    clock = 1001;
+    void pouchi.login();
+    await tick();
+    expect(native.opens).toHaveLength(2);
+  });
+
+  it("https 복귀 주소는 iOS 17.4 미만이면 창을 열지 않고 이유를 말한다", async () => {
+    const native = fakeNative();
+    const old = createNativePouchi({ load: () => native, fetchImpl: keysOk, allowNonHttpsReturn: false, platform: { os: "ios", version: "16.7" } });
+    old.configure(CONFIG);
+    await expect(old.login()).rejects.toMatchObject({ code: "NATIVE_FAILED", message: expect.stringContaining("17.4") });
+    expect(native.opens).toHaveLength(0);
+    const ok17 = createNativePouchi({ load: () => native, fetchImpl: keysOk, allowNonHttpsReturn: false, platform: { os: "ios", version: "17.4" } });
+    ok17.configure(CONFIG);
+    await expect(ok17.login()).resolves.toBeDefined();
+    const android = createNativePouchi({ load: () => native, fetchImpl: keysOk, allowNonHttpsReturn: false, platform: { os: "android", version: 34 } });
+    android.configure(CONFIG);
+    await expect(android.login()).resolves.toBeDefined();
   });
 });
 

@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { Address } from "@yongi/shared";
 import { AppError, isAddress } from "@yongi/shared";
 import type { Hex } from "viem";
@@ -23,44 +23,55 @@ const MS_THRESHOLD = 10 ** 12;
  */
 export class SdkPouchiAdapter implements PouchiPort {
   private client: Promise<PouchiSdkClient> | undefined;
+  /** 요청 id 표시용 키. 서버 비밀(SESSION_SECRET)에서 용도 이름으로 뽑는다. 파우치 앱 키를 쓰지 않는다 (제3자와 나눈 값이고 바꾸면 진행 중 id가 깨진다). */
+  private readonly markKey: Buffer;
+  /** 서명 결과 핸들은 한 번만 교환된다. 확인이 끝난 핸들은 다시 교환하지 않고 요청 상태만 다시 본다 (판정이 같은 핸들로 여러 번 부른다). */
+  private readonly verifiedHandles = new Set<string>();
 
   constructor(
     private readonly settings: RealPouchiSettings,
     private readonly makeClient: PouchiSdkClientFactory,
     private readonly nowMs: () => number,
-  ) {}
+    markSecret: string,
+  ) {
+    this.markKey = createHmac("sha256", markSecret).update("pouchi-request-id.v1").digest();
+  }
 
-  async verifyLogin(input: { kind: "session_handle" | "access_token"; value: string }): Promise<{ walletId: string; walletAddress: Address; tenantId: string }> {
+  async verifyLogin(input: { kind: "session_handle" | "access_token"; value: string }): Promise<{ walletId: string; walletAddress: Address; tenantId: string; appId?: string }> {
     // 네이티브 브리지가 주는 것은 세션 핸들 쌍뿐이다. 접근 토큰 길은 이 구현에 없다.
     const handle = input.kind === "session_handle" ? decodeBridgeHandle(input.value) : null;
     const peek = handle === null ? null : peekEnvelope(handle.envelope);
     if (handle === null || peek === null || (peek.flow !== "login" && peek.flow !== "signup")) throw authRequired();
+    const appId = this.settings.appIds.find((id) => id === peek.aud);
+    if (appId === undefined) throw authRequired();
     try {
       const client = await this.getClient();
       const done = await client.completeBridgeResult({
         envelope: handle.envelope,
         codeVerifier: handle.codeVerifier,
-        appId: this.settings.appId,
+        appId,
         requestId: peek.requestId,
         flow: peek.flow,
       });
       // ownerVerified가 거짓이면 등록된 소유자 기기가 아니다 (기기 복원이 먼저 필요). 우리 세션을 내지 않는다.
       if (!done.ok || !done.ownerVerified || !isAddress(done.wallet.walletAddress) || done.wallet.tenantId !== this.settings.tenantId) throw authRequired();
-      return { walletId: done.wallet.walletId, walletAddress: done.wallet.walletAddress.toLowerCase() as Address, tenantId: done.wallet.tenantId };
+      return { walletId: done.wallet.walletId, walletAddress: done.wallet.walletAddress.toLowerCase() as Address, tenantId: done.wallet.tenantId, appId };
     } catch (e) {
       throw this.fail(e, "login");
     }
   }
 
-  async createSignRequest(input: { to: Address; value: bigint; data: Hex; idempotencyKey: string; title: string; walletId?: string }): Promise<{ requestId: string; expiresAtMs: number }> {
+  async createSignRequest(input: { to: Address; value: bigint; data: Hex; idempotencyKey: string; title: string; walletId?: string; appId?: string }): Promise<{ requestId: string; expiresAtMs: number }> {
     if (input.walletId === undefined || input.walletId === "") throw new AppError("VALIDATION", "서명 요청에는 사용자 지갑 id가 필요하다");
     if (input.idempotencyKey === "") throw new AppError("VALIDATION", "멱등 키가 비어 있다");
     if (!isAddress(input.to) || !HEX_DATA.test(input.data) || input.value < 0n || input.value > MAX_UINT256) throw new AppError("VALIDATION", "서명 요청 값이 올바르지 않다");
+    if (input.appId !== undefined && !this.settings.appIds.includes(input.appId)) throw new AppError("VALIDATION", "등록되지 않은 앱 ID");
+    const appId = input.appId ?? this.settings.appIds[0] ?? "";
     try {
       const client = await this.getClient();
       // 같은 멱등 키는 파우치가 같은 요청을 돌려준다. 이 어댑터는 호출을 되풀이하지 않는다.
       const made = await client.createSignRequest({
-        appId: this.settings.appId,
+        appId,
         walletId: input.walletId,
         requester: { appName: this.settings.appName, origin: this.settings.appOrigin },
         title: input.title,
@@ -85,23 +96,24 @@ export class SdkPouchiAdapter implements PouchiPort {
     const peek = handle === null ? null : peekEnvelope(handle.envelope);
     if (handle === null || peek === null || peek.flow !== "sign" || handle.requestId === undefined) throw new AppError("POUCHI_SUBMISSION_FAILED", "알 수 없는 결과 핸들");
     const id = this.decodeRequestId(handle.requestId);
+    const appId = this.settings.appIds.find((a) => a === peek.aud);
+    if (appId === undefined) throw new AppError("POUCHI_SUBMISSION_FAILED", "알 수 없는 결과 핸들");
+    const handleKey = createHash("sha256").update(handle.envelope).update("\n").update(handle.requestId).digest("hex");
     let claimedHash: Hex | undefined;
-    try {
-      const client = await this.getClient();
-      const done = await client.completeBridgeResult({
-        envelope: handle.envelope,
-        codeVerifier: handle.codeVerifier,
-        appId: this.settings.appId,
-        requestId: peek.requestId,
-        flow: "sign",
-      });
-      if (done.ok) {
-        // 파우치가 교환해 준 의도 id가 우리가 이 요청에 만든 것과 같아야 한다 (다른 요청의 결과를 가져다 붙이지 못한다).
-        if (done.wallet.transferIntentId !== id.t) throw new AppError("POUCHI_SUBMISSION_FAILED", "결과가 이 서명 요청의 것이 아니다");
-        claimedHash = toHash(done.claims.transactionHash);
+    if (!this.verifiedHandles.has(handleKey)) {
+      try {
+        const client = await this.getClient();
+        const done = await client.completeBridgeResult({ envelope: handle.envelope, codeVerifier: handle.codeVerifier, appId, requestId: peek.requestId, flow: "sign" });
+        if (done.ok) {
+          // 파우치가 교환해 준 의도 id가 우리가 이 요청에 만든 것과 같아야 한다 (다른 요청의 결과를 가져다 붙이지 못한다).
+          if (done.wallet.transferIntentId !== id.t) throw new AppError("POUCHI_SUBMISSION_FAILED", "결과가 이 서명 요청의 것이 아니다");
+          claimedHash = toHash(done.claims.transactionHash);
+        }
+        if (this.verifiedHandles.size >= 1000) this.verifiedHandles.clear();
+        this.verifiedHandles.add(handleKey);
+      } catch (e) {
+        throw this.fail(e, "bridgeResult");
       }
-    } catch (e) {
-      throw this.fail(e, "bridgeResult");
     }
     // 닫음이나 실패한 결과도 요청 상태는 파우치에 물어서 답한다 (아직 pending이면 pending).
     const view = await this.statusOf(id.s, id.k, "bridgeResult");
@@ -165,7 +177,7 @@ export class SdkPouchiAdapter implements PouchiPort {
   }
 
   private mark(body: string): string {
-    return createHmac("sha256", this.settings.appKey).update("yongi.pouchi.request-id.v1:" + body).digest("base64url");
+    return createHmac("sha256", this.markKey).update(body).digest("base64url");
   }
 }
 

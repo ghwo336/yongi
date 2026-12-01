@@ -1,10 +1,10 @@
 import { getChainConfig } from "@yongi/shared";
-import { createVerifiedServerWaasClient } from "@pouchi/sdk/server";
-import type { CompleteBridgeResult, ServerBridgeFlow } from "@pouchi/sdk/server";
 import type { PouchiConfig } from "../../config/config";
+import { loadSdk } from "./sdk-loader";
+import type { CompleteBridgeResult, ServerBridgeFlow } from "./sdk-types";
 
 /**
- * 어댑터가 쓰는 파우치 서버 SDK 함수 셋 (`@pouchi/sdk/server`의 `ServerWaasBridgeClient` 일부).
+ * 어댑터가 쓰는 파우치 서버 SDK 함수 셋 (`@pouchi/sdk/server`의 `ServerWaasBridgeClient` 일부, 모양은 sdk-types.ts).
  * 진짜 클라이언트는 이 모양에 그대로 들어맞고, 시험은 같은 모양의 가짜를 끼운다 (네트워크 없이).
  */
 export interface PouchiSdkClient {
@@ -29,7 +29,8 @@ export type RealPouchiSettings = {
   tenantId: string;
   appKey: string;
   apiUrl: string;
-  appId: string;
+  /** 콘솔에 등록한 앱 ID들 (iOS 번들 ID, Android 패키지 이름이 다르면 둘). 첫 값이 기본. */
+  appIds: string[];
   appOrigin: string;
   appName: string;
   bridgeIssuer?: string;
@@ -41,7 +42,9 @@ export function realSettings(config: PouchiConfig): RealPouchiSettings {
   if (tenantId === undefined || appKey === undefined || apiUrl === undefined || appId === undefined || appOrigin === undefined) {
     throw new Error("POUCHI_ADAPTER=beta8에는 POUCHI_TENANT_ID, POUCHI_APP_KEY, POUCHI_API_URL, POUCHI_APP_ID, POUCHI_APP_ORIGIN이 필요하다");
   }
-  return { tenantId, appKey, apiUrl, appId, appOrigin, appName: config.appName ?? "용이", bridgeIssuer: config.bridgeIssuer, environment: config.environment ?? "sandbox" };
+  const appIds = appId.split(",").map((v) => v.trim()).filter((v) => v !== "");
+  if (appIds.length === 0) throw new Error("POUCHI_APP_ID가 비어 있다");
+  return { tenantId, appKey, apiUrl, appIds, appOrigin, appName: config.appName ?? "용이", bridgeIssuer: config.bridgeIssuer, environment: config.environment ?? "sandbox" };
 }
 
 /**
@@ -49,8 +52,9 @@ export function realSettings(config: PouchiConfig): RealPouchiSettings {
  * (다르면 SDK가 연결을 거부한다). 체인 ID는 shared 설정에서 (여기에 두지 않는다).
  */
 export function createSdkClientFactory(settings: RealPouchiSettings): PouchiSdkClientFactory {
-  return () =>
-    createVerifiedServerWaasClient({
+  return async () => {
+    const sdk = await loadSdk();
+    return sdk.createVerifiedServerWaasClient({
       apiUrl: settings.apiUrl,
       tenantId: settings.tenantId,
       appKey: settings.appKey,
@@ -58,4 +62,5 @@ export function createSdkClientFactory(settings: RealPouchiSettings): PouchiSdkC
       expectedEnvironment: settings.environment,
       expectedChainId: getChainConfig().chainId,
     });
+  };
 }

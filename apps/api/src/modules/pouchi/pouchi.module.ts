@@ -23,7 +23,7 @@ import { SdkPouchiAdapter } from "./sdk-pouchi.adapter";
       useFactory: (config: AppConfig, clock: Clock, mock: MockPouchiAdapter): PouchiPort => {
         if (config.pouchi.adapter === "mock") return mock;
         const settings = realSettings(config.pouchi);
-        return new SdkPouchiAdapter(settings, createSdkClientFactory(settings), () => clock.nowMs());
+        return new SdkPouchiAdapter(settings, createSdkClientFactory(settings), () => clock.nowMs(), config.sessionSecret);
       },
     },
   ],
