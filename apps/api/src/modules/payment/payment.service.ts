@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { Address, AppErrorCode, FactLine, Receipt, ServiceId, SignStep } from "@yongi/shared";
 import { AppError, explorer, formatKstDateTime, formatWon, onchainServiceId } from "@yongi/shared";
-import { encodeFunctionData, parseAbi, parseEventLogs } from "viem";
+import { encodeFunctionData, keccak256, parseAbi, parseEventLogs, toBytes } from "viem";
 import type { Hex } from "viem";
 import { ChainReader, MAX_LOG_BLOCK_RANGE } from "../chain/chain-reader";
 import { decodeChainError } from "../chain/decode-chain-error";
@@ -47,11 +47,15 @@ export type SignStepInput = PayInput & {
   what: string;
   /** 서명 요청을 받을 사용자의 파우치 지갑 id (`pouchi_accounts.walletId`). */
   walletId?: string;
+  /** 로그인한 앱의 파우치 앱 ID (`pouchi_accounts.appId`). */
+  appId?: string;
 };
 
 export type JudgeInput = PayInput & {
   /** 길 NA: 서명 요청 id. 서버가 요청 상태를 본다. */
   requestId?: string;
+  /** 이 심부름에 만든 서명 요청 id 모두. 앞선 요청의 뒤늦은 승인(현재 요청이 아닌 것)도 멱등 키가 이 심부름 것이면 증거로 본다. */
+  requestIds?: readonly string[];
   /** 앱이 준 브리지 결과 핸들. 찾는 길일 뿐 증거가 아니다. */
   resultHandle?: string;
   /** 앱이 준 해시. 찾는 길일 뿐 증거가 아니다 (판정에 쓰지 않는다). */
@@ -97,12 +101,15 @@ function proofText(p: ReceiptProof): string {
 
 const isHash = (v: unknown): v is Hex => typeof v === "string" && /^0x[0-9a-fA-F]{64}$/.test(v);
 
-/** 서명 요청의 멱등 키가 이 심부름의 것인가: `errandRef` 그대로, 또는 새 요청 키 `errandRef:r<번호>`. */
+/** 호출 내용(받는 곳, 금액, 데이터)의 짧은 지문 (서명 요청 멱등 키에 들어간다). */
+function callDigest(call: { to: Address; data: Hex; value: bigint }): string {
+  return keccak256(toBytes(call.to.toLowerCase() + ":" + call.value.toString(10) + ":" + call.data.toLowerCase())).slice(2, 10);
+}
+
+/** 서명 요청의 멱등 키가 이 심부름의 것인가: `errandRef`, `errandRef:<지문>`, 새 요청 `errandRef[:<지문>]:r<번호>`. */
 function isOwnKey(key: string | undefined, errandRef: string): boolean {
   if (key === undefined) return false;
-  const k = key.toLowerCase();
-  const ref = errandRef.toLowerCase();
-  return k === ref || new RegExp("^" + ref + REQUEST_ROUND_SEPARATOR + "[0-9]+$").test(k);
+  return new RegExp("^" + errandRef.toLowerCase() + "(:[0-9a-f]{8})?(" + REQUEST_ROUND_SEPARATOR + "[0-9]+)?$").test(key.toLowerCase());
 }
 
 const lower = (v: unknown): string => (typeof v === "string" ? v.toLowerCase() : "");
@@ -173,17 +180,20 @@ export class PaymentService {
     const options = {
       title: input.title,
       ...(input.walletId === undefined ? {} : { walletId: input.walletId }),
+      ...(input.appId === undefined ? {} : { appId: input.appId }),
       summary: [
         { label: "받는 곳", value: input.payeeLabel },
         { label: "무엇", value: input.what },
         { label: "금액", value: formatWon(input.amountAokrw), tone: "strong" as const, divider: true },
       ],
     };
+    // 멱등 키에 호출 내용(금액, 견적 해시가 든 호출 데이터)의 지문을 넣는다: 같은 심부름이라도 내용이 달라졌으면(가격 바뀜) 옛 내용의 요청을 돌려받지 않는다
+    const base = input.errandRef + ":" + callDigest(call);
     for (let round = 0; round < MAX_REQUEST_ROUNDS; round += 1) {
-      const step = await this.buildSign(call, { ...options, idempotencyKey: round === 0 ? input.errandRef : input.errandRef + REQUEST_ROUND_SEPARATOR + round });
+      const step = await this.buildSign(call, { ...options, idempotencyKey: round === 0 ? base : base + REQUEST_ROUND_SEPARATOR + round });
       if (step.sign.mode !== "request") return step;
-      const status = await this.signingStatus(step.sign.requestId);
-      if (status !== "rejected" && status !== "expired") return step;
+      const status = await this.signingOutcome(step.sign.requestId, input.wallet);
+      if (status !== "rejected" && status !== "expired" && status !== "reverted") return step;
     }
     throw new AppError("POUCHI_BUSY", "서명 요청을 새로 만들 수 없다");
   }
@@ -194,13 +204,14 @@ export class PaymentService {
    */
   async buildSign(
     call: { to: Address; data: Hex; value: bigint },
-    options: { idempotencyKey: string; title: string; summary: FactLine[]; walletId?: string },
+    options: { idempotencyKey: string; title: string; summary: FactLine[]; walletId?: string; appId?: string },
   ): Promise<SignStep> {
     const request = await this.pouchi.createSignRequest({
       ...call,
       idempotencyKey: options.idempotencyKey,
       title: options.title,
       ...(options.walletId === undefined ? {} : { walletId: options.walletId }),
+      ...(options.appId === undefined ? {} : { appId: options.appId }),
     });
     return {
       sign: { mode: "request", requestId: request.requestId, title: options.title, expiresAtMs: request.expiresAtMs },
@@ -236,6 +247,16 @@ export class PaymentService {
     return (await this.chain.router.payment(errandRef)).status;
   }
 
+  /**
+   * 서명 요청의 지금 상태. 승인된 요청이라도 그 거래 안에서 이 지갑의 userOp이 되돌려졌으면 `reverted`다: 죽은 요청이다 (돈은 안 나갔다).
+   * 죽은 요청은 새 요청을 만들게 하고(buildPaySign), 그만두기를 막지 않는다.
+   */
+  async signingOutcome(requestId: string, wallet: Address): Promise<"pending" | "approved" | "rejected" | "expired" | "reverted"> {
+    const r = await this.pouchi.getSigningRequest(requestId);
+    if (r.status === "approved" && r.txHash !== undefined && (await this.userOpFailure(r.txHash, wallet)) !== null) return "reverted";
+    return r.status;
+  }
+
   /** 서명 요청 상태 (agents가 다시 시도할 때 거절, 기한 지난 요청을 새 키로 바꾸는 데 쓴다). */
   async signingStatus(requestId: string): Promise<"pending" | "approved" | "rejected" | "expired"> {
     return (await this.pouchi.getSigningRequest(requestId)).status;
@@ -253,6 +274,7 @@ export class PaymentService {
     const payment = await this.chain.router.payment(input.errandRef);
     // 이 심부름의 요청일 때만 그 상태를 쓴다 (남의 요청, 옛 요청의 거절로 심부름을 실패시키지 않는다)
     const signing = await this.ownRequest(input);
+    const earlier = await this.earlierRequests(input);
     if (payment.status === "none") {
       if (signing === "foreign" || signing === null) return { outcome: "unknown" };
       if (signing.status === "rejected") return { outcome: "failed", code: "POUCHI_USER_CANCELLED", reason: "서명을 거절했고 체인에 결제가 없다" };
@@ -272,6 +294,7 @@ export class PaymentService {
     // 앱이 준 해시와 파우치가 알려 준 해시는 찾는 길일 뿐이다: 거래의 로그를 찾은 뒤에도 결제 기록, 영수증과 맞춰 본다
     const hints: Hex[] = [];
     if (signing !== null && signing !== "foreign" && signing.txHash !== undefined) hints.push(signing.txHash);
+    for (const e of earlier) if (e.txHash !== undefined) hints.push(e.txHash);
     if (isHash(input.txHash)) hints.push(input.txHash);
     const fact = await this.findLog(input.errandRef, "ErrandPaid", hints);
     if (fact === null) return { outcome: "unknown" };
@@ -292,8 +315,10 @@ export class PaymentService {
     if (input.requestId !== undefined || input.resultHandle !== undefined) {
       if (signing === "foreign") return this.unresolved(input, "앱이 보낸 서명 요청이 이 심부름의 것이 아니다");
       if (signing === null) return this.unresolved(input, "체인에 결제가 있는데 파우치 요청 상태를 확인하지 못했다");
-      if (signing.status !== "approved") return this.unresolved(input, "체인에 결제가 있는데 파우치 요청이 승인 상태가 아니다 (" + signing.status + ")");
-      if (signing.txHash === undefined || signing.txHash.toLowerCase() !== fact.txHash.toLowerCase()) {
+      // 현재 요청이 아니라 앞선 요청이 뒤늦게 승인돼 결제가 나갔어도 (멱등 키가 이 심부름 것이면) 그 요청의 승인 해시와 맞으면 증거다
+      const approvedSame = [signing, ...earlier].some((r) => r.status === "approved" && r.txHash !== undefined && r.txHash.toLowerCase() === fact.txHash.toLowerCase());
+      if (!approvedSame) {
+        if (signing.status !== "approved" && !earlier.some((r) => r.status === "approved")) return this.unresolved(input, "체인에 결제가 있는데 파우치 요청이 승인 상태가 아니다 (" + signing.status + ")");
         return this.unresolved(input, "파우치가 승인한 해시와 체인의 결제 해시가 다르다");
       }
     }
@@ -314,6 +339,15 @@ export class PaymentService {
    * 되돌림 이유(`UserOperationRevertReason`)를 컨트랙트 오류 이름으로 푼다. 거래가 아직 없거나 userOp이 성공이면 null.
    */
   private async revertedOf(txHash: Hex, input: JudgeInput): Promise<Judgement | null> {
+    const failure = await this.userOpFailure(txHash, input.wallet);
+    if (failure === null) return null;
+    const decoded = decodeChainError(failure.reason);
+    const { blockedContext } = await this.contextOf(decoded.code, decoded.named, input);
+    return { outcome: "reverted", code: decoded.code, chainArgs: decoded.named, blockedContext, txHash, ...(decoded.serviceId === undefined ? {} : { serviceId: decoded.serviceId }) };
+  }
+
+  /** 그 거래 안에서 이 지갑의 userOp이 실패했나 (이유 바이트가 있으면 같이). 거래가 아직 없거나 성공이면 null. */
+  private async userOpFailure(txHash: Hex, wallet: Address): Promise<{ reason?: Hex } | null> {
     const receipt = await this.chain.receipt(txHash);
     if (receipt === null) return null;
     const entryPoint = this.chain.entryPointAddress().toLowerCase();
@@ -323,17 +357,14 @@ export class PaymentService {
       if (log.address.toLowerCase() !== entryPoint) continue;
       try {
         const [event] = parseEventLogs({ abi: ENTRY_POINT_ABI, logs: [log as never] });
-        if (event === undefined || event.args.sender.toLowerCase() !== input.wallet.toLowerCase()) continue;
+        if (event === undefined || event.args.sender.toLowerCase() !== wallet.toLowerCase()) continue;
         if (event.eventName === "UserOperationEvent" && !event.args.success) failed = true;
         if (event.eventName === "UserOperationRevertReason") reason = event.args.revertReason;
       } catch {
         // 다른 이벤트
       }
     }
-    if (!failed) return null;
-    const decoded = decodeChainError(reason);
-    const { blockedContext } = await this.contextOf(decoded.code, decoded.named, input);
-    return { outcome: "reverted", code: decoded.code, chainArgs: decoded.named, blockedContext, txHash, ...(decoded.serviceId === undefined ? {} : { serviceId: decoded.serviceId }) };
+    return failed ? (reason === undefined ? {} : { reason }) : null;
   }
 
   /**
@@ -445,6 +476,22 @@ export class PaymentService {
    * 앱이 보낸 요청 id, 결과 핸들을 그대로 믿지 않는다: 파우치가 알려 준 멱등 키가 이 심부름의 errandRef일 때만 그 요청의 상태를 쓴다.
    * 키를 알려 주지 않거나 다르면 "foreign", 파우치가 답하지 못하면 null.
    */
+  /** 현재 요청 말고 이 심부름의 앞선 요청들 (키가 이 심부름 것인 것만, 파우치가 답하지 못한 것은 뺀다). */
+  private async earlierRequests(input: JudgeInput): Promise<Array<{ status: "pending" | "approved" | "rejected" | "expired"; txHash?: Hex }>> {
+    const out: Array<{ status: "pending" | "approved" | "rejected" | "expired"; txHash?: Hex }> = [];
+    for (const id of input.requestIds ?? []) {
+      if (id === input.requestId) continue;
+      try {
+        const r = await this.pouchi.getSigningRequest(id);
+        if (!isOwnKey(r.idempotencyKey, input.errandRef)) continue;
+        out.push(r.txHash === undefined ? { status: r.status } : { status: r.status, txHash: r.txHash });
+      } catch {
+        // 답하지 못한 요청은 증거로 쓰지 않는다
+      }
+    }
+    return out;
+  }
+
   private async ownRequest(input: JudgeInput): Promise<{ status: "pending" | "approved" | "rejected" | "expired"; txHash?: Hex } | "foreign" | null> {
     if (input.requestId === undefined && input.resultHandle === undefined) return null;
     try {

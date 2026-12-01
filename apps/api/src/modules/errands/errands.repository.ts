@@ -51,9 +51,25 @@ export class ErrandsRepository {
     await tx.insert(errandEvents).values(eventRow);
   }
 
-  async eventExists(tx: Tx, txHash: string, logIndex: number): Promise<boolean> {
-    const rows = await tx.select({ id: errandEvents.id }).from(errandEvents).where(and(eq(errandEvents.txHash, txHash), eq(errandEvents.logIndex, logIndex)));
-    return rows.length > 0;
+  /** 같은 체인 로그(txHash, logIndex)로 이미 적은 사건. */
+  async findChainEvent(tx: Tx, txHash: string, logIndex: number): Promise<ErrandEventRow | undefined> {
+    const [row] = await tx.select().from(errandEvents).where(and(eq(errandEvents.txHash, txHash), eq(errandEvents.logIndex, logIndex)));
+    return row;
+  }
+
+  /**
+   * 표 밖 상태라 기록만 해 둔 체인 사건을 이제 이동으로 적용한다 (심부름이 결제를 받을 수 있는 상태가 된 뒤).
+   * 같은 (txHash, logIndex) 행을 이동 사건으로 바꾼다: 새 행을 넣으면 유일 키에 걸린다.
+   */
+  async promoteRecorded(tx: Tx, errandId: string, eventId: string, move: { status: string; substep: string | null; errorCode: string | null; txHash?: string; from: string; payload: unknown }): Promise<ErrandRow> {
+    const [row] = await tx
+      .update(errands)
+      .set({ status: move.status, substep: move.substep, errorCode: move.errorCode, updatedAt: new Date(), ...(move.txHash === undefined ? {} : { txHash: move.txHash }) })
+      .where(eq(errands.id, errandId))
+      .returning();
+    await tx.update(errandEvents).set({ fromStatus: move.from, toStatus: move.status, payloadJson: move.payload }).where(eq(errandEvents.id, eventId));
+    if (row === undefined) throw new Error("심부름 갱신 실패");
+    return row;
   }
 
   async find(errandId: string): Promise<ErrandRow | undefined> {
@@ -114,8 +130,30 @@ export class ErrandsRepository {
     });
   }
 
+  /** 현재 서명 요청 id를 정하고 요청 목록에 더한다 (같은 id는 한 번). */
   async setSignRequest(errandId: string, requestId: string): Promise<void> {
-    await this.db.update(errands).set({ signRequestId: requestId, updatedAt: new Date() }).where(eq(errands.id, errandId));
+    await this.db
+      .update(errands)
+      .set({
+        signRequestId: requestId,
+        signRequestIds: sql`case when ${errands.signRequestIds} @> ${JSON.stringify([requestId])}::jsonb then ${errands.signRequestIds} else ${errands.signRequestIds} || ${JSON.stringify([requestId])}::jsonb end`,
+        updatedAt: new Date(),
+      })
+      .where(eq(errands.id, errandId));
+  }
+
+  async setLastCard(errandId: string, card: unknown): Promise<void> {
+    await this.db.update(errands).set({ lastCardJson: card }).where(eq(errands.id, errandId));
+  }
+
+  /** 접수 중(placing)에서 `staleBefore`보다 오래 멈춘 행의 시각을 지금으로 갱신해 한 쪽만 이어받게 한다. 잡았으면 true. */
+  async reclaimPlacing(errandId: string, staleBefore: Date): Promise<boolean> {
+    const rows = await this.db
+      .update(errands)
+      .set({ updatedAt: new Date() })
+      .where(and(eq(errands.id, errandId), eq(errands.status, "waiting_external"), eq(errands.substep, "placing"), lt(errands.updatedAt, staleBefore)))
+      .returning({ id: errands.id });
+    return rows.length > 0;
   }
 
   async replaceQuote(errandId: string, quote: unknown, amount: bigint): Promise<ErrandRow | undefined> {

@@ -53,7 +53,8 @@ export const TRANSITIONS: Readonly<Record<ErrandEventType, TransitionRule | null
     to: "blocked",
   },
   failed: { from: ["planning", "running"], to: "failed" },
-  progressed: { from: ["running", "waiting_external"], to: ({ from }) => from, substep: ({ event }) => event.substep ?? null },
+  // 취소를 요청한 뒤에는 늦게 온 진행(접수 결과, 진행 확인)이 `cancel_requested`를 덮어쓰지 못한다
+  progressed: { from: ["running", "waiting_external"], to: ({ from }) => from, substep: ({ event, substep }) => (substep === "cancel_requested" ? "cancel_requested" : (event.substep ?? null)) },
   paid: { from: ["running", "failed"], to: ({ kind }) => (kind === "subscription_charge" ? "done" : "waiting_external") },
   call_ended: {
     from: ["running"],
