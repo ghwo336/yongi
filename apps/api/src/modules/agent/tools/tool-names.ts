@@ -1,0 +1,23 @@
+/**
+ * 에이전트 도구 허용 목록 (agent-runtime.md "도구 허용 목록": 이 목록 밖 도구는 없다). 도구 정의는 `modules/agent/tools/` 한 곳에만 둔다.
+ * 돈을 옮기거나 전화를 직접 거는 도구는 없다: ★ 도구는 초안과 카드까지다 (결제와 전화 발신은 사용자가 카드 버튼을 누른 뒤 서버가 확인 토큰을 검사하고서만).
+ * 새 도구는 결정 기록과 리뷰가 필요하다. 중고 도구(draft_listing, draft_want, answer)는 단계 7에서 결정과 함께 더한다.
+ */
+export const AGENT_TOOL_NAMES = [
+  "get_context",
+  "get_limits",
+  "list_errands",
+  "search_services",
+  "get_offer",
+  "read_calendar",
+  "ask_user",
+  "draft_errand",
+  "draft_call",
+  "propose_limit_change",
+  "propose_cancel",
+] as const;
+export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number];
+
+export function isAllowedTool(name: string): name is AgentToolName {
+  return (AGENT_TOOL_NAMES as readonly string[]).includes(name);
+}

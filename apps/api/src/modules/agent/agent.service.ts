@@ -7,6 +7,8 @@ import { UsersService } from "../users/users.service";
 import { CallsService } from "../calls/calls.service";
 import { MarketService } from "../market/market.service";
 import { PeerService } from "../peer/peer.service";
+import { LLM_PROVIDER } from "./llm/llm-provider";
+import type { LlmProvider } from "./llm/llm-provider";
 
 /**
  * agent: LLM 계획 루프, 도구 실행, 말 거르기
@@ -23,5 +25,6 @@ export class AgentService {
     @Inject(CallsService) protected readonly calls: CallsService,
     @Inject(MarketService) protected readonly market: MarketService,
     @Inject(PeerService) protected readonly peer: PeerService,
+    @Inject(LLM_PROVIDER) protected readonly llm: LlmProvider,
   ) {}
 }
