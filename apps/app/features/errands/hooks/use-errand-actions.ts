@@ -112,3 +112,16 @@ export function usePausePrepare() {
   const { api } = useServices();
   return useCallback((paused: boolean) => api.call(API_ROUTES.permsPausePrepare, { body: { paused } }), [api]);
 }
+
+/** `POST /errands/:id/cancel/prepare` (취소 시트가 열릴 때 한 번. 응답을 네트워크 오류로 못 받으면 같은 키로 한 번 더). */
+export function useCancelPrepare() {
+  const { api } = useServices();
+  const keyed = useKeyed();
+  return useCallback(
+    async (errandId: string, signal?: AbortSignal) => {
+      const { card } = await keyed("cancel-prepare:" + errandId, (key) => api.call(API_ROUTES.errandsCancelPrepare, { params: { id: errandId }, idempotencyKey: key, ...(signal ? { signal } : {}) }));
+      return card;
+    },
+    [api, keyed],
+  );
+}

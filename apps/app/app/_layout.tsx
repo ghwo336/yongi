@@ -52,6 +52,8 @@ export default function RootLayout() {
           <StatusBar style="dark" />
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="sign" options={{ presentation: "fullScreenModal", gestureEnabled: false }} />
+            <Stack.Screen name="grant/[serviceId]" options={{ presentation: "formSheet" }} />
+            <Stack.Screen name="errands/[id]/cancel" options={{ presentation: "formSheet" }} />
           </Stack>
         </AppRoot>
       </SafeAreaProvider>

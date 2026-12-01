@@ -1,0 +1,86 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { BlockButton, FactNote, KvRow, Panel, Sheet, TextButton, YongiChip, color, fontFamily } from "@yongi/ui";
+import type { ConfirmCard } from "@yongi/shared";
+import { useRouter } from "expo-router";
+import { useEffect, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { cancel as copy } from "../../../copy/Cancel";
+import { useOnline } from "../../net/use-online";
+import { useMe } from "../../me/hooks/use-me";
+import { useBackAction } from "../../onboarding/hooks/use-back-action";
+import { useCancel, useCancelPrepare } from "../hooks/use-errand-actions";
+import { errandKey } from "../hooks/use-errands";
+
+/**
+ * 예약 취소 시트 (cancel.md): 열 때 서버에서 취소 카드(돌려받는 돈, 받는 곳)를 받고, 받기 전에는 "취소하기"가 비활성이다.
+ * 카드를 못 받아도 글 없이 비활성 그대로 (시안 없음, waiting-and-failure.md). 취소하기는 서버가 준 확인 토큰을 그대로 돌려보내고,
+ * 실패하면 busy만 풀고 자동으로 다시 하지 않는다. 성공하면 상세를 다시 읽고 시트를 닫는다. 끊김이면 prepare도 부르지 않는다.
+ */
+export function CancelSheetContainer({ id }: { id: string }) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const me = useMe();
+  const online = useOnline();
+  const prepare = useCancelPrepare();
+  const cancel = useCancel();
+  const [card, setCard] = useState<ConfirmCard | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const species = me.data?.user.species;
+
+  useEffect(() => {
+    if (!online) return;
+    const abort = new AbortController();
+    prepare(id, abort.signal).then(setCard, () => undefined); // 실패해도 글 없이 비활성
+    return () => abort.abort();
+    // 열 때 한 번 (끊김에서 이어져도 다시 부르지 않는다: 새 카드는 시트를 다시 열 때)
+  }, [id]);
+
+  const close = (): void => {
+    if (!busy) router.back();
+  };
+  useBackAction(close);
+
+  const submit = async (): Promise<void> => {
+    if (!card?.consentToken || busy) return;
+    setBusy(true);
+    try {
+      await cancel({ errandId: id, consentToken: card.consentToken });
+      void queryClient.invalidateQueries({ queryKey: errandKey(id) });
+      router.back();
+    } catch {
+      // 만료, 실패: 시트 그대로 busy만 푼다. 다시 열면 새 카드
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!species) return null;
+  return (
+    <Sheet onClose={close}>
+      <View style={styles.body}>
+        {card ? <YongiChip species={species} text={card.say} /> : null}
+        {card?.title ? (
+          <Text accessibilityRole="header" style={styles.title}>
+            {card.title}
+          </Text>
+        ) : null}
+        {card ? (
+          <Panel tone="surface">
+            {card.lines.map((line, index) => (
+              <KvRow key={String(index)} label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />
+            ))}
+          </Panel>
+        ) : null}
+        <FactNote icon="shield" tone="muted" size={13} text={copy.note} />
+        <BlockButton kind="danger" size="sheet" label={card?.primary?.label ?? ""} busy={busy} disabled={!card || !online} onPress={() => void submit()} />
+        <TextButton tone="muted" label={card?.secondary?.label ?? ""} disabled={busy} onPress={close} />
+      </View>
+    </Sheet>
+  );
+}
+
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 Cancel 값 그대로).
+const styles = StyleSheet.create({
+  body: { gap: 14, padding: 20 },
+  title: { fontFamily, fontSize: 22, lineHeight: 30, fontWeight: "700", color: color.ink },
+});
