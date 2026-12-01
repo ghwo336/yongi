@@ -72,23 +72,14 @@ describe("decodeChainError: ErrandRouter 오류 17개", () => {
     expect(AppErrorCode.safeParse(decoded.code).success).toBe(true);
   });
 
-  it("인자에서 사실 줄과 서비스 id를 만든다 (숫자는 오류 인자에서)", () => {
+  it("인자 이름과 값, 서비스 id를 준다 (화면 글은 cards가 만든다)", () => {
     const period = decodeChainError(
-      encodeErrorResult({
-        abi: ERRAND_ROUTER_ABI,
-        errorName: "ExceededServicePeriodLimit",
-        args: [10n * 10n ** 18n, 12n * 10n ** 18n, 1_700_086_400n],
-      }),
+      encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: "ExceededServicePeriodLimit", args: [10n * 10n ** 18n, 12n * 10n ** 18n, 1_700_086_400n] }),
     );
-    expect(period.facts.map((f) => f.label)).toEqual(["쓸 수 있는 돈", "이번 결제 뒤 합계", "다시 채워지는 때"]);
-    expect(period.facts[0]?.value).toBe("10원");
-    expect(period.facts[1]?.value).toBe("12원");
-    const zeroReset = decodeChainError(
-      encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: "ExceededServicePeriodLimit", args: [0n, 12n * 10n ** 18n, 0n] }),
-    );
-    expect(zeroReset.facts.map((f) => f.label)).toEqual(["쓸 수 있는 돈", "이번 결제 뒤 합계"]);
+    expect(period.named).toEqual({ periodLimit: 10n * 10n ** 18n, wouldBeUsed: 12n * 10n ** 18n, resetAt: 1_700_086_400n });
     const disabled = decodeChainError(encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: "ServiceDisabled", args: [SVC] }));
     expect(disabled.serviceId).toBe(SVC);
+    expect(Object.values(disabled.named)).toEqual([SVC]);
   });
 });
 
@@ -103,7 +94,7 @@ describe("decodeChainError: 에스크로, PCL, 모르는 바이트", () => {
   it("PCL 오류 두 개 (이름은 확인됨, 테스트넷 녹화는 1b)", () => {
     const per = decodeChainError(encodeErrorResult({ abi: PCL_ERRORS_ABI, errorName: "ExceededAgentTransferLimit", args: [10n ** 18n, 2n * 10n ** 18n] }));
     expect(per).toMatchObject({ source: "pcl", code: "CHAIN_PER_TX_LIMIT" });
-    expect(per.facts).toHaveLength(2);
+    expect(per.named).toEqual({ max: 10n ** 18n, value: 2n * 10n ** 18n });
     const unset = decodeChainError(
       encodeErrorResult({ abi: PCL_ERRORS_ABI, errorName: "AgentTransferLimitMetadataInvalid", args: ["empty metadata value"] }),
     );
@@ -116,10 +107,10 @@ describe("decodeChainError: 에스크로, PCL, 모르는 바이트", () => {
   it("모르는 바이트, 빈 데이터, 표준 Error(string), 16진수가 아닌 것은 INTERNAL", () => {
     for (const input of ["0xdeadbeef", "0x", "not hex", undefined, null, new Error("x")]) {
       const decoded = decodeChainError(input);
-      expect(decoded).toMatchObject({ source: "unknown", name: null, code: "INTERNAL", facts: [] });
+      expect(decoded).toMatchObject({ source: "unknown", name: null, code: "INTERNAL", named: {} });
     }
     const standard = decodeChainError("0x08c379a0" + "00".repeat(31) + "20" + "00".repeat(31) + "00");
-    expect(standard).toMatchObject({ source: "unknown", code: "INTERNAL", facts: [] });
+    expect(standard).toMatchObject({ source: "unknown", code: "INTERNAL", named: {} });
   });
 
   it("모든 라우터 오류 이름이 ABI에 있다 (표와 ABI가 어긋나면 잡는다)", () => {
@@ -302,7 +293,7 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
       expect(result.ok).toBe(false);
       if (!result.ok) {
         expect(result.error.code).toBe("CHAIN_SERVICE_PER_TX");
-        expect(result.error.facts[0]?.value).toBe("5원");
+        expect(result.error.named).toEqual({ perTxCap: 5n * 10n ** 18n, amount: 9n * 10n ** 18n });
       }
     });
 

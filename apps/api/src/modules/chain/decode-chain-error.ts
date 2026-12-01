@@ -1,5 +1,5 @@
-import type { AppErrorCode, FactLine } from "@yongi/shared";
-import { codeForChainError, formatKstDateTime, formatWon } from "@yongi/shared";
+import type { AppErrorCode } from "@yongi/shared";
+import { codeForChainError } from "@yongi/shared";
 import type { Abi, Hex } from "viem";
 import { BaseError, decodeErrorResult, isHex } from "viem";
 import { ERRAND_ROUTER_ABI, MARKET_ESCROW_ERRORS_ABI, PCL_ERRORS_ABI } from "./abi";
@@ -10,8 +10,8 @@ export type DecodedChainError = {
   name: string | null;
   args: readonly unknown[];
   code: AppErrorCode;
-  /** 화면에 찍을 사실 줄. 숫자(한도, resetAt)는 오류 인자에서 온다 (LLM이 만들지 않는다). */
-  facts: FactLine[];
+  /** 인자 이름 -> 값 (한도, resetAt 같은 숫자는 오류 인자에서 온다, LLM이 만들지 않는다). 화면 글은 cards가 만든다. */
+  named: Readonly<Record<string, unknown>>;
   /** 서비스 id가 인자에 있으면 그 값 (bytes32). */
   serviceId?: Hex;
 };
@@ -22,7 +22,7 @@ const SOURCES: ReadonlyArray<{ source: "router" | "escrow" | "pcl"; abi: Abi }> 
   { source: "pcl", abi: PCL_ERRORS_ABI },
 ];
 
-const UNKNOWN: DecodedChainError = { source: "unknown", name: null, args: [], code: "INTERNAL", facts: [] };
+const UNKNOWN: DecodedChainError = { source: "unknown", name: null, args: [], named: {}, code: "INTERNAL" };
 
 function hasData(value: unknown): value is { data: unknown } {
   return typeof value === "object" && value !== null && "data" in value;
@@ -51,36 +51,14 @@ export function extractRevertData(input: unknown): Hex | undefined {
   return undefined;
 }
 
-function factsFor(name: string, args: readonly unknown[]): FactLine[] {
-  const big = (i: number): bigint | undefined => (typeof args[i] === "bigint" ? (args[i] as bigint) : undefined);
-  const dangerLine = (label: string, value: string): FactLine => ({ label, value, tone: "danger" });
-  switch (name) {
-    case "ExceededAgentTransferLimit":
-    case "ExceededServicePerTx": {
-      const cap = big(0);
-      const value = big(1);
-      if (cap === undefined || value === undefined) return [];
-      return [{ label: "한 번에 쓸 수 있는 돈", value: formatWon(cap) }, dangerLine("이번 금액", formatWon(value))];
-    }
-    case "ExceededServicePeriodLimit": {
-      const limit = big(0);
-      const wouldBe = big(1);
-      const resetAt = big(2);
-      if (limit === undefined || wouldBe === undefined) return [];
-      const lines: FactLine[] = [
-        { label: "쓸 수 있는 돈", value: formatWon(limit) },
-        dangerLine("이번 결제 뒤 합계", formatWon(wouldBe)),
-      ];
-      if (resetAt !== undefined && resetAt > 0n) lines.push({ label: "다시 채워지는 때", value: formatKstDateTime(Number(resetAt) * 1000) });
-      return lines;
-    }
-    case "ServiceExpired": {
-      const at = big(1);
-      return at !== undefined && at > 0n ? [{ label: "끝난 때", value: formatKstDateTime(Number(at) * 1000) }] : [];
-    }
-    default:
-      return [];
-  }
+function namedArgs(abi: Abi, errorName: string, args: readonly unknown[]): Record<string, unknown> {
+  const item = abi.find((i) => i.type === "error" && i.name === errorName);
+  const out: Record<string, unknown> = {};
+  if (item === undefined || item.type !== "error") return out;
+  item.inputs.forEach((input, i) => {
+    if (input.name !== undefined && input.name !== "") out[input.name] = args[i];
+  });
+  return out;
 }
 
 /**
@@ -102,7 +80,7 @@ export function decodeChainError(input: unknown): DecodedChainError {
         name: decoded.errorName,
         args,
         code: codeForChainError(source, decoded.errorName),
-        facts: factsFor(decoded.errorName, args),
+        named: namedArgs(abi, decoded.errorName, args),
       };
       if (typeof first === "string" && isHex(first) && first.length === 66 && /^Service/.test(decoded.errorName)) result.serviceId = first;
       return result;

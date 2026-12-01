@@ -18,7 +18,13 @@ export type PayInput = {
   quoteHash: Hex;
 };
 
-export type PreflightResult = { ok: true } | { ok: false; code: AppErrorCode; facts: FactLine[]; serviceId?: Hex };
+/**
+ * 막힌 이유는 코드와 읽은 값만 준다. 화면 글(사실 줄)은 cards가 만든다 (cards.md).
+ * `balanceAokrw`: 잔액 부족일 때 지갑 잔액. `chainArgs`: 컨트랙트 오류 인자 이름 -> 값 (한도, 넘은 금액 등).
+ */
+export type PreflightResult =
+  | { ok: true }
+  | { ok: false; code: AppErrorCode; serviceId?: Hex; balanceAokrw?: bigint; chainArgs?: Readonly<Record<string, unknown>> };
 
 export type SignStepInput = PayInput & {
   /** 서명 창 제목. */
@@ -98,20 +104,11 @@ export class PaymentService {
   /** 결제 전 검사: 잔액, 그다음 ErrandRouter `pay` dry run. 보내지 않는다. */
   async preflight(input: PayInput): Promise<PreflightResult> {
     const balance = await this.chain.balance(input.wallet);
-    if (balance < input.amountAokrw) {
-      return {
-        ok: false,
-        code: "CHAIN_INSUFFICIENT_FUNDS",
-        facts: [
-          { label: "내 지갑 잔액", value: formatWon(balance) },
-          { label: "이번 금액", value: formatWon(input.amountAokrw), tone: "danger" },
-        ],
-      };
-    }
+    if (balance < input.amountAokrw) return { ok: false, code: "CHAIN_INSUFFICIENT_FUNDS", balanceAokrw: balance };
     const result = await this.chain.simulate([this.payCall(input)], input.wallet);
     if (result.ok) return { ok: true };
-    const { code, facts, serviceId } = result.error;
-    return { ok: false, code, facts, ...(serviceId === undefined ? {} : { serviceId }) };
+    const { code, named, serviceId } = result.error;
+    return { ok: false, code, chainArgs: named, ...(serviceId === undefined ? {} : { serviceId }) };
   }
 
   /** 서명 지시 (길 NA): 파우치 서명 요청을 만들고 요약 줄을 붙인다. `errandRef`가 멱등 키라 같은 심부름은 같은 요청이다. */

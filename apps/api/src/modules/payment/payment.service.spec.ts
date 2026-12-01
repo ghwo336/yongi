@@ -117,8 +117,8 @@ describe("PaymentService", () => {
     it("잔액이 모자라면 CHAIN_INSUFFICIENT_FUNDS와 사실 줄, dry run은 하지 않는다", async () => {
       f.balance = 5_000n * WON;
       const r = await svc.preflight(input);
-      expect(r).toMatchObject({ ok: false, code: "CHAIN_INSUFFICIENT_FUNDS" });
-      if (!r.ok) expect(r.facts.map((x) => x.value)).toEqual(["5,000원", "9,000원"]);
+      expect(r).toMatchObject({ ok: false, code: "CHAIN_INSUFFICIENT_FUNDS", balanceAokrw: 5_000n * WON });
+      if (!r.ok) expect(r.balanceAokrw).toBe(5_000n * WON);
       expect(f.simulateCalls).toHaveLength(0);
     });
 
@@ -135,28 +135,28 @@ describe("PaymentService", () => {
     });
 
     const SVC = onchainServiceId(SERVICE);
-    const cases: Array<{ name: string; args?: readonly unknown[] | ((ref: Hex) => readonly unknown[]); code: string; factLabels: string[] }> = [
-      { name: "ExceededServicePerTx", args: [5_000n * WON, 9_000n * WON], code: "CHAIN_SERVICE_PER_TX", factLabels: ["한 번에 쓸 수 있는 돈", "이번 금액"] },
-      { name: "ExceededServicePeriodLimit", args: [10_000n * WON, 12_000n * WON, 1_800_086_400n], code: "CHAIN_SERVICE_PERIOD_LIMIT", factLabels: ["쓸 수 있는 돈", "이번 결제 뒤 합계", "다시 채워지는 때"] },
-      { name: "ServiceDisabled", args: [SVC], code: "CHAIN_SERVICE_DISABLED", factLabels: [] },
-      { name: "ServiceExpired", args: [SVC, 1_800_000_000n], code: "CHAIN_SERVICE_EXPIRED", factLabels: ["끝난 때"] },
-      { name: "WalletPaused", code: "CHAIN_PAUSED", factLabels: [] },
-      { name: "NotEnrolled", code: "CHAIN_NOT_ENROLLED", factLabels: [] },
-      { name: "ServiceInactive", args: [SVC], code: "SERVICE_UNAVAILABLE", factLabels: [] },
-      { name: "ErrandExists", args: (r) => [r], code: "CHAIN_DUPLICATE_ERRAND", factLabels: [] },
+    const cases: Array<{ name: string; args?: readonly unknown[] | ((ref: Hex) => readonly unknown[]); code: string; argNames: string[] }> = [
+      { name: "ExceededServicePerTx", args: [5_000n * WON, 9_000n * WON], code: "CHAIN_SERVICE_PER_TX", argNames: ["perTxCap", "amount"] },
+      { name: "ExceededServicePeriodLimit", args: [10_000n * WON, 12_000n * WON, 1_800_086_400n], code: "CHAIN_SERVICE_PERIOD_LIMIT", argNames: ["periodLimit", "wouldBeUsed", "resetAt"] },
+      { name: "ServiceDisabled", args: [SVC], code: "CHAIN_SERVICE_DISABLED", argNames: ["serviceId"] },
+      { name: "ServiceExpired", args: [SVC, 1_800_000_000n], code: "CHAIN_SERVICE_EXPIRED", argNames: ["serviceId", "expiresAt"] },
+      { name: "WalletPaused", code: "CHAIN_PAUSED", argNames: [] },
+      { name: "NotEnrolled", code: "CHAIN_NOT_ENROLLED", argNames: [] },
+      { name: "ServiceInactive", args: [SVC], code: "SERVICE_UNAVAILABLE", argNames: ["serviceId"] },
+      { name: "ErrandExists", args: (r) => [r], code: "CHAIN_DUPLICATE_ERRAND", argNames: ["errandRef"] },
     ];
-    it.each(cases)("dry run 되돌림 $name -> $code", async ({ name, args, code, factLabels }) => {
+    it.each(cases)("dry run 되돌림 $name -> $code", async ({ name, args, code, argNames }) => {
       const resolved = typeof args === "function" ? args(ref) : args;
       const data = encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: name as never, args: resolved as never } as never);
       f.simulateResult = { ok: false, error: decodeChainError(data) };
       const r = await svc.preflight(input);
       expect(r).toMatchObject({ ok: false, code });
-      if (!r.ok) expect(r.facts.map((x) => x.label)).toEqual(factLabels);
+      if (!r.ok) expect(Object.keys(r.chainArgs ?? {})).toEqual(argNames);
     });
 
     it("풀 수 없는 되돌림은 INTERNAL (이유를 지어내지 않는다)", async () => {
       f.simulateResult = { ok: false, error: decodeChainError("0xdeadbeef") };
-      expect(await svc.preflight(input)).toMatchObject({ ok: false, code: "INTERNAL", facts: [] });
+      expect(await svc.preflight(input)).toMatchObject({ ok: false, code: "INTERNAL", chainArgs: {} });
     });
   });
 
