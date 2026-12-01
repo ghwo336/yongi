@@ -7,7 +7,7 @@ import { z } from "zod";
  */
 export const LLM_PROVIDERS = ["recorded", "openai"] as const;
 export type LlmProviderName = (typeof LLM_PROVIDERS)[number];
-export const REASONING_EFFORTS = ["none", "low", "medium", "high"] as const;
+export const REASONING_EFFORTS = ["omit", "none", "low", "medium", "high"] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 export const POUCHI_ADAPTERS = ["beta8", "mock"] as const;
 

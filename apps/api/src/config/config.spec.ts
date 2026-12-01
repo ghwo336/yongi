@@ -27,7 +27,7 @@ describe("LLM_PROVIDER=openai", () => {
     const base = { ...OPENAI, LLM_API_KEY: "k", LLM_MODEL: "m" };
     expect(loadConfig(base).llm.reasoningEffort).toBe("low");
     expect(loadConfig({ ...base, LLM_REASONING_EFFORT: "" }).llm.reasoningEffort).toBe("low");
-    for (const v of ["none", "low", "medium", "high"]) expect(loadConfig({ ...base, LLM_REASONING_EFFORT: v }).llm.reasoningEffort).toBe(v);
+    for (const v of ["omit", "none", "low", "medium", "high"]) expect(loadConfig({ ...base, LLM_REASONING_EFFORT: v }).llm.reasoningEffort).toBe(v);
   });
   it("추론 세기가 허용 값 밖이면 그 이름을 말하고 뜨지 않는다", () => {
     try {

@@ -17,7 +17,7 @@ async function collect(it: AsyncIterable<LlmChunk>): Promise<LlmChunk[]> {
   return out;
 }
 
-function provider(fetchImpl: typeof fetch, extra: { timeoutMs?: number; reasoningEffort?: "none" | "low" | "medium" | "high" } = {}): OpenAiLlmProvider {
+function provider(fetchImpl: typeof fetch, extra: { timeoutMs?: number; reasoningEffort?: "omit" | "none" | "low" | "medium" | "high" } = {}): OpenAiLlmProvider {
   return new OpenAiLlmProvider({ apiKey: KEY, model: MODEL, reasoningEffort: "low", maxOutputTokens: 123, fetch: fetchImpl, ...extra });
 }
 
@@ -44,11 +44,18 @@ describe("OpenAiLlmProvider (가짜 fetch)", () => {
     expect(body.reasoning_effort).toBe(effort);
   });
 
-  it("추론 세기 none은 reasoning_effort를 싣지 않는다 (추론 미지원 모델용)", async () => {
+  it("추론 세기 omit은 reasoning_effort를 싣지 않는다 (추론 미지원 모델용)", async () => {
+    let body: Record<string, unknown> = {};
+    const p = provider(async (_u, init) => { body = JSON.parse(String(init?.body)); return sseBody(["data: [DONE]"]); }, { reasoningEffort: "omit" });
+    await collect(p.stream(request));
+    expect("reasoning_effort" in body).toBe(false);
+  });
+
+  it("추론 세기 none은 그대로 보낸다 (도구를 쓰는 추론 모델은 none이어야 한다)", async () => {
     let body: Record<string, unknown> = {};
     const p = provider(async (_u, init) => { body = JSON.parse(String(init?.body)); return sseBody(["data: [DONE]"]); }, { reasoningEffort: "none" });
     await collect(p.stream(request));
-    expect("reasoning_effort" in body).toBe(false);
+    expect(body.reasoning_effort).toBe("none");
   });
 
   it("끝 조각에 종료 이유와 토큰 수를 싣고, 거절 글은 답 글로 흘린다", async () => {

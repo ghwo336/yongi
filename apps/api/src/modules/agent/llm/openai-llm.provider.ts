@@ -6,7 +6,7 @@ export type OpenAiOptions = {
   apiKey: string;
   model: string;
   /** 추론 세기 (LLM_REASONING_EFFORT, 설정이 기본 low로 채운다). */
-  reasoningEffort: "none" | "low" | "medium" | "high";
+  reasoningEffort: "omit" | "none" | "low" | "medium" | "high";
   /** 답 하나의 글 길이 상한 (LLM_MAX_OUTPUT_TOKENS). */
   maxOutputTokens: number;
   /** 기본 https://api.openai.com/v1 (시험과 프록시용으로만 바꾼다). */
@@ -65,8 +65,8 @@ export class OpenAiLlmProvider implements LlmProvider {
         headers: { "content-type": "application/json", authorization: "Bearer " + this.options.apiKey },
         body: JSON.stringify({
           model: this.options.model,
-          // none은 추론을 모르는 모델용: 이 칸을 싣지 않는다
-          ...(this.options.reasoningEffort === "none" ? {} : { reasoning_effort: this.options.reasoningEffort }),
+          // omit은 추론을 모르는 모델용: 이 칸을 싣지 않는다. none은 그대로 보낸다 (도구를 쓰는 추론 모델은 Chat Completions에서 none이어야 한다)
+          ...(this.options.reasoningEffort === "omit" ? {} : { reasoning_effort: this.options.reasoningEffort }),
           max_completion_tokens: this.options.maxOutputTokens,
           // 공급자에 대화를 저장하지 않게 한다 (safety/privacy.md)
           store: false,
