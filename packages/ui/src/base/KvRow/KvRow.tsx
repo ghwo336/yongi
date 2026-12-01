@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Text } from "../../Text";
 import { useYongiTheme } from "../theme";
 import { ACTION_SLOP, styles } from "./KvRow.styles";
 

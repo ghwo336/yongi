@@ -1,5 +1,6 @@
 import { useContext } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Text } from "../../Text";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import type { Species } from "@yongi/shared";
 import { Icon } from "../../base/Icon";

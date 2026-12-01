@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import type { ComponentRef } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { TextInput } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { useYongiTheme } from "../../base/theme";
 import { color } from "../../tokens";

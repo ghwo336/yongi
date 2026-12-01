@@ -1,4 +1,5 @@
-import { Pressable, Text } from "react-native";
+import { Pressable } from "react-native";
+import { Text } from "../../Text";
 import type { IconName } from "@yongi/shared";
 import { IconBox } from "../../base/IconBox";
 import { styles } from "./PromptChip.styles";

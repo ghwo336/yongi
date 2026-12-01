@@ -1,4 +1,4 @@
-import { TextInput } from "react-native";
+import { TextInput } from "../../Text";
 import { color } from "../../tokens";
 import { FieldShell } from "./FieldShell";
 import { styles } from "./TextField.styles";

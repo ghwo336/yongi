@@ -1,4 +1,5 @@
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Text } from "../../Text";
 import { Icon } from "../Icon";
 import { FONT, GAP, ICON_SIZE, styles } from "./FactNote.styles";
 

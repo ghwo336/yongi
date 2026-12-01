@@ -1,4 +1,4 @@
-import { Text } from "react-native";
+import { Text } from "../../Text";
 import { styles } from "./SectionLabel.styles";
 
 export type SectionLabelProps = {

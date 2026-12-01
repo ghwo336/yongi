@@ -1,4 +1,4 @@
-import { Text } from "react-native";
+import { Text } from "../../Text";
 import { useYongiTheme } from "../theme";
 import { styles } from "./StatusTag.styles";
 

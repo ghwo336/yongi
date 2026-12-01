@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { AccessibilityInfo, Text, View } from "react-native";
+import { AccessibilityInfo, View } from "react-native";
+import { Text } from "../../Text";
 import type { IconName } from "@yongi/shared";
 import { size } from "../../tokens";
 import { Icon } from "../Icon";

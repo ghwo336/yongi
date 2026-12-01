@@ -1,4 +1,4 @@
-import { TextInput } from "react-native";
+import { TextInput } from "../../Text";
 import { formatWon, wonToAokrw } from "@yongi/shared";
 import { color } from "../../tokens";
 import { FieldShell } from "../TextField/FieldShell";
