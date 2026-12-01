@@ -1,0 +1,46 @@
+import { Composer } from "@yongi/ui";
+import { StyleSheet, View } from "react-native";
+import { home } from "../../../copy/Home";
+import { fill } from "../../../lib/fill";
+import { useMe } from "../../me/hooks/use-me";
+import { useSendMessage } from "../hooks/use-send-message";
+import { useDraftStore } from "../store/draft-store";
+
+/** 시안 Home 보드: 입력창은 옆 16, 바닥에서 90 위에 떠 있다 (메뉴바 위). */
+const SIDE = 16;
+const BOTTOM = 90;
+
+/**
+ * 입력창 (home.md, composer-typing.md). 입력 중 글은 화면 안 상태(zustand). 보내면 내 말풍선을 바로 그리고 입력칸을 비운다.
+ * 빈 글, 공백만은 보내지 않는다 (Composer 부품이 막는다). 끊김(`submitBlocked`)은 `useOnline`(netinfo)이 생기는 1b에서 잇는다.
+ */
+export function ComposerContainer() {
+  const me = useMe();
+  const send = useSendMessage();
+  const draft = useDraftStore((store) => store.draft);
+  const setDraft = useDraftStore((store) => store.setDraft);
+  const yongiName = me.data?.user.yongiName;
+  if (!yongiName) return null;
+
+  const submit = (): void => {
+    const text = draft.trim();
+    if (text === "") return;
+    setDraft("");
+    void send(text);
+  };
+
+  return (
+    <View style={styles.dock}>
+      <Composer
+        value={draft}
+        onChange={setDraft}
+        onSubmit={submit}
+        placeholder={fill(home.placeholderTemplate, { yongiName })}
+        micLabel={home.micLabel}
+        sendLabel={home.sendLabel}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({ dock: { position: "absolute", left: SIDE, right: SIDE, bottom: BOTTOM } });

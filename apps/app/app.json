@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "yongi",
+    "slug": "yongi",
+    "version": "0.0.0",
+    "scheme": "yongi",
+    "orientation": "portrait",
+    "platforms": ["ios", "android"],
+    "userInterfaceStyle": "light",
+    "plugins": ["expo-router", "expo-secure-store", "expo-font", "expo-notifications"]
+  }
+}

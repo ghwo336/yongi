@@ -1,0 +1,164 @@
+import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import type { ChatHistoryItem, StoredChatEvent } from "@yongi/shared";
+import type { SseFrame, SseRequest, SseTransport } from "../../../lib/sse";
+import { createTestApp, renderWithApp } from "../../../testing/render";
+import { meReply } from "../../../testing/mock-api";
+import { useDraftStore } from "../store/draft-store";
+import { ChatHeaderContainer } from "./ChatHeaderContainer";
+import { ChatThreadContainer } from "./ChatThreadContainer";
+import { ComposerContainer } from "./ComposerContainer";
+
+const ME = meReply({ verified: true, species: "flower", yongiName: "꽃용이", awake: true });
+const say = (messageId: string, text: string): StoredChatEvent => ({ type: "say", messageId, text });
+const frame = (id: string, event: StoredChatEvent): SseFrame => ({ id, data: JSON.stringify(event) });
+
+function Screen() {
+  return (
+    <>
+      <ChatHeaderContainer />
+      <ChatThreadContainer />
+      <ComposerContainer />
+    </>
+  );
+}
+
+type Script = (request: SseRequest, onFrame: (f: SseFrame) => void) => Promise<void>;
+
+async function renderChat(options: { history?: (since: string | undefined) => ChatHistoryItem[]; streams?: Script[]; post?: Script } = {}) {
+  const streams = [...(options.streams ?? [])];
+  const requests: SseRequest[] = [];
+  const sse: SseTransport = (request, onFrame) => {
+    requests.push(request);
+    if (request.method === "POST") return options.post ? options.post(request, onFrame) : Promise.resolve();
+    const script = streams.shift();
+    return script ? script(request, onFrame) : new Promise<void>(() => undefined);
+  };
+  const app = createTestApp({
+    sse,
+    handlers: {
+      "GET /api/me": { body: ME },
+      "GET /api/chat/history": ({ url }) => ({ body: { messages: (options.history ?? (() => []))(url.searchParams.get("since") ?? undefined) } }),
+    },
+  });
+  const view = await renderWithApp(<Screen />, app, { me: ME });
+  return { app, requests, ...view };
+}
+
+beforeEach(() => {
+  useDraftStore.setState({ draft: "" });
+});
+
+describe("Home (대화 화면)", () => {
+  it("빈 기록: 머리, 인사, 안내 글, 예시 셋, 입력창이 시안 글 그대로", async () => {
+    const { app } = await renderChat();
+    await waitFor(() => expect(screen.getByText("안녕하세용 호재님! 오늘은 뭐 다녀올까용?")).toBeTruthy());
+    expect(screen.getByText("꽃용이")).toBeTruthy();
+    expect(screen.getByText("이렇게 시켜 보세요")).toBeTruthy();
+    for (const text of ["금요일 저녁 4명 고깃집 잡아 줘", "점심 늘 먹던 걸로 시켜 줘", "매주 월요일 아침 커피 구독해 줘"]) expect(screen.getByRole("button", { name: text })).toBeTruthy();
+    expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "말로 시키기" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "메뉴" })).toBeDisabled();
+    expect(app.mockApi.requests.some((r) => r.key === "GET /api/chat/history")).toBe(true);
+  });
+
+  it("스트림 사건 하나가 목록에 들어가고, 빈 상태 안내는 사라진다", async () => {
+    await renderChat({
+      streams: [
+        async (_request, onFrame) => {
+          onFrame(frame("e1", say("m1", "도착했어용!")));
+          await new Promise<void>(() => undefined);
+        },
+      ],
+    });
+    await waitFor(() => expect(screen.getByText("도착했어용!")).toBeTruthy());
+    expect(screen.queryByText("이렇게 시켜 보세요")).toBeNull();
+  });
+
+  it("기록이 있으면 그 말이 먼저 그려지고 스트림은 마지막 eventId부터 이어받는다", async () => {
+    const { requests } = await renderChat({
+      history: () => [
+        { eventId: "e1", atMs: 1, event: { type: "user", text: "안녕", clientMessageId: "c1" } },
+        { eventId: "e2", atMs: 2, event: say("m2", "반가워용") },
+      ],
+    });
+    await waitFor(() => expect(screen.getByText("반가워용")).toBeTruthy());
+    expect(screen.getByText("안녕")).toBeTruthy();
+    await waitFor(() => expect(requests.find((r) => r.method === "GET")?.headers["Last-Event-ID"]).toBe("e2"));
+  });
+
+  it("끊긴 뒤 since로 빠진 사건을 메우고 다시 붙는다", async () => {
+    jest.useFakeTimers();
+    try {
+      const { requests, app } = await renderChat({
+        history: (since) => (since === "e1" ? [{ eventId: "e2", atMs: 2, event: say("m2", "끊긴 사이에 온 말") }] : []),
+        streams: [
+          async (_request, onFrame) => {
+            onFrame(frame("e1", say("m1", "첫 말")));
+            throw new TypeError("network lost");
+          },
+        ],
+      });
+      // 다시 붙기 전 기다림(1초)은 가짜 시계로 넘긴다 (waitFor가 시계를 앞으로 돌린다)
+      await waitFor(() => expect(screen.getByText("끊긴 사이에 온 말")).toBeTruthy(), { timeout: 10_000 });
+      expect(screen.getByText("첫 말")).toBeTruthy();
+      expect(app.mockApi.requests.filter((r) => r.key === "GET /api/chat/history" && r.query.since === "e1")).toHaveLength(1);
+      const streamRequests = requests.filter((r) => r.method === "GET");
+      expect(streamRequests).toHaveLength(2);
+      expect(streamRequests[1]?.headers["Last-Event-ID"]).toBe("e2");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("예시를 누르면 바로 보낸다: 내 말풍선이 먼저 그려지고, 토큰이 묶여 오고, 저장된 말로 바뀐다", async () => {
+    const { requests } = await renderChat({
+      post: async (_request, onFrame) => {
+        onFrame({ data: JSON.stringify({ type: "token", text: "네, " }) });
+        onFrame({ data: JSON.stringify({ type: "token", text: "알아볼게용" }) });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        onFrame(frame("e9", say("m9", "네, 알아볼게용")));
+        onFrame({ data: JSON.stringify({ type: "done", messageId: "m9" }) });
+      },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "점심 늘 먹던 걸로 시켜 줘" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "점심 늘 먹던 걸로 시켜 줘" }));
+    await waitFor(() => expect(screen.getByText("네, 알아볼게용")).toBeTruthy());
+    const post = requests.find((r) => r.method === "POST");
+    expect(post?.url).toBe("https://api.test/api/chat/messages");
+    expect(JSON.parse(post?.body ?? "{}")).toMatchObject({ text: "점심 늘 먹던 걸로 시켜 줘" });
+    expect(screen.getAllByText("점심 늘 먹던 걸로 시켜 줘")).toHaveLength(1);
+    expect(screen.getAllByText("네, 알아볼게용")).toHaveLength(1);
+  });
+
+  it("입력창: 글이 있으면 보내기 버튼, 보내면 입력칸이 비고 내 말풍선이 그려진다", async () => {
+    const { requests } = await renderChat();
+    await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
+    await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "내일 점심도 늘 먹던 걸로");
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(screen.getByText("내일 점심도 늘 먹던 걸로")).toBeTruthy());
+    expect(useDraftStore.getState().draft).toBe("");
+    expect(requests.filter((r) => r.method === "POST")).toHaveLength(1);
+  });
+
+  it("공백만 있으면 보내지 않는다", async () => {
+    const { requests } = await renderChat();
+    await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
+    await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "   ");
+    await fireEvent(screen.getByPlaceholderText("꽃용이에게 시키기"), "submitEditing");
+    expect(requests.filter((r) => r.method === "POST")).toHaveLength(0);
+  });
+
+  it("보내기가 실패하면 내 말풍선은 그대로, 글은 입력칸에 되돌아온다 (자동으로 다시 보내지 않는다)", async () => {
+    const { requests } = await renderChat({
+      post: async () => {
+        throw new TypeError("network lost");
+      },
+    });
+    await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
+    await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "예약해 줘");
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(useDraftStore.getState().draft).toBe("예약해 줘"));
+    expect(screen.getAllByText("예약해 줘").length).toBeGreaterThanOrEqual(1);
+    expect(requests.filter((r) => r.method === "POST")).toHaveLength(1);
+  });
+});

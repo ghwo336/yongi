@@ -1,0 +1,6 @@
+/** Login 보드 (design/_incoming/2026-11-30b/Login.dc.html). */
+export const login = {
+  title: "파우치에서 로그인해 주세요",
+  desc: "패스키로 로그인하면 바로 돌아와요.\n비밀번호는 필요 없어요.",
+  retry: "파우치 다시 열기",
+} as const;

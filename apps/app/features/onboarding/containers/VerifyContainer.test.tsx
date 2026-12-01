@@ -1,0 +1,94 @@
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { meKey } from "../../me/hooks/use-me";
+import { createTestApp, renderWithApp } from "../../../testing/render";
+import { meReply } from "../../../testing/mock-api";
+import { mockRouter, resetRouter } from "../../../testing/router";
+import { VerifyContainer } from "./VerifyContainer";
+
+jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
+
+beforeEach(resetRouter);
+
+function setup() {
+  const app = createTestApp({
+    handlers: {
+      "POST /api/identity/start": { body: { url: "https://kakao.example/auth" } },
+      "POST /api/identity/complete": { body: { identity: { verified: true } } },
+      "PATCH /api/me": { body: { user: meReply({ verifyDeferred: true }).user } },
+      "POST /api/auth/logout": { status: 204 },
+      "GET /api/me": { body: meReply() },
+    },
+  });
+  return app;
+}
+
+async function renderVerify(app = setup()) {
+  const view = await renderWithApp(<VerifyContainer />, app, { me: meReply() });
+  return { app, ...view };
+}
+
+describe("VerifyContainer", () => {
+  it("시안 글 (한마디, 제목, 설명, 목록 셋, 버튼 둘)", async () => {
+    await renderVerify();
+    expect(screen.getByText("한 번만 하면 돼용")).toBeTruthy();
+    expect(screen.getByText("본인 인증을 해 주세요")).toBeTruthy();
+    expect(screen.getByText("인증했다는 결과만 마루 체인에 남아요")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "카카오로 인증하기" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "나중에" })).toBeTruthy();
+  });
+
+  it("카카오로 인증하기: start, 인증 창, complete 뒤 다음 단계(Pick)로", async () => {
+    const { app, queryClient } = await renderVerify();
+    app.push.hasAsked.mockResolvedValue(false);
+    await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/pick"));
+    expect(app.identity.open).toHaveBeenCalledWith("https://kakao.example/auth");
+    expect(app.mockApi.requests.find((r) => r.key === "POST /api/identity/complete")?.body).toEqual({ result: { code: "ok" } });
+    expect(queryClient.getQueryData<ReturnType<typeof meReply>>(meKey)?.identity.verified).toBe(true);
+  });
+
+  it("인증 창을 못 열거나 닫으면 화면 그대로", async () => {
+    const { app } = await renderVerify();
+    app.identity.open.mockResolvedValueOnce(null);
+    await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+    await waitFor(() => expect(app.identity.open).toHaveBeenCalled());
+    app.identity.open.mockRejectedValueOnce(new Error("Q-11"));
+    await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+    await waitFor(() => expect(app.identity.open).toHaveBeenCalledTimes(2));
+    await act(async () => undefined);
+    expect(app.mockApi.count("POST /api/identity/complete")).toBe(0);
+    expect(mockRouter.push).not.toHaveBeenCalled();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it("나중에: verifyDeferred를 저장하고 다음 단계로", async () => {
+    const { app, queryClient } = await renderVerify();
+    app.mockApi.on("PATCH /api/me", { body: { user: meReply({ verifyDeferred: true }).user } });
+    await fireEvent.press(screen.getByRole("button", { name: "나중에" }));
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/pick"));
+    expect(app.mockApi.requests.find((r) => r.key === "PATCH /api/me")?.body).toEqual({ verifyDeferred: true });
+    expect(queryClient.getQueryData<ReturnType<typeof meReply>>(meKey)?.user.verifyDeferred).toBe(true);
+  });
+
+  it("뒤로: 로그아웃(서버, 파우치, 세션 지움) 뒤 Start로", async () => {
+    const { app } = await renderVerify();
+    await app.session.set("S1");
+    await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/start"));
+    expect(app.mockApi.count("POST /api/auth/logout")).toBe(1);
+    expect(app.pouchi.calls.logout).toBe(1);
+    expect(app.session.get()).toBeNull();
+  });
+
+  it("하나가 진행 중이면 나머지 버튼은 눌러도 아무 일 없다", async () => {
+    const { app } = await renderVerify();
+    let release: () => void = () => undefined;
+    app.mockApi.on("POST /api/identity/start", () => new Promise((resolve) => (release = () => resolve({ body: { url: "u" } }))));
+    await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+    await fireEvent.press(screen.getByRole("button", { name: "나중에" }));
+    await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
+    expect(app.mockApi.count("PATCH /api/me")).toBe(0);
+    expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
+    await act(async () => release());
+  });
+});
