@@ -11,5 +11,9 @@
   },
   "devDependencies": {
     "tsx": "^4.23.15"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
   }
 }
