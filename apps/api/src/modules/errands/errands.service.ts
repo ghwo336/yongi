@@ -1,0 +1,208 @@
+import { Inject, Injectable, Logger } from "@nestjs/common";
+import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
+import type { ErrandEvent, ErrandKind, ErrandStatus, Receipt } from "@yongi/shared";
+import { AppError, ErrandEventSchema, ReceiptSchema } from "@yongi/shared";
+import { z } from "zod";
+import { EVENTS } from "../../common/events";
+import type { AccountDeletedEvent, ErrandChangedEvent } from "../../common/events";
+import { uuidv7 } from "../../common/ids";
+import type { ErrandRecord } from "../cards/errand-record";
+import { CHAIN_EVENT_TYPES, resolveTransition } from "./errand-transitions";
+import { ErrandsRepository } from "./errands.repository";
+import type { ErrandRow } from "./errands.repository";
+
+/** 내역 탭 ↔ 상태 (api.md): running은 planning, awaiting_confirm, running, waiting_external, needs_info. cancelled는 전체에만. */
+export const RUNNING_STATUSES: readonly ErrandStatus[] = ["planning", "awaiting_confirm", "running", "waiting_external", "needs_info"];
+const TAB_STATUSES: Record<"all" | "running" | "done" | "failed", readonly ErrandStatus[] | null> = {
+  all: null,
+  running: RUNNING_STATUSES,
+  done: ["done"],
+  failed: ["failed", "blocked"],
+};
+export const DEFAULT_PAGE_SIZE = 20;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type CreateErrandInput = {
+  userId: string;
+  kind: ErrandKind;
+  serviceId?: string;
+  parentId?: string;
+  amountAokrw?: bigint;
+  /** 견적 (`StoredQuote` 모양). 금액은 십진 문자열. */
+  quote?: unknown;
+  source?: "server" | "job" | "user";
+};
+
+export type ErrandDetail = { errand: ErrandRecord; receipt?: Receipt; refundReceipt?: Receipt; cancellable: boolean };
+
+const ReceiptsSchema = z.object({ pay: ReceiptSchema.optional(), refund: ReceiptSchema.optional() });
+
+export function toRecord(row: ErrandRow): ErrandRecord {
+  return {
+    id: row.id,
+    userId: row.userId,
+    kind: row.kind as ErrandKind,
+    status: row.status as ErrandStatus,
+    substep: row.substep,
+    serviceId: row.serviceId,
+    amountAokrw: row.amount,
+    quote: row.quoteJson,
+    errorCode: row.errorCode,
+    createdAtMs: row.createdAt.getTime(),
+  };
+}
+
+/**
+ * 심부름 상태 기계와 사건 기록, 읽기. 상태 이동은 `applyEvent` 하나로만, 이동표(errand-transitions)대로만 (errands.md).
+ * 바뀔 때마다 `errand.changed` 사건을 낸다. 읽기 응답의 화면 글(ErrandView)은 cards가 만든다.
+ */
+@Injectable()
+export class ErrandsService {
+  private readonly logger = new Logger("Errands");
+
+  constructor(
+    @Inject(ErrandsRepository) private readonly repo: ErrandsRepository,
+    @Inject(EventEmitter2) private readonly events: EventEmitter2,
+  ) {}
+
+  /** 심부름 행을 만든다 (`created` 사건, 상태 draft). */
+  async create(input: CreateErrandInput): Promise<ErrandRecord> {
+    const id = uuidv7();
+    const row = await this.repo.insertWithEvent(
+      {
+        id,
+        userId: input.userId,
+        kind: input.kind,
+        status: "draft",
+        serviceId: input.serviceId ?? null,
+        parentId: input.parentId ?? null,
+        amount: input.amountAokrw ?? null,
+        quoteJson: input.quote ?? null,
+      },
+      { id: uuidv7(), errandId: id, type: "created", fromStatus: null, toStatus: "draft", source: input.source ?? "server" },
+    );
+    await this.emitChanged({ errandId: id, userId: input.userId, from: null, to: "draft", eventType: "created", substep: null });
+    return toRecord(row);
+  }
+
+  /**
+   * 사건 하나를 적용한다. 이동표에 없는 (사건, 지금 상태) 짝은 예외와 로그다. 예외 하나: 표에 없는 상태에 온 체인 사건(`paid`, `refunded`)은
+   * 상태를 그대로 두고 기록하고 운영 알림(로그)을 남긴다. 같은 체인 로그(txHash, logIndex)는 한 번만 적용된다.
+   */
+  async applyEvent(errandId: string, rawEvent: ErrandEvent): Promise<{ errand: ErrandRecord; applied: boolean }> {
+    const event = ErrandEventSchema.parse(rawEvent);
+    const outcome = await this.repo.withLockedErrand(errandId, async (row, tx) => {
+      if (row === undefined) throw new AppError("NOT_FOUND", "심부름이 없다");
+      if (event.txHash !== undefined && event.logIndex !== undefined && (await this.repo.eventExists(tx, event.txHash, event.logIndex))) {
+        return { row, changed: null as ErrandChangedEvent | null, applied: false };
+      }
+      const from = row.status as ErrandStatus;
+      const resolved = resolveTransition(from, { kind: row.kind as ErrandKind, substep: row.substep, event });
+      const eventRow = {
+        id: uuidv7(),
+        errandId,
+        type: event.type,
+        fromStatus: from,
+        source: event.source,
+        txHash: event.txHash ?? null,
+        logIndex: event.logIndex ?? null,
+        payloadJson: { ...(event.payload ?? {}), ...(event.substep === undefined ? {} : { substep: event.substep }), ...(event.code === undefined ? {} : { code: event.code }) },
+      };
+      if (resolved === null) {
+        if (!CHAIN_EVENT_TYPES.includes(event.type)) {
+          this.logger.error("허용되지 않은 이동: " + event.type + " (상태 " + from + ", 심부름 " + errandId + ")");
+          throw new AppError("INTERNAL", "허용되지 않은 심부름 이동: " + event.type + " 사건은 " + from + " 상태에서 올 수 없다");
+        }
+        // 체인이 원본이다: 상태는 두고 기록하고 운영 알림
+        this.logger.error("운영 알림: 표 밖 상태에 온 체인 사건 " + event.type + " (상태 " + from + ", 심부름 " + errandId + ")");
+        await this.repo.recordOnly(tx, { ...eventRow, toStatus: from });
+        return { row, changed: null as ErrandChangedEvent | null, applied: true };
+      }
+      const leavesTrouble = resolved.to !== "blocked" && resolved.to !== "failed";
+      const updated = await this.repo.applyMove(tx, errandId, {
+        status: resolved.to,
+        substep: resolved.substep,
+        errorCode: leavesTrouble ? null : (event.code ?? null),
+        ...(event.type === "paid" && event.txHash !== undefined ? { txHash: event.txHash } : {}),
+        eventRow: { ...eventRow, toStatus: resolved.to },
+      });
+      return {
+        row: updated,
+        applied: true,
+        changed: { errandId, userId: row.userId, from, to: resolved.to, eventType: event.type, substep: resolved.substep } as ErrandChangedEvent | null,
+      };
+    });
+    if (outcome.changed !== null) await this.emitChanged(outcome.changed);
+    return { errand: toRecord(outcome.row), applied: outcome.applied };
+  }
+
+  /** 내 심부름 하나. 없거나 남의 것이면 NOT_FOUND (남의 자원이 있는지 알려 주지 않는다). */
+  async get(userId: string, errandId: string): Promise<ErrandRecord> {
+    return toRecord(await this.mustOwn(userId, errandId));
+  }
+
+  /** 상세: 영수증(결제, 환불)과 취소 가능 여부. 취소는 결제된 뒤 환불 기다리기 전의 `waiting_external`에서만. */
+  async getDetail(userId: string, errandId: string): Promise<ErrandDetail> {
+    const row = await this.mustOwn(userId, errandId);
+    const receipts = ReceiptsSchema.safeParse(row.receiptJson ?? {});
+    const parsed = receipts.success ? receipts.data : {};
+    return {
+      errand: toRecord(row),
+      ...(parsed.pay === undefined ? {} : { receipt: parsed.pay }),
+      ...(parsed.refund === undefined ? {} : { refundReceipt: parsed.refund }),
+      cancellable: row.status === "waiting_external" && row.substep !== "cancel_requested" && parsed.pay !== undefined,
+    };
+  }
+
+  /** 목록 (탭, 최신부터, 무한 스크롤). cursor는 앞 쪽의 마지막 id. */
+  async list(userId: string, options: { tab?: "all" | "running" | "done" | "failed"; cursor?: string; limit?: number } = {}): Promise<{ errands: ErrandRecord[]; nextCursor?: string }> {
+    const limit = options.limit ?? DEFAULT_PAGE_SIZE;
+    if (options.cursor !== undefined && !UUID.test(options.cursor)) throw new AppError("VALIDATION", "cursor가 올바르지 않다", { field: "cursor" });
+    const rows = await this.repo.listByStatuses(userId, TAB_STATUSES[options.tab ?? "all"], options.cursor, limit + 1);
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    return { errands: page.map(toRecord), ...(rows.length > limit && last !== undefined ? { nextCursor: last.id } : {}) };
+  }
+
+  /** 나 화면: 다녀온(`done`) 심부름 수. */
+  async stats(userId: string): Promise<{ doneCount: number }> {
+    return { doneCount: await this.repo.countByStatus(userId, "done") };
+  }
+
+  /** 같은 종류로 최근에 다녀온 것 ("늘 먹던 거"). */
+  async listRecent(userId: string, kind: ErrandKind, limit = 5): Promise<ErrandRecord[]> {
+    return (await this.repo.recent(userId, kind, "done", limit)).map(toRecord);
+  }
+
+  /** 지갑 최근 돈 흐름의 재료: 결제, 환불 사건과 그 심부름 (최신부터). */
+  async listMoneyEvents(userId: string, limit = 20): Promise<Array<{ type: "paid" | "refunded"; atMs: number; txHash: string | null; errand: ErrandRecord }>> {
+    const rows = await this.repo.moneyEvents(userId, limit);
+    return rows.map(({ event, errand }) => ({ type: event.type as "paid" | "refunded", atMs: event.createdAt.getTime(), txHash: event.txHash, errand: toRecord(errand) }));
+  }
+
+  /** 계정 지우기 전 확인: 진행 중(내역의 running 탭과 같은 상태) 심부름이 있나. */
+  async hasRunning(userId: string): Promise<boolean> {
+    return this.repo.anyInStatuses(userId, RUNNING_STATUSES);
+  }
+
+  /** 잔액 부족 등 그 코드로 막힌 심부름 (wallet이 잔액과 맞춰 본다). */
+  async listBlocked(userId: string, code: string): Promise<ErrandRecord[]> {
+    return (await this.repo.blocked(userId, code)).map(toRecord);
+  }
+
+  @OnEvent(EVENTS.accountDeleted)
+  async onAccountDeleted(event: AccountDeletedEvent): Promise<void> {
+    await this.repo.removeAllOf(event.userId);
+  }
+
+  private async mustOwn(userId: string, errandId: string): Promise<ErrandRow> {
+    if (!UUID.test(errandId)) throw new AppError("NOT_FOUND", "심부름이 없다");
+    const row = await this.repo.findOfUser(userId, errandId);
+    if (row === undefined) throw new AppError("NOT_FOUND", "심부름이 없다");
+    return row;
+  }
+
+  private async emitChanged(event: ErrandChangedEvent): Promise<void> {
+    await this.events.emitAsync(EVENTS.errandChanged, event);
+  }
+}

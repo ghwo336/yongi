@@ -1,0 +1,152 @@
+import { Inject, Injectable } from "@nestjs/common";
+import type { ConfirmCard, ErrandView, FactLine } from "@yongi/shared";
+import { AppError, formatDayLabel, formatWon, withParticle } from "@yongi/shared";
+import { CLOCK } from "../../common/clock";
+import type { Clock } from "../../common/clock";
+import { sha256Hex } from "../../common/crypto";
+import { ConsentService } from "../consent/consent.service";
+import type { ConsentAction } from "../consent/consent.service";
+import { UsersService } from "../users/users.service";
+import { KIND_ICON, StoredQuoteSchema } from "./errand-record";
+import type { ErrandRecord, StoredQuote } from "./errand-record";
+
+const CANCEL_NOUN: Record<string, string> = { order: "주문", reservation: "예약", subscription_charge: "결제", train: "예매" };
+
+/** 내역 행 오른쪽 글 (errands 보드: "다녀옴", "못 감"). 나머지 상태 글은 보드에 없어 고른 값이다 (보고 대상). */
+const STATUS_TAGS: Record<ErrandRecord["status"], { label: string; tone: "muted" | "danger" | "accent" }> = {
+  draft: { label: "준비 중", tone: "accent" },
+  needs_info: { label: "물어보는 중", tone: "accent" },
+  planning: { label: "찾는 중", tone: "accent" },
+  awaiting_confirm: { label: "확인 기다림", tone: "accent" },
+  running: { label: "하는 중", tone: "accent" },
+  waiting_external: { label: "기다리는 중", tone: "accent" },
+  done: { label: "다녀옴", tone: "muted" },
+  blocked: { label: "못 감", tone: "danger" },
+  failed: { label: "못 감", tone: "danger" },
+  cancelled: { label: "취소됨", tone: "muted" },
+};
+const STRUCK: ReadonlySet<ErrandRecord["status"]> = new Set(["blocked", "failed", "cancelled"]);
+const LIVE: ReadonlySet<ErrandRecord["status"]> = new Set(["running", "waiting_external"]);
+
+/**
+ * 화면에 그대로 찍히는 글 만들기 (cards.md): 확인 카드, 심부름 보기. 카드 글과 버튼 동작은 이 모듈 한 곳에서만 만든다.
+ * 금액과 받는 곳은 견적에서만 (LLM 글을 카드에 넣지 않는다). 날짜, 금액 글은 shared 함수로.
+ * 이 단계(1a)에서 만드는 카드는 결제 확인(pay)과 취소(cancel)다. 전화, 한도, 막힘, 결과, 진행 카드는 단계 2 이후 시안과 함께.
+ */
+@Injectable()
+export class CardsService {
+  constructor(
+    @Inject(ConsentService) private readonly consent: ConsentService,
+    // 용이 이름과 조사를 쓰는 글(단계 2 이후)을 위한 의존이다 (structure.md 모듈 표)
+    @Inject(UsersService) protected readonly users: UsersService,
+    @Inject(CLOCK) private readonly clock: Clock,
+  ) {}
+
+  /**
+   * 카드에 보인 값의 해시 (확인 토큰이 묶는다). 같은 입력은 항상 같은 해시고, 카드에 보이는 값(행동, 금액, 서비스, 줄, 견적 해시, 제목)이
+   * 바뀌면 달라진다. consent.consume이 이 값을 지금 서버가 다시 계산해 맞춰 본다.
+   */
+  payloadHash(errand: ErrandRecord, action: ConsentAction): string {
+    const quote = this.quoteOf(errand);
+    const canonical = JSON.stringify({
+      action,
+      errandId: errand.id,
+      serviceId: errand.serviceId,
+      title: quote.title,
+      serviceName: quote.serviceName,
+      amountAokrw: quote.amountAokrw,
+      quoteHash: quote.quoteHash.toLowerCase(),
+      lines: quote.lines.map((l) => [l.label, l.qty, l.unitAokrw, l.amountAokrw]),
+    });
+    return sha256Hex(canonical);
+  }
+
+  /**
+   * 확인 카드와 확인 토큰 (카드 안 토큰은 consent.issue가 발급한 것). 서버 멈춤이면 카드를 만들지 않는 것은 errand-actions 몫이다.
+   * `withinPermission`: 호출한 쪽이 한도 안(dry run 통과)임을 확인했을 때만 방패 문장을 붙인다 (체인이 실제로 막는 경우에만 방패, CLAUDE.md 11).
+   */
+  async confirm(errand: ErrandRecord, action: "pay" | "cancel", options: { withinPermission?: boolean } = {}): Promise<ConfirmCard> {
+    const quote = this.quoteOf(errand);
+    const { token, expiresAtMs } = await this.consent.issue({
+      userId: errand.userId,
+      errandId: errand.id,
+      action,
+      payloadHash: this.payloadHash(errand, action),
+    });
+    return action === "pay" ? this.payCard(errand, quote, token, expiresAtMs, options.withinPermission === true) : this.cancelCard(errand, quote, token, expiresAtMs);
+  }
+
+  /** 심부름 한 건의 화면 모양 (내역 행, 상세). `detail`은 상세에서만 (단계별 글은 심부름 종류 명세와 함께 단계 2). */
+  view(errand: ErrandRecord, options: { detail?: boolean } = {}): ErrandView {
+    const quote = StoredQuoteSchema.safeParse(errand.quote);
+    const title = quote.success ? quote.data.title : "심부름";
+    const sub = quote.success ? (quote.data.sub ?? "") : "";
+    const icon = KIND_ICON[errand.kind];
+    const view: ErrandView = {
+      id: errand.id,
+      kind: errand.kind,
+      status: errand.status,
+      icon,
+      title,
+      sub,
+      statusTag: STATUS_TAGS[errand.status],
+      struck: STRUCK.has(errand.status),
+      dayLabel: formatDayLabel(errand.createdAtMs, this.clock.nowMs()),
+    };
+    if (errand.amountAokrw !== null) view.amount = formatWon(errand.amountAokrw);
+    if (LIVE.has(errand.status)) view.live = { startedAtMs: errand.createdAtMs, note: sub };
+    if (options.detail === true) {
+      const lines: FactLine[] = quote.success ? quote.data.lines.map((l) => ({ label: l.label, value: formatWon(BigInt(l.amountAokrw)) })) : [];
+      view.detail = { headerIcon: icon, subtitle: sub, steps: [], lines };
+    }
+    return view;
+  }
+
+  private payCard(errand: ErrandRecord, quote: StoredQuote, token: string, expiresAtMs: number, withinPermission: boolean): ConfirmCard {
+    const total = BigInt(quote.amountAokrw);
+    const lines: FactLine[] = [
+      ...quote.lines.map((l) => ({ label: l.label, value: formatWon(BigInt(l.amountAokrw)) })),
+      { label: "합계", value: formatWon(total), tone: "strong" as const, divider: true },
+    ];
+    return {
+      errandId: errand.id,
+      action: "pay",
+      variant: "pay",
+      say: quote.serviceName + "에 " + formatWon(total) + " 들고 다녀올까용?",
+      lines,
+      notes: withinPermission ? [{ icon: "shield", text: quote.serviceName + " 권한 안이에요", chain: true }] : [],
+      primary: { label: "다녀와", action: { do: "confirm" } },
+      secondary: { label: "바꿀래", action: { do: "focus" } },
+      consentToken: token,
+      expiresAtMs,
+    };
+  }
+
+  private cancelCard(errand: ErrandRecord, quote: StoredQuote, token: string, expiresAtMs: number): ConfirmCard {
+    const noun = CANCEL_NOUN[errand.kind] ?? "심부름";
+    return {
+      errandId: errand.id,
+      action: "cancel",
+      variant: "pay",
+      title: withParticle(noun, "을/를") + " 취소할까요?",
+      say: "정말 취소할까용?",
+      lines: [
+        { label: "돌려받는 돈", value: formatWon(BigInt(quote.amountAokrw)), tone: "strong" },
+        { label: "돌아오는 곳", value: "내 지갑" },
+        { label: "언제", value: "취소하면 바로" },
+      ],
+      // 환불은 ErrandRouter가 결제한 지갑으로만 돌려준다 (컨트랙트가 막는 것이라 방패)
+      notes: [{ icon: "shield", text: "환불은 내 지갑으로만 와요. 마루 체인이 확인해요.", chain: true }],
+      primary: { label: "취소하기", action: { do: "cancel" } },
+      secondary: { label: "그대로 둘래", action: { do: "dismiss" } },
+      consentToken: token,
+      expiresAtMs,
+    };
+  }
+
+  private quoteOf(errand: ErrandRecord): StoredQuote {
+    const parsed = StoredQuoteSchema.safeParse(errand.quote);
+    if (!parsed.success) throw new AppError("INTERNAL", "심부름에 견적이 없다 (카드를 만들 수 없다)");
+    return parsed.data;
+  }
+}

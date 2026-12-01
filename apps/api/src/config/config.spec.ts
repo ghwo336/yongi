@@ -1,0 +1,106 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { ConfigError, loadConfig } from "./config";
+import { ENV_NAMES } from "./env";
+
+const GOOD = {
+  DATABASE_URL: "postgres://u:p@127.0.0.1:1/db",
+  SESSION_SECRET: "test-session-secret",
+  PHONE_ENC_KEY: "test-phone-key",
+  LLM_PROVIDER: "recorded",
+  POUCHI_ADAPTER: "mock",
+};
+
+function without(name: string): Record<string, string> {
+  const copy: Record<string, string> = { ...GOOD };
+  delete copy[name];
+  return copy;
+}
+
+describe("loadConfig", () => {
+  it("필수 값이 다 있으면 설정을 만든다 (선택 값은 비어도 된다)", () => {
+    const cfg = loadConfig({ ...GOOD, ADMIN_API_KEY: "", WORKER: "" });
+    expect(cfg.llm.provider).toBe("recorded");
+    expect(cfg.pouchi.adapter).toBe("mock");
+    expect(cfg.adminApiKey).toBeUndefined();
+    expect(cfg.worker).toBe(false);
+  });
+
+  it.each(["DATABASE_URL", "SESSION_SECRET", "PHONE_ENC_KEY", "LLM_PROVIDER", "POUCHI_ADAPTER"])(
+    "%s가 비면 그 이름을 말하고 뜨지 않는다",
+    (name) => {
+      for (const env of [without(name), { ...GOOD, [name]: "" }]) {
+        try {
+          loadConfig(env);
+          expect.unreachable("던져야 한다");
+        } catch (e) {
+          expect(e).toBeInstanceOf(ConfigError);
+          expect((e as ConfigError).names).toEqual([name]);
+          expect((e as ConfigError).message).toContain(name);
+        }
+      }
+    },
+  );
+
+  it("필수 값이 여럿 비면 모두 말한다", () => {
+    try {
+      loadConfig({});
+      expect.unreachable();
+    } catch (e) {
+      expect((e as ConfigError).names).toEqual(
+        expect.arrayContaining(["DATABASE_URL", "SESSION_SECRET", "PHONE_ENC_KEY", "LLM_PROVIDER", "POUCHI_ADAPTER"]),
+      );
+    }
+  });
+
+  it("LLM_PROVIDER, POUCHI_ADAPTER가 허용 값 밖이면 뜨지 않는다", () => {
+    expect(() => loadConfig({ ...GOOD, LLM_PROVIDER: "openai" })).toThrow(/LLM_PROVIDER/);
+    expect(() => loadConfig({ ...GOOD, POUCHI_ADAPTER: "v5" })).toThrow(/POUCHI_ADAPTER/);
+    expect(loadConfig({ ...GOOD, POUCHI_ADAPTER: "beta8", POUCHI_TENANT_ID: "t", POUCHI_APP_KEY: "k" }).pouchi.adapter).toBe("beta8");
+  });
+
+  it("WORKER는 비우거나 1만 허용한다", () => {
+    expect(loadConfig({ ...GOOD, WORKER: "1" }).worker).toBe(true);
+    expect(() => loadConfig({ ...GOOD, WORKER: "yes" })).toThrow(/WORKER/);
+  });
+
+  it("조건 필수: POUCHI_ADAPTER=beta8이면 파우치 키 두 값이 필요하다", () => {
+    try {
+      loadConfig({ ...GOOD, POUCHI_ADAPTER: "beta8" });
+      expect.unreachable();
+    } catch (e) {
+      expect((e as ConfigError).names).toEqual(["POUCHI_TENANT_ID", "POUCHI_APP_KEY"]);
+    }
+  });
+});
+
+describe("예시 파일과 스키마", () => {
+  const read = (rel: string): string => readFileSync(new URL("../../" + rel, import.meta.url), "utf8");
+  const names = (text: string): string[] =>
+    text
+      .split("\n")
+      .map((l) => /^([A-Z][A-Z0-9_]*)=/.exec(l)?.[1])
+      .filter((n): n is string => n !== undefined);
+
+  it("예시 파일의 이름은 모두 스키마가 안다 (escrow 예시는 단계 7이라 제외)", () => {
+    const known = new Set(ENV_NAMES);
+    for (const file of [".env.example", "pouchi.env.example"]) {
+      for (const n of names(read(file))) expect(known.has(n), file + " " + n).toBe(true);
+    }
+  });
+
+  it("예시 파일에서 [필수]로 표시된 이름은 스키마도 필수다", () => {
+    const lines = read(".env.example").split("\n");
+    const requiredNames: string[] = [];
+    lines.forEach((l, i) => {
+      const n = /^([A-Z][A-Z0-9_]*)=/.exec(l)?.[1];
+      if (n !== undefined && /^#\s*\[필수\]/.test(lines[i - 1] ?? "")) requiredNames.push(n);
+    });
+    expect(requiredNames.length).toBeGreaterThan(3);
+    for (const n of requiredNames) {
+      const env = { ...GOOD } as Record<string, string>;
+      delete env[n];
+      expect(() => loadConfig(env), n).toThrow(n);
+    }
+  });
+});

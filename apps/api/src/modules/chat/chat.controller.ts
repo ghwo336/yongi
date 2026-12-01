@@ -1,0 +1,71 @@
+import { Controller, Inject, Req, Res } from "@nestjs/common";
+import { API_ROUTES } from "@yongi/shared";
+import type { ChatHistoryItem } from "@yongi/shared";
+import type { Request, Response } from "express";
+import { Api, RouteQuery } from "../../common/api.decorator";
+import { CurrentUser } from "../../common/guards/auth-user";
+import type { AuthUser } from "../../common/guards/auth-user";
+import { ChatStreamHub } from "./chat-stream.hub";
+import type { StreamItem } from "./chat-stream.hub";
+import { ChatService } from "./chat.service";
+
+export const HEARTBEAT_MS = 15_000;
+
+@Controller()
+export class ChatController {
+  constructor(
+    @Inject(ChatService) private readonly chat: ChatService,
+    @Inject(ChatStreamHub) private readonly hub: ChatStreamHub,
+  ) {}
+
+  @Api(API_ROUTES.chatHistory)
+  history(@CurrentUser() user: AuthUser, @RouteQuery(API_ROUTES.chatHistory) query: { cursor?: string; since?: string }): Promise<{ messages: ChatHistoryItem[]; nextCursor?: string }> {
+    return this.chat.history(user.userId, query);
+  }
+
+  /**
+   * 요청 없이 오는 모든 사건의 한 줄 (앱이 켜져 있는 동안 연결을 붙든다). 프레임의 `id:` 줄 = eventId.
+   * `Last-Event-ID`가 오면 그 뒤에 저장된 사건을 먼저 보내고 이어서 새 사건을 보낸다 (그 사이 도착한 것도 빠지지 않는다).
+   * 15초마다 주석 줄로 연결을 살려 둔다.
+   */
+  @Api(API_ROUTES.chatStream)
+  async stream(@CurrentUser() user: AuthUser, @Req() req: Request, @Res() res: Response): Promise<void> {
+    const lastHeader = req.headers["last-event-id"];
+    const lastEventId = Array.isArray(lastHeader) ? lastHeader[0] : lastHeader;
+    // 잘못된 Last-Event-ID는 연결을 열기 전에 거절한다 (400). 앱은 history로 메운다.
+    if (lastEventId !== undefined && lastEventId !== "") this.chat.assertEventId(lastEventId, "Last-Event-ID");
+
+    res.status(200).set({
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    res.flushHeaders();
+    res.write(": connected\n\n");
+
+    let lastSent = lastEventId ?? "";
+    const write = (item: StreamItem): void => {
+      if (item.eventId <= lastSent) return; // 이어받기와 새 사건이 겹쳐도 한 번만 (eventId는 시간순)
+      lastSent = item.eventId;
+      res.write("id: " + item.eventId + "\ndata: " + JSON.stringify(item.event) + "\n\n");
+    };
+
+    let ready = false;
+    const buffered: StreamItem[] = [];
+    const unsubscribe = this.hub.subscribe(user.userId, {
+      send: (item) => (ready ? write(item) : buffered.push(item)),
+      close: () => res.end(),
+    });
+    const heartbeat = setInterval(() => res.write(": ping\n\n"), HEARTBEAT_MS);
+    const cleanup = (): void => {
+      clearInterval(heartbeat);
+      unsubscribe();
+    };
+    res.on("close", cleanup);
+
+    if (lastEventId !== undefined && lastEventId !== "") for (const item of await this.chat.replayAfter(user.userId, lastEventId)) write(item);
+    ready = true;
+    for (const item of buffered.splice(0)) write(item);
+  }
+}

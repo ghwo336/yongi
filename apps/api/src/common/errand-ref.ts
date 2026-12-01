@@ -1,0 +1,18 @@
+import type { Hex } from "viem";
+
+/**
+ * errandRef(UUID v7)를 컨트랙트 결제 키(bytes32)로. UUID의 16바이트를 왼쪽 0으로 채운다 (되돌릴 수 있어
+ * 인덱서가 로그에서 심부름을 찾는다). 위키가 변환을 정하지 않아 고른 값이다 (보고 대상).
+ */
+export function errandRefToBytes32(errandId: string): Hex {
+  const hex = errandId.replace(/-/g, "").toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(hex)) throw new RangeError("errandRef는 UUID여야 한다");
+  return ("0x" + "0".repeat(32) + hex) as Hex;
+}
+
+export function bytes32ToErrandRef(ref: Hex): string {
+  const hex = ref.slice(2).toLowerCase();
+  if (!/^0{32}[0-9a-f]{32}$/.test(hex)) throw new RangeError("UUID에서 온 errandRef가 아니다");
+  const u = hex.slice(32);
+  return u.slice(0, 8) + "-" + u.slice(8, 12) + "-" + u.slice(12, 16) + "-" + u.slice(16, 20) + "-" + u.slice(20);
+}

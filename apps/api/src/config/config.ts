@@ -1,0 +1,55 @@
+import { DatabaseEnvSchema, EnvSchema } from "./env";
+
+/** 서버가 읽는 설정. process.env는 이 파일(과 main.ts)만 읽는다. */
+export type AppConfig = {
+  databaseUrl: string;
+  sessionSecret: string;
+  phoneEncKey: string;
+  llm: { provider: "recorded"; apiKey?: string; model?: string };
+  pouchi: { adapter: "beta8" | "mock"; tenantId?: string; appKey?: string };
+  bridge: { sharedSecret?: string; url?: string };
+  adminApiKey?: string;
+  expoAccessToken?: string;
+  /** true면 jobs 작업자로만 뜬다 (WORKER=1). */
+  worker: boolean;
+};
+
+export const APP_CONFIG = "APP_CONFIG";
+
+/** 필수 변수가 비었거나 허용 값 밖일 때. 메시지에 변수 이름이 들어 있다. */
+export class ConfigError extends Error {
+  readonly names: string[];
+  constructor(names: string[], message: string) {
+    super(message);
+    this.name = "ConfigError";
+    this.names = names;
+  }
+}
+
+export function loadConfig(env: Record<string, string | undefined>): AppConfig {
+  const parsed = EnvSchema.safeParse(env);
+  if (!parsed.success) {
+    const lines = parsed.error.issues.map((i) => String(i.path[0] ?? "?") + ": " + i.message);
+    const names = Array.from(new Set(parsed.error.issues.map((i) => String(i.path[0] ?? "?"))));
+    throw new ConfigError(names, "환경 변수 오류 (apps/api/.env.example 참고)\n" + lines.join("\n"));
+  }
+  const e = parsed.data;
+  return {
+    databaseUrl: e.DATABASE_URL,
+    sessionSecret: e.SESSION_SECRET,
+    phoneEncKey: e.PHONE_ENC_KEY,
+    llm: { provider: e.LLM_PROVIDER, apiKey: e.LLM_API_KEY, model: e.LLM_MODEL },
+    pouchi: { adapter: e.POUCHI_ADAPTER, tenantId: e.POUCHI_TENANT_ID, appKey: e.POUCHI_APP_KEY },
+    bridge: { sharedSecret: e.BRIDGE_SHARED_SECRET, url: e.CALL_BRIDGE_URL },
+    adminApiKey: e.ADMIN_API_KEY,
+    expoAccessToken: e.EXPO_ACCESS_TOKEN,
+    worker: e.WORKER === "1",
+  };
+}
+
+/** `pnpm db:migrate`처럼 DATABASE_URL 하나만 필요한 명령용. 비면 이름을 말한다. */
+export function loadDatabaseUrl(env: Record<string, string | undefined>): string {
+  const parsed = DatabaseEnvSchema.safeParse(env);
+  if (!parsed.success) throw new ConfigError(["DATABASE_URL"], "환경 변수 오류\nDATABASE_URL: 필수 값이 비어 있다");
+  return parsed.data.DATABASE_URL;
+}

@@ -480,6 +480,116 @@ RULES: Dict[str, Callable[[Path], List[Violation]]] = {
 }
 
 
+# ---------------------------------------------------------------- 서버 규칙 (api 레인: R2, R3, R9)
+# apps/api가 생겨 대상이 있는 규칙. 위 규칙들과 따로 두었다 (다른 레인이 같은 파일을 고쳐도 겹치지 않게).
+API_SRC = "apps/api/src/"
+
+
+def api_source_files(root: Path) -> List[str]:
+    """apps/api/src의 시험이 아닌 소스."""
+    out: List[str] = []
+    for rel in candidate_files(root):
+        if skipped(rel) or not rel.startswith(API_SRC) or not rel.endswith((".ts", ".tsx", ".js", ".mjs")):
+            continue
+        if rel.endswith((".spec.ts", ".test.ts")):
+            continue
+        out.append(rel)
+    return out
+
+
+R2_PATTERNS = [
+    (re.compile(r"\b(?:privateKeyToAccount|generatePrivateKey|mnemonicToAccount|createWalletClient)\b"), "서버가 지갑 키, 지갑 클라이언트를 만든다"),
+    (re.compile(r"\b(?:sendTransaction|sendRawTransaction|signTransaction|signTypedData|signMessage|writeContract)\b"), "서버가 서명하거나 거래를 보낸다"),
+    (re.compile(r"\bnew\s+Wallet\s*\(|\bWallet\.createRandom\b|\bfromMnemonic\b"), "ethers 지갑을 만든다"),
+    (re.compile(r"[A-Za-z_]*[Pp]rivate_?[Kk]ey[A-Za-z_]*"), "개인 키 이름 (서버는 사용자 지갑 키도 대리 송금 키도 갖지 않는다)"),
+]
+
+
+def rule_r2(root: Path) -> List[Violation]:
+    """서버 지갑 키, 서명, 전송 함수 (CLAUDE.md 2). 서버는 읽기만 한다 (Y-04). 중고 에스크로 운영자 키(Y-17, 단계 7)는
+    그 줄에 `verify-allow: R2 사유`로만 허용한다."""
+    found: List[Violation] = []
+    for rel in api_source_files(root):
+        text = read_text(root, rel)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            code = line.split("//", 1)[0]
+            for pattern, message in R2_PATTERNS:
+                if pattern.search(code) and not allowed(lines, i, "R2"):
+                    found.append(("R2", rel, i + 1, message))
+                    break
+    return found
+
+
+# agent-runtime.md "도구 허용 목록"의 도구 이름. 새 도구는 결정 기록과 리뷰가 필요하고 이 목록도 같은 작업에서 고친다.
+R3_ALLOWED_TOOLS = {
+    "get_context",
+    "get_limits",
+    "list_errands",
+    "search_services",
+    "get_offer",
+    "read_calendar",
+    "ask_user",
+    "draft_errand",
+    "draft_call",
+    "propose_limit_change",
+    "propose_cancel",
+}
+R3_FORBIDDEN_WORDS = re.compile(r"(?:^|_)(?:transfer|send|pay|payment|withdraw|dial|call_phone|hangup|unpause|enable|shell|fetch|file|exec)(?:_|$)")
+R3_TOOLS_DIR = "apps/api/src/modules/agent/tools/"
+R3_NAME_FIELD = re.compile(r"""\bname\s*:\s*["']([A-Za-z0-9_]+)["']""")
+R3_ANY_STRING = re.compile(r"""["']([a-z][a-z0-9_]+)["']""")
+
+
+def rule_r3(root: Path) -> List[Violation]:
+    """LLM 도구 허용 목록 (CLAUDE.md 3). `modules/agent/tools/` 안의 도구 이름은 허용 목록 안이어야 하고,
+    돈을 옮기거나 전화를 직접 거는 낌새의 이름은 안 된다. 이름이 모인 `tool-names.ts`는 문자열을 모두 본다."""
+    found: List[Violation] = []
+    for rel in api_source_files(root):
+        if not rel.startswith(R3_TOOLS_DIR):
+            continue
+        text = read_text(root, rel)
+        if text is None:
+            continue
+        pattern = R3_ANY_STRING if rel.endswith("tool-names.ts") else R3_NAME_FIELD
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if allowed(lines, i, "R3"):
+                continue
+            for name in pattern.findall(line.split("//", 1)[0]):
+                if name not in R3_ALLOWED_TOOLS:
+                    found.append(("R3", rel, i + 1, "허용 목록에 없는 도구: " + name))
+                elif R3_FORBIDDEN_WORDS.search(name):
+                    found.append(("R3", rel, i + 1, "돈, 전화를 직접 다루는 낌새의 도구 이름: " + name))
+    return found
+
+
+R9_DIRS = ("apps/api/src/modules/payment/", "apps/api/src/modules/errand-actions/", "apps/api/src/modules/calls/")
+R9_PATTERN = re.compile(r"[Rr]etr(?:y|ies)|[Bb]ackoff")
+
+
+def rule_r9(root: Path) -> List[Violation]:
+    """결제와 전화 발신은 자동 재시도하지 않는다 (CLAUDE.md 9). payment, errand-actions, calls 소스에 재시도, 백오프 코드가 없어야 한다.
+    예외(응답을 네트워크 오류로 못 받았을 때 같은 키로 한 번 다시 묻기)는 그 줄에 `verify-allow: R9 사유`."""
+    found: List[Violation] = []
+    for rel in api_source_files(root):
+        if not rel.startswith(R9_DIRS):
+            continue
+        text = read_text(root, rel)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if R9_PATTERN.search(line.split("//", 1)[0]) and not allowed(lines, i, "R9"):
+                found.append(("R9", rel, i + 1, "결제, 전화 경로에 재시도 코드 (사람이 다시 누를 때만 다시 시도한다)"))
+    return found
+
+
+RULES.update({"R2": rule_r2, "R3": rule_r3, "R9": rule_r9})
+
+
 # ---------------------------------------------------------------- 게이트 (L0, T0)
 def package_scripts(root: Path) -> Dict[str, str]:
     pkg = root / "package.json"
