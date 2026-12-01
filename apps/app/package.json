@@ -5,7 +5,9 @@
   "description": "용이 앱 (docs/wiki/tech/app/structure.md). Expo 개발 빌드, Expo Router",
   "main": "expo-router/entry",
   "scripts": {
-    "dev": "expo start --dev-client"
+    "dev": "expo start --dev-client",
+    "typecheck": "tsc -p .",
+    "test": "jest --passWithNoTests"
   },
   "dependencies": {
     "@expo-google-fonts/ibm-plex-sans-kr": "^0.4.1",
