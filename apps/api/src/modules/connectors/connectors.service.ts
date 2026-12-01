@@ -1,11 +1,34 @@
 import { Inject, Injectable } from "@nestjs/common";
+import { ConnectorError, googleCalendar, orderMock, reservationMock, subscriptionMock, transportMock, transportTimetable } from "@yongi/connectors";
+import type {
+  BaseConnector, CancelResult, Candidate, ConnectorCtx, ExternalStatus, Offer, PaidProof, PayableConnector, Placement, Quote, QuoteParams,
+  SearchableConnector, SearchInput,
+} from "@yongi/connectors";
+import { AppError, codeForConnectorError } from "@yongi/shared";
+import type { ErrandKind, ServiceId } from "@yongi/shared";
+import { CLOCK } from "../../common/clock";
+import type { Clock } from "../../common/clock";
+import { JobsService } from "../jobs/jobs.service";
 import { MocksService } from "../mocks/mocks.service";
 import { NotificationsService } from "../notifications/notifications.service";
-import { JobsService } from "../jobs/jobs.service";
+
+/** 연결 호출 하나의 시간 제한 (interface.md MUST, errors.md: 넘기면 SERVICE_UNAVAILABLE). */
+export const CONNECTOR_TIMEOUT_MS = 8000;
+
+type Capability = BaseConnector["capabilities"][number];
+
+/** 서버에 등록된 연결 (레지스트리에 한 줄씩, interface.md "확장 지점"). 구글 캘린더는 사용자 연결이 생기는 단계에서 쓴다. */
+const REGISTERED: readonly BaseConnector[] = [orderMock, reservationMock, subscriptionMock, transportTimetable, transportMock, googleCalendar];
+
+const isSearchable = (c: BaseConnector): c is SearchableConnector => c.capabilities.includes("searchable");
+const isPayable = (c: BaseConnector): c is PayableConnector => c.capabilities.includes("payable");
 
 /**
  * connectors: 연결 레지스트리, 호출 감싸기, 서비스 목록, 연결 계정 토큰
- * 뼈대 (1a 11번): 의존 주입만 있다. 업무는 `docs/wiki/tech/server/modules/connectors.md` 순서대로 채운다.
+ * 있는 것: 레지스트리(`get`, `list`, `byCapability`), 호출 감싸기(시간 제한 8초와 중단 신호, `ConnectorError` -> `AppError`, 목 연결에는 `ctx.mock`),
+ * 찾기와 견적과 접수(`search`, `getOffer`, `quote`, `place`, `status`, `cancel`). 모든 호출은 이 서비스를 지난다 (연결 패키지를 직접 부르지 않는다).
+ * 아직 없는 것: `services` 표와 `GET /services`, 구글 연결(`withConnection`, 토큰, `connection.refresh`), `account.deleted` 처리.
+ * `place`는 결제 판정 뒤에만 부른다 (`PaidProof`는 서버 판정 결과, 이 서비스는 판정하지 않는다).
  */
 @Injectable()
 export class ConnectorsService {
@@ -13,5 +36,126 @@ export class ConnectorsService {
     @Inject(MocksService) protected readonly mocks: MocksService,
     @Inject(NotificationsService) protected readonly notifications: NotificationsService,
     @Inject(JobsService) protected readonly jobs: JobsService,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
+
+  list(): readonly BaseConnector[] {
+    return REGISTERED;
+  }
+
+  /** 연결 하나. 없는 id는 OFFER_NOT_FOUND (모르는 서비스를 안다고 하지 않는다). */
+  get(id: string): BaseConnector {
+    const found = REGISTERED.find((c) => c.id === id);
+    if (found === undefined) throw new AppError("OFFER_NOT_FOUND", "그런 서비스는 없다");
+    return found;
+  }
+
+  byCapability(capability: "searchable"): SearchableConnector[];
+  byCapability(capability: "payable"): PayableConnector[];
+  byCapability(capability: Capability): BaseConnector[];
+  byCapability(capability: Capability): BaseConnector[] {
+    return REGISTERED.filter((c) => c.capabilities.includes(capability));
+  }
+
+  /**
+   * 후보 찾기. `serviceId`가 없으면 그 종류(`input.kind`)를 맡은 찾기 연결 모두에 묻는다.
+   * `input.recent`는 서버가 넘긴다 (LLM이 넣지 않는다, 호출한 쪽 책임).
+   */
+  async search(userId: string, input: SearchInput, options: { serviceId?: ServiceId } = {}): Promise<Candidate[]> {
+    const targets =
+      options.serviceId === undefined
+        ? this.byCapability("searchable").filter((c) => c.kinds.includes(input.kind))
+        : [this.searchable(options.serviceId)];
+    const found: Candidate[] = [];
+    for (const connector of targets) found.push(...(await this.call(userId, (ctx) => connector.search(input, ctx))));
+    return found;
+  }
+
+  async getOffer(userId: string, serviceId: ServiceId, offerRef: string): Promise<Offer> {
+    const connector = this.searchable(serviceId);
+    return this.call(userId, (ctx) => connector.getOffer(offerRef, ctx));
+  }
+
+  /**
+   * 결제 연결 고르기. `serviceId`가 그 종류를 맡은 결제 연결이면 그것, 아니면(열차: 찾기는 `transport-timetable`, 결제는 `transport-mock`)
+   * 그 종류를 맡은 결제 연결. 맡은 연결이 없으면 OFFER_NOT_FOUND.
+   */
+  payableFor(kind: ErrandKind, serviceId?: string): PayableConnector {
+    const payable = this.byCapability("payable").filter((c) => c.kinds.includes(kind));
+    const same = serviceId === undefined ? undefined : payable.find((c) => c.id === serviceId);
+    const found = same ?? payable[0];
+    if (found === undefined) throw new AppError("OFFER_NOT_FOUND", "이 심부름을 맡은 결제 서비스가 없다");
+    return found;
+  }
+
+  /** 견적: 금액은 연결이 정한다 (LLM이 정하지 않는다). 다른 연결의 offerRef도 받는다 (`ctx.lookup`). */
+  async quote(userId: string, serviceId: ServiceId, offerRef: string, params: QuoteParams): Promise<Quote> {
+    const connector = this.payable(serviceId);
+    return this.call(userId, (ctx) => connector.quote(offerRef, params, ctx));
+  }
+
+  /** 결제 판정 뒤의 접수. 같은 `errandRef`로 다시 불러도 연결이 첫 결과를 돌려준다 (멱등). */
+  async place(userId: string, serviceId: ServiceId, errandRef: string, quote: Quote, paid: PaidProof): Promise<Placement> {
+    const connector = this.payable(serviceId);
+    return this.call(userId, (ctx) => connector.place(errandRef, quote, paid, ctx));
+  }
+
+  async status(userId: string, serviceId: ServiceId, errandRef: string): Promise<ExternalStatus> {
+    const connector = this.payable(serviceId);
+    if (connector.status === undefined) throw new AppError("INTERNAL", serviceId + "는 진행 조회가 없다");
+    const status = connector.status.bind(connector);
+    return this.call(userId, (ctx) => status(errandRef, ctx));
+  }
+
+  async cancel(userId: string, serviceId: ServiceId, errandRef: string): Promise<CancelResult> {
+    const connector = this.payable(serviceId);
+    if (connector.cancel === undefined) throw new AppError("INTERNAL", serviceId + "는 취소가 없다");
+    const cancel = connector.cancel.bind(connector);
+    return this.call(userId, (ctx) => cancel(errandRef, ctx));
+  }
+
+  private searchable(id: string): SearchableConnector {
+    const c = this.get(id);
+    if (!isSearchable(c)) throw new AppError("OFFER_NOT_FOUND", id + "는 찾기 서비스가 아니다");
+    return c;
+  }
+
+  private payable(id: string): PayableConnector {
+    const c = this.get(id);
+    if (!isPayable(c)) throw new AppError("OFFER_NOT_FOUND", id + "는 결제 서비스가 아니다");
+    return c;
+  }
+
+  /** 연결 호출 감싸기: 목 포트, 다른 연결 찾기, 8초 시간 제한과 중단 신호, 오류를 AppError로. 자동으로 다시 부르지 않는다. */
+  private async call<T>(userId: string, fn: (ctx: ConnectorCtx) => Promise<T>): Promise<T> {
+    const controller = new AbortController();
+    const ctx: ConnectorCtx = {
+      userId,
+      now: new Date(this.clock.nowMs()),
+      signal: controller.signal,
+      mock: this.mocks,
+      lookup: { get: (serviceId, offerRef) => this.getOffer(userId, serviceId, offerRef) },
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new ConnectorError("UNAVAILABLE", "연결이 시간 안에 답하지 않았다"));
+      }, CONNECTOR_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([fn(ctx), timeout]);
+    } catch (error) {
+      throw toAppError(error);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+function toAppError(error: unknown): AppError {
+  if (error instanceof AppError) return error;
+  if (error instanceof ConnectorError) return new AppError(codeForConnectorError(error.code), error.message);
+  // 연결이 모르는 오류를 던졌다 (모양이 안 맞는 저장소 값 등). 원인 글은 사용자에게 가지 않는다
+  return new AppError("INTERNAL", "연결 호출 중 알 수 없는 오류");
 }
