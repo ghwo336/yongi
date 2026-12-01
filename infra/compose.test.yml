@@ -1,0 +1,22 @@
+# 테스트 전용 Postgres. 배포와 상관없고, 운영 값이나 비밀이 아니다.
+# 띄우기: docker compose -f infra/compose.test.yml up -d --wait
+# 지우기: docker compose -f infra/compose.test.yml down -v
+# 테스트는 이 컨테이너의 전용 DB에 마이그레이션을 돌린 뒤 실행한다 (api 레인이 정한다).
+# 접속 주소(테스트 전용, 내 컴퓨터에서만 열림): postgres://yongi_test:yongi_test@127.0.0.1:54329/yongi_test
+name: yongi-test
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: yongi_test
+      POSTGRES_PASSWORD: yongi_test
+      POSTGRES_DB: yongi_test
+    ports:
+      - "127.0.0.1:54329:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U yongi_test -d yongi_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
