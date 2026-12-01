@@ -1,15 +1,436 @@
-import { Inject, Injectable } from "@nestjs/common";
-import { UsersService } from "../users/users.service";
+import { Inject, Injectable, Logger } from "@nestjs/common";
+import type { OnModuleInit } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import { AppError, kstDayStartMs, withParticle } from "@yongi/shared";
+import type { AdminNumber, CallEvent, CallPlan, ChatEvent, ConfirmCard, UserMessage } from "@yongi/shared";
+import { CLOCK } from "../../common/clock";
+import type { Clock } from "../../common/clock";
+import { decryptText, encryptText, keyedHash } from "../../common/crypto";
+import { EVENTS } from "../../common/events";
+import type { CallEventNotice, ChatPublishEvent, ChatUserMessageEvent } from "../../common/events";
+import { uuidv7 } from "../../common/ids";
+import { APP_CONFIG } from "../../config/config";
+import type { AppConfig } from "../../config/config";
+import { CardsService } from "../cards/cards.service";
+import { callDoneLiveCard, callEndedBlocked, callLiveCard, callSingleButtonCard, inCallWindow, nextCallWindowStartMs } from "../cards/call-cards";
+import type { CallEndInput } from "../cards/call-cards";
+import type { ErrandRecord, StoredCall } from "../cards/errand-record";
+import { ConsentService } from "../consent/consent.service";
+import { ErrandsService } from "../errands/errands.service";
 import { JobsService } from "../jobs/jobs.service";
+import { UsersService } from "../users/users.service";
+import { BridgeClient } from "./bridge-client";
+import { CALL_LIMITS, JOB_CALL_START_SCHEDULED } from "./call-limits";
+import type { CallBlockCode } from "./call-limits";
+import { CallsRepository } from "./calls.repository";
+import type { CallRow, NumberRow } from "./calls.repository";
+
+const KST_DAY_MS = 24 * 3600_000;
+const CALL_KINDS = ["call_shop", "call_refund"];
+
+/** 걸 곳 (번호 목록에서 장소 id로 찾은 것). 번호 원문은 서버 안에서만 쓰고 응답과 로그에 싣지 않는다 (카드에 보이는 표시 글은 가게 대표번호). */
+export type CallTarget = { numberId: string; label: string; numberDisplay: string; last4: string; purpose: "shop" | "refund"; e164: string };
+
+export type PreflightResult = { ok: true; number: NumberRow } | { ok: false; code: CallBlockCode };
+
+/** `POST /errands/:id/confirm`의 전화 쪽 응답 (api.md `next`). */
+export type CallConfirmResult =
+  | { next: "call_started"; callRef: string }
+  | { next: "call_scheduled"; atMs: number }
+  | { next: "blocked"; code: CallBlockCode; card: ConfirmCard }
+  | { next: "new_card"; card: ConfirmCard };
+
+/** 가게 대표번호 표시 글: +8225551234 -> 02-555-1234, +821012345678 -> 010-1234-5678. 모르는 모양은 그대로. */
+export function displayNumber(e164: string): string {
+  const local = e164.startsWith("+82") ? "0" + e164.slice(3) : e164;
+  const m = /^(02)(\d{3,4})(\d{4})$/.exec(local) ?? /^(0\d{2})(\d{3,4})(\d{4})$/.exec(local);
+  return m === null ? e164 : m[1] + "-" + m[2] + "-" + m[3];
+}
+
+const cleanName = (name: string | null | undefined, fallback: string): string => {
+  const cleaned = (name ?? "").replace(/[\r\n\t"'`<>{}\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 12);
+  return cleaned === "" ? fallback : cleaned;
+};
 
 /**
- * calls: 전화 사전 검사, 브리지 클라이언트, 번호 목록, 통화 기록, 브리지 사건 받기
- * 뼈대 (1a 11번): 의존 주입만 있다. 업무는 `docs/wiki/tech/server/modules/calls.md` 순서대로 채운다.
+ * calls: 전화 사전 검사, 브리지 클라이언트, 번호 목록, 통화 기록, 브리지 사건 받기 (calls.md).
+ * 걸기는 전부 `confirmAndStart`(확인 토큰 검사 뒤)와 미뤄 건 전화 작업만 거친다. LLM 도구에는 전화를 거는 길이 없다 (CLAUDE.md 3).
+ * 자동 재발신은 없다 (CLAUDE.md 9): 안 받음, 실패 뒤에는 새 확인 카드를 사람이 눌러야 다시 건다.
+ * 발신 번호는 브리지의 회사 번호다. 이 서비스는 발신번호를 정하지 않고, 계획에는 사용자 번호가 `handoffTo`(번호 목록 handoff에 있을 때만)로만 간다.
  */
 @Injectable()
-export class CallsService {
+export class CallsService implements OnModuleInit {
+  private readonly logger = new Logger("Calls");
+
   constructor(
     @Inject(UsersService) protected readonly users: UsersService,
     @Inject(JobsService) protected readonly jobs: JobsService,
+    @Inject(CallsRepository) private readonly repo: CallsRepository,
+    @Inject(BridgeClient) private readonly bridge: BridgeClient,
+    @Inject(ErrandsService) private readonly errands: ErrandsService,
+    @Inject(CardsService) private readonly cards: CardsService,
+    @Inject(ConsentService) private readonly consent: ConsentService,
+    @Inject(EventEmitter2) private readonly events: EventEmitter2,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
+
+  onModuleInit(): void {
+    this.jobs.register<{ errandId: string }>(JOB_CALL_START_SCHEDULED, async (p) => void (await this.startScheduled(p.errandId)));
+  }
+
+  // ---------------------------------------------------------------- 번호 목록
+
+  private view(row: NumberRow): AdminNumber {
+    return { id: row.id, label: row.label, last4: row.last4, purpose: row.purpose as AdminNumber["purpose"], ...(row.placeRef === null ? {} : { placeRef: row.placeRef }), active: row.active };
+  }
+
+  /** 번호 목록 (끝 4자리만). */
+  async listNumbers(): Promise<AdminNumber[]> {
+    return (await this.repo.listNumbers()).map((r) => this.view(r));
+  }
+
+  async createNumber(input: { label: string; e164: string; purpose: AdminNumber["purpose"]; placeRef?: string }, actor: string): Promise<AdminNumber> {
+    const row = await this.repo.insertNumber({
+      id: uuidv7(),
+      label: input.label,
+      e164Enc: encryptText(this.config.phoneEncKey, input.e164),
+      e164Hash: keyedHash(this.config.phoneEncKey, "phone", input.e164),
+      last4: input.e164.slice(-4),
+      purpose: input.purpose,
+      placeRef: input.placeRef ?? null,
+      addedBy: actor,
+      active: true,
+    });
+    if (row === undefined) throw new AppError("VALIDATION", "이미 있는 번호다", { field: "e164" });
+    return this.view(row);
+  }
+
+  async patchNumber(id: string, patch: { active?: boolean; label?: string; placeRef?: string | null }): Promise<AdminNumber> {
+    const row = await this.repo.updateNumber(id, patch);
+    if (row === undefined) throw new AppError("NOT_FOUND", "그 번호가 없다");
+    return this.view(row);
+  }
+
+  /** 장소 id로 번호 목록에서 찾는다 (번호는 LLM이 정하지 않는다: 모델은 장소 id만 넘긴다). 켜진 shop, refund 번호만. 없으면 undefined. */
+  async resolveTarget(placeRef: string): Promise<CallTarget | undefined> {
+    const row = await this.repo.findNumberByPlace(placeRef);
+    if (row === undefined || (row.purpose !== "shop" && row.purpose !== "refund")) return undefined;
+    const e164 = decryptText(this.config.phoneEncKey, row.e164Enc);
+    return { numberId: row.id, label: row.label, numberDisplay: displayNumber(e164), last4: row.last4, purpose: row.purpose, e164 };
+  }
+
+  // ---------------------------------------------------------------- 걸기 전 검사
+
+  /**
+   * 걸기 전 검사 (calls.md `preflight`): 번호 목록, 시간대, 하루 상한, 같은 곳 간격. 한 곳에서만 한다.
+   * `atMs`는 걸 시각 (미뤄 걸 때는 그 시각, 아니면 지금).
+   */
+  async preflight(userId: string, numberId: string, atMs?: number): Promise<PreflightResult> {
+    const now = this.clock.nowMs();
+    const number = await this.repo.findNumber(numberId);
+    if (number === undefined || !number.active || (number.purpose !== "shop" && number.purpose !== "refund")) return { ok: false, code: "CALL_NUMBER_NOT_ALLOWED" };
+    if (!inCallWindow(atMs ?? now)) return { ok: false, code: "CALL_OUTSIDE_HOURS" };
+    const dayStart = new Date(kstDayStartMs(now));
+    if ((await this.repo.countSince(userId, dayStart)) >= CALL_LIMITS.dailyCap) return { ok: false, code: "CALL_DAILY_CAP" };
+    const last = await this.repo.lastCallToNumber(userId, numberId);
+    if (last !== undefined && now - last.startedAt.getTime() < CALL_LIMITS.sameNumberGapMs) return { ok: false, code: "CALL_COOLDOWN" };
+    return { ok: true, number };
+  }
+
+  // ---------------------------------------------------------------- 확인과 시작 (errand-actions confirm이 부른다)
+
+  /**
+   * 전화 확인의 서버 쪽 전부 (`POST /errands/:id/confirm`의 전화 심부름): 확인 토큰 검사 -> 걸기 전 검사 -> 바로 걸기 또는 미뤄 걸기.
+   * 토큰은 한 번만 쓰인다 (같은 토큰을 다시 보내면 첫 결과를 다시 준다). 막히면 `blocked`와 함께 카드를 같이 준다.
+   * 시간대 밖이면 다시 걸 시각에 묶인 새 확인 카드를 주고(`blocked`), 그 카드의 토큰으로 오면 `call_scheduled`로 미룬다.
+   */
+  async confirmAndStart(userId: string, errandId: string, body: { consentToken: string }): Promise<CallConfirmResult> {
+    const errand = await this.errands.get(userId, errandId);
+    const call = this.cards.callOf(errand);
+    if (call === undefined || !CALL_KINDS.includes(errand.kind)) throw new AppError("VALIDATION", "전화 심부름이 아니다");
+    if (errand.status !== "awaiting_confirm") {
+      const existing = await this.repo.findCallByErrand(errandId);
+      if (existing !== undefined && errand.status !== "cancelled") return { next: "call_started", callRef: existing.id };
+      throw new AppError("CONSENT_INVALID", "지금은 확인할 수 없는 상태다");
+    }
+    const now = this.clock.nowMs();
+    let startAtMs: number | undefined;
+    try {
+      startAtMs = await this.consumeToken(errand, body.consentToken, now);
+    } catch (e) {
+      if (e instanceof AppError && e.code === "CONSENT_USED") {
+        const existing = await this.repo.findCallByErrand(errandId);
+        if (existing !== undefined) return { next: "call_started", callRef: existing.id };
+      }
+      if (e instanceof AppError && e.code === "CONSENT_EXPIRED") return { next: "new_card", card: await this.freshCard(errand) };
+      throw e;
+    }
+
+    const pre = await this.preflight(userId, call.numberId, startAtMs);
+    if (!pre.ok) return this.blockedResult(errand, pre.code, now);
+
+    if (startAtMs !== undefined && startAtMs > now) {
+      // 확인 기다림에서 바로 미룸으로 (토큰은 이미 썼다). 그 시각에 작업이 걸기 전 검사를 다시 하고 건다
+      await this.errands.applyEvent(errandId, { type: "call_scheduled", source: "server" });
+      await this.jobs.enqueue(JOB_CALL_START_SCHEDULED, errandId + ":" + startAtMs, { errandId }, new Date(startAtMs));
+      return { next: "call_scheduled", atMs: startAtMs };
+    }
+    await this.errands.applyEvent(errandId, { type: "consent_used", source: "user" });
+    const callRef = await this.start(userId, errandId);
+    return { next: "call_started", callRef };
+  }
+
+  /** 시간대 밖에서 다시 걸 시각에 묶인 토큰이면 그 시각을 돌려준다. 보통 토큰이면 undefined. */
+  private async consumeToken(errand: ErrandRecord, token: string, now: number): Promise<number | undefined> {
+    // 보통 토큰이거나, 시간대 밖에서 다시 걸 시각(오늘 9시 또는 내일 9시)에 묶인 토큰
+    const nineToday = kstDayStartMs(now) + 9 * 3600_000;
+    const attempts: (number | undefined)[] = [undefined, nineToday, nineToday + KST_DAY_MS];
+    let invalid: unknown;
+    for (const startAtMs of attempts) {
+      try {
+        await this.consent.consume(token, { userId: errand.userId, errandId: errand.id, payloadHash: this.cards.callPayloadHash(errand, startAtMs), action: "call" });
+        return startAtMs;
+      } catch (e) {
+        if (e instanceof AppError && e.code === "CONSENT_INVALID") {
+          invalid = e;
+          continue;
+        }
+        throw e;
+      }
+    }
+    throw invalid;
+  }
+
+  private async freshCard(errand: ErrandRecord): Promise<ConfirmCard> {
+    await this.errands.applyEvent(errand.id, { type: "card_issued", source: "server" });
+    return this.cards.callConfirm(await this.errands.get(errand.userId, errand.id));
+  }
+
+  private async blockedResult(errand: ErrandRecord, code: CallBlockCode, now: number): Promise<CallConfirmResult> {
+    if (code === "CALL_OUTSIDE_HOURS") {
+      // 심부름은 확인 기다림 그대로: 다시 걸 시각에 묶인 새 확인 카드를 준다
+      await this.errands.applyEvent(errand.id, { type: "card_issued", source: "server" });
+      const card = await this.cards.callConfirm(await this.errands.get(errand.userId, errand.id), { startAtMs: nextCallWindowStartMs(now), nowMs: now });
+      return { next: "blocked", code, card };
+    }
+    await this.errands.applyEvent(errand.id, { type: "blocked", source: "server", code });
+    return { next: "blocked", code, card: callSingleButtonCard(errand, code) };
+  }
+
+  /** 미뤄 둔 시각이 됐다: 걸기 전 검사를 다시 하고 걸거나, 막히면 막힘 카드를 대화로 보낸다. 상태가 미뤄 둔 것이 아니면(취소 등) 아무것도 안 한다. */
+  async startScheduled(errandId: string): Promise<void> {
+    const errand = await this.errands.find(errandId);
+    if (errand === null || errand.status !== "waiting_external" || errand.substep !== "call_scheduled") return;
+    const call = this.cards.callOf(errand);
+    if (call === undefined) return;
+    const pre = await this.preflight(errand.userId, call.numberId);
+    if (!pre.ok) {
+      await this.errands.applyEvent(errandId, { type: "blocked", source: "server", code: pre.code });
+      const card = pre.code === "CALL_OUTSIDE_HOURS" ? await this.cards.callConfirm(errand, { startAtMs: nextCallWindowStartMs(this.clock.nowMs()), nowMs: this.clock.nowMs() }) : callSingleButtonCard(errand, pre.code);
+      this.publish(errand.userId, { type: "blocked", errandId, code: pre.code, card });
+      return;
+    }
+    await this.errands.applyEvent(errandId, { type: "call_started", source: "job" });
+    await this.start(errand.userId, errandId);
+  }
+
+  // ---------------------------------------------------------------- 걸기
+
+  /**
+   * 확인이 끝난(`running`) 전화 심부름의 통화를 시작한다: 계획을 만들어 브리지 `POST /calls`에 서명해 보낸다.
+   * 번호는 번호 목록(`numberId`)에서 다시 찾는다: 심부름 JSON의 표시 글이나 모델이 준 값으로 걸지 않는다.
+   * 같은 심부름에 이미 시작한 통화가 있으면 그 `callRef`를 준다 (두 번 걸지 않는다). 브리지 오류는 그대로 올리고 다시 시도하지 않는다.
+   */
+  async start(userId: string, errandId: string): Promise<string> {
+    const errand = await this.errands.get(userId, errandId);
+    const call = this.cards.callOf(errand);
+    if (call === undefined || !CALL_KINDS.includes(errand.kind)) throw new AppError("VALIDATION", "전화 심부름이 아니다");
+    const existing = await this.repo.findCallByErrand(errandId);
+    if (existing !== undefined) return existing.id;
+    if (errand.status !== "running") throw new AppError("VALIDATION", "확인이 끝나지 않은 심부름은 걸 수 없다");
+
+    const number = await this.repo.findNumber(call.numberId);
+    if (number === undefined || !number.active || (number.purpose !== "shop" && number.purpose !== "refund")) {
+      await this.errands.applyEvent(errandId, { type: "blocked", source: "server", code: "CALL_NUMBER_NOT_ALLOWED" });
+      throw new AppError("CALL_NUMBER_NOT_ALLOWED", "번호 목록 밖이다");
+    }
+    const to = decryptText(this.config.phoneEncKey, number.e164Enc);
+    const user = await this.users.get(userId);
+    const callRef = uuidv7();
+    const plan = await this.buildPlan(userId, callRef, call, { displayName: user.displayName, yongiName: user.yongiName }, to);
+    const startedAt = new Date(this.clock.nowMs());
+    await this.repo.insertCall({ id: callRef, userId, errandId, numberId: number.id, numberLabel: number.label, toLast4: number.last4, status: "dialing", startedAt });
+    try {
+      await this.bridge.post("/calls", { to, plan });
+    } catch (e) {
+      await this.repo.updateCall(callRef, { status: "ended", endedAt: new Date(this.clock.nowMs()), endReason: "error", durationSec: 0 });
+      const code = e instanceof AppError ? e.code : "SERVICE_UNAVAILABLE";
+      await this.errands.applyEvent(errandId, { type: "failed", source: "server", code }).catch(() => undefined);
+      throw e;
+    }
+    await this.publishLive(errand, call, callRef, startedAt.getTime(), "dialing");
+    return callRef;
+  }
+
+  private async buildPlan(userId: string, callRef: string, call: StoredCall, user: { displayName: string; yongiName: string | null }, to: string): Promise<CallPlan> {
+    const name = cleanName(user.displayName, "사용자");
+    const yongi = cleanName(user.yongiName, "용이");
+    // 넘기기 번호(사용자 폰)는 번호 목록(handoff)에 있을 때만 계획에 넣는다. 없으면 넘기기를 빼고 건다
+    let handoffTo: string | undefined;
+    const phone = await this.users.getPhoneForHandoff(userId);
+    if (phone !== null && phone !== to) {
+      const listed = await this.repo.findNumberByHash(keyedHash(this.config.phoneEncKey, "phone", phone));
+      if (listed !== undefined && listed.active && listed.purpose === "handoff") handoffTo = phone;
+    }
+    const limits = call.mode === "support" ? CALL_LIMITS.support : CALL_LIMITS.shop;
+    return {
+      callRef,
+      purpose: call.purpose,
+      questions: call.questions,
+      // 동의한 정보만: 지금 확인 카드가 보여 주는 칸이 없어 비어 있다 (카드에 체크 칸 보드가 생기면 채운다)
+      shareable: {},
+      userDisplayName: name,
+      yongiName: yongi,
+      // 고정 문장 (call-shop.md 4): 모델이 만들지 않는다. 용건 글은 넣지 않는다 (모델 글을 첫마디에 싣지 않는다)
+      firstLine: "안녕하세요, " + name + "님 대신 전화드린 AI 비서 " + withParticle(yongi, "이에요/예요") + ".",
+      limits: { ...limits, maxDigits: CALL_LIMITS.maxDigits },
+      mode: call.mode,
+      ...(handoffTo === undefined ? {} : { handoffTo }),
+    };
+  }
+
+  // ---------------------------------------------------------------- 통화 중 (사용자 경로)
+
+  private async mine(userId: string, callRef: string): Promise<CallRow> {
+    const row = await this.repo.findCall(callRef);
+    if (row === undefined || row.userId !== userId) throw new AppError("NOT_FOUND", "그 통화가 없다");
+    return row;
+  }
+
+  /** 끼어들기: 내 말로 대화에 남기고(via interject) 브리지 `inject`로 넘긴다. 끝난 통화에는 못 보낸다. */
+  async interject(userId: string, callRef: string, input: { text: string; clientMessageId: string }): Promise<void> {
+    const row = await this.mine(userId, callRef);
+    if (row.endedAt !== null) throw new AppError("NOT_FOUND", "통화가 이미 끝났다");
+    const message: UserMessage = { type: "user", text: input.text, clientMessageId: input.clientMessageId, via: "interject" };
+    await this.events.emitAsync(EVENTS.chatUserMessage, { userId, message } satisfies ChatUserMessageEvent);
+    await this.bridge.post("/calls/" + encodeURIComponent(callRef) + "/inject", { kind: "interject", text: input.text });
+  }
+
+  async hangup(userId: string, callRef: string): Promise<void> {
+    const row = await this.mine(userId, callRef);
+    if (row.endedAt !== null) return;
+    await this.bridge.post("/calls/" + encodeURIComponent(callRef) + "/hangup");
+  }
+
+  /** 사용자 폰으로 넘기기. 결과는 브리지 사건(`status: handoff`, `ended`)으로 온다. */
+  async handoff(userId: string, callRef: string): Promise<{ status: "handoff" }> {
+    const row = await this.mine(userId, callRef);
+    if (row.endedAt !== null) throw new AppError("NOT_FOUND", "통화가 이미 끝났다");
+    await this.bridge.post("/calls/" + encodeURIComponent(callRef) + "/handoff");
+    return { status: "handoff" };
+  }
+
+  /** 멈춤 때: 이 사용자의 진행 중 통화를 모두 끊는다. 하나가 실패해도 나머지는 끊는다. */
+  async hangupAll(userId: string): Promise<void> {
+    for (const row of await this.repo.activeCallsOf(userId)) {
+      await this.bridge.post("/calls/" + encodeURIComponent(row.id) + "/hangup").catch((e: unknown) => this.logger.warn("통화 끊기 실패 " + row.id + ": " + (e instanceof AppError ? e.code : "unknown")));
+    }
+  }
+
+  // ---------------------------------------------------------------- 브리지 사건 받기
+
+  /**
+   * `POST /internal/calls/events` (HMAC은 가드가 본다): 사건마다 (callRef, seq)로 멱등하게 하나씩 저장하고 심부름 상태와 진행 카드를 옮긴다.
+   * 이미 받은 seq는 조용히 버린다. 모르는 callRef는 버리고 적는다 (번호 없이).
+   */
+  async ingest(events: CallEvent[]): Promise<void> {
+    for (const event of events) {
+      const row = await this.repo.findCall(event.callRef);
+      if (row === undefined) {
+        this.logger.warn("모르는 통화의 사건을 버린다 callRef=" + event.callRef.slice(0, 40) + " type=" + event.type);
+        continue;
+      }
+      if (!(await this.repo.claimSeq(event.callRef, event.seq))) continue;
+      try {
+        await this.apply(row, event);
+      } catch (e) {
+        // 한 사건의 처리 실패가 뒤 사건을 막지 않는다 (seq는 이미 받은 것으로 센다: 같은 사건은 다시 처리하지 않는다)
+        this.logger.error("통화 사건 처리 실패 callRef=" + event.callRef + " type=" + event.type + " seq=" + event.seq + ": " + (e instanceof Error ? e.message : String(e)));
+      }
+      await this.events.emitAsync(EVENTS.callEvent, { callRef: row.id, errandId: row.errandId, userId: row.userId, event } satisfies CallEventNotice);
+    }
+  }
+
+  private async apply(row: CallRow, event: CallEvent): Promise<void> {
+    const errand = await this.errands.find(row.errandId);
+    if (errand === null) return;
+    const call = this.cards.callOf(errand);
+    if (call === undefined) return;
+    switch (event.type) {
+      case "status":
+        await this.repo.updateCall(row.id, { status: event.status, ...(event.status === "in_call" && row.answeredAt === null ? { answeredAt: new Date(event.atMs) } : {}) });
+        if (errand.status === "running") await this.errands.applyEvent(errand.id, { type: "progressed", source: "bridge", substep: event.status });
+        await this.publishLive(errand, call, row.id, row.startedAt.getTime(), event.status);
+        return;
+      case "line":
+        await this.repo.insertLine({ id: uuidv7(), callId: row.id, speaker: event.side, text: event.text, at: new Date(event.atMs) });
+        await this.publishLive(errand, call, row.id, row.startedAt.getTime(), row.status);
+        return;
+      case "answer": {
+        const summary = (row.summaryJson ?? {}) as { answers?: Record<string, string> };
+        await this.repo.updateCall(row.id, { summaryJson: { ...summary, answers: { ...(summary.answers ?? {}), [event.questionId]: event.answer } } });
+        return;
+      }
+      case "dtmf":
+        // 누른 번호는 저장하지 않는다 (자동응답 안내 번호일 뿐이고 개인정보가 섞일 수 있다)
+        return;
+      case "ask_user":
+      case "handoff_requested":
+        // 사용자에게 묻기 카드와 넘기기 카드는 보드가 아직 없다 (RefundAsk, RefundHandoff는 환불 전화 단계). 받은 사실만 남긴다
+        this.logger.log("통화 사건 받음(카드 없음) type=" + event.type + " callRef=" + row.id);
+        return;
+      case "ended":
+        await this.onEnded(row, errand, call, event);
+        return;
+    }
+  }
+
+  private async onEnded(row: CallRow, errand: ErrandRecord, call: StoredCall, event: Extract<CallEvent, { type: "ended" }>): Promise<void> {
+    const summary = (row.summaryJson ?? {}) as { answers?: Record<string, string> };
+    await this.repo.updateCall(row.id, { status: "ended", endedAt: new Date(event.atMs), durationSec: event.durationSec, endReason: event.reason });
+    const failed: Record<string, "CALL_NO_ANSWER" | "CALL_IVR_STUCK" | "CALL_HOLD_TIMEOUT" | "SERVICE_UNAVAILABLE"> = {
+      no_answer: "CALL_NO_ANSWER",
+      handoff_no_answer: "CALL_NO_ANSWER",
+      ivr_stuck: "CALL_IVR_STUCK",
+      hold_timeout: "CALL_HOLD_TIMEOUT",
+      error: "SERVICE_UNAVAILABLE",
+    };
+    const code = failed[event.reason];
+    try {
+      if (errand.status === "running") {
+        await this.errands.applyEvent(errand.id, code === undefined ? { type: "call_ended", source: "bridge" } : { type: "failed", source: "bridge", code });
+      }
+    } catch (e) {
+      this.logger.error("통화가 끝났는데 심부름 상태를 옮기지 못했다 errand=" + errand.id + ": " + (e instanceof Error ? e.message : String(e)));
+    }
+    const input: CallEndInput = { reason: event.reason, durationSec: event.durationSec, startedAtMs: row.startedAt.getTime(), answers: summary.answers ?? {} };
+    this.publish(errand.userId, { type: "live_card", live: callDoneLiveCard(errand, call, input) });
+    const number = await this.repo.findNumber(row.numberId);
+    const e164 = number === undefined ? "" : decryptText(this.config.phoneEncKey, number.e164Enc);
+    const blocked = callEndedBlocked(errand, call, input, row.startedAt.getTime(), e164);
+    if (blocked !== undefined) this.publish(errand.userId, { type: "blocked", errandId: errand.id, code: blocked.code, card: blocked.card });
+  }
+
+  private async publishLive(errand: ErrandRecord, call: StoredCall, callRef: string, startedAtMs: number, status: string): Promise<void> {
+    const lines = await this.repo.recentLines(callRef, 4);
+    this.publish(errand.userId, {
+      type: "live_card",
+      live: callLiveCard(errand, call, { callRef, startedAtMs, status, transcript: lines.filter((l) => l.speaker === "yongi" || l.speaker === "other").map((l) => ({ side: l.speaker as "yongi" | "other", text: l.text })) }),
+    });
+  }
+
+  private publish(userId: string, event: ChatEvent): void {
+    void this.events.emitAsync(EVENTS.chatPublish, { userId, event } satisfies ChatPublishEvent).catch((e: unknown) => this.logger.warn("대화 사건을 못 보냈다: " + String(e)));
+  }
 }

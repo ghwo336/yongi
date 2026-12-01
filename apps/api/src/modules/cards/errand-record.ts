@@ -32,6 +32,27 @@ export const StoredQuoteSchema = z.object({
 });
 export type StoredQuote = z.infer<typeof StoredQuoteSchema>;
 
+/**
+ * 전화 심부름(call_shop, call_refund)의 `errands.quote_json`. 돈이 없어 견적 모양(StoredQuote)이 아니다.
+ * 카드에 보이는 값(받는 곳, 물어볼 것)과 통화 계획의 재료다. 번호 원문은 가게 대표번호(번호 목록)만 넣는다. 사용자 번호는 어디에도 없다.
+ * `numberId`로 통화 시작 때 번호 목록에서 번호를 다시 찾는다 (이 JSON의 표시용 번호로 걸지 않는다).
+ */
+export const StoredCallSchema = z.object({
+  call: z.object({
+    placeRef: z.string().min(1),
+    numberId: z.string().min(1),
+    /** 가게 이름 ("강남 화로"). 번호 목록의 라벨. */
+    label: z.string().min(1),
+    /** 가게 대표번호 표시 글 ("02-000-0000"). */
+    numberDisplay: z.string().min(1),
+    /** 가게는 shop, 고객센터는 support (CallPlan.mode). */
+    mode: z.enum(["shop", "support"]),
+    purpose: z.string().min(1),
+    questions: z.array(z.object({ id: z.string().min(1), text: z.string().min(1) })),
+  }),
+});
+export type StoredCall = z.infer<typeof StoredCallSchema>["call"];
+
 /** cards가 읽는 심부름 (errands 모듈의 행을 그대로 받는다). */
 export type ErrandRecord = {
   id: string;

@@ -1,11 +1,17 @@
 import { Inject, Injectable } from "@nestjs/common";
+import type { AdminNumber } from "@yongi/shared";
+import { uuidv7 } from "../../common/ids";
 import { CallsService } from "../calls/calls.service";
 import { MocksService } from "../mocks/mocks.service";
 import { MarketService } from "../market/market.service";
+import { AdminRepository } from "./admin.repository";
+
+/** 운영자 행동의 주체 이름 (운영자 키 하나라 사람 구분은 없다). */
+const ACTOR = "admin";
 
 /**
- * admin: 운영자: 번호 목록, 목 서비스 스위치
- * 뼈대 (1a 11번): 의존 주입만 있다. 업무는 `docs/wiki/tech/server/modules/admin.md` 순서대로 채운다.
+ * admin: 운영자: 번호 목록, 목 서비스 스위치. 번호 목록 변경은 모두 audit_log에 남긴다 (번호 원문은 기록에도 넣지 않고 끝 4자리와 이름만).
+ * 아직 없는 것: 목 서비스 스위치 경로, 중고 분쟁 판정.
  */
 @Injectable()
 export class AdminService {
@@ -13,5 +19,22 @@ export class AdminService {
     @Inject(CallsService) protected readonly calls: CallsService,
     @Inject(MocksService) protected readonly mocks: MocksService,
     @Inject(MarketService) protected readonly market: MarketService,
+    @Inject(AdminRepository) private readonly repo: AdminRepository,
   ) {}
+
+  listNumbers(): Promise<AdminNumber[]> {
+    return this.calls.listNumbers();
+  }
+
+  async addNumber(input: { label: string; e164: string; purpose: AdminNumber["purpose"]; placeRef?: string }): Promise<AdminNumber> {
+    const created = await this.calls.createNumber(input, ACTOR);
+    await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "number.add", target: created.id, detailJson: { label: created.label, last4: created.last4, purpose: created.purpose, placeRef: created.placeRef ?? null } });
+    return created;
+  }
+
+  async patchNumber(id: string, patch: { active?: boolean; label?: string; placeRef?: string | null }): Promise<AdminNumber> {
+    const updated = await this.calls.patchNumber(id, patch);
+    await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "number.patch", target: id, detailJson: { ...patch } });
+    return updated;
+  }
 }

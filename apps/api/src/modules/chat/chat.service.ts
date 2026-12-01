@@ -4,7 +4,7 @@ import type { ChatEvent, ChatHistoryItem, UserMessage } from "@yongi/shared";
 import type { LlmMessage } from "../agent/llm/llm-provider";
 import { AppError, ChatEventSchema, ChatHistoryItemSchema, UserMessageSchema } from "@yongi/shared";
 import { EVENTS } from "../../common/events";
-import type { AccountDeletedEvent, ChatPublishEvent } from "../../common/events";
+import type { AccountDeletedEvent, ChatPublishEvent, ChatUserMessageEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
@@ -251,6 +251,12 @@ export class ChatService {
   @OnEvent(EVENTS.chatPublish)
   async onChatPublish(event: ChatPublishEvent): Promise<void> {
     await this.publish(event.userId, event.event);
+  }
+
+  /** 다른 모듈이 사용자 말을 대신 저장해 달라는 요청 (통화 중 끼어들기: `via: interject`). 같은 clientMessageId는 한 번만 저장된다. */
+  @OnEvent(EVENTS.chatUserMessage)
+  async onChatUserMessage(event: ChatUserMessageEvent): Promise<void> {
+    await this.saveUserMessage(event.userId, event.message);
   }
 
   @OnEvent(EVENTS.accountDeleted)
