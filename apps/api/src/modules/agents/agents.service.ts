@@ -66,7 +66,7 @@ export class AgentsService {
       throw new AppError("VALIDATION", "앞 단계부터 해야 한다", { field: "step" });
     }
     const { call, keySuffix } = this.callFor(target, snapshot);
-    return this.requestFreshIfStale(userId, target, keySuffix, call);
+    return this.requestFreshIfStale(userId, target, keySuffix, call, await this.repo.pouchiWalletId(userId));
   }
 
   /** 서명 뒤 판정: 체인 값을 읽어 행을 맞춘다. 앱이 보낸 결과는 보지 않는다 (찾는 길일 뿐). */
@@ -168,14 +168,14 @@ export class AgentsService {
   }
 
   /** 같은 단계의 서명 요청은 하나(멱등 키). 앞 요청이 거절, 기한 지남이면 사람이 다시 누른 것이므로 새 키로 만든다. */
-  private async requestFreshIfStale(userId: string, step: WakeStepId, keySuffix: string, call: WakeCall): Promise<SignStep> {
+  private async requestFreshIfStale(userId: string, step: WakeStepId, keySuffix: string, call: WakeCall, walletId?: string): Promise<SignStep> {
     const summary = [
       { label: "무엇", value: STEP_LABELS[step] },
       ...(step === "transferLimit" ? [{ label: "한 번에 쓸 돈", value: formatWon(DEFAULT_PER_TX_LIMIT_AOKRW), tone: "strong" as const, divider: true }] : []),
     ];
     for (let round = 0; round < MAX_REQUEST_ROUNDS; round += 1) {
       const key = "wake:" + userId + ":" + step + keySuffix + (round === 0 ? "" : ":r" + round);
-      const stepResult = await this.payment.buildSign(call, { idempotencyKey: key, title: STEP_LABELS[step], summary });
+      const stepResult = await this.payment.buildSign(call, { idempotencyKey: key, title: STEP_LABELS[step], summary, ...(walletId === undefined ? {} : { walletId }) });
       if (stepResult.sign.mode !== "request") return stepResult;
       const status = await this.payment.signingStatus(stepResult.sign.requestId);
       if (status !== "rejected" && status !== "expired") return stepResult;

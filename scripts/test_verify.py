@@ -450,9 +450,13 @@ class R2Test(unittest.TestCase):
                 "apps/api/src/f.ts": "await bundler.sendUserOperation(op);\n",
                 "apps/api/src/g.ts": "const a = signAuthorization(x);\n",
                 "apps/api/src/h.ts": "const a = toAccount(x);\n",
+                "apps/api/src/i.ts": "await rpc.request({ method: 'eth_sendRawTransaction', params: [raw] });\n",
+                "apps/api/src/j.ts": "import { generateKey } from \"viem/accounts\";\n",
+                "apps/api/src/k.ts": "const sig = await signer.signUserOperation(op);\n",
+                "apps/api/src/l.ts": "const m = await import('viem/accounts');\n",
             }
         )
-        self.assertEqual(sorted(v[1] for v in verify.rule_r2(root)), ["apps/api/src/" + n + ".ts" for n in "abcdefgh"])
+        self.assertEqual(sorted(v[1] for v in verify.rule_r2(root)), ["apps/api/src/" + n + ".ts" for n in "abcdefghijkl"])
 
     def test_reads_tests_and_other_folders_pass(self) -> None:
         root = make_repo(
@@ -463,6 +467,11 @@ class R2Test(unittest.TestCase):
             }
         )
         self.assertEqual(verify.rule_r2(root), [])
+
+    def test_viem_accounts_import_with_allow_marker_passes(self) -> None:
+        # 목 가게 환불 서명이 쓰는 모양: import 줄 바로 위에 사유와 함께 허용
+        ok = make_repo({"apps/api/src/m.ts": "// verify-allow: R2 목 가게 환불 서명 (호재 확인)\nimport { privateKeyToAccount } from \"viem/accounts\";\n"})
+        self.assertEqual(verify.rule_r2(ok), [])
 
     def test_allow_marker_with_reason_passes(self) -> None:
         ok = make_repo({"apps/api/src/m.ts": "// verify-allow: R2 중고 에스크로 운영자 키 (Y-17)\nconst k = privateKeyToAccount(op);\n"})

@@ -27,6 +27,16 @@ export class ConsentRepository {
     });
   }
 
+  /** 아직 안 쓰고 안 지난 토큰이 있나 (카드가 아직 살아 있나). */
+  async hasLive(errandId: string, action: string, now: Date): Promise<boolean> {
+    const rows = await this.db
+      .select({ id: consents.id })
+      .from(consents)
+      .where(and(eq(consents.errandId, errandId), eq(consents.action, action), isNull(consents.usedAt), gt(consents.expiresAt, now)))
+      .limit(1);
+    return rows.length > 0;
+  }
+
   /** 트랜잭션 안에서 행을 잠그고 읽은 뒤 `run`이 판정하고 `markUsed`로 사용 처리한다. 한 번만 성공한다. */
   async withLockedToken<T>(tokenHash: string, run: (row: ConsentRow | undefined, markUsed: (at: Date) => Promise<void>) => Promise<T>): Promise<T> {
     return this.db.transaction(async (tx) => {

@@ -6,8 +6,8 @@ export type StreamItem = { eventId: string; event: ChatEvent };
 export type StreamSubscriber = { send(item: StreamItem): void; close(): void };
 
 /**
- * 같은 프로세스 안의 대화 스트림 연결 모음 (사용자마다). 다른 프로세스(작업자)의 사건은 Postgres LISTEN/NOTIFY로 받아야 하고
- * 그것은 아직 없다 (1a 뼈대, chat.md "테스트 기준: 다른 프로세스 사건").
+ * 같은 프로세스 안의 대화 스트림 연결 모음 (사용자마다). 다른 프로세스(작업자)가 저장한 사건은 `ChatNotifier`가 Postgres LISTEN/NOTIFY로 받아
+ * 이 허브의 `publish`로 넣는다.
  */
 @Injectable()
 export class ChatStreamHub implements OnModuleDestroy {

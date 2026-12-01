@@ -2,7 +2,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { eq } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
-import { agents } from "../../db/schema";
+import { agents, pouchiAccounts } from "../../db/schema";
 
 export type AgentRow = typeof agents.$inferSelect;
 
@@ -13,6 +13,12 @@ export class AgentsRepository {
   async find(userId: string): Promise<AgentRow | undefined> {
     const [row] = await this.db.select().from(agents).where(eq(agents.userId, userId));
     return row;
+  }
+
+  /** 파우치 지갑 id (서명 요청을 받을 지갑). 없으면 undefined. */
+  async pouchiWalletId(userId: string): Promise<string | undefined> {
+    const [row] = await this.db.select({ walletId: pouchiAccounts.walletId }).from(pouchiAccounts).where(eq(pouchiAccounts.userId, userId));
+    return row?.walletId;
   }
 
   /** 행이 없을 때만 만든다 (처음 로그인). */

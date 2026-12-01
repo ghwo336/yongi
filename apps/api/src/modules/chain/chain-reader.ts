@@ -38,7 +38,11 @@ export type SimulatedCall = { to: Address; data: Hex; value: bigint };
 export type SimulateResult = { ok: true } | { ok: false; error: DecodedChainError };
 
 
+/** 한 번에 읽는 블록 수 상한 (RPC 범위 제한). `router.logs`는 이보다 넓은 범위를 이 크기로 쪼개 읽는다 (인덱서, 판정이 같은 상한을 쓴다). */
+export const MAX_LOG_BLOCK_RANGE = 2_000n;
+
 const PAYMENT_STATUS = ["none", "paid", "refunded"] as const;
+const sortLogs = (logs: RouterLog[]): RouterLog[] => logs.sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : a.blockNumber < b.blockNumber ? -1 : 1));
 const secToMs = (sec: bigint): number => Number(sec) * 1000;
 
 /**
@@ -158,48 +162,29 @@ export class ChainReader {
      * `errandRef`, `wallet`은 indexed 인자라 노드에서 걸러 온다 (그 칸이 없는 이벤트는 건너뛴다). `names`로 이벤트를 좁힌다.
      */
     logs: async (range: { fromBlock: bigint; toBlock: bigint; errandRef?: Hex; wallet?: Address; names?: readonly RouterLogName[] }): Promise<RouterLog[]> => {
-      const events = (ERRAND_ROUTER_ABI.filter((i) => i.type === "event") as readonly AbiEvent[]).filter(
-        (e) => range.names === undefined || range.names.includes(e.name as RouterLogName),
-      );
       const found = new Map<string, RouterLog>();
-      for (const event of events) {
-        const indexed = (name: string): boolean => event.inputs.some((i) => i.name === name && i.indexed === true);
-        const args: Record<string, unknown> = {};
-        if (range.errandRef !== undefined) {
-          if (!indexed("errandRef")) continue;
-          args["errandRef"] = range.errandRef;
-        }
-        if (range.wallet !== undefined) {
-          const field = indexed("payer") ? "payer" : indexed("wallet") ? "wallet" : undefined;
-          if (field === undefined) continue;
-          args[field] = range.wallet;
-        }
-        const raw = (await this.client.getLogs({
-          address: this.routerAddress(),
-          event,
-          args: args as never,
-          fromBlock: range.fromBlock,
-          toBlock: range.toBlock,
-        })) as Log[];
-        for (const log of raw) {
-          if (log.transactionHash === null || log.logIndex === null || log.blockNumber === null) continue;
-          let decoded;
-          try {
-            decoded = decodeEventLog({ abi: ERRAND_ROUTER_ABI, data: log.data, topics: log.topics });
-          } catch {
-            continue;
-          }
-          if (decoded.eventName !== event.name) continue;
-          found.set(log.transactionHash + ":" + log.logIndex, {
-            name: event.name as RouterLogName,
-            args: (decoded.args ?? {}) as Record<string, unknown>,
-            txHash: log.transactionHash,
-            logIndex: log.logIndex,
-            blockNumber: log.blockNumber,
-          });
+      for (let from = range.fromBlock; from <= range.toBlock; from += MAX_LOG_BLOCK_RANGE) {
+        const to = from + MAX_LOG_BLOCK_RANGE - 1n < range.toBlock ? from + MAX_LOG_BLOCK_RANGE - 1n : range.toBlock;
+        for (const log of await this.routerLogsIn({ ...range, fromBlock: from, toBlock: to })) found.set(log.txHash + ":" + log.logIndex, log);
+      }
+      return sortLogs([...found.values()]);
+    },
+    /** 거래 하나의 영수증 안 ErrandRouter 로그 (거래 해시를 알 때 범위를 훑지 않고 찾는다). 영수증이 없으면 빈 목록. */
+    txLogs: async (txHash: Hex): Promise<RouterLog[]> => {
+      const receipt = await this.receipt(txHash);
+      if (receipt === null) return [];
+      const router = this.routerAddress().toLowerCase();
+      const out: RouterLog[] = [];
+      for (const log of receipt.logs) {
+        if (log.address.toLowerCase() !== router) continue;
+        try {
+          const decoded = decodeEventLog({ abi: ERRAND_ROUTER_ABI, data: log.data, topics: log.topics });
+          out.push({ name: decoded.eventName as RouterLogName, args: (decoded.args ?? {}) as Record<string, unknown>, txHash, logIndex: log.logIndex, blockNumber: receipt.blockNumber });
+        } catch {
+          // 다른 이벤트
         }
       }
-      return [...found.values()].sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : a.blockNumber < b.blockNumber ? -1 : 1));
+      return out;
     },
   };
 
@@ -256,6 +241,52 @@ export class ChainReader {
   };
 
   decodeChainError = decodeChainError;
+
+  /** 범위 하나(상한 이내)의 로그. */
+  private async routerLogsIn(range: { fromBlock: bigint; toBlock: bigint; errandRef?: Hex; wallet?: Address; names?: readonly RouterLogName[] }): Promise<RouterLog[]> {
+    const events = (ERRAND_ROUTER_ABI.filter((i) => i.type === "event") as readonly AbiEvent[]).filter(
+      (e) => range.names === undefined || range.names.includes(e.name as RouterLogName),
+    );
+    const found: RouterLog[] = [];
+    for (const event of events) {
+      const indexed = (name: string): boolean => event.inputs.some((i) => i.name === name && i.indexed === true);
+      const args: Record<string, unknown> = {};
+      if (range.errandRef !== undefined) {
+        if (!indexed("errandRef")) continue;
+        args["errandRef"] = range.errandRef;
+      }
+      if (range.wallet !== undefined) {
+        const field = indexed("payer") ? "payer" : indexed("wallet") ? "wallet" : undefined;
+        if (field === undefined) continue;
+        args[field] = range.wallet;
+      }
+      const raw = (await this.client.getLogs({
+        address: this.routerAddress(),
+        event,
+        args: args as never,
+        fromBlock: range.fromBlock,
+        toBlock: range.toBlock,
+      })) as Log[];
+      for (const log of raw) {
+        if (log.transactionHash === null || log.logIndex === null || log.blockNumber === null) continue;
+        let decoded;
+        try {
+          decoded = decodeEventLog({ abi: ERRAND_ROUTER_ABI, data: log.data, topics: log.topics });
+        } catch {
+          continue;
+        }
+        if (decoded.eventName !== event.name) continue;
+        found.push({
+          name: event.name as RouterLogName,
+          args: (decoded.args ?? {}) as Record<string, unknown>,
+          txHash: log.transactionHash,
+          logIndex: log.logIndex,
+          blockNumber: log.blockNumber,
+        });
+      }
+    }
+    return found;
+  }
 
   /**
    * dry run: 각 호출을 `from` 지갑으로 eth_call 한다. 되돌림이면 이름을 풀어 돌려준다 (결제 전 검사, 보내지 않는다).

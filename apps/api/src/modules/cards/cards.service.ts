@@ -11,7 +11,7 @@ import { buildBlockedCard } from "./blocked-card";
 import { buildSteps } from "./detail-steps";
 import type { StepEvent } from "./detail-steps";
 import { buildLiveCard, buildRating, buildResult, refundedText } from "./live-card";
-import type { LiveMode } from "./live-card";
+import type { LiveExtras, LiveMode } from "./live-card";
 import type { BlockedContext } from "./blocked-card";
 import { KIND_ICON, StoredQuoteSchema } from "./errand-record";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
@@ -92,8 +92,8 @@ export class CardsService {
   }
 
   /** 진행 카드 (결제 중, 가게 기다림, 끝). 같은 errandId면 앱이 그 자리에서 바꾼다. */
-  live(errand: ErrandRecord, mode: LiveMode, substep: string | null = errand.substep): LiveCardView {
-    return buildLiveCard(errand, this.quoteOf(errand), mode, substep, this.clock.nowMs());
+  live(errand: ErrandRecord, mode: LiveMode, substep: string | null = errand.substep, extras: LiveExtras = {}): LiveCardView {
+    return buildLiveCard(errand, this.quoteOf(errand), mode, substep, this.clock.nowMs(), extras);
   }
 
   /** 다녀옴 말풍선. 영수증 링크는 영수증이 있을 때만. */
@@ -106,7 +106,7 @@ export class CardsService {
     return buildRating(errand);
   }
 
-  /** 취소 환불이 닿은 뒤 말. */
+  /** 푸시 알림 본문용 (대화 말풍선에는 쓰지 않는다). */
   refundedSay(errand: ErrandRecord): string {
     return refundedText(this.quoteOf(errand));
   }

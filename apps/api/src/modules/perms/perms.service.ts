@@ -1,12 +1,12 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { EventEmitter2 } from "@nestjs/event-emitter";
+import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
 import type { Address, PermsPrepareResult, PermsView, ServiceId, ServicePerm, SignStep } from "@yongi/shared";
 import { AppError, DEFAULT_PER_TX_LIMIT_AOKRW, DEFAULT_SERVICE_PERIOD_LIMIT_AOKRW, DEFAULT_SERVICE_WINDOW_SEC, formatKstDate, formatWon, onchainServiceId } from "@yongi/shared";
 import { encodeFunctionData } from "viem";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
 import { EVENTS } from "../../common/events";
-import type { PermsChangedEvent } from "../../common/events";
+import type { ChainLimitChangedEvent, ChainPausedChangedEvent, PermsChangedEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { AgentsService } from "../agents/agents.service";
 import { ERRAND_ROUTER_ABI } from "../chain/abi";
@@ -90,7 +90,9 @@ export class PermsService {
     if (next.periodLimit === 0n && next.enabled) throw new AppError("VALIDATION", "합쳐서 쓸 돈을 정해 주세요", { field: "periodLimit" });
     if (next.expiresAtMs > 0 && next.expiresAtMs <= now) throw new AppError("VALIDATION", "끝나는 날이 지났다", { field: "expiresAtMs" });
     const service = this.service(serviceId);
+    this.beforePrepare.set(userId + ":" + serviceId, fingerprint(toServicePerm(service, isConfigured(current) ? current : this.defaults(serviceId, current, now), globalPerTx, { paused: false, nowMs: now })));
     const step = await this.sign(
+      userId,
       {
         to: this.chain.routerAddress(),
         value: 0n,
@@ -100,12 +102,12 @@ export class PermsService {
           args: [onchainServiceId(serviceId), next.enabled, next.perTxCap, next.periodLimit, BigInt(next.windowSec), BigInt(Math.floor(next.expiresAtMs / 1000))],
         }),
       },
-      service.name + "에서 쓸 돈 정하기",
+      // 서명 창 제목과 줄 이름은 시안이 없다: 서비스 이름(보드 글)과 PermEdit 보드의 칸 이름을 쓴다. 끝나는 날이 없으면 그 줄을 만들지 않는다 (글의 출처가 없다)
+      service.name,
       [
-        { label: "서비스", value: service.name, tone: "strong" },
-        { label: "한 번에", value: formatWon(next.perTxCap) + "까지" },
-        { label: "합쳐서", value: formatWon(next.periodLimit) + "까지" },
-        { label: "기간", value: next.expiresAtMs > 0 ? formatKstDate(next.expiresAtMs) + "까지" : "끝나는 날 없음" },
+        { label: "한 번에 쓸 돈", value: formatWon(next.perTxCap) + "까지" },
+        { label: "합쳐서 쓸 돈", value: formatWon(next.periodLimit) + "까지" },
+        ...(next.expiresAtMs > 0 ? [{ label: "끝나는 날", value: formatKstDate(next.expiresAtMs) + "까지" }] : []),
       ],
     );
     return { next: "sign", step };
@@ -114,16 +116,44 @@ export class PermsService {
   /** `POST /perms/:serviceId/complete`: 체인 값을 다시 읽어 준다 (앱이 보낸 값은 쓰지 않는다). 켜졌으면 기다리던 심부름이 새 확인 카드를 받는다. */
   async complete(userId: string, serviceId: ServiceId): Promise<{ perm: ServicePerm }> {
     const perm = await this.get(userId, serviceId);
-    this.events.emit(EVENTS.permsChanged, { userId, serviceId } satisfies PermsChangedEvent);
+    // 체인 값이 서명 전과 달라졌을 때만 알린다 (서명을 취소했거나 거래가 아직 안 들어갔으면 알리지 않는다: 그때는 새 확인 카드를 낼 이유가 없다).
+    // 서명 전 값을 모르면(서버가 다시 떴다) 알린다: 받는 쪽이 살아 있는 카드가 있으면 건너뛴다. 체인에서 늦게 바뀌면 인덱서가 알려 준다 (onChainLimitChanged).
+    const key = userId + ":" + serviceId;
+    const before = this.beforePrepare.get(key);
+    const after = fingerprint(perm);
+    if (before === undefined || before !== after) {
+      this.beforePrepare.delete(key);
+      this.events.emit(EVENTS.permsChanged, { userId, serviceId } satisfies PermsChangedEvent);
+    }
     return { perm };
   }
+
+  /** 인덱서가 읽은 서비스 한도 바뀜(`ServiceLimitSet`): 그 사용자의 기다리던 심부름이 새 확인 카드를 받게 알린다. 우리 사용자나 목록의 서비스가 아니면 건너뛴다. */
+  @OnEvent(EVENTS.chainLimitChanged)
+  async onChainLimitChanged(event: ChainLimitChangedEvent): Promise<void> {
+    const userId = await this.users.userIdOfWallet(event.wallet);
+    const service = PERM_SERVICES.find((s) => onchainServiceId(s.id).toLowerCase() === event.serviceId.toLowerCase());
+    if (userId === null || service === undefined) return;
+    this.events.emit(EVENTS.permsChanged, { userId, serviceId: service.id } satisfies PermsChangedEvent);
+  }
+
+  /** 인덱서가 읽은 체인 멈춤 바뀜: 멈춤이 풀렸으면(`paused: false`) 멈춤으로 막힌 심부름이 새 확인 카드를 받는다. */
+  @OnEvent(EVENTS.chainPausedChanged)
+  async onChainPausedChanged(event: ChainPausedChangedEvent): Promise<void> {
+    const userId = await this.users.userIdOfWallet(event.wallet);
+    if (userId === null || event.paused) return;
+    this.events.emit(EVENTS.permsChanged, { userId, paused: false } satisfies PermsChangedEvent);
+  }
+
+  /** 서명 지시를 만들 때의 체인 값 (complete가 바뀌었는지 보려고). 이 프로세스 메모리라 재시작하면 빈다. */
+  private readonly beforePrepare = new Map<string, string>();
 
   /** `POST /perms/global/prepare`: 모든 agent id의 `TransferLimit`. 호출이 여럿이면 서명 묶음이 필요해 1b(N3) 전에는 거절한다. */
   async globalPrepare(userId: string, perTxLimitAokrw: bigint): Promise<SignStep> {
     const calls = await this.agents.buildGlobalLimitCalls(userId, perTxLimitAokrw);
     const [call] = calls;
     if (call === undefined || calls.length > 1) throw new AppError("SERVICE_UNAVAILABLE", "용이 신분증이 둘 이상이면 서명을 한 번에 묶어야 한다 (스파이크 N3)");
-    return this.sign(call, "한 번에 쓸 돈 정하기 (" + formatWon(perTxLimitAokrw) + ")", [{ label: "한 번에", value: formatWon(perTxLimitAokrw) + "까지", tone: "strong" }]);
+    return this.sign(userId, call, "한 번에 쓸 돈 정하기 (" + formatWon(perTxLimitAokrw) + ")", [{ label: "한 번에", value: formatWon(perTxLimitAokrw) + "까지", tone: "strong" }]);
   }
 
   async globalComplete(userId: string): Promise<{ global: PermsView["global"] }> {
@@ -142,6 +172,7 @@ export class PermsService {
       this.pendingWake.add(userId);
     }
     return this.sign(
+      userId,
       { to: this.chain.routerAddress(), value: 0n, data: encodeFunctionData({ abi: ERRAND_ROUTER_ABI, functionName: "setPaused", args: [paused] }) },
       paused ? "모두 멈추기" : "다시 깨우기",
       [],
@@ -209,7 +240,12 @@ export class PermsService {
     };
   }
 
-  private async sign(call: { to: Address; value: bigint; data: `0x${string}` }, title: string, summary: SignStep["summary"]): Promise<SignStep> {
-    return this.payment.buildSign(call, { idempotencyKey: "perms:" + uuidv7(), title, summary });
+  private async sign(userId: string, call: { to: Address; value: bigint; data: `0x${string}` }, title: string, summary: SignStep["summary"]): Promise<SignStep> {
+    return this.payment.buildSign(call, { idempotencyKey: "perms:" + uuidv7(), title, summary, walletId: await this.users.pouchiWalletIdOf(userId) });
   }
+}
+
+/** 체인 값이 서명 전후로 달라졌는지 보는 지문 (화면 글은 빼고 값만). */
+function fingerprint(perm: ServicePerm): string {
+  return [perm.enabled, perm.perTxCap, perm.periodLimit, perm.windowSec, perm.expiresAtMs].join("|");
 }

@@ -83,6 +83,7 @@ function fakeChain(): Fake {
       serviceStatus: async () => ({ active: true, enabled: true, perTxCap: 0n, periodLimit: 100_000n * WON, windowSec: 604800, expiresAtMs: 0, used: 96_500n * WON, resetAtMs: 0 }),
       payment: async (ref: Hex): Promise<RouterPayment> =>
         f.payments.get(ref) ?? { payer: WALLET, serviceId: "0x" + "00".repeat(32) as Hex, payee: PAYEE, amount: 0n, paidAtMs: 0, status: "none", quoteHash: "0x" + "00".repeat(32) as Hex },
+      txLogs: async (tx: Hex) => [...f.logs.values()].filter((l) => l.txHash === tx),
       logs: async (range: { errandRef?: Hex; names?: readonly string[] }) =>
         [...f.logs.values()].filter((l) => l.args["errandRef"] === range.errandRef && (range.names === undefined || range.names.includes(l.name))),
     },
@@ -113,6 +114,70 @@ describe("PaymentService", () => {
     f.payments.set(ref, { payer: WALLET, serviceId: onchainServiceId(SERVICE), payee: PAYEE, amount: 9_000n * WON, paidAtMs: 1_800_000_000_000, status: "paid", quoteHash: QUOTE, ...over });
     f.logs.set("paid", { name: "ErrandPaid", args: { errandRef: ref, payer: WALLET, serviceId: onchainServiceId(SERVICE), payee: PAYEE, amount: 9_000n * WON, quoteHash: QUOTE }, txHash: TX, logIndex: 3, blockNumber: 42n });
   };
+
+  describe("로그 찾기 (범위 상한)", () => {
+    const CAP = 2_000n;
+    /** 체인 호출을 가로채 범위가 상한을 넘으면 던진다 (RPC 범위 제한). */
+    function capped(latest: bigint) {
+      const ranges: Array<[bigint, bigint]> = [];
+      const txLogs = vi.fn(async (tx: Hex) => [...f.logs.values()].filter((l) => l.txHash === tx));
+      const inner = f.chain as unknown as { router: { logs: (r: { fromBlock: bigint; toBlock: bigint; errandRef?: Hex; names?: readonly string[] }) => Promise<RouterLog[]> } };
+      const chain = {
+        ...(f.chain as object),
+        latestBlock: async () => ({ number: latest, timestampMs: 0 }),
+        router: {
+          ...(f.chain as unknown as { router: object }).router,
+          txLogs,
+          logs: async (r: { fromBlock: bigint; toBlock: bigint; errandRef?: Hex; names?: readonly string[] }) => {
+            if (r.toBlock - r.fromBlock + 1n > CAP) throw new Error("범위가 너무 넓다");
+            ranges.push([r.fromBlock, r.toBlock]);
+            return (await inner.router.logs(r)).filter((l) => l.blockNumber >= r.fromBlock && l.blockNumber <= r.toBlock);
+          },
+        },
+      } as unknown as ChainReader;
+      return { chain, ranges, txLogs };
+    }
+
+    it("거래 해시를 모르면 최신 쪽부터 상한 크기의 창으로 거꾸로 찾는다 (배포 블록부터 한 번에 훑지 않는다)", async () => {
+      paid();
+      const log = f.logs.get("paid");
+      if (log === undefined) throw new Error();
+      f.logs.set("paid", { ...log, blockNumber: 7_500n });
+      const c = capped(10_000n);
+      const s = new PaymentService(c.chain, pouchi);
+      expect(await s.judge(input)).toMatchObject({ outcome: "confirmed", blockNumber: 7_500n });
+      expect(c.ranges.length).toBeGreaterThan(1);
+      for (const [from, to] of c.ranges) expect(to - from + 1n).toBeLessThanOrEqual(CAP);
+      expect(c.ranges[0]?.[1]).toBe(10_000n);
+    });
+
+    it("파우치가 승인한 거래 해시를 알면 그 거래의 영수증에서 찾는다 (범위를 읽지 않는다). 앱이 준 해시도 찾는 길일 뿐이라 결제 기록과 맞춰 본다", async () => {
+      paid();
+      const c = capped(1_000_000n);
+      const s = new PaymentService(c.chain, pouchi);
+      const { requestId } = await pouchi.createSignRequest({ to: ROUTER, value: 1n, data: "0x", idempotencyKey: ref, title: "t" });
+      pouchi.approve(requestId, TX);
+      expect(await s.judge({ ...input, requestId })).toMatchObject({ outcome: "confirmed", txHash: TX });
+      expect(c.ranges).toHaveLength(0);
+      expect(c.txLogs).toHaveBeenCalledWith(TX.toLowerCase());
+      // 앱 힌트만 있어도 범위를 읽지 않는다. 결제 기록이 다르면 힌트를 믿지 않는다
+      const hinted = capped(1_000_000n);
+      expect(await new PaymentService(hinted.chain, pouchi).judge({ ...input, txHash: TX })).toMatchObject({ outcome: "confirmed" });
+      expect(hinted.ranges).toHaveLength(0);
+      paid({ amount: 1n });
+      expect(await new PaymentService(capped(1_000_000n).chain, pouchi).judge({ ...input, txHash: TX })).toEqual({ outcome: "unknown" });
+    });
+
+    it("새 서명 요청의 키(errandRef:r1)도 이 심부름의 요청으로 본다, 다른 심부름의 키는 아니다", async () => {
+      paid();
+      const a = await pouchi.createSignRequest({ to: ROUTER, value: 1n, data: "0x", idempotencyKey: ref + ":r1", title: "t" });
+      pouchi.approve(a.requestId, TX);
+      expect(await svc.judge({ ...input, requestId: a.requestId })).toMatchObject({ outcome: "confirmed" });
+      const other = await pouchi.createSignRequest({ to: ROUTER, value: 1n, data: "0x", idempotencyKey: ref + "ab", title: "t" });
+      pouchi.approve(other.requestId, TX);
+      expect(await svc.judge({ ...input, requestId: other.requestId })).toEqual({ outcome: "unknown" });
+    });
+  });
 
   describe("preflight", () => {
     it("잔액이 모자라면 CHAIN_INSUFFICIENT_FUNDS와 사실 줄, dry run은 하지 않는다", async () => {
@@ -273,13 +338,13 @@ describe("PaymentService", () => {
       log.mockRestore();
     });
 
-    it("기한이 지난 요청에 체인 기록도 없으면 실패가 아니라 모름", async () => {
+    it("기한이 지난 요청에 체인 기록도 없으면 실패 (서명 중으로 영원히 남지 않게, 사람이 다시 누르면 새 요청)", async () => {
       const clockNow = { now: 1_800_000_000_000, nowMs() { return this.now; } };
       const p = new MockPouchiAdapter(clockNow);
       const s = new PaymentService(f.chain, p);
       const { requestId, expiresAtMs } = await p.createSignRequest({ to: ROUTER, value: 1n, data: "0x", idempotencyKey: ref, title: "t" });
       clockNow.now = expiresAtMs + 1;
-      expect(await s.judge({ ...input, requestId })).toEqual({ outcome: "unknown" });
+      expect(await s.judge({ ...input, requestId })).toMatchObject({ outcome: "failed", code: "POUCHI_USER_CANCELLED" });
     });
 
     it("체인 기록이 카드와 다르면 실패로 쓰지 않고 풀지 않은 채 운영 알림 (금액, 서비스, 결제자, quoteHash)", async () => {

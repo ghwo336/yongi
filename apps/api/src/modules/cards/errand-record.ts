@@ -17,7 +17,10 @@ export const StoredQuoteSchema = z.object({
   expiresAtMs: z.number().int().nonnegative().optional(),
   /** 연결의 견적 다시 확인용 (payment-flow.md 3.2): 연결 안 상품 id와 고른 값. 연결이 만든 값을 그대로 옮겨 적는다. */
   offerRef: z.string().min(1).optional(),
-  /** 검색 결과의 후보 id (연결의 `search`, `getOffer`가 준 값). `offerRef`는 연결 견적이 준 값이라 둘이 다를 수 있다 (구독, 열차). */
+  /**
+   * 견적을 다시 부를 때 쓰는 검색 단계의 offerRef. 예약, 열차 연결은 견적이 해시에 묶는 offerRef(`offerRef`)가 검색의 것과 다르다
+   * (예약 `r:<가게>:<시각>:<인원>`, 열차 견적 ref): 다시 견적할 때는 이것을, 접수와 해시에는 `offerRef`를 쓴다. 없으면 `offerRef`를 쓴다.
+   */
   searchOfferRef: z.string().min(1).optional(),
   quoteParams: z.record(z.string(), z.unknown()).optional(),
   /** 서명 창 요약 줄 글 ("강남 화로 (예약 서비스)", "보증금"). 없으면 서비스 이름과 제목을 쓴다. */

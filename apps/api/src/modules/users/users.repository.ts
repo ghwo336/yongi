@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { eq, TransactionRollbackError } from "drizzle-orm";
+import { eq, sql, TransactionRollbackError } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { pouchiAccounts, users } from "../../db/schema";
@@ -18,6 +18,12 @@ export class UsersRepository {
 
   async findAccountByWallet(walletAddress: string): Promise<PouchiAccountRow | undefined> {
     const [row] = await this.db.select().from(pouchiAccounts).where(eq(pouchiAccounts.walletAddress, walletAddress));
+    return row;
+  }
+
+  /** 주소의 대소문자와 상관없이 (체인 로그 인자는 소문자, 저장은 체크섬일 수 있다). */
+  async findAccountByWalletAnyCase(walletAddress: string): Promise<PouchiAccountRow | undefined> {
+    const [row] = await this.db.select().from(pouchiAccounts).where(sql`lower(${pouchiAccounts.walletAddress}) = ${walletAddress.toLowerCase()}`);
     return row;
   }
 

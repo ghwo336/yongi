@@ -66,7 +66,7 @@ describe("점심 시켜 줘 끝까지 (실제 Postgres, 녹화 모델, 목 파�
     const events = new EventEmitter2();
     events.on(EVENTS.chatPublish, (e: ChatPublishEvent) => published.push(e.event));
     const jobs = { register: vi.fn(), enqueue: vi.fn(async () => true) } as unknown as JobsService;
-    const users = { get: async () => ({ yongiName: "꽃순이", species: "flower", serverPaused: false }), walletOf: async () => WALLET, isServerPaused: async () => false };
+    const users = { get: async () => ({ yongiName: "꽃순이", species: "flower", serverPaused: false }), walletOf: async () => WALLET, pouchiWalletIdOf: async () => "wallet-1", isServerPaused: async () => false };
 
     // 체인: 결제는 사용자가 서명한 뒤 체인에 있다 (시험이 그 기록과 영수증을 만든다)
     const payments = new Map<Hex, RouterPayment>();
@@ -93,6 +93,7 @@ describe("점심 시켜 줘 끝까지 (실제 Postgres, 녹화 모델, 목 파�
       router: {
         serviceStatus: async () => ({ active: true, enabled: true, perTxCap: 0n, periodLimit: 100_000n * WON, windowSec: 604800, expiresAtMs: 0, used: 0n, resetAtMs: 0 }),
         payment: async (ref: Hex) => payments.get(ref) ?? none,
+        txLogs: async (tx: Hex) => logs.filter((l) => l.txHash === tx),
         logs: async (range: { errandRef?: Hex; names?: readonly string[] }) => logs.filter((l) => l.args["errandRef"] === range.errandRef && (range.names === undefined || range.names.includes(l.name))),
       },
     } as unknown as ChainReader;
