@@ -46,7 +46,7 @@ contract EscrowAdminTest is EscrowBase {
         escrow.setResolver(n);
         vm.stopPrank();
         vm.prank(operator);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
         escrow.markReceived(REF);
         vm.prank(n);
         escrow.markReceived(REF);
@@ -113,7 +113,7 @@ contract EscrowAdminTest is EscrowBase {
         bytes[5] memory calls = [
             abi.encodeCall(escrow.refundUnshipped, (REF)),
             abi.encodeCall(escrow.resolve, (REF, true)),
-            abi.encodeCall(escrow.settleByBoth, (REF, true, bytes(""), bytes(""))),
+            abi.encodeCall(escrow.settleByBoth, (REF, true, DEADLINE, bytes(""), bytes(""))),
             abi.encodeCall(escrow.dispute, (REF)),
             abi.encodeCall(escrow.markReceived, (REF))
         ];

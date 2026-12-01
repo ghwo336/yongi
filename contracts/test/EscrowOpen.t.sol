@@ -24,7 +24,8 @@ contract EscrowOpenTest is EscrowBase {
         emit DealOpened(REF, buyer, seller, PRICE, t.shipBy, LISTING);
         vm.prank(stranger); // 누구나
         escrow.open(t);
-        (address s, uint128 amount, uint64 shipBy, uint64 receivedAt, uint8 status) = escrow.deals(REF);
+        (address s, uint128 amount, uint64 shipBy, uint64 shippedAt, uint64 receivedAt, uint8 status) = escrow.deals(REF);
+        assertEq(shippedAt, 0);
         assertEq(s, seller);
         assertEq(amount, PRICE);
         assertEq(shipBy, t.shipBy);
@@ -172,5 +173,26 @@ contract EscrowOpenTest is EscrowBase {
         new MarketEscrow(owner, address(router), address(0), resolver);
         vm.expectRevert(MarketEscrow.BadTerms.selector);
         new MarketEscrow(owner, address(router), operator, address(0));
+    }
+
+    // shipBy 는 열 때 지금부터 30일 이내
+    function test_open_shipByBoundary_30days() public {
+        MarketEscrow.MarketTerms memory t = _terms(REF, PRICE, uint64(block.timestamp + 30 days));
+        _pay(t);
+        escrow.open(t); // 정확히 30일: 된다
+        assertEq(_status(REF), escrow.STATUS_FUNDED());
+
+        bytes32 ref2 = keccak256("errand-2");
+        MarketEscrow.MarketTerms memory t2 = _terms(ref2, PRICE, uint64(block.timestamp + 30 days + 1));
+        _pay(t2);
+        vm.expectRevert(MarketEscrow.BadTerms.selector);
+        escrow.open(t2); // 1초 넘으면 BadTerms
+    }
+
+    function test_open_shipByFar_BadTerms_butMoneyRecoverableLater() public {
+        MarketEscrow.MarketTerms memory t = _terms(REF, PRICE, type(uint64).max);
+        _pay(t);
+        vm.expectRevert(MarketEscrow.BadTerms.selector);
+        escrow.open(t);
     }
 }

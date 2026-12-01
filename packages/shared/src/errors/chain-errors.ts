@@ -27,7 +27,7 @@ export const ROUTER_ERROR_CODES = {
 } as const satisfies Record<string, AppErrorCode>;
 export type RouterErrorName = keyof typeof ROUTER_ERROR_CODES;
 
-/** MarketEscrow 오류 7개 (contracts/escrow.md). */
+/** MarketEscrow 오류 (contracts/escrow.md). */
 export const ESCROW_ERROR_CODES = {
   BadTerms: "INTERNAL",
   NotFunded: "INTERNAL",
@@ -35,6 +35,9 @@ export const ESCROW_ERROR_CODES = {
   TooEarly: "INTERNAL",
   TooLate: "MARKET_DISPUTE_CLOSED",
   NotResolver: "INTERNAL",
+  NotParty: "INTERNAL",
+  BadSignature: "INTERNAL",
+  ShipDeadlinePassed: "MARKET_DEAL_EXPIRED",
   TransferFailed: "INTERNAL",
 } as const satisfies Record<string, AppErrorCode>;
 export type EscrowErrorName = keyof typeof ESCROW_ERROR_CODES;

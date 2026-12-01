@@ -45,6 +45,19 @@ export const marketEscrowAbi = [
   },
   {
     "type": "function",
+    "name": "MAX_SHIP_WINDOW",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "SETTLE_TYPEHASH",
     "inputs": [],
     "outputs": [
@@ -149,6 +162,19 @@ export const marketEscrowAbi = [
   },
   {
     "type": "function",
+    "name": "UNOPENED_REFUND_AFTER",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "acceptOwnership",
     "inputs": [],
     "outputs": [],
@@ -177,6 +203,11 @@ export const marketEscrowAbi = [
       },
       {
         "name": "shipBy",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "shippedAt",
         "type": "uint64",
         "internalType": "uint64"
       },
@@ -402,6 +433,19 @@ export const marketEscrowAbi = [
   },
   {
     "type": "function",
+    "name": "refundUnopened",
+    "inputs": [
+      {
+        "name": "errandRef",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "refundUnshipped",
     "inputs": [
       {
@@ -518,6 +562,11 @@ export const marketEscrowAbi = [
         "internalType": "bool"
       },
       {
+        "name": "deadline",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
         "name": "sigBuyer",
         "type": "bytes",
         "internalType": "bytes"
@@ -544,6 +593,11 @@ export const marketEscrowAbi = [
         "name": "toSeller",
         "type": "bool",
         "internalType": "bool"
+      },
+      {
+        "name": "deadline",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "outputs": [
@@ -802,6 +856,25 @@ export const marketEscrowAbi = [
   },
   {
     "type": "event",
+    "name": "Settled",
+    "inputs": [
+      {
+        "name": "errandRef",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "toSeller",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "Shipped",
     "inputs": [
       {
@@ -821,6 +894,11 @@ export const marketEscrowAbi = [
   },
   {
     "type": "error",
+    "name": "BadSignature",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "BadTerms",
     "inputs": []
   },
@@ -832,6 +910,11 @@ export const marketEscrowAbi = [
   {
     "type": "error",
     "name": "NotFunded",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotParty",
     "inputs": []
   },
   {
@@ -864,6 +947,11 @@ export const marketEscrowAbi = [
   {
     "type": "error",
     "name": "ReentrancyGuardReentrantCall",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ShipDeadlinePassed",
     "inputs": []
   },
   {

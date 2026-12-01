@@ -37,7 +37,7 @@ describe("체인 오류 대응표 (errors.md 표 전부)", () => {
     expect(Object.keys(ROUTER_ERROR_CODES)).toHaveLength(17);
   });
 
-  it("MarketEscrow 7개", () => {
+  it("MarketEscrow 10개", () => {
     expect(ESCROW_ERROR_CODES).toEqual({
       BadTerms: "INTERNAL",
       NotFunded: "INTERNAL",
@@ -45,6 +45,9 @@ describe("체인 오류 대응표 (errors.md 표 전부)", () => {
       TooEarly: "INTERNAL",
       TooLate: "MARKET_DISPUTE_CLOSED",
       NotResolver: "INTERNAL",
+      NotParty: "INTERNAL",
+      BadSignature: "INTERNAL",
+      ShipDeadlinePassed: "MARKET_DEAL_EXPIRED",
       TransferFailed: "INTERNAL",
     });
   });
