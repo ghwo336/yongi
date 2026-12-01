@@ -1,0 +1,16 @@
+{
+  "name": "yongi",
+  "private": true,
+  "version": "0.0.0",
+  "description": "용이: 말로 시키면 찾고, 예약하고, 주문하고, 전화하고, 결제까지 끝내는 AI 심부름 앱",
+  "engines": {
+    "node": ">=26.13.0 <27"
+  },
+  "packageManager": "pnpm@12.18.0",
+  "scripts": {
+    "verify": "python3 -I scripts/verify.py",
+    "test": "python3 -I -m unittest discover -s scripts -p 'test_*.py'",
+    "check:dash": "python3 -I scripts/verify.py --only R1",
+    "check:wiki": "python3 -I scripts/verify.py --only R8"
+  }
+}
