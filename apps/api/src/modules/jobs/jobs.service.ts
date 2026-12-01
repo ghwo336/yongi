@@ -22,10 +22,10 @@ export type JobsTuning = { pollingIntervalSeconds?: number };
 export const DEFAULT_RETRY_LIMIT = 5;
 
 /**
- * 돈과 전화를 다루는 작업은 자동 재시도하지 않는다 (CLAUDE.md 9). 이름이 payment., calls.로 시작하면 재시도 횟수가 0이다.
+ * 돈과 전화를 다루는 작업은 자동 재시도하지 않는다 (CLAUDE.md 9). 이름이 payment., calls., deal.(중고 에스크로 운영자 거래)로 시작하면 재시도 횟수가 0이다.
  * (미뤄 건 전화 `calls.scheduled` 같은 작업. 실패하면 사람이 다시 누를 때만 다시 한다.) 처리기를 등록하는 쪽이든 넣기만 하는 쪽이든 같은 규칙이다.
  */
-export const NO_RETRY_JOB_PREFIXES: readonly string[] = ["payment.", "calls."];
+export const NO_RETRY_JOB_PREFIXES: readonly string[] = ["payment.", "calls.", "deal."];
 
 export function retryLimitFor(name: string, requested?: number): number {
   if (NO_RETRY_JOB_PREFIXES.some((p) => name.startsWith(p))) {
@@ -126,12 +126,10 @@ export class JobsService implements OnApplicationBootstrap, OnApplicationShutdow
 
   private async ensureQueue(boss: PgBoss, name: string, options: JobOptions): Promise<void> {
     if (this.queues.has(name)) return;
-    await boss.createQueue(name, {
-      policy: "short",
-      retryLimit: retryLimitFor(name, options.retryLimit),
-      retryDelay: options.retryDelaySec ?? 2,
-      retryBackoff: true,
-    });
+    const queue = { retryLimit: retryLimitFor(name, options.retryLimit), retryDelay: options.retryDelaySec ?? 2, retryBackoff: true };
+    await boss.createQueue(name, { policy: "short", ...queue });
+    // 이미 있던 큐(옛 정책)도 지금 규칙대로 맞춘다: createQueue는 있는 큐를 바꾸지 않는다
+    await boss.updateQueue(name, queue);
     this.queues.add(name);
   }
 

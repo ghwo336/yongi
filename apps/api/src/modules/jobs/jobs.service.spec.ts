@@ -38,17 +38,18 @@ describe("JobsService (실제 Postgres, pg-boss)", () => {
     expect(seen[0]).toEqual({ payload: { n: 1 }, key: "k-1", attempt: 1 });
   });
 
-  it("같은 이름, 같은 키가 대기 중이면 두 번 넣어도 처리는 한 번이다", async () => {
-    const jobs = make(true);
+  it("같은 이름, 같은 키가 대기 중이면 두 번 넣어도 처리는 한 번이다 (처리기가 없는 쪽에서 넣어 경쟁이 없다)", async () => {
+    const apiSide = make(false);
+    await apiSide.onApplicationBootstrap();
+    expect(await apiSide.enqueue("test.dedupe", "same", {})).toBe(true);
+    expect(await apiSide.enqueue("test.dedupe", "same", {})).toBe(false);
+    expect((await t.pool.query("select 1 from pgboss.job where name = 'test.dedupe' and singleton_key = 'same'")).rowCount).toBe(1);
+    const worker = make(true);
     let runs = 0;
-    jobs.register("test.dedupe", async () => {
+    worker.register("test.dedupe", async () => {
       runs += 1;
     });
-    // 처리기가 일을 가져가기 전에 두 번 넣는다 (미래 시각으로 대기 상태를 만든다)
-    const at = new Date(Date.now() + 1500);
-    await jobs.onApplicationBootstrap();
-    expect(await jobs.enqueue("test.dedupe", "same", {}, at)).toBe(true);
-    expect(await jobs.enqueue("test.dedupe", "same", {}, at)).toBe(false);
+    await worker.onApplicationBootstrap();
     await waitFor(() => runs >= 1, 8000);
     await sleep(1200);
     expect(runs).toBe(1);
@@ -92,19 +93,35 @@ describe("JobsService (실제 Postgres, pg-boss)", () => {
     expect(logged).toContain("test.exhaust");
   });
 
-  it("미래 시각으로 넣은 작업은 그때까지 돌지 않는다", async () => {
+  it("미래 시각으로 넣은 작업은 돌지 않고 시작 시각이 그대로 저장되고, 이미 지난 시각이면 바로 돈다 (시계 차이에 기대지 않는다)", async () => {
     const jobs = make(true);
-    const ranAt: number[] = [];
-    jobs.register("test.later", async () => {
-      ranAt.push(Date.now());
+    const ran: string[] = [];
+    jobs.register<Record<string, never>>("test.later", async (_p, ctx) => {
+      ran.push(ctx.key);
     });
     await jobs.onApplicationBootstrap();
-    const runAt = new Date(Date.now() + 2000);
-    await jobs.enqueue("test.later", "l1", {}, runAt);
-    await sleep(1000);
-    expect(ranAt).toEqual([]);
-    await waitFor(() => ranAt.length === 1, 8000);
-    expect(ranAt[0]).toBeGreaterThanOrEqual(runAt.getTime() - 1000);
+    const farFuture = new Date(Date.now() + 3_600_000);
+    await jobs.enqueue("test.later", "future", {}, farFuture);
+    await jobs.enqueue("test.later", "past", {}, new Date(Date.now() - 3_600_000));
+    await waitFor(() => ran.includes("past"), 8000);
+    await sleep(1500);
+    expect(ran).toEqual(["past"]);
+    const row = await t.pool.query("select start_after from pgboss.job where name = 'test.later' and singleton_key = 'future'");
+    expect(Math.abs(row.rows[0].start_after.getTime() - farFuture.getTime())).toBeLessThan(1000);
+  });
+
+  it("이미 만들어진 큐의 재시도 정책도 규칙대로 바꾼다 (calls., payment., deal. 는 0)", async () => {
+    const { PgBoss } = await import("pg-boss");
+    const raw = new PgBoss({ connectionString: t.url, supervise: false, schedule: false });
+    await raw.start();
+    for (const name of ["calls.legacy", "deal.legacy", "payment.legacy"]) await raw.createQueue(name, { retryLimit: 5 });
+    await raw.stop({ graceful: false, timeout: 1000 });
+    const jobs = make(false);
+    for (const name of ["calls.legacy", "deal.legacy", "payment.legacy"]) await jobs.enqueue(name, "k", {});
+    const rows = await t.pool.query("select name, retry_limit from pgboss.queue where name like '%.legacy' order by name");
+    expect(rows.rows.map((r: { retry_limit: number }) => r.retry_limit)).toEqual([0, 0, 0]);
+    expect(retryLimitFor("deal.release", 0)).toBe(0);
+    expect(() => retryLimitFor("deal.shipBy", 2)).toThrow();
   });
 
   it("api 프로세스(WORKER 아님)는 넣기만 하고 처리하지 않는다", async () => {
