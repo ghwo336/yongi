@@ -1,0 +1,31 @@
+import type { Address, ChainConfig } from "@yongi/shared";
+import { getChainConfig, findDeployment } from "@yongi/shared";
+import type { Transport } from "viem";
+import { http } from "viem";
+
+/** viem 전송. 운영은 공개 RPC(http), 시험은 mock 전송으로 바꾼다 (시험에서 실제 네트워크 호출 없음). */
+export const CHAIN_TRANSPORT = "CHAIN_TRANSPORT";
+export const CHAIN_SETTINGS = "CHAIN_SETTINGS";
+
+/** 체인 설정(주소, chainId)은 packages/shared/config에서만 온다 (CLAUDE.md 절대 규칙 10). */
+export type ChainSettings = {
+  config: ChainConfig;
+  /** 배포 결과 파일의 값. 1a에는 배포가 없어 비어 있다. */
+  errandRouter?: Address;
+  /** EAS 주소는 shared 설정에 아직 없다 (Q-11). */
+  eas?: Address;
+};
+
+export function defaultChainSettings(): ChainSettings {
+  const config = getChainConfig();
+  const deployment = findDeployment(config.chainId, config.profile);
+  return {
+    config,
+    ...(deployment?.contracts.errandRouter === undefined ? {} : { errandRouter: deployment.contracts.errandRouter }),
+  };
+}
+
+export function defaultTransport(config: ChainConfig): Transport {
+  // 공개 RPC 클라이언트 하나, 재시도와 시간 제한 (chain.md)
+  return http(config.rpcUrl, { retryCount: 2, timeout: 8000 });
+}

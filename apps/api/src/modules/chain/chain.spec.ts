@@ -1,0 +1,262 @@
+import { AppErrorCode, ESCROW_ERROR_CODES, PCL_ERROR_CODES, ROUTER_ERROR_CODES, TESTNET } from "@yongi/shared";
+import type { Address, ServiceId } from "@yongi/shared";
+import { concat, encodeAbiParameters, encodeErrorResult, encodeFunctionResult, keccak256, toBytes, zeroHash } from "viem";
+import type { Hex } from "viem";
+import { describe, expect, it } from "vitest";
+import { mockRpc, revertError } from "../../../test/mock-rpc";
+import { ERRAND_ROUTER_ABI, MARKET_ESCROW_ERRORS_ABI, PCL_ERRORS_ABI, IDENTITY_REGISTRY_ABI } from "./abi";
+import { ChainReader, onchainServiceId } from "./chain-reader";
+import { decodeChainError } from "./decode-chain-error";
+
+// verify-allow: R10 시험용 가짜 주소 (체인 값 아님)
+const ROUTER = "0x00000000000000000000000000000000000000a1" as Address;
+// verify-allow: R10 시험용 가짜 주소 (체인 값 아님)
+const WALLET = "0x00000000000000000000000000000000000000b2" as Address;
+const REF = keccak256(toBytes("errand-1"));
+const SVC = onchainServiceId("order-mock");
+
+/**
+ * errors.md "ErrandRouter 오류 → AppErrorCode" 표 그대로 (시험이 가진 사본). shared 대응표가 표와 어긋나면 여기서 잡힌다.
+ * 입력 바이트는 로컬 ABI로 encodeErrorResult 해서 만든다.
+ */
+const ROUTER_TABLE: Array<{ name: string; args?: readonly unknown[]; code: AppErrorCode }> = [
+  { name: "WalletPaused", code: "CHAIN_PAUSED" },
+  { name: "NotEnrolled", code: "CHAIN_NOT_ENROLLED" },
+  { name: "NoAgentIdentity", code: "CHAIN_NOT_ENROLLED" },
+  { name: "ServiceInactive", args: [SVC], code: "SERVICE_UNAVAILABLE" },
+  { name: "ServiceDisabled", args: [SVC], code: "CHAIN_SERVICE_DISABLED" },
+  { name: "ServiceExpired", args: [SVC, 1_700_000_000n], code: "CHAIN_SERVICE_EXPIRED" },
+  { name: "BadAmount", code: "INTERNAL" },
+  { name: "BadWindow", code: "INTERNAL" },
+  { name: "ExceededServicePerTx", args: [5n * 10n ** 18n, 9n * 10n ** 18n], code: "CHAIN_SERVICE_PER_TX" },
+  { name: "ExceededServicePeriodLimit", args: [10n * 10n ** 18n, 12n * 10n ** 18n, 1_700_086_400n], code: "CHAIN_SERVICE_PERIOD_LIMIT" },
+  { name: "ErrandExists", args: [REF], code: "CHAIN_DUPLICATE_ERRAND" },
+  { name: "NotPayee", code: "INTERNAL" },
+  { name: "NotPaid", code: "INTERNAL" },
+  { name: "TransferFailed", code: "INTERNAL" },
+  { name: "RegistryNotSet", code: "INTERNAL" },
+];
+
+const ESCROW_TABLE: Array<{ name: string; code: AppErrorCode }> = [
+  { name: "BadTerms", code: "INTERNAL" },
+  { name: "NotFunded", code: "INTERNAL" },
+  { name: "WrongState", code: "INTERNAL" },
+  { name: "TooEarly", code: "INTERNAL" },
+  { name: "TooLate", code: "MARKET_DISPUTE_CLOSED" },
+  { name: "NotResolver", code: "INTERNAL" },
+  { name: "TransferFailed", code: "INTERNAL" },
+];
+
+describe("decodeChainError: ErrandRouter 오류 15개", () => {
+  it("표가 15줄이고 shared 대응표와 같은 이름 집합이다", () => {
+    expect(ROUTER_TABLE).toHaveLength(15);
+    expect(ROUTER_TABLE.map((r) => r.name).sort()).toEqual(Object.keys(ROUTER_ERROR_CODES).sort());
+  });
+
+  it.each(ROUTER_TABLE)("$name -> $code", ({ name, args, code }) => {
+    const data = encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: name as never, args: args as never } as never);
+    const decoded = decodeChainError(data);
+    expect(decoded.source).toBe("router");
+    expect(decoded.name).toBe(name);
+    expect(decoded.code).toBe(code);
+    expect(AppErrorCode.safeParse(decoded.code).success).toBe(true);
+  });
+
+  it("인자에서 사실 줄과 서비스 id를 만든다 (숫자는 오류 인자에서)", () => {
+    const period = decodeChainError(
+      encodeErrorResult({
+        abi: ERRAND_ROUTER_ABI,
+        errorName: "ExceededServicePeriodLimit",
+        args: [10n * 10n ** 18n, 12n * 10n ** 18n, 1_700_086_400n],
+      }),
+    );
+    expect(period.facts.map((f) => f.label)).toEqual(["쓸 수 있는 돈", "이번 결제 뒤 합계", "다시 채워지는 때"]);
+    expect(period.facts[0]?.value).toBe("10원");
+    expect(period.facts[1]?.value).toBe("12원");
+    const zeroReset = decodeChainError(
+      encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: "ExceededServicePeriodLimit", args: [0n, 12n * 10n ** 18n, 0n] }),
+    );
+    expect(zeroReset.facts.map((f) => f.label)).toEqual(["쓸 수 있는 돈", "이번 결제 뒤 합계"]);
+    const disabled = decodeChainError(encodeErrorResult({ abi: ERRAND_ROUTER_ABI, errorName: "ServiceDisabled", args: [SVC] }));
+    expect(disabled.serviceId).toBe(SVC);
+  });
+});
+
+describe("decodeChainError: 에스크로, PCL, 모르는 바이트", () => {
+  it.each(ESCROW_TABLE)("에스크로 $name -> $code", ({ name, code }) => {
+    const decoded = decodeChainError(encodeErrorResult({ abi: MARKET_ESCROW_ERRORS_ABI, errorName: name as never }));
+    // TransferFailed는 라우터와 같은 서명이라 라우터로 풀린다 (둘 다 INTERNAL)
+    expect(decoded.code).toBe(code);
+    expect(ESCROW_ERROR_CODES[name as keyof typeof ESCROW_ERROR_CODES]).toBe(code);
+  });
+
+  it("PCL 오류 두 개 (이름은 확인됨, 테스트넷 녹화는 1b)", () => {
+    const per = decodeChainError(encodeErrorResult({ abi: PCL_ERRORS_ABI, errorName: "ExceededAgentTransferLimit", args: [10n ** 18n, 2n * 10n ** 18n] }));
+    expect(per).toMatchObject({ source: "pcl", code: "CHAIN_PER_TX_LIMIT" });
+    expect(per.facts).toHaveLength(2);
+    const unset = decodeChainError(
+      encodeErrorResult({ abi: PCL_ERRORS_ABI, errorName: "AgentTransferLimitMetadataInvalid", args: ["empty metadata value"] }),
+    );
+    expect(unset).toMatchObject({ source: "pcl", code: "CHAIN_LIMIT_UNSET" });
+    expect(Object.keys(PCL_ERROR_CODES)).toHaveLength(2);
+    // errors.md가 적은 셀렉터 0x7365bf4c와 같다
+    expect(encodeErrorResult({ abi: PCL_ERRORS_ABI, errorName: "AgentTransferLimitMetadataInvalid", args: ["x"] }).startsWith("0x7365bf4c")).toBe(true);
+  });
+
+  it("모르는 바이트, 빈 데이터, 표준 Error(string), 16진수가 아닌 것은 INTERNAL", () => {
+    for (const input of ["0xdeadbeef", "0x", "not hex", undefined, null, new Error("x")]) {
+      const decoded = decodeChainError(input);
+      expect(decoded).toMatchObject({ source: "unknown", name: null, code: "INTERNAL", facts: [] });
+    }
+    const standard = decodeChainError("0x08c379a0" + "00".repeat(31) + "20" + "00".repeat(31) + "00");
+    expect(standard).toMatchObject({ source: "unknown", code: "INTERNAL", facts: [] });
+  });
+
+  it("모든 라우터 오류 이름이 ABI에 있다 (표와 ABI가 어긋나면 잡는다)", () => {
+    const names = new Set<string>(ERRAND_ROUTER_ABI.filter((i) => i.type === "error").map((i) => i.name));
+    for (const name of Object.keys(ROUTER_ERROR_CODES)) expect(names.has(name), name).toBe(true);
+  });
+});
+
+describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
+  const settings = { config: TESTNET, errandRouter: ROUTER };
+  const make = (handlers: Parameters<typeof mockRpc>[0]) => new ChainReader(settings, mockRpc(handlers));
+
+  it("balance, latestBlock", async () => {
+    const reader = make({
+      eth_getBalance: () => "0x" + (7n * 10n ** 18n).toString(16),
+      eth_getBlockByNumber: () => ({
+        number: "0x10",
+        hash: zeroHash,
+        parentHash: zeroHash,
+        timestamp: "0x65f1a2b0",
+        transactions: [],
+        gasLimit: "0x0",
+        gasUsed: "0x0",
+        miner: WALLET,
+        nonce: "0x0000000000000000",
+        difficulty: "0x0",
+        totalDifficulty: "0x0",
+        extraData: "0x",
+        logsBloom: "0x" + "00".repeat(256),
+        receiptsRoot: zeroHash,
+        sha3Uncles: zeroHash,
+        size: "0x0",
+        stateRoot: zeroHash,
+        transactionsRoot: zeroHash,
+        uncles: [],
+      }),
+    });
+    expect(await reader.balance(WALLET)).toBe(7n * 10n ** 18n);
+    const block = await reader.latestBlock();
+    expect(block.number).toBe(16n);
+    expect(block.timestampMs).toBe(0x65f1a2b0 * 1000);
+  });
+
+  it("receipt: 없으면 null", async () => {
+    const reader = make({ eth_getTransactionReceipt: () => null });
+    expect(await reader.receipt(REF)).toBeNull();
+  });
+
+  it("router.serviceStatus는 체인 값을 ms와 bigint로 푼다", async () => {
+    const calls: Array<{ method: string; params: unknown[] }> = [];
+    const reader = new ChainReader(
+      settings,
+      mockRpc(
+        {
+          eth_call: () =>
+            encodeFunctionResult({
+              abi: ERRAND_ROUTER_ABI,
+              functionName: "serviceStatus",
+              result: [true, true, 5n * 10n ** 18n, 100n * 10n ** 18n, 604800n, 1_900_000_000n, 30n * 10n ** 18n, 1_800_000_000n],
+            }),
+        },
+        calls,
+      ),
+    );
+    const status = await reader.router.serviceStatus(WALLET, "order-mock" as ServiceId);
+    expect(status).toEqual({
+      active: true,
+      enabled: true,
+      perTxCap: 5n * 10n ** 18n,
+      periodLimit: 100n * 10n ** 18n,
+      windowSec: 604800,
+      expiresAtMs: 1_900_000_000_000,
+      used: 30n * 10n ** 18n,
+      resetAtMs: 1_800_000_000_000,
+    });
+    // 서비스 id는 keccak256(문자열)로 보낸다
+    expect(JSON.stringify(calls[0]?.params)).toContain(SVC.slice(2));
+  });
+
+  it("router.payment: status 0, 1, 2를 이름으로", async () => {
+    const reader = make({
+      eth_call: () =>
+        encodeFunctionResult({
+          abi: ERRAND_ROUTER_ABI,
+          functionName: "payments",
+          result: [WALLET, SVC, ROUTER, 9n * 10n ** 18n, 1_700_000_000n, 1, REF],
+        }),
+    });
+    const p = await reader.router.payment(REF);
+    expect(p).toMatchObject({ payer: WALLET, amount: 9n * 10n ** 18n, status: "paid", quoteHash: REF, paidAtMs: 1_700_000_000_000 });
+  });
+
+  it("라우터 주소가 설정에 없으면 설정 없음 오류로 실패한다 (조용히 다른 값으로 바꾸지 않는다)", async () => {
+    const reader = new ChainReader({ config: TESTNET }, mockRpc({}));
+    await expect(reader.router.paused(WALLET)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("ErrandRouter") });
+    await expect(reader.eas.attestation(REF)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("EAS") });
+  });
+
+  it("identity.transferLimit: 빈 값은 null, 값이 있으면 uint256", async () => {
+    const empty = make({ eth_call: () => encodeFunctionResult({ abi: IDENTITY_REGISTRY_ABI, functionName: "getMetadata", result: "0x" }) });
+    expect(await empty.identity.transferLimit(1n)).toBeNull();
+    const set = make({
+      eth_call: () =>
+        encodeFunctionResult({
+          abi: IDENTITY_REGISTRY_ABI,
+          functionName: "getMetadata",
+          result: encodeAbiParameters([{ type: "uint256" }], [50_000n * 10n ** 18n]),
+        }),
+    });
+    expect(await set.identity.transferLimit(1n)).toBe(50_000n * 10n ** 18n);
+  });
+
+  describe("simulate (dry run)", () => {
+    const call = { to: ROUTER, data: "0x" as Hex, value: 9n * 10n ** 18n };
+
+    it("성공하면 ok", async () => {
+      const reader = make({ eth_call: () => "0x" });
+      expect(await reader.simulate([call], WALLET)).toEqual({ ok: true });
+    });
+
+    it("되돌림이면 바이트를 풀어 AppErrorCode와 사실 줄을 준다", async () => {
+      const data = encodeErrorResult({
+        abi: ERRAND_ROUTER_ABI,
+        errorName: "ExceededServicePerTx",
+        args: [5n * 10n ** 18n, 9n * 10n ** 18n],
+      });
+      const reader = make({
+        eth_call: () => {
+          throw revertError(data);
+        },
+      });
+      const result = await reader.simulate([call], WALLET);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.code).toBe("CHAIN_SERVICE_PER_TX");
+        expect(result.error.facts[0]?.value).toBe("5원");
+      }
+    });
+
+    it("풀 수 없는 되돌림은 INTERNAL", async () => {
+      const reader = make({
+        eth_call: () => {
+          throw revertError(concat(["0xdeadbeef", zeroHash]));
+        },
+      });
+      const result = await reader.simulate([call], WALLET);
+      expect(result).toMatchObject({ ok: false, error: { code: "INTERNAL" } });
+    });
+  });
+});
