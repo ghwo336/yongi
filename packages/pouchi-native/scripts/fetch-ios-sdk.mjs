@@ -4,7 +4,7 @@
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import process from "node:process";
@@ -20,10 +20,13 @@ function say(text) {
 
 async function fetchOne(name, sha256) {
   const dest = join(target, name + ".xcframework");
-  if (existsSync(dest)) {
+  // 받을 때 zip의 sha256을 꼬리표로 남긴다. 폴더가 있어도 꼬리표가 기록과 같아야 믿는다 (바뀌었거나 일부만 있으면 다시 받는다).
+  const stampFile = join(target, name + ".sha256");
+  if (existsSync(dest) && existsSync(stampFile) && readFileSync(stampFile, "utf8").trim() === sha256) {
     say("있음: " + name);
     return;
   }
+  rmSync(dest, { recursive: true, force: true });
   const file = name + "-" + manifest.version + ".xcframework.zip";
   const response = await globalThis.fetch(manifest.baseUrl + "/" + file);
   if (!response.ok) throw new Error(file + " 받기 실패 (HTTP " + String(response.status) + ")");
@@ -38,6 +41,7 @@ async function fetchOne(name, sha256) {
     rmSync(zip, { force: true });
   }
   if (!existsSync(dest)) throw new Error(file + " 안에 " + name + ".xcframework가 없다");
+  writeFileSync(stampFile, sha256 + "\n");
   say("받음: " + name);
 }
 

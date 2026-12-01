@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { addAssociatedDomain, addCallbackActivity, addMavenRepository, parseReturnUrl } from "../plugin/with-pouchi.cjs";
+import { addAssociatedDomain, addCallbackActivity, addMavenRepository, fetchIosSdk, isReleaseBuild, parseReturnUrl } from "../plugin/with-pouchi.cjs";
 import sdk from "../native-sdk.cjs";
 
 type Manifest = { manifest: { application: Array<{ activity?: Array<Record<string, unknown>> }> } };
@@ -46,6 +46,9 @@ describe("Android 콜백 액티비티", () => {
     const cb = activities.find((a) => (a.$ as Record<string, string>)["android:name"] === "io.pouchi.bridge.PouchiCallbackActivity");
     expect(cb).toBeDefined();
     expect((cb?.$ as Record<string, string>)["android:exported"]).toBe("true");
+    // AAR이 같은 액티비티를 선언하므로 병합 규칙이 붙어 있다
+    expect((cb?.$ as Record<string, string>)["tools:node"]).toBe("merge");
+    expect((m.manifest as unknown as { $: Record<string, string> }).$["xmlns:tools"]).toBe("http://schemas.android.com/tools");
     const filters = cb?.["intent-filter"] as Array<Record<string, unknown>>;
     expect(filters).toHaveLength(1);
     expect(filters[0]?.$).toEqual({ "android:autoVerify": "true" });
@@ -58,6 +61,25 @@ describe("Android 콜백 액티비티", () => {
     addCallbackActivity(m, { scheme: "yongi", host: "pouchi", path: "/callback" });
     const cb = (m.manifest.application[0]?.activity ?? []).find((a) => Array.isArray(a["intent-filter"]));
     expect((cb?.["intent-filter"] as Array<Record<string, unknown>>)[0]?.$).toBeUndefined();
+  });
+});
+
+describe("iOS SDK 받기 실패", () => {
+  const boom = (): void => {
+    throw new Error("network");
+  };
+
+  it("개발 빌드는 알리고 계속하고, 출시 빌드(production)는 빌드를 실패시킨다", () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(() => fetchIosSdk({}, boom)).not.toThrow();
+    expect(warn).toHaveBeenCalled();
+    expect(() => fetchIosSdk({ NODE_ENV: "production" }, boom)).toThrow(/출시 빌드/);
+    expect(() => fetchIosSdk({ EAS_BUILD_PROFILE: "production" }, boom)).toThrow(/출시 빌드/);
+    // 건너뛰기 표시도 출시 빌드에서는 통하지 않는다
+    expect(() => fetchIosSdk({ POUCHI_SKIP_SDK_FETCH: "1", NODE_ENV: "production" }, boom)).toThrow(/출시 빌드/);
+    expect(() => fetchIosSdk({ POUCHI_SKIP_SDK_FETCH: "1" }, boom)).not.toThrow();
+    expect(isReleaseBuild({ EAS_BUILD_PROFILE: "development" })).toBe(false);
+    warn.mockRestore();
   });
 });
 

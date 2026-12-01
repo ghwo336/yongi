@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { encodeBridgeHandle, transferIntentIdOf } from "./bridge-handle";
 import { loadNativeModule } from "./native-module";
 import type { NativeOpenConfig, NativeOpenResult, YongiPouchiNative } from "./native-module";
@@ -14,7 +15,23 @@ export type RealPouchiDeps = {
   /** 개발 빌드면 http 복귀 주소와 사용자 지정 스킴도 받는다 (pouchi-native.md: 커스텀 스킴은 개발용 샌드박스에서만). */
   allowNonHttpsReturn?: boolean;
   keyTimeoutMs?: number;
+  /** 시험용 시계 */
+  now?: () => number;
+  /** 창이 이 시간(밀리초) 넘게 끝나지 않으면 잠금을 푼다 (네이티브가 응답하지 않을 때 앱이 영영 막히지 않게). 자동으로 다시 열지는 않는다. */
+  busyTimeoutMs?: number;
+  /** 시험용 플랫폼 */
+  platform?: { os: string; version: string | number };
 };
+
+/** 파우치 문서: https 복귀 주소(Universal Link)는 iOS 17.4 이상에서만 동작한다. 앱 배포 대상(16.4)보다 높다. */
+const IOS_HTTPS_RETURN_MIN = [17, 4] as const;
+
+/** "17.4.1" 같은 버전이 17.4 미만인가 (숫자 둘로 비교한다). */
+function belowIosHttpsReturn(version: string | number): boolean {
+  const [major = 0, minor = 0] = String(version).split(".").map((part) => Number.parseInt(part, 10) || 0);
+  return major < IOS_HTTPS_RETURN_MIN[0] || (major === IOS_HTTPS_RETURN_MIN[0] && minor < IOS_HTTPS_RETURN_MIN[1]);
+}
+const DEFAULT_BUSY_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
  * 파우치 네이티브 SDK를 감싼 실제 구현 (pouchi-native.md). 서명 요청은 길 NA: 서버가 만든 요청을 브리지 `sign`으로 연다.
@@ -27,7 +44,10 @@ export function createNativePouchi(deps: RealPouchiDeps = {}): PouchiNative {
   const doFetch = deps.fetchImpl ?? ((url, init) => fetch(url, init));
   const allowNonHttps = deps.allowNonHttpsReturn ?? (typeof __DEV__ !== "undefined" && __DEV__);
   let config: PouchiConfig | undefined;
-  let busy = false;
+  let busySince: number | undefined;
+  const now = deps.now ?? (() => Date.now());
+  const busyTimeout = deps.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS;
+  const platform = deps.platform ?? { os: Platform.OS, version: Platform.Version };
 
   const ready = (): { native: YongiPouchiNative; config: PouchiConfig } => {
     if (config === undefined) throw new PouchiError("NOT_CONFIGURED", "configure를 먼저 부른다");
@@ -38,12 +58,14 @@ export function createNativePouchi(deps: RealPouchiDeps = {}): PouchiNative {
   };
 
   const exclusive = async <T>(work: () => Promise<T>): Promise<T> => {
-    if (busy) throw new PouchiError("BUSY", "파우치 창이 이미 열려 있다");
-    busy = true;
+    if (busySince !== undefined && now() - busySince < busyTimeout) throw new PouchiError("BUSY", "파우치 창이 이미 열려 있다");
+    // 오래 끝나지 않은 창은 잠금만 푼다 (다시 열지는 않는다: 사람이 다시 누를 때만)
+    const mine = now();
+    busySince = mine;
     try {
       return await work();
     } finally {
-      busy = false;
+      if (busySince === mine) busySince = undefined;
     }
   };
 
@@ -51,6 +73,9 @@ export function createNativePouchi(deps: RealPouchiDeps = {}): PouchiNative {
     const { native, config: c } = ready();
     const origin = originOf(c.apiUrl);
     checkReturnUrl(c.returnUrl, allowNonHttps);
+    if (/^https:/.test(c.returnUrl) && platform.os === "ios" && belowIosHttpsReturn(platform.version)) {
+      throw new PouchiError("NATIVE_FAILED", "https 복귀 주소는 iOS 17.4 이상에서만 동작한다");
+    }
     const key = await fetchKey(doFetch, origin, deps.keyTimeoutMs ?? 8000);
     const nativeConfig: NativeOpenConfig = {
       vaultUrl: origin + "/",
@@ -132,6 +157,7 @@ async function fetchKey(doFetch: FetchLike, origin: string, timeoutMs: number): 
     if (!response.ok) throw new Error("status " + String(response.status));
     const body: unknown = await response.json();
     const keys = typeof body === "object" && body !== null ? (body as { keys?: unknown }).keys : undefined;
+    // 결과 서명 키: ES256 서명용(use sig)만 본다. 값이 없으면 이 조건에 안 맞는 키로 보지 않는다.
     const found = Array.isArray(keys) ? keys.find(isSigningKey) : undefined;
     if (found === undefined) throw new Error("no key");
     return { kid: found.kid, x: found.x, y: found.y };
@@ -145,7 +171,7 @@ async function fetchKey(doFetch: FetchLike, origin: string, timeoutMs: number): 
 function isSigningKey(k: unknown): k is { kid: string; x: string; y: string } {
   if (typeof k !== "object" || k === null) return false;
   const r = k as Record<string, unknown>;
-  return r.kty === "EC" && r.crv === "P-256" && typeof r.kid === "string" && typeof r.x === "string" && typeof r.y === "string";
+  return r.kty === "EC" && r.crv === "P-256" && r.use === "sig" && r.alg === "ES256" && typeof r.kid === "string" && typeof r.x === "string" && typeof r.y === "string";
 }
 
 function codeOf(e: unknown): string {
