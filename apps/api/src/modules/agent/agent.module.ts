@@ -12,11 +12,12 @@ import { UsersModule } from "../users/users.module";
 import { AgentService } from "./agent.service";
 import { LLM_PROVIDER } from "./llm/llm-provider";
 import type { LlmProvider } from "./llm/llm-provider";
+import { OpenAiLlmProvider } from "./llm/openai-llm.provider";
 import { RecordedLlmProvider } from "./llm/recorded-llm.provider";
 
 /**
  * LLM 계획 루프와 도구. 의존: connectors, errands, errand-actions, perms, users, calls, market, peer.
- * LlmProvider는 LLM_PROVIDER 설정이 고른다 (지금은 recorded 하나, 허용 값 밖이면 config가 이미 뜨지 않는다).
+ * LlmProvider는 LLM_PROVIDER 설정이 고른다 (recorded, openai. 허용 값 밖이면 config가 이미 뜨지 않는다).
  */
 @Module({
   imports: [ConnectorsModule, ErrandsModule, ErrandActionsModule, PermsModule, UsersModule, CallsModule, MarketModule, PeerModule],
@@ -27,6 +28,12 @@ import { RecordedLlmProvider } from "./llm/recorded-llm.provider";
       inject: [APP_CONFIG],
       useFactory: (config: AppConfig): LlmProvider => {
         if (config.llm.provider === "recorded") return new RecordedLlmProvider();
+        if (config.llm.provider === "openai") {
+          // 키와 모델은 설정이 이미 확인했다 (LLM_PROVIDER가 recorded가 아니면 필수)
+          const { apiKey, model, reasoningEffort } = config.llm;
+          if (apiKey === undefined || model === undefined) throw new Error("LLM_API_KEY, LLM_MODEL이 필요하다");
+          return new OpenAiLlmProvider({ apiKey, model, reasoningEffort });
+        }
         throw new Error("지원하지 않는 LLM_PROVIDER: " + String(config.llm.provider));
       },
     },

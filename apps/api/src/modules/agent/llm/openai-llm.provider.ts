@@ -1,0 +1,122 @@
+import { AppError } from "@yongi/shared";
+import type { LlmChunk, LlmProvider, LlmRequest } from "./llm-provider";
+
+/** OpenAI Chat Completions (스트리밍)로 대화하는 LlmProvider (Y-20). 이 파일만 OpenAI를 안다. 모델 이름은 설정(LLM_MODEL)에서만 온다 (Y-14). */
+export type OpenAiOptions = {
+  apiKey: string;
+  model: string;
+  /** 추론 세기 (LLM_REASONING_EFFORT, 설정이 기본 low로 채운다). */
+  reasoningEffort: "none" | "low" | "medium" | "high";
+  /** 기본 https://api.openai.com/v1 (시험과 프록시용으로만 바꾼다). */
+  baseUrl?: string;
+  /** 요청 하나의 전체 시간 상한 (기본 60초). 넘으면 SERVICE_UNAVAILABLE. */
+  timeoutMs?: number;
+  fetch?: typeof fetch;
+};
+
+export const OPENAI_BASE_URL = "https://api.openai.com/v1";
+export const OPENAI_TIMEOUT_MS = 60_000;
+
+const unavailable = (why: string): AppError => new AppError("SERVICE_UNAVAILABLE", "대화 모델에 닿지 못했다 (" + why + ")");
+
+/**
+ * 오류 대응 (공급자 오류 코드가 따로 없어 기존 코드에 맞춘다):
+ * 429, 5xx, 시간 초과, 연결 끊김은 잠시 뒤 다시 하면 되는 일이라 SERVICE_UNAVAILABLE.
+ * 그 밖 4xx(키 틀림, 모델 이름 틀림, 요청 틀림)는 사용자 원인이 아닌 배포 설정이라 INTERNAL (errors.md 결정).
+ * 메시지에 키와 공급자 응답 글은 넣지 않는다 (상태 번호와 공급자 오류 코드 이름만).
+ * 자동으로 다시 시도하지 않는다 (같은 답이 두 번 나가지 않게).
+ */
+export class OpenAiLlmProvider implements LlmProvider {
+  private readonly baseUrl: string;
+  private readonly timeoutMs: number;
+  private readonly doFetch: typeof fetch;
+
+  constructor(private readonly options: OpenAiOptions) {
+    this.baseUrl = (options.baseUrl ?? OPENAI_BASE_URL).replace(/\/+$/, "");
+    this.timeoutMs = options.timeoutMs ?? OPENAI_TIMEOUT_MS;
+    this.doFetch = options.fetch ?? fetch;
+  }
+
+  async *stream(request: LlmRequest): AsyncIterable<LlmChunk> {
+    // 첫 버전은 대화만 한다. 도구는 허용 목록 안에서 단계마다 붙인다 (CLAUDE.md 3).
+    if (request.tools.length > 0) throw new AppError("INTERNAL", "OpenAI 공급자는 아직 도구를 받지 않는다");
+    const messages: { role: "system" | "user" | "assistant"; content: string }[] = [{ role: "system", content: request.system }];
+    for (const m of request.messages) {
+      if (m.role === "tool") throw new AppError("INTERNAL", "OpenAI 공급자는 아직 도구 결과를 받지 않는다");
+      messages.push({ role: m.role, content: m.content });
+    }
+
+    let res: Response;
+    try {
+      res = await this.doFetch(this.baseUrl + "/chat/completions", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + this.options.apiKey },
+        body: JSON.stringify({ model: this.options.model, reasoning_effort: this.options.reasoningEffort, messages, stream: true }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (error) {
+      throw unavailable(isTimeout(error) ? "시간 초과" : "연결 실패");
+    }
+    if (!res.ok) {
+      const code = await errorCodeOf(res);
+      const label = "HTTP " + res.status + (code === undefined ? "" : " " + code);
+      if (res.status === 429 || res.status >= 500) throw unavailable(label);
+      throw new AppError("INTERNAL", "대화 모델 설정 오류 (" + label + ")");
+    }
+    if (res.body === null) throw unavailable("빈 응답");
+
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      for await (const part of res.body as unknown as AsyncIterable<Uint8Array>) {
+        buffer += decoder.decode(part, { stream: true });
+        let idx: number;
+        while ((idx = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, idx).replace(/\r$/, "");
+          buffer = buffer.slice(idx + 1);
+          const out = readLine(line);
+          if (out?.end === true) {
+            yield { type: "done" };
+            return;
+          }
+          if (out?.text !== undefined) yield { type: "text", text: out.text };
+        }
+      }
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw unavailable(isTimeout(error) ? "시간 초과" : "연결 끊김");
+    }
+    // [DONE] 없이 끝나면 끊긴 것이다 (반쪽 답을 온전한 답으로 저장하지 않는다)
+    throw unavailable("답이 중간에 끊김");
+  }
+}
+
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+}
+
+async function errorCodeOf(res: Response): Promise<string | undefined> {
+  try {
+    const body = (await res.json()) as { error?: { code?: unknown; type?: unknown } };
+    const code = body.error?.code ?? body.error?.type;
+    return typeof code === "string" && /^[a-z0-9_.]{1,60}$/i.test(code) ? code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** SSE 한 줄: 글 조각이면 text, 끝이면 end, 그 밖(주석, 빈 줄, 글 없는 조각)은 undefined. 중간 오류 프레임은 던진다. */
+function readLine(line: string): { text?: string; end?: boolean } | undefined {
+  if (!line.startsWith("data:")) return undefined;
+  const data = line.slice(5).trim();
+  if (data === "[DONE]") return { end: true };
+  let json: { choices?: { delta?: { content?: unknown } }[]; error?: { code?: unknown } };
+  try {
+    json = JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+  if (json.error !== undefined) throw unavailable("공급자 오류");
+  const content = json.choices?.[0]?.delta?.content;
+  return typeof content === "string" && content !== "" ? { text: content } : undefined;
+}
