@@ -207,20 +207,20 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
   it("router.logs: 이벤트를 이름과 인자로 풀고, errandRef로 거르고, 순서대로 준다", async () => {
     const paidTopic0 = encodeEventTopics({ abi: ERRAND_ROUTER_ABI, eventName: "ErrandPaid" })[0];
     const refundedTopics = encodeEventTopics({ abi: ERRAND_ROUTER_ABI, eventName: "ErrandRefunded", args: { errandRef: REF, payer: WALLET } });
-    const paidTopics = encodeEventTopics({ abi: ERRAND_ROUTER_ABI, eventName: "ErrandPaid", args: { errandRef: REF, payer: WALLET } });
+    const paidTopics = encodeEventTopics({ abi: ERRAND_ROUTER_ABI, eventName: "ErrandPaid", args: { errandRef: REF, payer: WALLET, serviceId: SVC } });
     expect(paidTopics[0]).toBe(paidTopic0);
     const paidLog = {
       address: ROUTER, blockHash: zeroHash, blockNumber: "0x5", logIndex: "0x1", transactionHash: keccak256(toBytes("tx-a")), transactionIndex: "0x0", removed: false,
       topics: paidTopics,
       data: encodeAbiParameters(
-        [{ type: "bytes32" }, { type: "address" }, { type: "uint128" }, { type: "bytes32" }],
-        [SVC, ROUTER, 9n * 10n ** 18n, REF],
+        [{ type: "address" }, { type: "uint256" }, { type: "bytes32" }],
+        [ROUTER, 9n * 10n ** 18n, REF],
       ),
     };
     const refundLog = {
       address: ROUTER, blockHash: zeroHash, blockNumber: "0x7", logIndex: "0x0", transactionHash: keccak256(toBytes("tx-b")), transactionIndex: "0x0", removed: false,
       topics: refundedTopics,
-      data: encodeAbiParameters([{ type: "uint128" }], [9n * 10n ** 18n]),
+      data: encodeAbiParameters([{ type: "uint256" }], [9n * 10n ** 18n]),
     };
     const seen: unknown[][] = [];
     const reader = make({
