@@ -1,4 +1,5 @@
 export * from "./config";
+export * from "./domain";
 export * from "./hex";
 export * from "./money";
 export * from "./text";
