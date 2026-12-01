@@ -85,6 +85,12 @@ export class ChainReader {
     return { number: block.number, timestampMs: secToMs(block.timestamp) };
   }
 
+  /** 그 번호 블록의 시각 (환불처럼 기록에 시각이 없는 것의 시간 글). */
+  async blockTimestampMs(blockNumber: bigint): Promise<number> {
+    const block = await this.client.getBlock({ blockNumber });
+    return secToMs(block.timestamp);
+  }
+
   async receipt(txHash: Hex): Promise<TransactionReceipt | null> {
     try {
       return await this.client.getTransactionReceipt({ hash: txHash });
