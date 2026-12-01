@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { errandRouterAbi } from "./errand-router";
-import { ROUTER_ERROR_CODES } from "../errors/chain-errors";
+import { marketEscrowAbi } from "./market-escrow";
+import { ESCROW_ERROR_CODES, ROUTER_ERROR_CODES } from "../errors/chain-errors";
 
 // OpenZeppelin 상속에서 오는 오류. ErrandRouter 자체 오류가 아니라 대응표에 없다.
 const INHERITED_ERRORS = [
@@ -10,9 +11,11 @@ const INHERITED_ERRORS = [
   "FailedCall",
   "InvalidInitialization",
   "NotInitializing",
+  "InvalidShortString",
   "OwnableInvalidOwner",
   "OwnableUnauthorizedAccount",
   "ReentrancyGuardReentrantCall",
+  "StringTooLong",
   "UUPSUnauthorizedCallContext",
   "UUPSUnsupportedProxiableUUID",
 ];
@@ -46,6 +49,69 @@ describe("errandRouterAbi", () => {
       "expiresAt",
       "used",
       "resetAt",
+    ]);
+  });
+});
+
+describe("marketEscrowAbi", () => {
+  const abiErrors = marketEscrowAbi
+    .filter((item) => item.type === "error")
+    .map((item) => item.name);
+
+  it("shared 에스크로 오류 대응표의 이름이 모두 ABI에 있다", () => {
+    for (const name of Object.keys(ESCROW_ERROR_CODES)) {
+      expect(abiErrors).toContain(name);
+    }
+  });
+
+  it("ABI 오류는 대응표에 있거나 OpenZeppelin 상속 오류다 (위키 escrow.md의 일곱이 전부)", () => {
+    const unknown = abiErrors.filter(
+      (name) => !(name in ESCROW_ERROR_CODES) && !INHERITED_ERRORS.includes(name),
+    );
+    expect(unknown).toEqual([]);
+  });
+
+  it("오류 이름 집합이 대응표와 정확히 같다 (상속 오류를 뺀 것)", () => {
+    const own = abiErrors.filter((name) => !INHERITED_ERRORS.includes(name)).sort();
+    expect(own).toEqual(Object.keys(ESCROW_ERROR_CODES).sort());
+  });
+
+  it("상태 이동 이벤트가 위키(escrow.md)의 일곱이다", () => {
+    const events = marketEscrowAbi
+      .filter((item) => item.type === "event")
+      .map((item) => item.name);
+    for (const name of ["DealOpened", "Shipped", "Received", "Released", "Disputed", "Resolved", "Refunded"]) {
+      expect(events).toContain(name);
+    }
+  });
+
+  it("함수가 위키(escrow.md) 표의 여덟이다", () => {
+    const fns = marketEscrowAbi
+      .filter((item) => item.type === "function")
+      .map((item) => item.name);
+    for (const name of [
+      "open",
+      "markShipped",
+      "markReceived",
+      "release",
+      "refundUnshipped",
+      "dispute",
+      "resolve",
+      "settleByBoth",
+    ]) {
+      expect(fns).toContain(name);
+    }
+  });
+
+  it("open의 인자는 MarketTerms (errandRef, seller, amount, shipBy, listingHash)", () => {
+    const fn = marketEscrowAbi.find((item) => item.type === "function" && item.name === "open");
+    const input = fn?.type === "function" ? fn.inputs[0] : undefined;
+    expect(input && "components" in input ? input.components.map((c) => c.name) : []).toEqual([
+      "errandRef",
+      "seller",
+      "amount",
+      "shipBy",
+      "listingHash",
     ]);
   });
 });
