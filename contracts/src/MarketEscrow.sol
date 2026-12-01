@@ -68,7 +68,7 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
     event OperatorSet(address indexed operator);
     event ResolverSet(address indexed resolver);
 
-    // ------------------------------------------------------------ 오류 (위키 escrow.md 의 일곱, 그 밖에 만들지 않는다)
+    // ------------------------------------------------------------ 오류 (위키 escrow.md 의 오류 목록 열 개, 그 밖에 만들지 않는다)
     error BadTerms();
     error NotFunded();
     error WrongState();
