@@ -28,6 +28,7 @@
 11. **체인이 하는 일을 과장하지 않는다.** "마루 체인이 막는다"는 PCL 정책이나 우리 컨트랙트가 실제로 막는 경우에만 쓴다. 앱이나 서버가 막는 것은 "앱이 멈춘다"로 쓴다. 파우치 지갑 컨트랙트가 막는 것은 "지갑이 막는다"로 쓴다.
 12. **전화는 걸기 전 확인, 첫마디 AI 고지, 정해진 번호 목록 안에서만.** 사용자 번호를 발신번호로 띄우지 않는다 (`docs/wiki/tech/calls/_index.md`).
 13. **마루 문서와 파우치 문제를 발견하면 기록한다.** `docs/wiki/maroo/feedback.md`. 데브렐 업무로 이어진다.
+14. **프로세스는 내가 띄운 것만, PID로만 끈다.** `pkill -f`, `killall`, `pgrep`으로 찾아 끄기 같은 패턴 종료를 쓰지 않는다. 이 컴퓨터에는 같은 명령(`tsx src/main.ts` 등)으로 도는 다른 프로젝트 프로세스가 있다 (2026-12-01 서버 레인 에이전트의 `pkill -f`가 다른 프로젝트 봇을 껐다). 띄울 때 PID를 저장하고 그 PID로만 끈다 (예: `cmd & echo $! > "$TMPDIR/yongi-api.pid"` → `kill "$(cat "$TMPDIR/yongi-api.pid")"`). `timeout`을 걸어 띄웠으면 따로 끄지 않는다. 테스트 Postgres는 `docker compose -f infra/compose.test.yml down`으로만 끈다.
 
 ## 3. 작업 시작 체크리스트
 - [ ] 라우팅 표대로 읽었다
