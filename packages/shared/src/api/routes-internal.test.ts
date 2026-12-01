@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CallInjectSchema, CallPlanSchema, CallStartBodySchema } from "./internal";
-import type { CallInject, CallPlan } from "./internal";
+import { AdminNumberSchema, CallInjectSchema, CallPlanSchema, CallStartBodySchema, MockSwitchesSchema } from "./internal";
+import type { AdminNumber, CallInject, CallPlan, MockSwitches } from "./internal";
 import { INTERNAL_ROUTES } from "./routes-internal";
 import { pathParamNames, routeKey } from "./route";
 import type { RouteDef } from "./route";
@@ -73,5 +73,27 @@ describe("내부 경로 (api.md 내부 API 표)", () => {
   });
   it("경로의 동적 칸마다 params 스키마가 있다", () => {
     for (const d of defs) if (pathParamNames(d.path).length > 0) expect(d.params).toBeDefined();
+  });
+});
+
+describe("운영 스키마 왕복", () => {
+  it("AdminNumber: 끝 4자리만, 원문 번호 칸은 버린다", () => {
+    const full: AdminNumber = { id: "n1", label: "가게", last4: "1234", purpose: "shop", placeRef: "p1", active: true };
+    expect(roundTrip(AdminNumberSchema, full)).toEqual(full);
+    const minimal: AdminNumber = { id: "n2", label: "", last4: "0000", purpose: "handoff", active: false };
+    expect(roundTrip(AdminNumberSchema, minimal)).toEqual(minimal);
+    expect(AdminNumberSchema.safeParse({ ...full, last4: "12345" }).success).toBe(false);
+    expect(AdminNumberSchema.safeParse({ ...full, purpose: "other" }).success).toBe(false);
+    expect(AdminNumberSchema.parse({ ...full, number: "+821012345678" })).toEqual(full);
+  });
+
+  it("MockSwitches: 확률 0~1, 선택 칸", () => {
+    const full: MockSwitches = { enabled: true, rejectRate: 0.25, soldOutRate: 0, priceChanged: false, stepSec: 5, confirmDelaySec: 0 };
+    expect(roundTrip(MockSwitchesSchema, full)).toEqual(full);
+    const minimal: MockSwitches = { enabled: false, rejectRate: 1, soldOutRate: 1, priceChanged: true };
+    expect(roundTrip(MockSwitchesSchema, minimal)).toEqual(minimal);
+    expect(MockSwitchesSchema.safeParse({ ...full, rejectRate: 1.1 }).success).toBe(false);
+    expect(MockSwitchesSchema.safeParse({ ...full, soldOutRate: -0.1 }).success).toBe(false);
+    expect(MockSwitchesSchema.safeParse({ ...full, stepSec: 1.5 }).success).toBe(false);
   });
 });
