@@ -1,0 +1,31 @@
+{
+  "name": "@yongi/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "용이 서버 (NestJS). 돈과 지갑 키를 쥐지 않는다 (CLAUDE.md 절대 규칙 2)",
+  "scripts": {},
+  "devDependencies": {
+    "@nestjs/testing": "^12.6.3",
+    "@types/express": "^5.0.6",
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/event-emitter": "^12.0.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "@yongi/shared": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1",
+    "pg-boss": "^12.40.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "viem": "^2.58.8",
+    "zod": "^4.6.7"
+  }
+}
