@@ -40,4 +40,15 @@ describe("google-calendar 뼈대 (OAuth 없음)", () => {
     expect(await gc.read(range, makeCtx({ connection: conn() }))).toEqual([item]);
     expect(seen).toBe("test-token");
   });
+  it("읽기 함수의 응답이 계약과 다르면 UNAVAILABLE, 던져도 UNAVAILABLE, 신호는 시간 제한을 포함", async () => {
+    const bad = createGoogleCalendar({ fetchItems: () => Promise.resolve([{ idHash: "h", title: "문자열" }]) });
+    await expect(bad.read(range, makeCtx({ connection: conn() }))).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    const boom = createGoogleCalendar({ fetchItems: () => Promise.reject(new Error("net")) });
+    await expect(boom.read(range, makeCtx({ connection: conn() }))).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    let sig: AbortSignal | undefined;
+    const spy = createGoogleCalendar({ fetchItems: (a) => { sig = a.signal; return Promise.resolve([]); } });
+    await spy.read(range, makeCtx({ connection: conn() }));
+    expect(sig).toBeDefined();
+    expect(sig).not.toBe(makeCtx().signal);
+  });
 });
