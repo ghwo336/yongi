@@ -4,7 +4,19 @@
  */
 export const EVENTS = {
   accountDeleted: "account.deleted",
+  errandChanged: "errand.changed",
 } as const;
 
 /** `account.purge` 작업이 낸다. 받는 모듈은 자기 테이블의 그 사용자 행만 지운다 (data-model.md). */
 export type AccountDeletedEvent = { userId: string };
+
+/** errands가 `applyEvent`로 상태나 세부 단계가 바뀔 때마다 낸다 (받는 모듈: chat, market). */
+export type ErrandChangedEvent = {
+  errandId: string;
+  userId: string;
+  /** 바뀌기 전 상태. 처음 만들 때는 null. */
+  from: string | null;
+  to: string;
+  eventType: string;
+  substep: string | null;
+};
