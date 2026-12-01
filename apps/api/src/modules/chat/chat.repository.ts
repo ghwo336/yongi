@@ -1,0 +1,39 @@
+import { Inject, Injectable } from "@nestjs/common";
+import { and, asc, desc, eq, gt, lt } from "drizzle-orm";
+import { DB } from "../../db/db.module";
+import type { Db } from "../../db/db.module";
+import { chatMessages } from "../../db/schema";
+
+export type ChatRow = typeof chatMessages.$inferSelect;
+
+@Injectable()
+export class ChatRepository {
+  constructor(@Inject(DB) private readonly db: Db) {}
+
+  /** (user_id, client_message_id)가 겹치면 만들지 않고 undefined (멱등). */
+  async insert(row: typeof chatMessages.$inferInsert): Promise<ChatRow | undefined> {
+    const [inserted] = await this.db.insert(chatMessages).values(row).onConflictDoNothing().returning();
+    return inserted;
+  }
+
+  async findByClientId(userId: string, clientMessageId: string): Promise<ChatRow | undefined> {
+    const [row] = await this.db.select().from(chatMessages).where(and(eq(chatMessages.userId, userId), eq(chatMessages.clientMessageId, clientMessageId)));
+    return row;
+  }
+
+  /** 최신 쪽부터 `limit`개 (cursor가 있으면 그 id보다 오래된 것). */
+  async latest(userId: string, before: string | undefined, limit: number): Promise<ChatRow[]> {
+    const conditions = [eq(chatMessages.userId, userId)];
+    if (before !== undefined) conditions.push(lt(chatMessages.id, before));
+    return this.db.select().from(chatMessages).where(and(...conditions)).orderBy(desc(chatMessages.id)).limit(limit);
+  }
+
+  /** `since` 뒤의 것을 오래된 순서로. */
+  async after(userId: string, since: string, limit: number): Promise<ChatRow[]> {
+    return this.db.select().from(chatMessages).where(and(eq(chatMessages.userId, userId), gt(chatMessages.id, since))).orderBy(asc(chatMessages.id)).limit(limit);
+  }
+
+  async removeAllOf(userId: string): Promise<void> {
+    await this.db.delete(chatMessages).where(eq(chatMessages.userId, userId));
+  }
+}
