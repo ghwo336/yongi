@@ -2,7 +2,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { and, eq, gt, isNull, lt } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
-import { consents } from "../../db/schema";
+import { consents, errands } from "../../db/schema";
 
 export type ConsentRow = typeof consents.$inferSelect;
 
@@ -17,6 +17,8 @@ export class ConsentRepository {
    */
   async insertSupersedingOlder(row: typeof consents.$inferInsert, now: Date): Promise<void> {
     await this.db.transaction(async (tx) => {
+      // 같은 심부름의 발급을 줄 세운다: 심부름 행을 잠가서 동시에 낸 카드 둘이 서로의 토큰을 못 보고 둘 다 살아 있는 일이 없게 한다
+      await tx.select({ id: errands.id }).from(errands).where(eq(errands.id, row.errandId)).for("update");
       await tx
         .update(consents)
         .set({ expiresAt: now })
