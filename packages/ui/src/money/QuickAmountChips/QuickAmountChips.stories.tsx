@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-native";
+import { wonToAokrw } from "@yongi/shared";
 import { QuickAmountChips } from "./QuickAmountChips";
 
 const meta = {
@@ -6,9 +7,9 @@ const meta = {
   component: QuickAmountChips,
   args: {
     items: [
-      { label: "+5만", add: 50000n },
-      { label: "+10만", add: 100000n },
-      { label: "+50만", add: 500000n },
+      { label: "+5만", add: wonToAokrw(50000n) },
+      { label: "+10만", add: wonToAokrw(100000n) },
+      { label: "+50만", add: wonToAokrw(500000n) },
     ],
     onAdd: () => {},
   },

@@ -1,6 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize, radius } from "../../tokens";
-import { weight } from "../../typography";
+import { tabularNums, weight } from "../../typography";
 
 /**
  * 시안 Main, OrderLive, OrderDone, Errands 보드.
@@ -17,6 +17,8 @@ export const HANDOFF_DOT = 8;
 export const TIME_DOT = 6;
 /** 시간과 꽃색 점 사이: 기본 3, 작게 4 */
 export const TIME_GAP = { normal: 3, compact: 4 } as const;
+/** 진행 중 글(statusLabel) 옆 점과의 사이 4 (PeerTalk, DealHandoff, Call 보드) */
+export const STATUS_GAP = 4;
 
 export const styles = StyleSheet.create({
   shell: { alignSelf: "stretch", gap: 6, padding: 6, borderRadius: radius.card, backgroundColor: color.surface },
@@ -27,8 +29,10 @@ export const styles = StyleSheet.create({
   title: { fontSize: fontSize.body, fontWeight: weight.semibold, color: color.ink },
   sub: { fontSize: fontSize.small, color: color.muted },
   right: { flexDirection: "row", alignItems: "center" },
-  time: { fontSize: fontSize.sub2, fontWeight: weight.semibold },
+  time: { fontSize: fontSize.sub2, fontWeight: weight.semibold, ...tabularNums },
   doneLabel: { fontSize: fontSize.sub2, color: color.muted, fontWeight: weight.regular },
+  /** 안쪽 한 줄 메모 글 (Errands 보드: 13 회색). 컨테이너가 글을 넣을 때 쓴다 */
+  inlineNoteText: { fontSize: fontSize.sub2, color: color.muted },
   inlineNote: {
     flexDirection: "row",
     alignItems: "center",

@@ -1,9 +1,9 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize, radius } from "../../tokens";
-import { weight } from "../../typography";
+import { tabularNums, weight } from "../../typography";
 
 /** 시안 OverLimit, Calendar 보드: 상자와 글 사이 12, 이름 15 / 600, 금액 15 / 600, 출처 12.
- *  부가 설명은 금액이 있으면 12 (OverLimit), 출처가 있으면 13 (Calendar). */
+ *  부가 설명은 출처가 있으면 13 (Calendar), 없으면 12 (OverLimit, DealSeller). */
 export const PHOTO = 44;
 
 export const styles = StyleSheet.create({
@@ -16,5 +16,5 @@ export const styles = StyleSheet.create({
   subWithPrice: { fontSize: fontSize.small },
   subWithNote: { fontSize: fontSize.sub2 },
   note: { fontSize: fontSize.small, color: color.muted },
-  price: { fontSize: fontSize.body, fontWeight: weight.semibold, color: color.ink },
+  price: { fontSize: fontSize.body, fontWeight: weight.semibold, color: color.ink, ...tabularNums },
 });

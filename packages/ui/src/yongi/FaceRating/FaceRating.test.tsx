@@ -4,9 +4,9 @@ import { faceArt } from "./FaceRating.art";
 import { FaceRating } from "./FaceRating";
 
 const items = [
-  { face: 1 as const, label: "좋아" },
+  { face: 3 as const, label: "좋아" },
   { face: 2 as const, label: "그저 그래" },
-  { face: 3 as const, label: "별로" },
+  { face: 1 as const, label: "별로" },
 ];
 
 describe("FaceRating", () => {
@@ -26,7 +26,7 @@ describe("FaceRating", () => {
 
   test("하나가 진행 중이면 모두 눌리지 않고 그 하나만 busy", async () => {
     const onPick = jest.fn();
-    await render(<FaceRating species="flower" items={items} onPick={onPick} busyFace={1} />);
+    await render(<FaceRating species="flower" items={items} onPick={onPick} busyFace={3} />);
     await userEvent.press(screen.getByRole("radio", { name: "별로" }));
     await userEvent.press(screen.getByRole("radio", { name: "좋아" }));
     expect(onPick).not.toHaveBeenCalled();
@@ -44,6 +44,15 @@ describe("FaceRating", () => {
 });
 
 describe("faceArt", () => {
+  const mouthOf = (face: 1 | 2 | 3) =>
+    faceArt("flower", face).find((node, index) => node !== SPECIES_ART.flower[index])?.attrs["d"];
+
+  test("3은 좋아(웃는 입), 1은 별로(처진 입), 2는 그저 그래(일자 입)", () => {
+    expect(mouthOf(3)).toBe("M29.6 31.4 H34.4 Q34.2 35 32 35 Q29.8 35 29.6 31.4 Z");
+    expect(mouthOf(2)).toBe("M29.8 33 H34.2");
+    expect(mouthOf(1)).toBe("M29.6 34.4 Q32 31 34.4 34.4");
+  });
+
   test("모든 종에서 기본 입만 표정 입으로 바뀐다", () => {
     for (const species of ["forest", "water", "flower", "star"] as const) {
       const base = SPECIES_ART[species];

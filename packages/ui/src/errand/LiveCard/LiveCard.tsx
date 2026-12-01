@@ -7,7 +7,7 @@ import { Icon } from "../../base/Icon";
 import { PulseDots } from "../../base/PulseDots";
 import { useYongiTheme } from "../../base/theme";
 import { formatElapsed } from "./LiveCard.elapsed";
-import { BOX, BOX_RADIUS, DONE_ICON, DONE_ICON_STROKE, ICON_IN_BOX, TIME_GAP, styles } from "./LiveCard.styles";
+import { BOX, BOX_RADIUS, DONE_ICON, DONE_ICON_STROKE, ICON_IN_BOX, STATUS_GAP, TIME_GAP, styles } from "./LiveCard.styles";
 
 export type LiveCardProps = {
   state: "paying" | "calling" | "waiting" | "paused" | "done" | "handoff";
@@ -37,6 +37,7 @@ function useElapsed(startedAtMs: number | undefined, running: boolean): string |
 
 /**
  * 진행 카드: 아이콘 상자, 제목, 부제, 오른쪽 시간과 꽃색 점, 안쪽 줄들.
+ * 머리 줄이 한 덩어리로 읽히고(누르면 버튼), 안쪽 줄들(children)은 따로 읽힌다.
  * 안쪽 흰 판은 그리지 않는다 (컨테이너가 Panel로 감싸 children에 준다). 작게(내역)는 안쪽에 한 줄 메모.
  */
 export function LiveCard({
@@ -57,6 +58,7 @@ export function LiveCard({
   const counting = state === "paying" || state === "calling" || state === "waiting";
   const elapsed = useElapsed(startedAtMs, counting && !statusLabel);
   const accentText = { color: theme.accent };
+  const still = Boolean(compact);
 
   let right: ReactNode = null;
   if (state === "done") {
@@ -70,15 +72,15 @@ export function LiveCard({
     right = <PulseDots size={8} count={3} tone="accent" />;
   } else if (statusLabel) {
     right = (
-      <View style={[styles.right, { gap: TIME_GAP[key] }]}>
-        <PulseDots size={6} count={1} tone="accent" />
+      <View style={[styles.right, { gap: STATUS_GAP }]}>
+        <PulseDots size={6} count={1} tone="accent" animate={!still} />
         <Text style={[styles.time, accentText]}>{statusLabel}</Text>
       </View>
     );
   } else if (counting) {
     right = (
       <View style={[styles.right, { gap: TIME_GAP[key] }]}>
-        <PulseDots size={6} count={1} tone="accent" />
+        <PulseDots size={6} count={1} tone="accent" animate={!still} />
         {elapsed ? (
           <Text testID="live-card-time" style={[styles.time, accentText]}>
             {elapsed}
@@ -88,38 +90,39 @@ export function LiveCard({
     );
   }
 
-  const body = (
+  const headContent = (
     <>
-      <View style={styles.head}>
-        <View
-          importantForAccessibility="no-hide-descendants"
-          accessibilityElementsHidden
-          style={[styles.box, { width: BOX[key], height: BOX[key], borderRadius: BOX_RADIUS[key] }]}
-        >
-          <Icon name={icon} size={ICON_IN_BOX} color="ink" />
-        </View>
-        <View style={styles.texts}>
-          <Text style={styles.title}>{title}</Text>
-          {sub ? <Text style={styles.sub}>{sub}</Text> : null}
-        </View>
-        {right}
+      <View
+        testID="live-card-box"
+        importantForAccessibility="no-hide-descendants"
+        accessibilityElementsHidden
+        style={[styles.box, { width: BOX[key], height: BOX[key], borderRadius: BOX_RADIUS[key] }]}
+      >
+        <Icon name={icon} size={ICON_IN_BOX} color="ink" />
       </View>
-      {compact && inlineNote ? <View style={styles.inlineNote}>{inlineNote}</View> : null}
-      {children}
+      <View style={styles.texts}>
+        <Text style={styles.title}>{title}</Text>
+        {sub ? <Text style={styles.sub}>{sub}</Text> : null}
+      </View>
+      {right}
     </>
   );
-  const label = sub ? `${title}, ${sub}` : title;
+  // 시간은 읽지 않는다. 끝(걸린 시간)과 진행 중 글은 읽는다.
+  const label = [title, sub, state === "done" ? doneLabel : statusLabel].filter(Boolean).join(", ");
   const shell = [styles.shell, state === "done" ? styles.shellDone : null];
-  if (onPress) {
-    return (
-      <Pressable testID="live-card" accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={shell}>
-        {body}
-      </Pressable>
-    );
-  }
   return (
-    <View testID="live-card" accessible={!children} accessibilityLabel={children ? undefined : label} style={shell}>
-      {body}
+    <View testID="live-card" style={shell}>
+      {onPress ? (
+        <Pressable testID="live-card-head" accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.head}>
+          {headContent}
+        </Pressable>
+      ) : (
+        <View testID="live-card-head" accessible accessibilityLabel={label} style={styles.head}>
+          {headContent}
+        </View>
+      )}
+      {compact && inlineNote ? <View style={styles.inlineNote}>{inlineNote}</View> : null}
+      {children}
     </View>
   );
 }

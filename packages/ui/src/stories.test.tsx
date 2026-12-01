@@ -12,6 +12,7 @@ const SRC = __dirname;
 type StoryLike = { args?: Record<string, unknown>; render?: (args: Record<string, unknown>, context: never) => ReactElement };
 type MetaLike = { title: string; component: ComponentType<Record<string, unknown>>; args?: Record<string, unknown> };
 
+/** 부품 폴더는 <Name>.tsx 본체로 찾는다 (스토리 파일이 없는 부품도 걸려야 한다). theme은 부품이 아니다. */
 function partDirs(): { area: string; name: string; dir: string }[] {
   const found: { area: string; name: string; dir: string }[] = [];
   for (const area of fs.readdirSync(SRC)) {
@@ -19,7 +20,7 @@ function partDirs(): { area: string; name: string; dir: string }[] {
     if (!fs.statSync(areaDir).isDirectory() || area === "testing") continue;
     for (const name of fs.readdirSync(areaDir)) {
       const dir = path.join(areaDir, name);
-      if (fs.statSync(dir).isDirectory() && fs.existsSync(path.join(dir, `${name}.stories.tsx`))) {
+      if (fs.statSync(dir).isDirectory() && fs.existsSync(path.join(dir, `${name}.tsx`)) && name !== "theme") {
         found.push({ area, name, dir });
       }
     }

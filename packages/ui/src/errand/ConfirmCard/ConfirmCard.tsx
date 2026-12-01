@@ -65,13 +65,14 @@ export function ConfirmCard({
     </View>
   ) : null;
   const buttons = order === "secondary-first" ? [secondaryButton, primaryButton] : [primaryButton, secondaryButton];
+  const wide = life !== "live" || !(primary && secondary);
   const resultLabel = life === "used" ? usedLabel : life === "expired" ? expiredLabel : undefined;
 
   return (
     <View
       testID="confirm-card"
       accessibilityRole="group"
-      style={[styles.shell, life === "expired" ? { opacity: EXPIRED_OPACITY } : null]}
+      style={[styles.shell, wide ? styles.wide : null, life === "expired" ? { opacity: EXPIRED_OPACITY } : null]}
     >
       <Text style={styles.say}>{say}</Text>
       {children ? (

@@ -11,9 +11,9 @@ export type QuickAmountChipsProps = {
 export function QuickAmountChips({ items, onAdd }: QuickAmountChipsProps) {
   return (
     <View testID="quick-amount-chips" style={styles.row}>
-      {items.map((item) => (
+      {items.map((item, index) => (
         <Pressable
-          key={item.label}
+          key={`${index}-${item.label}`}
           accessibilityRole="button"
           accessibilityLabel={item.label}
           onPress={() => onAdd(item.add)}
