@@ -1,6 +1,6 @@
 import { AppErrorCode, ESCROW_ERROR_CODES, PCL_ERROR_CODES, ROUTER_ERROR_CODES, TESTNET } from "@yongi/shared";
 import type { Address, ServiceId } from "@yongi/shared";
-import { concat, encodeAbiParameters, encodeErrorResult, encodeFunctionResult, keccak256, toBytes, zeroHash } from "viem";
+import { concat, encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionResult, keccak256, toBytes, zeroHash } from "viem";
 import type { Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { mockRpc, revertError } from "../../../test/mock-rpc";
@@ -200,6 +200,42 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
     });
     const p = await reader.router.payment(REF);
     expect(p).toMatchObject({ payer: WALLET, amount: 9n * 10n ** 18n, status: "paid", quoteHash: REF, paidAtMs: 1_700_000_000_000 });
+  });
+
+  it("router.logs: 이벤트를 이름과 인자로 풀고, errandRef로 거르고, 순서대로 준다", async () => {
+    const paidTopic0 = encodeEventTopics({ abi: ERRAND_ROUTER_ABI, eventName: "ErrandPaid" })[0];
+    const refundedTopics = encodeEventTopics({ abi: ERRAND_ROUTER_ABI, eventName: "ErrandRefunded", args: { errandRef: REF, payer: WALLET } });
+    const paidTopics = encodeEventTopics({ abi: ERRAND_ROUTER_ABI, eventName: "ErrandPaid", args: { errandRef: REF, payer: WALLET } });
+    expect(paidTopics[0]).toBe(paidTopic0);
+    const paidLog = {
+      address: ROUTER, blockHash: zeroHash, blockNumber: "0x5", logIndex: "0x1", transactionHash: keccak256(toBytes("tx-a")), transactionIndex: "0x0", removed: false,
+      topics: paidTopics,
+      data: encodeAbiParameters(
+        [{ type: "bytes32" }, { type: "address" }, { type: "uint128" }, { type: "bytes32" }],
+        [SVC, ROUTER, 9n * 10n ** 18n, REF],
+      ),
+    };
+    const refundLog = {
+      address: ROUTER, blockHash: zeroHash, blockNumber: "0x7", logIndex: "0x0", transactionHash: keccak256(toBytes("tx-b")), transactionIndex: "0x0", removed: false,
+      topics: refundedTopics,
+      data: encodeAbiParameters([{ type: "uint128" }], [9n * 10n ** 18n]),
+    };
+    const seen: unknown[][] = [];
+    const reader = make({
+      eth_getLogs: (params) => {
+        seen.push(params);
+        const filter = params[0] as { topics: string[] };
+        return filter.topics[0] === paidTopic0 ? [paidLog] : filter.topics[0] === refundedTopics[0] ? [refundLog] : [];
+      },
+    });
+    const logs = await reader.router.logs({ fromBlock: 0n, toBlock: 10n, errandRef: REF });
+    expect(logs.map((l) => l.name)).toEqual(["ErrandPaid", "ErrandRefunded"]);
+    expect(logs[0]).toMatchObject({ txHash: keccak256(toBytes("tx-a")), logIndex: 1, blockNumber: 5n });
+    expect(logs[0]?.args).toMatchObject({ errandRef: REF, payer: WALLET, amount: 9n * 10n ** 18n, quoteHash: REF });
+    // errandRef가 indexed 칸이 아닌 이벤트(Paused 등)는 요청하지 않는다
+    expect(seen).toHaveLength(2);
+    const onlyPaid = await reader.router.logs({ fromBlock: 0n, toBlock: 10n, errandRef: REF, names: ["ErrandPaid"] });
+    expect(onlyPaid.map((l) => l.name)).toEqual(["ErrandPaid"]);
   });
 
   it("라우터 주소가 설정에 없으면 설정 없음 오류로 실패한다 (조용히 다른 값으로 바꾸지 않는다)", async () => {

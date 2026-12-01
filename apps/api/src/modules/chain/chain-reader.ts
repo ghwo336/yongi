@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { Address, ServiceId } from "@yongi/shared";
 import { AppError } from "@yongi/shared";
-import type { Hex, PublicClient, TransactionReceipt } from "viem";
+import type { AbiEvent, Hex, Log, PublicClient, TransactionReceipt } from "viem";
 import { decodeEventLog, decodeAbiParameters, defineChain, createPublicClient, keccak256, toBytes, TransactionReceiptNotFoundError } from "viem";
 import { EAS_ABI, ERRAND_ROUTER_ABI, IDENTITY_REGISTRY_ABI, REGISTERED_EVENT } from "./abi";
 import { decodeChainError } from "./decode-chain-error";
@@ -127,35 +127,53 @@ export class ChainReader {
       });
       return { payer, serviceId, payee, amount, paidAtMs: secToMs(paidAt), status: PAYMENT_STATUS[status] ?? "none", quoteHash };
     },
-    /** ErrandRouter 이벤트를 이름과 인자, txHash, logIndex로 푼 것 (indexer, payment, wallet). */
-    logs: async (range: { fromBlock: bigint; toBlock: bigint; errandRef?: Hex; wallet?: Address }): Promise<RouterLog[]> => {
-      const raw = await this.client.getLogs({
-        address: this.routerAddress(),
-        fromBlock: range.fromBlock,
-        toBlock: range.toBlock,
-      });
-      const out: RouterLog[] = [];
-      for (const log of raw) {
-        if (log.transactionHash === null || log.logIndex === null) continue;
-        let decoded;
-        try {
-          decoded = decodeEventLog({ abi: ERRAND_ROUTER_ABI, data: log.data, topics: log.topics });
-        } catch {
-          continue;
+    /**
+     * ErrandRouter 이벤트를 이름과 인자, txHash, logIndex로 푼 것 (indexer, payment, wallet).
+     * `errandRef`, `wallet`은 indexed 인자라 노드에서 걸러 온다 (그 칸이 없는 이벤트는 건너뛴다). `names`로 이벤트를 좁힌다.
+     */
+    logs: async (range: { fromBlock: bigint; toBlock: bigint; errandRef?: Hex; wallet?: Address; names?: readonly RouterLogName[] }): Promise<RouterLog[]> => {
+      const events = (ERRAND_ROUTER_ABI.filter((i) => i.type === "event") as readonly AbiEvent[]).filter(
+        (e) => range.names === undefined || range.names.includes(e.name as RouterLogName),
+      );
+      const found = new Map<string, RouterLog>();
+      for (const event of events) {
+        const indexed = (name: string): boolean => event.inputs.some((i) => i.name === name && i.indexed === true);
+        const args: Record<string, unknown> = {};
+        if (range.errandRef !== undefined) {
+          if (!indexed("errandRef")) continue;
+          args["errandRef"] = range.errandRef;
         }
-        const args = (decoded.args ?? {}) as Record<string, unknown>;
-        if (range.errandRef !== undefined && args["errandRef"] !== range.errandRef) continue;
-        const owner = args["payer"] ?? args["wallet"];
-        if (range.wallet !== undefined && String(owner).toLowerCase() !== range.wallet.toLowerCase()) continue;
-        out.push({
-          name: decoded.eventName as RouterLogName,
-          args,
-          txHash: log.transactionHash,
-          logIndex: log.logIndex,
-          blockNumber: log.blockNumber,
-        });
+        if (range.wallet !== undefined) {
+          const field = indexed("payer") ? "payer" : indexed("wallet") ? "wallet" : undefined;
+          if (field === undefined) continue;
+          args[field] = range.wallet;
+        }
+        const raw = (await this.client.getLogs({
+          address: this.routerAddress(),
+          event,
+          args: args as never,
+          fromBlock: range.fromBlock,
+          toBlock: range.toBlock,
+        })) as Log[];
+        for (const log of raw) {
+          if (log.transactionHash === null || log.logIndex === null || log.blockNumber === null) continue;
+          let decoded;
+          try {
+            decoded = decodeEventLog({ abi: ERRAND_ROUTER_ABI, data: log.data, topics: log.topics });
+          } catch {
+            continue;
+          }
+          if (decoded.eventName !== event.name) continue;
+          found.set(log.transactionHash + ":" + log.logIndex, {
+            name: event.name as RouterLogName,
+            args: (decoded.args ?? {}) as Record<string, unknown>,
+            txHash: log.transactionHash,
+            logIndex: log.logIndex,
+            blockNumber: log.blockNumber,
+          });
+        }
       }
-      return out;
+      return [...found.values()].sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : a.blockNumber < b.blockNumber ? -1 : 1));
     },
   };
 
