@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import type { ConfirmCard } from "../api/card";
+import type { ErrandView } from "../api/views";
+import { ChatEventSchema, ChatHistoryItemSchema } from "./chat";
+import type { ChatEvent, ChatHistoryItem } from "./chat";
+
+function roundTrip<T>(schema: { parse(v: unknown): T }, value: T): T {
+  return schema.parse(JSON.parse(JSON.stringify(value)));
+}
+
+const card: ConfirmCard = {
+  errandId: "e1",
+  action: "pay",
+  variant: "pay",
+  say: "이대로 주문할까요?",
+  lines: [{ label: "합계", value: "9,000원" }],
+  notes: [{ icon: "shield", text: "한도 안이에요", chain: true }],
+  primary: { label: "주문할래", action: { do: "confirm" } },
+  consentToken: "tok",
+  expiresAtMs: 1_700_000_000_000,
+};
+const { consentToken: _token, expiresAtMs: _expires, ...cardWithoutToken } = card;
+const infoCard: ConfirmCard = { ...cardWithoutToken, action: "none", variant: "blocked" };
+
+const errand: ErrandView = {
+  id: "e1",
+  kind: "order",
+  status: "running",
+  icon: "order",
+  title: "김밥 주문",
+  sub: "분식집",
+  amount: "9,000원",
+  statusTag: { label: "하는 중", tone: "accent" },
+  struck: false,
+  dayLabel: "오늘",
+  live: { startedAtMs: 1_700_000_000_000, note: "가게가 받았어요" },
+};
+
+const samples: ChatEvent[] = [
+  { type: "token", text: "안녕" },
+  { type: "errand", errand },
+  { type: "confirm_card", card },
+  { type: "live_card", live: { errandId: "e1", state: "calling", icon: "phone", title: "전화 거는 중", callRef: "c1", transcript: [{ side: "yongi", text: "안녕하세요" }] } },
+  { type: "suggestion", suggestion: { id: "s1", card: { ...cardWithoutToken, action: "none", variant: "suggest" } } },
+  { type: "blocked", errandId: "e1", serviceId: "order-mock", code: "CHAIN_SERVICE_PERIOD_LIMIT", card: infoCard },
+  { type: "result", errandId: "e1", text: "다녀왔어용", receipt: true },
+  { type: "say", messageId: "m1", text: "전화 끝났어용", errandId: "e1" },
+  { type: "rating", errandId: "e1", say: "어땠어요?", options: [{ label: "좋아요", action: { do: "rate", face: 3 } }] },
+  { type: "done", messageId: "m1" },
+];
+
+describe("ChatEvent 왕복 (종류마다 하나)", () => {
+  for (const sample of samples) {
+    it(sample.type, () => expect(roundTrip(ChatEventSchema, sample)).toEqual(sample));
+  }
+  it("열 종류를 다 덮었다", () => expect(new Set(samples.map((s) => s.type)).size).toBe(10));
+  it("모르는 종류, 모르는 에러 코드는 거절", () => {
+    expect(ChatEventSchema.safeParse({ type: "pay", amount: "1" }).success).toBe(false);
+    expect(ChatEventSchema.safeParse({ type: "blocked", errandId: "e", code: "NOPE", card: infoCard }).success).toBe(false);
+  });
+});
+
+describe("ChatHistoryItem", () => {
+  it("저장하는 사건과 내 말풍선", () => {
+    const items: ChatHistoryItem[] = [
+      { eventId: "01", atMs: 1, event: { type: "user", text: "점심 시켜 줘", clientMessageId: "cm1" } },
+      { eventId: "02", atMs: 2, event: { type: "user", text: "네 좋아요", via: "interject" } },
+      { eventId: "03", atMs: 3, event: { type: "confirm_card", card } },
+      { eventId: "04", atMs: 4, event: { type: "say", messageId: "03", text: "다녀왔어용" } },
+    ];
+    for (const item of items) expect(roundTrip(ChatHistoryItemSchema, item)).toEqual(item);
+  });
+
+  it("token, done은 기록에 없다", () => {
+    expect(ChatHistoryItemSchema.safeParse({ eventId: "1", atMs: 1, event: { type: "token", text: "a" } }).success).toBe(false);
+    expect(ChatHistoryItemSchema.safeParse({ eventId: "1", atMs: 1, event: { type: "done", messageId: "m" } }).success).toBe(false);
+  });
+});
