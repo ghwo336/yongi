@@ -179,9 +179,17 @@ SECRET_PATTERNS = [
         "32바이트 키를 비밀 이름에 대입",
     ),
 ]
-PUBLIC_ENV_SECRET = re.compile(
-    r"EXPO_PUBLIC_[A-Z0-9_]*(?:SECRET|PRIVATE|PASSWORD|TOKEN|API_KEY|APP_KEY)"
-)
+# 줄 전체(주석 포함)에 건다. 이름에 비밀 낌새가 있는 EXPO_PUBLIC_*는 앱 번들에 실리므로 모두 막는다.
+SECRET_LINE_PATTERNS = [
+    (
+        re.compile(r"(?i)(?:twilio|auth)[a-z0-9_ -]{0,20}token\W{0,6}[0-9a-f]{32}\b"),
+        "Twilio 인증 토큰 모양 (32자리 16진수)",
+    ),
+]
+# 64자리 16진수는 개인 키일 수 있다. 시험 파일의 해시 상수는 건너뛴다.
+HEX64 = re.compile(r"(?<![0-9a-fA-F])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+TEST_PATH = re.compile(r"(\.test\.|\.spec\.|(^|/)(test|tests|__tests__|fixtures)/)")
+PUBLIC_ENV_SECRET = re.compile(r"EXPO_PUBLIC_[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PRIVATE|PASSWORD)")
 ENV_ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 
 
@@ -219,10 +227,14 @@ def rule_r5(root: Path) -> List[Violation]:
                         found.append(("R5", rel, i + 1, m.group(1) + "에 값이 있다 (예시 파일은 빈 값만)"))
             if PUBLIC_ENV_SECRET.search(line):
                 found.append(("R5", rel, i + 1, "EXPO_PUBLIC_ 이름에 비밀 낌새 (앱 번들은 공개값만)"))
-            for pattern, message in SECRET_PATTERNS:
+            hit = False
+            for pattern, message in SECRET_PATTERNS + SECRET_LINE_PATTERNS:
                 if pattern.search(line):
                     found.append(("R5", rel, i + 1, message))
+                    hit = True
                     break
+            if not hit and HEX64.search(line) and (example or not TEST_PATH.search(rel)):
+                found.append(("R5", rel, i + 1, "64자리 16진수 (개인 키 가능성). 시험 상수면 verify-allow: R5 사유"))
     return found
 
 

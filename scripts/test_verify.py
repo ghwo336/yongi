@@ -205,6 +205,33 @@ class R5Test(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0][2], 2)
 
+    def test_secrets_in_example_comments_fail(self) -> None:
+        sk = "sk-" + "b" * 40
+        tok = "TWILIO_AUTH_" + "TOKEN " + "0123456789abcdef" * 2
+        key = "0x" + "ab" * 32
+        root = make_repo(
+            {
+                "apps/api/a.env.example": "# 예: " + sk + "\nA=\n",
+                "apps/api/b.env.example": "# " + tok + "\nB=\n",
+                "apps/api/c.env.example": "# 키 " + key + "\nC=\n",
+            }
+        )
+        self.assertEqual(
+            sorted(v[1] for v in verify.rule_r5(root)),
+            ["apps/api/a.env.example", "apps/api/b.env.example", "apps/api/c.env.example"],
+        )
+
+    def test_twilio_token_and_hex64_in_source_fail(self) -> None:
+        tok = "const authToken = '" + "0123456789abcdef" * 2 + "';\n"
+        key = "const k = '" + "ab" * 32 + "';\n"
+        root = make_repo({"apps/api/src/a.ts": tok, "apps/api/src/b.ts": key, "apps/api/src/b.test.ts": key})
+        self.assertEqual(sorted(v[1] for v in verify.rule_r5(root)), ["apps/api/src/a.ts", "apps/api/src/b.ts"])
+
+    def test_expo_public_secret_names_fail(self) -> None:
+        names = ["EXPO_PUBLIC_" + n for n in ("OPENAI_KEY", "STORE_SECRET", "SERVER_TOKEN")]
+        root = make_repo({"apps/app/src/a.ts": "\n".join("const x = process.env." + n + ";" for n in names) + "\n"})
+        self.assertEqual(len(verify.rule_r5(root)), 3)
+
     def test_repo_example_files_are_empty(self) -> None:
         """이 저장소의 실제 예시 파일에 값이 없다."""
         repo = Path(verify.__file__).resolve().parent.parent
