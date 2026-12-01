@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
 import { act } from "@testing-library/react-native";
-import { emitBeforeRemove, pressAndroidBack, mockRouter, resetRouter } from "../../../testing/router";
+import { emitRemove, pressAndroidBack, mockRouter, resetRouter } from "../../../testing/router";
 import { PickContainer } from "./PickContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
@@ -78,10 +78,11 @@ describe("PickContainer", () => {
     await act(async () => undefined);
     expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
     expect(mockRouter.back).not.toHaveBeenCalled();
+    expect(emitRemove("GO_BACK").blocked).toBe(true);
   });
 
   it("Pick(뒤로 있음)에서는 뒤로를 가로채지 않는다", async () => {
     await renderPick();
-    expect(emitBeforeRemove("GO_BACK")).toBe(false);
+    expect(emitRemove("GO_BACK").blocked).toBe(false);
   });
 });

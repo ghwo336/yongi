@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { BackHandler } from "react-native";
 
 /** expo-router 목. 시험 파일 맨 위에서 `jest.mock("expo-router", () => jest.requireActual("../../testing/router").routerMock)` 로 쓴다. */
@@ -11,30 +11,42 @@ export const mockRouter = {
   dismissAll: jest.fn(),
 };
 
-type BeforeRemove = (event: { data: { action: { type: string } }; preventDefault: () => void }) => void;
-const beforeRemoveListeners = new Set<BeforeRemove>();
-
-export const mockNavigation = {
-  addListener: (name: string, listener: BeforeRemove) => {
-    if (name === "beforeRemove") beforeRemoveListeners.add(listener);
-    return () => beforeRemoveListeners.delete(listener);
-  },
-};
+/** usePreventRemove 목: 실제 API(막을지, 막은 동작을 받는 콜백, 막기를 끄는 함수를 돌려줌)와 같은 모양. */
+type PreventCallback = (options: { data: { action: { type: string } }; repeat: () => void }) => void;
+type Registration = { prevent: boolean; callback?: PreventCallback };
+const registrations = new Set<Registration>();
 
 /** 화면이 앞에 있는가 (useFocusEffect 시험용). 기본은 앞. */
 export const focus = { focused: true };
 
-/** beforeRemove를 일으킨다. 막혔으면(preventDefault) true. */
-export function emitBeforeRemove(actionType: string): boolean {
-  let prevented = false;
-  for (const listener of [...beforeRemoveListeners]) listener({ data: { action: { type: actionType } }, preventDefault: () => (prevented = true) });
-  return prevented;
+/** 화면을 지우는 동작(GO_BACK, POP, REPLACE 등)이 오면: 막고 있는 화면에 막은 동작을 알린다. 막혔는지와 이어서 하라는 `repeat` 호출을 돌려준다. */
+export function emitRemove(actionType: string): { blocked: boolean; repeat: jest.Mock } {
+  const repeat = jest.fn();
+  let blocked = false;
+  for (const registration of [...registrations]) {
+    if (!registration.prevent) continue;
+    blocked = true;
+    registration.callback?.({ data: { action: { type: actionType } }, repeat });
+  }
+  return { blocked, repeat };
 }
 
 export const routerMock = {
   useRouter: () => mockRouter,
   router: mockRouter,
-  useNavigation: () => mockNavigation,
+  usePreventRemove: (prevent: boolean, callback?: PreventCallback) => {
+    const ref = useRef<Registration>({ prevent, callback });
+    ref.current.prevent = prevent;
+    ref.current.callback = callback;
+    useEffect(() => {
+      const registration = ref.current;
+      registrations.add(registration);
+      return () => void registrations.delete(registration);
+    }, []);
+    return useCallback(() => {
+      ref.current.prevent = false;
+    }, []);
+  },
   useFocusEffect: (effect: () => void | (() => void)) => {
     useEffect(() => (focus.focused ? effect() : undefined), [effect]);
   },
@@ -46,7 +58,7 @@ export function resetRouter(): void {
   mockRouter.canGoBack.mockReturnValue(true);
   mockRouter.canDismiss.mockReset();
   mockRouter.canDismiss.mockReturnValue(true);
-  beforeRemoveListeners.clear();
+  registrations.clear();
   focus.focused = true;
   installBackSpy();
 }

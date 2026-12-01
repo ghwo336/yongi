@@ -1,6 +1,6 @@
 import { BlockButton, IconPointList, TextButton, YongiAvatar } from "@yongi/ui";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { common } from "../../../copy/common";
 import { wake } from "../../../copy/Wake";
@@ -31,7 +31,18 @@ export function WakeContainer() {
   const complete = useWakeComplete();
   const [busy, setBusy] = useState(false);
 
-  const goHome = (): void => leaveOnboarding(router);
+  // 안드로이드 뒤로, iOS 쓸기는 "나중에". 판정 중(Waking)에는 막는다 (navigation.md). defer는 아래에서 정의된다
+  const deferRef = useRef<() => Promise<void>>(async () => undefined);
+  const busyRef = useRef(false);
+  busyRef.current = busy;
+  const { release } = useBackAction(() => {
+    if (!busyRef.current) void deferRef.current();
+  });
+
+  const goHome = (): void => {
+    release();
+    leaveOnboarding(router);
+  };
 
   const wakeNow = async (): Promise<void> => {
     if (busy) return;
@@ -60,10 +71,7 @@ export function WakeContainer() {
     }
   };
 
-  // 안드로이드 뒤로, iOS 쓸기는 "나중에". 판정 중(Waking)에는 막는다 (navigation.md)
-  useBackAction(() => {
-    if (!busy) void defer();
-  });
+  deferRef.current = defer;
 
   const user = me.data?.user;
   const forms = user?.yongiNameForms;
