@@ -77,6 +77,82 @@ class R1Test(unittest.TestCase):
         self.assertEqual(verify.rule_r1(root), [])
 
 
+class R4Test(unittest.TestCase):
+    def test_amount_number_fails(self) -> None:
+        root = make_repo(
+            {
+                "a.ts": "type A = { amountAokrw: number };\n",
+                "b.ts": "const x = Number(priceAokrw);\n",
+                "c.ts": "const n = parseInt(balance, 10);\n",
+                "d.ts": "const n = +amountText;\n",
+            }
+        )
+        self.assertEqual(sorted(v[1] for v in verify.rule_r4(root)), ["a.ts", "b.ts", "c.ts", "d.ts"])
+
+    def test_bigint_and_other_numbers_pass(self) -> None:
+        root = make_repo(
+            {
+                "a.ts": "type A = { amountAokrw: bigint; expiresAtMs: number; doneCount: number };\n"
+                "const total = amountAokrw + feeAokrw;\n",
+            }
+        )
+        self.assertEqual(verify.rule_r4(root), [])
+
+    def test_allow_marker(self) -> None:
+        root = make_repo({"a.ts": "const n = Number(amountAokrw); // verify-allow: R4 로그용 근사값\n"})
+        self.assertEqual(verify.rule_r4(root), [])
+
+
+class R10Test(unittest.TestCase):
+    def test_chain_values_outside_config_fail(self) -> None:
+        chain_id = "45" + "0815"
+        rpc = "https://rpc-testnet." + "maroo.io"
+        addr = "0x" + "ab" * 20
+        root = make_repo(
+            {
+                "apps/api/src/a.ts": "const id = " + chain_id + ";\n",
+                "apps/app/src/b.ts": "const url = '" + rpc + "';\n",
+                "apps/api/src/c.ts": "const to = '" + addr + "';\n",
+                "apps/api/src/d.ts": "const cfg = { chainId: 1 };\n",
+                "apps/api/.env.example": "RPC_URL=\n# " + rpc + "\n",
+            }
+        )
+        found = verify.rule_r10(root)
+        self.assertEqual(
+            sorted(v[1] for v in found),
+            ["apps/api/.env.example", "apps/api/src/a.ts", "apps/api/src/c.ts", "apps/api/src/d.ts", "apps/app/src/b.ts"],
+        )
+
+    def test_config_dir_and_generated_abi_are_exempt(self) -> None:
+        chain_id = "45" + "0815"
+        root = make_repo(
+            {
+                "packages/shared/src/config/chain.ts": "export const chainId = " + chain_id + ";\n",
+                "packages/shared/src/abi/router.ts": "const a = '0x" + "ab" * 20 + "';\n",
+            }
+        )
+        self.assertEqual(verify.rule_r10(root), [])
+
+    def test_contracts_may_hold_addresses_but_not_chain_id_or_rpc(self) -> None:
+        addr = "0x" + "ab" * 20
+        chain_id = "45" + "0815"
+        root = make_repo(
+            {
+                "contracts/test/A.t.sol.txt": "address a = " + addr + ";\n",
+                "contracts/script/deploy.ts": "const to = '" + addr + "';\nconst id = " + chain_id + ";\n",
+            }
+        )
+        found = verify.rule_r10(root)
+        self.assertEqual([(v[1], v[2]) for v in found], [("contracts/script/deploy.ts", 2)])
+
+    def test_allow_marker_needs_reason(self) -> None:
+        addr = "0x" + "ab" * 20
+        ok = make_repo({"a.ts": "// verify-allow: R10 시험용 가짜 주소\nconst a = '" + addr + "';\n"})
+        self.assertEqual(verify.rule_r10(ok), [])
+        bad = make_repo({"a.ts": "const a = '" + addr + "'; // verify-allow: R10\n"})
+        self.assertEqual(len(verify.rule_r10(bad)), 1)
+
+
 class R5Test(unittest.TestCase):
     def test_empty_example_passes(self) -> None:
         root = make_repo({"apps/api/.env.example": "# [필수] 주석\nDATABASE_URL=\nWORKER= # 선택\n"})

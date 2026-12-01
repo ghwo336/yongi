@@ -5,8 +5,8 @@
   --only        그 규칙만 본다 (check:dash는 R1, check:wiki는 R8)
   --rules-only  규칙만 보고 린트, 타입, 테스트는 건너뛴다
 
-지금 있는 규칙: R0 R1 R5 R8, 그리고 L0(lint, typecheck), T0(test).
-나머지(R2, R3, R4, R9, R10, D0, C12, T1)는 대상 폴더가 생기는 커밋에서 더한다.
+지금 있는 규칙: R0 R1 R4 R5 R8 R10, 그리고 L0(lint, typecheck), T0(test).
+나머지(R2, R3, R9, D0, C12, T1)는 대상 폴더가 생기는 커밋에서 더한다.
 예외 표식: 그 줄이나 윗줄에 `verify-allow: <규칙> <사유>` (사유 필수). R0은 예외를 받지 않는다.
 Python 3.9에서 돈다.
 """
@@ -118,6 +118,45 @@ def rule_r1(root: Path) -> List[Violation]:
     return found
 
 
+# ---------------------------------------------------------------- R4
+AMOUNT_NAME = r"[A-Za-z0-9_]*(?:Aokrw|aokrw|[Aa]mount|[Bb]alance|[Pp]rice|[Ww]on)[A-Za-z0-9_]*"
+R4_PATTERNS = [
+    (
+        re.compile(r"\b" + AMOUNT_NAME + r"\??\s*:\s*number\b"),
+        "금액 이름에 number 타입 (aokrw는 bigint)",
+    ),
+    (
+        re.compile(r"\b(?:Number|parseInt|parseFloat)\(\s*" + AMOUNT_NAME),
+        "금액에 Number, parseInt, parseFloat",
+    ),
+    (re.compile(r"\+\s*" + AMOUNT_NAME + r"\b(?!\s*[+(])"), "금액에 단항 +"),
+]
+R4_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+
+
+def rule_r4(root: Path) -> List[Violation]:
+    """금액 number, 부동소수점 (CLAUDE.md 4). 이름으로 거르는 근사 검사다."""
+    found: List[Violation] = []
+    for rel in candidate_files(root):
+        if skipped(rel) or not rel.endswith(R4_EXT):
+            continue
+        text = read_text(root, rel)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            code = line.split("//", 1)[0]
+            for pattern, message in R4_PATTERNS:
+                # 단항 +는 이항 덧셈과 구분이 어려워 줄 앞이나 구분자 뒤일 때만 본다
+                if message == "금액에 단항 +":
+                    if not re.search(r"(^|[=(,:?]\s*)\+\s*" + AMOUNT_NAME, code):
+                        continue
+                if pattern.search(code) and not allowed(lines, i, "R4"):
+                    found.append(("R4", rel, i + 1, message))
+                    break
+    return found
+
+
 # ---------------------------------------------------------------- R5
 ENV_NAME = re.compile(r"^(\.env(\..*)?|.*\.env(\..*)?)$")
 SECRET_PATTERNS = [
@@ -198,11 +237,58 @@ def rule_r8(root: Path) -> List[Violation]:
     return []
 
 
+# ---------------------------------------------------------------- R10
+CHAIN_CONFIG_DIR = "packages/shared/src/config/"
+CHAIN_VALUE_PATTERNS = [
+    (re.compile(r"\b450815\b"), "테스트넷 체인 ID"),
+    (re.compile(r"https?://[A-Za-z0-9.-]*maroo\.io\b"), "마루 RPC 또는 탐색기 주소"),
+    (re.compile(r"wss?://[A-Za-z0-9.-]*maroo\.io\b"), "마루 웹소켓 주소"),
+    (re.compile(r"\b0x[0-9a-fA-F]{40}\b"), "체인 주소 (컨트랙트, 프리컴파일, 레지스트리)"),
+    (re.compile(r"\bchain[_-]?id\s*[:=]\s*\d+", re.IGNORECASE), "체인 ID 숫자"),
+]
+R10_SKIP_EXT = (".md", ".sol")
+R10_SKIP_PREFIX = (
+    CHAIN_CONFIG_DIR,
+    "design/",
+    "packages/shared/src/abi/",  # 생성물
+)
+R10_SKIP_BASE = {"verify.py", "test_verify.py"}
+# 컨트랙트 폴더(소스, 테스트, 배포 스크립트)는 0x 주소 모양을 다룬다. 체인 ID와 RPC 주소는 여기서도 안 된다.
+R10_ADDRESS_SKIP_PREFIX = ("contracts/",)
+
+
+def rule_r10(root: Path) -> List[Violation]:
+    """체인 값 하드코딩: packages/shared/src/config 밖, .env* (CLAUDE.md 10).
+    테스트 코드의 0x 주소 상수는 verify-allow R10 사유로 허용한다."""
+    found: List[Violation] = []
+    for rel in candidate_files(root):
+        if skipped(rel) or rel.startswith(R10_SKIP_PREFIX) or rel.endswith(R10_SKIP_EXT):
+            continue
+        if rel.rsplit("/", 1)[-1] in R10_SKIP_BASE:
+            continue
+        text = read_text(root, rel)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if allowed(lines, i, "R10"):
+                continue
+            for pattern, message in CHAIN_VALUE_PATTERNS:
+                if message.startswith("체인 주소") and rel.startswith(R10_ADDRESS_SKIP_PREFIX):
+                    continue
+                if pattern.search(line):
+                    found.append(("R10", rel, i + 1, message + " (packages/shared/src/config에만 둔다)"))
+                    break
+    return found
+
+
 RULES: Dict[str, Callable[[Path], List[Violation]]] = {
     "R0": rule_r0,
     "R1": rule_r1,
+    "R4": rule_r4,
     "R5": rule_r5,
     "R8": rule_r8,
+    "R10": rule_r10,
 }
 
 
