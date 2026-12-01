@@ -74,9 +74,9 @@ export class ChainReader {
 
   /** 8004 `Registered` 로그를 읽기 시작할 블록. 0부터 훑지 않는다 (설정에 없으면 설정 없음 오류). */
   identityFromBlock(): bigint {
-    const block = this.settings.identityFromBlock;
-    if (block === undefined) throw new AppError("INTERNAL", "설정 없음: 8004 레지스트리 시작 블록 (packages/shared config deployments blocks.identityRegistry)");
-    return block;
+    const block = this.settings.config.identityRegistryFromBlock;
+    if (block === null) throw new AppError("INTERNAL", "설정 없음: 8004 레지스트리 시작 블록 (packages/shared config chain identityRegistryFromBlock, 마루 확인 필요)");
+    return BigInt(block);
   }
 
   /** ERC-8004 IdentityRegistry 주소 (shared config). 깨우기 호출의 받는 곳. */

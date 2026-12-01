@@ -1,4 +1,5 @@
-import { API_ROUTES, DEFAULT_PER_TX_LIMIT_AOKRW } from "@yongi/shared";
+import { API_ROUTES, DEFAULT_PER_TX_LIMIT_AOKRW, TESTNET } from "@yongi/shared";
+import { mockRpc } from "../../../test/mock-rpc";
 import type { Address } from "@yongi/shared";
 import { decodeAbiParameters, decodeFunctionData } from "viem";
 import type { Hex } from "viem";
@@ -171,6 +172,13 @@ describe("AgentsService (깨우기)", () => {
       expect([id, key]).toEqual([i === 0 ? 4n : 5n, "TransferLimit"]);
       expect(decodeAbiParameters([{ type: "uint256" }], value)[0]).toBe(123n);
     });
+  });
+
+  it("8004 시작 블록이 shared 설정에 없으면 깨우기 상태를 읽지 못하고 설정 없음 오류로 실패한다 (0블록부터 훑지 않는다)", async () => {
+    const real = new ChainReader({ config: TESTNET, errandRouter: ROUTER }, mockRpc({}));
+    const s = new AgentsService(new AgentsRepository(t.db), new PaymentService(real, pouchi), real);
+    await expect(s.prepareWake(userId)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("설정 없음") });
+    await expect(s.completeWake(userId)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("시작 블록") });
   });
 
   it("행이 없는 사용자는 NOT_FOUND, account.deleted는 그 사용자의 행만 지운다", async () => {
