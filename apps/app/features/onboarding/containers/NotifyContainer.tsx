@@ -1,5 +1,5 @@
 import { BlockButton, IconPointList, TextButton, YongiAvatar } from "@yongi/ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { common } from "../../../copy/common";
 import { notify } from "../../../copy/Notify";
@@ -21,6 +21,9 @@ export function NotifyContainer() {
   const pushToken = usePushToken();
   const goNext = useGoNext();
   const [busy, setBusy] = useState(false);
+  // 뒤로 버튼이 없다. 안드로이드 뒤로, iOS 쓸기는 "나중에" (navigation.md). later는 아래에서 정의된다
+  const laterRef = useRef<() => Promise<void>>(async () => undefined);
+  const { release } = useBackAction(() => void laterRef.current());
 
   const turnOn = async (): Promise<void> => {
     if (busy) return;
@@ -30,7 +33,7 @@ export function NotifyContainer() {
       if (permission.granted && permission.token) {
         await pushToken.mutateAsync({ token: permission.token, platform: permission.platform }).catch(() => undefined);
       }
-      await goNext({ notificationsAsked: true });
+      await goNext({ notificationsAsked: true, beforeLeave: release });
     } finally {
       setBusy(false);
     }
@@ -38,11 +41,10 @@ export function NotifyContainer() {
 
   const later = async (): Promise<void> => {
     if (busy) return;
-    await goNext({ notificationsAsked: true });
+    await goNext({ notificationsAsked: true, beforeLeave: release });
   };
 
-  // 뒤로 버튼이 없다. 안드로이드 뒤로, iOS 쓸기는 "나중에" (navigation.md)
-  useBackAction(() => void later());
+  laterRef.current = later;
 
   return (
     <OnboardingFrame

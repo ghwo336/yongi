@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
-import { emitBeforeRemove, pressAndroidBack, focus, mockRouter, resetRouter } from "../../../testing/router";
+import { emitRemove, pressAndroidBack, focus, mockRouter, resetRouter } from "../../../testing/router";
 import { WakeContainer } from "./WakeContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
@@ -104,9 +104,12 @@ describe("WakeContainer", () => {
 
   it("뒤로(안드로이드, 쓸기)는 나중에와 같다. 그 밖의 동작(스택 비우기)은 막지 않는다", async () => {
     const { app } = await renderWake();
-    expect(emitBeforeRemove("POP_TO_TOP")).toBe(false);
-    expect(emitBeforeRemove("GO_BACK")).toBe(true);
+    const other = emitRemove("POP_TO_TOP");
+    expect(other.repeat).toHaveBeenCalled();
+    expect(app.mockApi.count("PATCH /api/me")).toBe(0);
+    await act(async () => void emitRemove("GO_BACK"));
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/"));
+    expect(emitRemove("REPLACE").blocked).toBe(false);
     expect(app.mockApi.requests.find((r) => r.key === "PATCH /api/me")?.body).toEqual({ wakeDeferred: true });
   });
 
@@ -116,7 +119,7 @@ describe("WakeContainer", () => {
     app.mockApi.on("POST /api/agent/wake/prepare", () => new Promise((resolve) => (release = () => resolve({ body: signStep("r") }))));
     app.pouchi.queueSign("cancelled");
     await fireEvent.press(screen.getByRole("button", { name: "파우치로 깨우기" }));
-    expect(emitBeforeRemove("GO_BACK")).toBe(true);
+    expect(emitRemove("GO_BACK").blocked).toBe(true);
     await act(async () => pressAndroidBack());
     expect(app.mockApi.count("PATCH /api/me")).toBe(0);
     await act(async () => release());

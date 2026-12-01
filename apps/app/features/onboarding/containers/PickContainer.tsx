@@ -33,6 +33,8 @@ export function PickContainer() {
   const [nameEdited, setNameEdited] = useState(me.data?.user.yongiName !== undefined);
   const [saving, setSaving] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
+  // 게이트로 바로 왔으면(뒤로 없음) 안드로이드 뒤로를 무시한다 (PickGate). 뒤로가 있으면 기본 동작
+  const { release } = useBackAction(() => undefined, !canGoBack);
 
   const choose = (species: Species): void => {
     if (saving) return;
@@ -46,7 +48,7 @@ export function PickContainer() {
     setNameError(undefined);
     try {
       await updateMe.mutateAsync({ species: selected, yongiName: nameDraft.trim() });
-      await goNext();
+      await goNext({ beforeLeave: release });
     } catch (error) {
       // 이름 거절은 칸 아래에 서버 글. 그 밖의 저장 실패는 시안이 없어 화면 그대로 (pick.md)
       if (error instanceof AppError && error.code === "VALIDATION" && error.field === "yongiName") setNameError(error.message);
@@ -54,9 +56,6 @@ export function PickContainer() {
       setSaving(false);
     }
   };
-
-  // 게이트로 바로 왔으면(뒤로 없음) 안드로이드 뒤로를 무시한다 (PickGate). 뒤로가 있으면 기본 동작
-  useBackAction(() => undefined, !canGoBack);
 
   return (
     <YongiThemeProvider species={selected}>

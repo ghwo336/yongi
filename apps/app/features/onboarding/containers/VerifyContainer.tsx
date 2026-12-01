@@ -1,6 +1,6 @@
 import { BlockButton, IconPointList, TextButton, TopBar, YongiChip } from "@yongi/ui";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { common } from "../../../copy/common";
 import { verify } from "../../../copy/Verify";
@@ -29,6 +29,9 @@ export function VerifyContainer() {
   const logout = useLogout();
   const goNext = useGoNext();
   const [busy, setBusy] = useState<Busy>(null);
+  // 안드로이드 뒤로, iOS 쓸기, 머리의 뒤로 모두 로그아웃 후 Start (navigation.md). back은 아래에서 정의된다
+  const backRef = useRef<() => Promise<void>>(async () => undefined);
+  const { release } = useBackAction(() => void backRef.current());
 
   const run = async (kind: Exclude<Busy, null>, work: () => Promise<void>): Promise<void> => {
     if (busy !== null) return;
@@ -48,21 +51,21 @@ export function VerifyContainer() {
       const result = await identity.open(url);
       if (result === null) return;
       await identityComplete.mutateAsync(result);
-      await goNext();
+      await goNext({ beforeLeave: release });
     });
   const defer = () =>
     run("defer", async () => {
       await updateMe.mutateAsync({ verifyDeferred: true });
-      await goNext();
+      await goNext({ beforeLeave: release });
     });
   const back = () =>
     run("logout", async () => {
       await logout.mutateAsync();
+      release();
       router.replace("/start");
     });
 
-  // 안드로이드 뒤로, iOS 쓸기, 머리의 뒤로 모두 로그아웃 후 Start (navigation.md)
-  useBackAction(() => void back());
+  backRef.current = back;
 
   return (
     <OnboardingFrame

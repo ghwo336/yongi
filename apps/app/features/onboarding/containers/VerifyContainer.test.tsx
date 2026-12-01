@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { meKey } from "../../me/hooks/use-me";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
-import { emitBeforeRemove, pressAndroidBack, focus, mockRouter, resetRouter } from "../../../testing/router";
+import { emitRemove, pressAndroidBack, focus, mockRouter, resetRouter } from "../../../testing/router";
 import { VerifyContainer } from "./VerifyContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
@@ -94,10 +94,16 @@ describe("VerifyContainer", () => {
 
   it("안드로이드 뒤로와 iOS 쓸기도 로그아웃 후 Start", async () => {
     const { app } = await renderVerify();
-    expect(emitBeforeRemove("REPLACE")).toBe(false);
-    expect(emitBeforeRemove("POP")).toBe(true);
+    // 바깥에서 온 다른 동작은 로그아웃 없이 이어서 한다
+    const other = emitRemove("REPLACE");
+    expect(other.blocked).toBe(true);
+    expect(other.repeat).toHaveBeenCalled();
+    expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
+    await act(async () => void emitRemove("POP"));
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/start"));
     expect(app.mockApi.count("POST /api/auth/logout")).toBe(1);
+    // 스스로 떠난 뒤에는 막지 않는다
+    expect(emitRemove("REPLACE").blocked).toBe(false);
   });
 
   it("안드로이드 뒤로 버튼", async () => {

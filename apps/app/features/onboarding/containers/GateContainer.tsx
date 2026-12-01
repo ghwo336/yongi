@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { API_ROUTES } from "@yongi/shared";
+import { API_ROUTES, AppError } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
@@ -29,8 +29,9 @@ export function GateContainer() {
           const me = await queryClient.fetchQuery<Me>({ queryKey: meKey, queryFn: () => api.call(API_ROUTES.meGet) });
           destination = nextOnboardingRoute(me, await push.hasAsked());
         }
-      } catch {
-        // 세션이 거절됐으면 api 클라이언트의 onAuthRequired가 이미 Start로 보냈다. 그 밖의 읽기 실패는 대화 탭
+      } catch (error) {
+        // 저장된 세션이 만료됐으면(AUTH_REQUIRED) Start에 둔다 (onAuthRequired가 세션을 지웠다). 그 밖의 읽기 실패는 대화 탭
+        if (error instanceof AppError && error.code === "AUTH_REQUIRED") destination = "/start";
       }
       if (cancelled) return;
       router.replace(destination as "/");

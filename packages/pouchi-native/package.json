@@ -2,7 +2,7 @@
   "name": "@yongi/pouchi-native",
   "version": "0.0.0",
   "private": true,
-  "description": "파우치 네이티브 모듈의 JS API (docs/wiki/tech/app/pouchi-native.md). 지금은 목 구현만",
+  "description": "파우치 네이티브 모듈의 JS API (docs/wiki/tech/app/pouchi-native.md). 기본 구현은 NOT_IMPLEMENTED, 목은 ./mock (시험, 개발 목 모드)",
   "main": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",

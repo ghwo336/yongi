@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { API_ROUTES } from "@yongi/shared";
 import type { RequestBody } from "@yongi/shared";
+import { resetSendMessageState } from "../../chat/hooks/use-send-message";
 import { useServices } from "../../../lib/services";
 
 /** POST /auth/pouchi/session. 응답의 세션 토큰을 secure-store에 저장한다 (structure.md "세션"). 파우치 창은 컨테이너가 먼저 연다. */
@@ -36,6 +37,7 @@ export function useLogout() {
       }
       await session.clear();
       queryClient.clear();
+      resetSendMessageState();
     },
   });
 }

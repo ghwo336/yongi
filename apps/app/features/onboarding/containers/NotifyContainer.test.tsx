@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
 import { act } from "@testing-library/react-native";
-import { emitBeforeRemove, pressAndroidBack, mockRouter, resetRouter } from "../../../testing/router";
+import { emitRemove, pressAndroidBack, mockRouter, resetRouter } from "../../../testing/router";
 import { NotifyContainer } from "./NotifyContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
@@ -53,10 +53,11 @@ describe("NotifyContainer", () => {
 
   it("안드로이드 뒤로, iOS 쓸기는 나중에와 같다 (OS 창 없이 다음으로)", async () => {
     const app = await renderNotify(meReply({ verified: true, species: "flower", yongiName: "꽃용이", awake: true }));
-    expect(emitBeforeRemove("GO_BACK")).toBe(true);
+    await act(async () => void emitRemove("GO_BACK"));
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/"));
     await act(async () => pressAndroidBack());
     expect(app.push.requestPermission).not.toHaveBeenCalled();
     expect(mockRouter.dismissAll).toHaveBeenCalled();
+    expect(emitRemove("REPLACE").blocked).toBe(false);
   });
 });
