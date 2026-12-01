@@ -1,13 +1,14 @@
-import { Controller, Inject, Req, Res } from "@nestjs/common";
+import { Controller, Inject, Logger, Req, Res } from "@nestjs/common";
 import { API_ROUTES } from "@yongi/shared";
 import type { ChatHistoryItem } from "@yongi/shared";
 import type { Request, Response } from "express";
-import { Api, RouteQuery } from "../../common/api.decorator";
+import { Api, RouteBody, RouteQuery } from "../../common/api.decorator";
 import { CurrentUser } from "../../common/guards/auth-user";
 import type { AuthUser } from "../../common/guards/auth-user";
 import { ChatStreamHub } from "./chat-stream.hub";
 import type { StreamItem } from "./chat-stream.hub";
 import { ChatService } from "./chat.service";
+import type { ReplyFrame } from "./chat.service";
 
 export const HEARTBEAT_MS = 15_000;
 
@@ -21,6 +22,39 @@ export class ChatController {
   @Api(API_ROUTES.chatHistory)
   history(@CurrentUser() user: AuthUser, @RouteQuery(API_ROUTES.chatHistory) query: { cursor?: string; since?: string }): Promise<{ messages: ChatHistoryItem[]; nextCursor?: string }> {
     return this.chat.history(user.userId, query);
+  }
+
+  /**
+   * 사용자 말 하나와 그 답 (이 요청의 SSE). 첫 프레임이 나오기 전의 오류(검증, 모델 오류)는 일반 JSON 오류 응답이다.
+   * 글이 나온 뒤에 모델이 끊기면 연결을 끊는다 (앱은 네트워크 오류로 보고 같은 clientMessageId로 사람이 다시 보낼 수 있다).
+   * 받는 쪽이 먼저 끊어도 답은 끝까지 만들어 저장한다.
+   */
+  @Api(API_ROUTES.chatMessages)
+  async send(@CurrentUser() user: AuthUser, @RouteBody(API_ROUTES.chatMessages) body: { text: string; clientMessageId: string; contextErrandId?: string }, @Res() res: Response): Promise<void> {
+    const frames = this.chat.reply(user.userId, body);
+    const first = await frames.next(); // 여기서 던지면 SSE를 열기 전이라 필터가 JSON 오류로 답한다
+    res.status(200).set({
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    res.flushHeaders();
+    const write = (frame: ReplyFrame): void => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write((frame.eventId === undefined ? "" : "id: " + frame.eventId + "\n") + "data: " + JSON.stringify(frame.event) + "\n\n");
+    };
+    try {
+      let step = first;
+      while (!step.done) {
+        write(step.value);
+        step = await frames.next();
+      }
+      res.end();
+    } catch (error) {
+      new Logger("Chat").warn("답을 끝내지 못했다: " + (error instanceof Error ? error.message : String(error)));
+      res.destroy();
+    }
   }
 
   /**
