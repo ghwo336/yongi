@@ -79,22 +79,35 @@ export class PaymentService {
 
   /** 서명 지시 (길 NA): 파우치 서명 요청을 만들고 요약 줄을 붙인다. `errandRef`가 멱등 키라 같은 심부름은 같은 요청이다. */
   async buildPaySign(input: SignStepInput): Promise<SignStep> {
-    const call = this.payCall(input);
-    const request = await this.pouchi.createSignRequest({
-      to: call.to,
-      value: call.value,
-      data: call.data,
+    return this.buildSign(this.payCall(input), {
       idempotencyKey: input.errandRef,
       title: input.title,
-    });
-    return {
-      sign: { mode: "request", requestId: request.requestId, title: input.title, expiresAtMs: request.expiresAtMs },
       summary: [
         { label: "받는 곳", value: input.payeeLabel },
         { label: "무엇", value: input.what },
         { label: "금액", value: formatWon(input.amountAokrw), tone: "strong", divider: true },
       ],
+    });
+  }
+
+  /**
+   * 호출 하나를 서명 지시로 (길 NA). 결제 말고 깨우기, 한도 바꾸기, 멈춤도 같은 길이다 (agents, perms가 부른다).
+   * 길 NB가 열리면 이 함수만 `mode: 'calls'`를 주는 갈래가 늘어난다 (payment-flow.md 확장 지점).
+   */
+  async buildSign(
+    call: { to: Address; data: Hex; value: bigint },
+    options: { idempotencyKey: string; title: string; summary: FactLine[] },
+  ): Promise<SignStep> {
+    const request = await this.pouchi.createSignRequest({ ...call, idempotencyKey: options.idempotencyKey, title: options.title });
+    return {
+      sign: { mode: "request", requestId: request.requestId, title: options.title, expiresAtMs: request.expiresAtMs },
+      summary: options.summary,
     };
+  }
+
+  /** 서명 요청 상태 (agents가 다시 시도할 때 거절, 기한 지난 요청을 새 키로 바꾸는 데 쓴다). */
+  async signingStatus(requestId: string): Promise<"pending" | "approved" | "rejected" | "expired"> {
+    return (await this.pouchi.getSigningRequest(requestId)).status;
   }
 
   /**
@@ -103,7 +116,7 @@ export class PaymentService {
    * 같은 심부름의 판정은 몇 번 해도 같다. 새 요청, 새 결제를 만들지 않는다.
    */
   async judge(input: JudgeInput): Promise<Judgement> {
-    const signing = await this.signingStatus(input);
+    const signing = await this.requestStatusOf(input);
     if (signing === "rejected") return { outcome: "failed", code: "POUCHI_USER_CANCELLED", reason: "서명을 거절했다" };
 
     const payment = await this.chain.router.payment(input.errandRef);
@@ -166,7 +179,7 @@ export class PaymentService {
     };
   }
 
-  private async signingStatus(input: JudgeInput): Promise<"pending" | "approved" | "rejected" | "expired" | "none"> {
+  private async requestStatusOf(input: JudgeInput): Promise<"pending" | "approved" | "rejected" | "expired" | "none"> {
     try {
       if (input.resultHandle !== undefined) return (await this.pouchi.completeBridgeResult(input.resultHandle)).status;
       if (input.requestId !== undefined) return (await this.pouchi.getSigningRequest(input.requestId)).status;

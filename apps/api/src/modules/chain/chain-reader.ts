@@ -76,6 +76,11 @@ export class ChainReader {
     return address;
   }
 
+  /** ERC-8004 IdentityRegistry 주소 (shared config). 깨우기 호출의 받는 곳. */
+  identityRegistryAddress(): Address {
+    return this.settings.config.contracts.identityRegistry;
+  }
+
   async balance(address: Address): Promise<bigint> {
     return this.client.getBalance({ address });
   }
