@@ -447,9 +447,12 @@ class R2Test(unittest.TestCase):
                 "apps/api/src/c.ts": "const operatorPrivateKey = cfg.key;\n",
                 "apps/api/src/d.ts": "const w = createWalletClient({ account });\n",
                 "apps/api/src/e.ts": "await wallet.signMessage('x');\n",
+                "apps/api/src/f.ts": "await bundler.sendUserOperation(op);\n",
+                "apps/api/src/g.ts": "const a = signAuthorization(x);\n",
+                "apps/api/src/h.ts": "const a = toAccount(x);\n",
             }
         )
-        self.assertEqual(sorted(v[1] for v in verify.rule_r2(root)), ["apps/api/src/" + n + ".ts" for n in "abcde"])
+        self.assertEqual(sorted(v[1] for v in verify.rule_r2(root)), ["apps/api/src/" + n + ".ts" for n in "abcdefgh"])
 
     def test_reads_tests_and_other_folders_pass(self) -> None:
         root = make_repo(
@@ -519,6 +522,21 @@ class R9Test(unittest.TestCase):
             "apps/api/src/modules/calls/c.ts",
             "apps/api/src/modules/errand-actions/b.ts",
             "apps/api/src/modules/payment/a.ts",
+        ])
+
+    def test_agents_perms_pouchi_are_scanned_and_retry_limit_zero_is_allowed(self) -> None:
+        root = make_repo(
+            {
+                "apps/api/src/modules/agents/a.ts": "jobs.register('x', h, { retryLimit: 3 });\n",
+                "apps/api/src/modules/perms/b.ts": "const retries = 2;\n",
+                "apps/api/src/modules/pouchi/c.ts": "await withBackoff(f);\n",
+                "apps/api/src/modules/agents/ok.ts": "jobs.register('x', h, { retryLimit: 0 });\n",
+            }
+        )
+        self.assertEqual(sorted(v[1] for v in verify.rule_r9(root)), [
+            "apps/api/src/modules/agents/a.ts",
+            "apps/api/src/modules/perms/b.ts",
+            "apps/api/src/modules/pouchi/c.ts",
         ])
 
     def test_other_modules_tests_and_marked_lines_pass(self) -> None:

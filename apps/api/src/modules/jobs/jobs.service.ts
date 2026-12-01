@@ -21,6 +21,20 @@ export type JobsTuning = { pollingIntervalSeconds?: number };
 
 export const DEFAULT_RETRY_LIMIT = 5;
 
+/**
+ * 돈과 전화를 다루는 작업은 자동 재시도하지 않는다 (CLAUDE.md 9). 이름이 payment., calls.로 시작하면 재시도 횟수가 0이다.
+ * (미뤄 건 전화 `calls.scheduled` 같은 작업. 실패하면 사람이 다시 누를 때만 다시 한다.) 처리기를 등록하는 쪽이든 넣기만 하는 쪽이든 같은 규칙이다.
+ */
+export const NO_RETRY_JOB_PREFIXES: readonly string[] = ["payment.", "calls."];
+
+export function retryLimitFor(name: string, requested?: number): number {
+  if (NO_RETRY_JOB_PREFIXES.some((p) => name.startsWith(p))) {
+    if (requested !== undefined && requested > 0) throw new Error("결제, 전화 작업은 자동 재시도하지 않는다: " + name);
+    return 0;
+  }
+  return requested ?? DEFAULT_RETRY_LIMIT;
+}
+
 type Registered = { handler: JobHandler<unknown>; options: JobOptions; started: boolean };
 
 /**
@@ -45,6 +59,7 @@ export class JobsService implements OnApplicationBootstrap, OnApplicationShutdow
   /** 작업 처리기를 등록한다. 이름마다 하나. 시작 뒤에 등록해도 바로 일을 받는다. */
   register<P>(name: string, handler: JobHandler<P>, options: JobOptions = {}): void {
     if (this.handlers.has(name)) throw new Error("이미 등록된 작업 이름: " + name);
+    retryLimitFor(name, options.retryLimit);
     const entry: Registered = { handler: handler as JobHandler<unknown>, options, started: false };
     this.handlers.set(name, entry);
     if (this.boss !== undefined && this.config.worker) void this.startWorker(name, entry);
@@ -113,7 +128,7 @@ export class JobsService implements OnApplicationBootstrap, OnApplicationShutdow
     if (this.queues.has(name)) return;
     await boss.createQueue(name, {
       policy: "short",
-      retryLimit: options.retryLimit ?? DEFAULT_RETRY_LIMIT,
+      retryLimit: retryLimitFor(name, options.retryLimit),
       retryDelay: options.retryDelaySec ?? 2,
       retryBackoff: true,
     });
@@ -126,7 +141,7 @@ export class JobsService implements OnApplicationBootstrap, OnApplicationShutdow
     const boss = this.boss;
     await this.ensureQueue(boss, name, entry.options);
     if (entry.options.cron !== undefined) await boss.schedule(name, entry.options.cron, { key: name, payload: {} });
-    const retryLimit = entry.options.retryLimit ?? DEFAULT_RETRY_LIMIT;
+    const retryLimit = retryLimitFor(name, entry.options.retryLimit);
     await boss.work<{ key: string; payload: unknown }>(
       name,
       { includeMetadata: true, ...(this.tuning?.pollingIntervalSeconds === undefined ? {} : { pollingIntervalSeconds: this.tuning.pollingIntervalSeconds }) },

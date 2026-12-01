@@ -4,7 +4,7 @@ import { createTestDb } from "../../../test/db";
 import type { TestDb } from "../../../test/db";
 import { testConfig } from "../../../test/config";
 import { sleep, waitFor } from "../../../test/wait";
-import { JobsService } from "./jobs.service";
+import { JobsService, retryLimitFor } from "./jobs.service";
 
 describe("JobsService (실제 Postgres, pg-boss)", () => {
   let t: TestDb;
@@ -135,6 +135,36 @@ describe("JobsService (실제 Postgres, pg-boss)", () => {
       const r = await t.pool.query("select cron from pgboss.schedule where name = 'test.cron'");
       return r.rows.length === 1 && r.rows[0].cron === "* * * * *";
     });
+  });
+
+  it("결제, 전화 작업(payment., calls.)은 재시도 횟수 0: 등록 없이 넣기만 하는 쪽도, 재시도를 요청하면 거절", async () => {
+    const apiSide = make(false);
+    await apiSide.enqueue("calls.scheduled", "c1", {});
+    await apiSide.enqueue("payment.check", "p1", {});
+    await apiSide.enqueue("notifications.other", "n1", {});
+    const rows = await t.pool.query("select name, retry_limit from pgboss.queue where name in ('calls.scheduled','payment.check','notifications.other') order by name");
+    expect(rows.rows).toEqual([
+      { name: "calls.scheduled", retry_limit: 0 },
+      { name: "notifications.other", retry_limit: 5 },
+      { name: "payment.check", retry_limit: 0 },
+    ]);
+    expect(() => make(true).register("calls.retrying", async () => undefined, { retryLimit: 3 })).toThrow(/자동 재시도/);
+    expect(retryLimitFor("payment.x", 0)).toBe(0);
+    expect(retryLimitFor("indexer.poll")).toBe(5);
+  });
+
+  it("전화 작업이 실패해도 다시 돌지 않는다 (사람이 다시 누를 때만)", async () => {
+    const jobs = make(true);
+    let runs = 0;
+    jobs.register("calls.failing", async () => {
+      runs += 1;
+      throw new Error("일부러 실패");
+    });
+    await jobs.onApplicationBootstrap();
+    await jobs.enqueue("calls.failing", "f1", {});
+    await waitFor(() => runs >= 1);
+    await sleep(3500);
+    expect(runs).toBe(1);
   });
 
   it("같은 이름의 처리기를 두 번 등록하면 던진다", () => {
