@@ -24,3 +24,6 @@ export function isAddress(value: unknown): value is Address {
 export function isHex32(value: unknown): value is Hex32 {
   return typeof value === "string" && HEX32_PATTERN.test(value);
 }
+
+/** 0x + 짝수 자리 16진수 (calldata). 빈 데이터는 "0x". */
+export const HexDataSchema = z.string().regex(/^0x([0-9a-fA-F]{2})*$/, "0x 뒤에 짝수 자리 16진수여야 한다");
