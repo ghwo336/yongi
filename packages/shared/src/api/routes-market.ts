@@ -17,7 +17,8 @@ import type { RouteDef } from "./route";
 export const PatchListingBodySchema = z.object({
   title: z.string().optional(),
   body: z.string().optional(),
-  priceShown: z.string().optional(),
+  /** 공개 가격. 거래 가격의 상한이라 금액 입력이다 (aokrw 10진 문자열). */
+  priceShown: AokrwStringSchema.optional(),
   /** 최저가. 본인만 쓰고 응답에 값이 없다 (aokrw 10진 문자열). */
   floor: AokrwStringSchema.optional(),
   area: z.string().optional(),

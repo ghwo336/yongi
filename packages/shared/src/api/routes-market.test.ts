@@ -12,6 +12,9 @@ describe("중고, 용이끼리 요청", () => {
     const body = { title: "자전거", floor: "40000000000000000000000", slots: ["토 오후"], photoIds: ["p1"] };
     expect(roundTrip(PatchListingBodySchema, body)).toEqual(body);
     expect(PatchListingBodySchema.safeParse({ floor: 40000 }).success).toBe(false);
+    expect(roundTrip(PatchListingBodySchema, { priceShown: "50000000000000000000000" })).toEqual({ priceShown: "50000000000000000000000" });
+    expect(PatchListingBodySchema.safeParse({ priceShown: "50,000원" }).success).toBe(false);
+    expect(PatchListingBodySchema.safeParse({ priceShown: 50000 }).success).toBe(false);
     expect(PatchListingBodySchema.safeParse({ floor: "4만 원" }).success).toBe(false);
   });
 
