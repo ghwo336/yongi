@@ -5,7 +5,8 @@ import { CommonModule } from "../../common/common.module";
 import type { Clock } from "../../common/clock";
 import { testConfig } from "../../../test/config";
 import { configModule } from "../../../test/harness";
-import { MOCK_LOGIN_PREFIX, MockPouchiAdapter } from "./mock-pouchi.adapter";
+import { POUCHI_MOCK_LOGIN_PREFIX, POUCHI_MOCK_RESULT_PREFIX } from "@yongi/shared";
+import { MOCK_LOGIN_PREFIX, MOCK_RESULT_PREFIX, MockPouchiAdapter } from "./mock-pouchi.adapter";
 import { PouchiModule } from "./pouchi.module";
 import { POUCHI_PORT } from "./pouchi.port";
 import type { PouchiPort } from "./pouchi.port";
@@ -17,6 +18,15 @@ function setup(): { port: MockPouchiAdapter; clock: { now: number } & Clock } {
   const clock = { now: 1_700_000_000_000, nowMs() { return this.now; } };
   return { port: new MockPouchiAdapter(clock), clock };
 }
+
+describe("서버 목과 앱 목이 같은 글 모양을 쓴다", () => {
+  it("접두사가 shared 값과 같고, 앱 목이 만드는 로그인 결과(mock-login:dev-1)를 받는다", async () => {
+    expect(MOCK_LOGIN_PREFIX).toBe(POUCHI_MOCK_LOGIN_PREFIX);
+    expect(MOCK_RESULT_PREFIX).toBe(POUCHI_MOCK_RESULT_PREFIX);
+    const { port } = setup();
+    await expect(port.verifyLogin({ kind: "session_handle", value: POUCHI_MOCK_LOGIN_PREFIX + "dev-1" })).resolves.toMatchObject({ walletAddress: expect.stringMatching(/^0x/) });
+  });
+});
 
 /** PouchiPort 계약 시험. beta8 구현도 같은 시험을 돌린다 (스파이크 N2 녹화로). */
 function contract(make: () => { port: PouchiPort & { approve(id: string, tx: `0x${string}`): void; reject(id: string): void }; clock: { now: number } }): void {

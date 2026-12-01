@@ -43,7 +43,7 @@ describe("WakeContainer", () => {
     await fireEvent.press(screen.getByRole("button", { name: "파우치로 깨우기" }));
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/"));
     expect(app.pouchi.calls.sign).toEqual([{ requestId: "req-1", title: "깨우기" }]);
-    expect(app.mockApi.requests.find((r) => r.key === "POST /api/agent/wake/complete")?.body).toEqual({ result: { resultHandle: "mock-result-req-1" } });
+    expect(app.mockApi.requests.find((r) => r.key === "POST /api/agent/wake/complete")?.body).toEqual({ result: { resultHandle: "mock-result:req-1" } });
   });
 
   it("진행 중에는 Waking 모양(상태 글, 버튼 없음), 단계 표시는 서버 상태대로", async () => {

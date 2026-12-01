@@ -24,7 +24,7 @@ describe("LoginContainer", () => {
     expect(screen.getByText("파우치에서 로그인해 주세요")).toBeTruthy();
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/verify"));
     expect(app.pouchi.calls.login).toBe(1);
-    expect(app.mockApi.requests.find((r) => r.key === "POST /api/auth/pouchi/session")?.body).toEqual({ kind: "session_handle", value: "mock-handle-1" });
+    expect(app.mockApi.requests.find((r) => r.key === "POST /api/auth/pouchi/session")?.body).toEqual({ kind: "session_handle", value: "mock-login:dev-1" });
     expect(app.session.get()).toBe("S1");
   });
 

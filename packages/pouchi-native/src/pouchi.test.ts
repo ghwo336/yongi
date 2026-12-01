@@ -26,7 +26,7 @@ describe("목 파우치", () => {
     const mock = createMockPouchi({ sign: ["approved", "rejected", "cancelled", "unknown", "throw"] });
     mock.configure(CONFIG);
     const input = { requestId: "r1", title: "t" };
-    await expect(mock.openSignRequest(input)).resolves.toEqual({ status: "approved", resultHandle: "mock-result-r1" });
+    await expect(mock.openSignRequest(input)).resolves.toEqual({ status: "approved", resultHandle: "mock-result:r1" });
     await expect(mock.openSignRequest(input)).resolves.toEqual({ status: "rejected" });
     await expect(mock.openSignRequest(input)).resolves.toEqual({ status: "cancelled" });
     await expect(mock.openSignRequest(input)).resolves.toEqual({ status: "unknown" });

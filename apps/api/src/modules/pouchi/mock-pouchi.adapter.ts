@@ -1,6 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { Address } from "@yongi/shared";
-import { AppError } from "@yongi/shared";
+import { AppError, POUCHI_MOCK_LOGIN_PREFIX, POUCHI_MOCK_RESULT_PREFIX } from "@yongi/shared";
 import { keccak256, toBytes } from "viem";
 import type { Hex } from "viem";
 import { CLOCK } from "../../common/clock";
@@ -9,8 +9,8 @@ import { uuidv7 } from "../../common/ids";
 import type { PouchiPort, SigningStatus } from "./pouchi.port";
 
 const SIGN_REQUEST_TTL_MS = 10 * 60 * 1000;
-export const MOCK_LOGIN_PREFIX = "mock-login:";
-export const MOCK_RESULT_PREFIX = "mock-result:";
+export const MOCK_LOGIN_PREFIX = POUCHI_MOCK_LOGIN_PREFIX;
+export const MOCK_RESULT_PREFIX = POUCHI_MOCK_RESULT_PREFIX;
 
 type StoredRequest = {
   requestId: string;

@@ -356,6 +356,10 @@ importers:
         version: 6.0.3
 
   packages/pouchi-native:
+    dependencies:
+      '@yongi/shared':
+        specifier: workspace:*
+        version: link:../shared
     devDependencies:
       '@react-native/jest-preset':
         specifier: 0.88.1

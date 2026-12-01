@@ -1,3 +1,4 @@
+import { POUCHI_MOCK_LOGIN_PREFIX, POUCHI_MOCK_RESULT_PREFIX } from "@yongi/shared";
 import { PouchiError } from "./types";
 import type { PouchiConfig, PouchiLoginResult, PouchiNative, SignRequestInput, SignRequestResult } from "./types";
 
@@ -62,7 +63,7 @@ export function createMockPouchi(options: MockPouchiOptions = {}, holdWindow = f
         if (next === "cancelled") throw new PouchiError("LOGIN_CANCELLED", "로그인 창을 닫았다");
         if (next) return next;
         handleSeq += 1;
-        return { kind: "session_handle", value: "mock-handle-" + String(handleSeq) };
+        return { kind: "session_handle", value: POUCHI_MOCK_LOGIN_PREFIX + "dev-" + String(handleSeq) };
       } finally {
         leaveWindow();
       }
@@ -74,7 +75,7 @@ export function createMockPouchi(options: MockPouchiOptions = {}, holdWindow = f
       try {
         const next = signQueue.shift() ?? "approved";
         if (next === "throw") throw new Error("mock sign failure");
-        return next === "approved" ? { status: next, resultHandle: "mock-result-" + input.requestId } : { status: next };
+        return next === "approved" ? { status: next, resultHandle: POUCHI_MOCK_RESULT_PREFIX + input.requestId } : { status: next };
       } finally {
         leaveWindow();
       }
