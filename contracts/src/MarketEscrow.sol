@@ -45,6 +45,8 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
     uint64 public constant DISPUTE_WINDOW = 3 days;
     /// shipBy 는 열 때 이 시간 안이어야 한다 (아주 먼 기한으로 돈을 묶지 못하게).
     uint64 public constant MAX_SHIP_WINDOW = 30 days;
+    /// 열지 않은 결제는 이 시간이 지나면 누구나 구매자에게 돌려줄 수 있다.
+    uint64 public constant UNOPENED_REFUND_AFTER = 7 days;
 
     bytes32 public constant SETTLE_TYPEHASH = keccak256("Settle(bytes32 errandRef,bool toSeller,uint64 deadline)");
 
@@ -161,6 +163,22 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
         if (d.status != STATUS_FUNDED) revert WrongState();
         if (block.timestamp <= d.shipBy) revert TooEarly();
         _refundBuyer(errandRef, d);
+    }
+
+    /// 아직 열지 않은 거래(상태 0)의 돈을 결제 7일 뒤 원래 구매자에게 돌린다. 조건이 틀려 open 이 영영 안 되는 돈이 갇히지 않게.
+    /// 검사 순서: 1 아직 열리지 않았나(WrongState), 2 Router 결제가 Paid 이고 payee 가 이 컨트랙트인가(NotFunded),
+    /// 3 결제 시각 + 7일이 지났나(TooEarly). 효과 뒤 Router.refund 로 구매자에게 (TransferFailed).
+    /// 환불로 Router 결제가 Refunded 가 되므로 그 뒤에는 open 이 NotFunded 로 막힌다.
+    function refundUnopened(bytes32 errandRef) external nonReentrant {
+        if (deals[errandRef].status != STATUS_NONE) revert WrongState();
+        (address buyer,, address payee, uint128 amount, uint64 paidAt, uint8 status,) = router.payments(errandRef);
+        if (status != ROUTER_STATUS_PAID || payee != address(this)) revert NotFunded();
+        if (block.timestamp <= uint256(paidAt) + UNOPENED_REFUND_AFTER) revert TooEarly();
+        emit Refunded(errandRef, buyer, amount);
+        try router.refund{value: amount}(errandRef) {}
+        catch {
+            revert TransferFailed();
+        }
     }
 
     // ------------------------------------------------------------ 이의, 판정, 합의

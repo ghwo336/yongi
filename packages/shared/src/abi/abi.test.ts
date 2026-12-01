@@ -64,7 +64,7 @@ describe("marketEscrowAbi", () => {
     }
   });
 
-  it("ABI 오류는 대응표에 있거나 OpenZeppelin 상속 오류다 (위키 escrow.md의 일곱이 전부)", () => {
+  it("ABI 오류는 대응표에 있거나 OpenZeppelin 상속 오류다 (위키 escrow.md 오류 목록이 전부)", () => {
     const unknown = abiErrors.filter(
       (name) => !(name in ESCROW_ERROR_CODES) && !INHERITED_ERRORS.includes(name),
     );
@@ -76,16 +76,16 @@ describe("marketEscrowAbi", () => {
     expect(own).toEqual(Object.keys(ESCROW_ERROR_CODES).sort());
   });
 
-  it("상태 이동 이벤트가 위키(escrow.md)의 일곱이다", () => {
+  it("이벤트가 위키(escrow.md) 목록이다", () => {
     const events = marketEscrowAbi
       .filter((item) => item.type === "event")
       .map((item) => item.name);
-    for (const name of ["DealOpened", "Shipped", "Received", "Released", "Disputed", "Resolved", "Refunded"]) {
+    for (const name of ["DealOpened", "Shipped", "Received", "Released", "Disputed", "Resolved", "Refunded", "Settled", "OperatorSet", "ResolverSet"]) {
       expect(events).toContain(name);
     }
   });
 
-  it("함수가 위키(escrow.md) 표의 여덟이다", () => {
+  it("함수가 위키(escrow.md) 표와 같다", () => {
     const fns = marketEscrowAbi
       .filter((item) => item.type === "function")
       .map((item) => item.name);
@@ -98,9 +98,21 @@ describe("marketEscrowAbi", () => {
       "dispute",
       "resolve",
       "settleByBoth",
+      "refundUnopened",
     ]) {
       expect(fns).toContain(name);
     }
+  });
+
+  it("settleByBoth의 인자는 (errandRef, toSeller, deadline, sigBuyer, sigSeller)", () => {
+    const fn = marketEscrowAbi.find((item) => item.type === "function" && item.name === "settleByBoth");
+    expect(fn?.type === "function" ? fn.inputs.map((i) => i.name) : []).toEqual([
+      "errandRef",
+      "toSeller",
+      "deadline",
+      "sigBuyer",
+      "sigSeller",
+    ]);
   });
 
   it("open의 인자는 MarketTerms (errandRef, seller, amount, shipBy, listingHash)", () => {
