@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "description": "용이 서버 (NestJS). 돈과 지갑 키를 쥐지 않는다 (CLAUDE.md 절대 규칙 2)",
-  "scripts": {},
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
   "devDependencies": {
     "@nestjs/testing": "^12.6.3",
     "@types/express": "^5.0.6",

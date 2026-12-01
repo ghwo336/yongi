@@ -1,0 +1,72 @@
+import { z } from "zod";
+
+/**
+ * 환경 변수 이름의 원본은 apps/api/.env.example (+ pouchi.env.example)이다. 이 스키마는 그 이름을 검증한다.
+ * [필수]는 비면 뜨지 않고, [조건 필수]는 조건일 때만, [선택]은 비어도 뜬다 (기능을 부를 때 설정 없음 오류).
+ * 값이 정해진 변수(LLM_PROVIDER, POUCHI_ADAPTER, WORKER)는 허용 값 밖이면 뜨지 않는다.
+ */
+export const LLM_PROVIDERS = ["recorded"] as const;
+export const POUCHI_ADAPTERS = ["beta8", "mock"] as const;
+
+/** 빈 문자열은 없는 값으로 본다 (예시 파일은 이름만 있고 값이 비어 있다). */
+const blank = z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().optional());
+const required = z.preprocess(
+  (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+  z.string({ error: "필수 값이 비어 있다" }),
+);
+
+const shape = {
+    DATABASE_URL: required,
+    SESSION_SECRET: required,
+    PHONE_ENC_KEY: required,
+    LLM_PROVIDER: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+      z.enum(LLM_PROVIDERS, { error: "허용 값 밖이거나 비어 있다 (허용: " + LLM_PROVIDERS.join(", ") + ")" }),
+    ),
+    POUCHI_ADAPTER: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+      z.enum(POUCHI_ADAPTERS, { error: "허용 값 밖이거나 비어 있다 (허용: " + POUCHI_ADAPTERS.join(", ") + ")" }),
+    ),
+    LLM_API_KEY: blank,
+    LLM_MODEL: blank,
+    BRIDGE_SHARED_SECRET: blank,
+    GOOGLE_OAUTH_CLIENT_SECRET: blank,
+    GOOGLE_OAUTH_CLIENT_ID: blank,
+    CONNECTION_TOKEN_KEY: blank,
+    TRANSPORT_TIMETABLE_API_KEY: blank,
+    EXPO_ACCESS_TOKEN: blank,
+    ADMIN_API_KEY: blank,
+    CALL_BRIDGE_URL: blank,
+    PHOTO_STORE_ENDPOINT: blank,
+    PHOTO_STORE_BUCKET: blank,
+    PHOTO_STORE_ACCESS_KEY: blank,
+    PHOTO_STORE_SECRET_KEY: blank,
+    /** apps/api/pouchi.env.example (.env.pouchi). POUCHI_ADAPTER=beta8일 때만 필수. */
+    POUCHI_TENANT_ID: blank,
+    POUCHI_APP_KEY: blank,
+    WORKER: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+      z.enum(["1"], { error: "비우거나 1만 허용" }).optional(),
+    ),
+};
+
+/** 스키마가 아는 환경 변수 이름. 예시 파일의 이름과 맞는지 시험이 본다. */
+export const ENV_NAMES: readonly string[] = Object.keys(shape);
+
+export const EnvSchema = z
+  .object(shape)
+  .superRefine((env, ctx) => {
+    const need = (name: keyof typeof env, why: string): void => {
+      if (env[name] === undefined) ctx.addIssue({ code: "custom", path: [name], message: "필수 값이 비어 있다 (" + why + ")" });
+    };
+    if (env.LLM_PROVIDER !== "recorded") {
+      need("LLM_API_KEY", "LLM_PROVIDER가 recorded가 아닐 때");
+      need("LLM_MODEL", "LLM_PROVIDER가 recorded가 아닐 때");
+    }
+    if (env.POUCHI_ADAPTER === "beta8") {
+      need("POUCHI_TENANT_ID", "POUCHI_ADAPTER=beta8일 때");
+      need("POUCHI_APP_KEY", "POUCHI_ADAPTER=beta8일 때");
+    }
+  });
+
+export type Env = z.infer<typeof EnvSchema>;
