@@ -44,4 +44,14 @@ describe("세션 문지기", () => {
     await renderWithApp(<GateContainer />, app);
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/"));
   });
+
+  it("저장된 세션이 만료됐으면 Start에서 끝나고 대화 탭으로 가지 않는다", async () => {
+    const app = createTestApp({ handlers: { "GET /api/me": { status: 401, body: { error: { code: "AUTH_REQUIRED", message: "x" } } } } });
+    await app.session.set("expired-token");
+    await renderWithApp(<GateContainer />, app);
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/start"));
+    expect(app.onAuthRequired).toHaveBeenCalledTimes(1);
+    expect(mockRouter.replace).not.toHaveBeenCalledWith("/");
+    expect(mockRouter.replace.mock.calls.every((call) => call[0] === "/start")).toBe(true);
+  });
 });
