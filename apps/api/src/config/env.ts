@@ -5,7 +5,10 @@ import { z } from "zod";
  * [필수]는 비면 뜨지 않고, [조건 필수]는 조건일 때만, [선택]은 비어도 뜬다 (기능을 부를 때 설정 없음 오류).
  * 값이 정해진 변수(LLM_PROVIDER, POUCHI_ADAPTER, WORKER)는 허용 값 밖이면 뜨지 않는다.
  */
-export const LLM_PROVIDERS = ["recorded"] as const;
+export const LLM_PROVIDERS = ["recorded", "openai"] as const;
+export type LlmProviderName = (typeof LLM_PROVIDERS)[number];
+export const REASONING_EFFORTS = ["none", "low", "medium", "high"] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 export const POUCHI_ADAPTERS = ["beta8", "mock"] as const;
 
 /** 빈 문자열은 없는 값으로 본다 (예시 파일은 이름만 있고 값이 비어 있다). */
@@ -29,6 +32,11 @@ const shape = {
     ),
     LLM_API_KEY: blank,
     LLM_MODEL: blank,
+    /** [선택] 비면 low. 허용 값 밖이면 뜨지 않는다. */
+    LLM_REASONING_EFFORT: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+      z.enum(REASONING_EFFORTS, { error: "허용 값 밖이다 (허용: " + REASONING_EFFORTS.join(", ") + ", 비우면 low)" }).default("low"),
+    ),
     BRIDGE_SHARED_SECRET: blank,
     GOOGLE_OAUTH_CLIENT_SECRET: blank,
     GOOGLE_OAUTH_CLIENT_ID: blank,

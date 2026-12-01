@@ -1,11 +1,12 @@
 import { DatabaseEnvSchema, EnvSchema } from "./env";
+import type { LlmProviderName, ReasoningEffort } from "./env";
 
 /** 서버가 읽는 설정. process.env는 이 파일(과 main.ts)만 읽는다. */
 export type AppConfig = {
   databaseUrl: string;
   sessionSecret: string;
   phoneEncKey: string;
-  llm: { provider: "recorded"; apiKey?: string; model?: string };
+  llm: { provider: LlmProviderName; apiKey?: string; model?: string; reasoningEffort: ReasoningEffort };
   pouchi: { adapter: "beta8" | "mock"; tenantId?: string; appKey?: string };
   bridge: { sharedSecret?: string; url?: string };
   adminApiKey?: string;
@@ -38,7 +39,7 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     databaseUrl: e.DATABASE_URL,
     sessionSecret: e.SESSION_SECRET,
     phoneEncKey: e.PHONE_ENC_KEY,
-    llm: { provider: e.LLM_PROVIDER, apiKey: e.LLM_API_KEY, model: e.LLM_MODEL },
+    llm: { provider: e.LLM_PROVIDER, apiKey: e.LLM_API_KEY, model: e.LLM_MODEL, reasoningEffort: e.LLM_REASONING_EFFORT },
     pouchi: { adapter: e.POUCHI_ADAPTER, tenantId: e.POUCHI_TENANT_ID, appKey: e.POUCHI_APP_KEY },
     bridge: { sharedSecret: e.BRIDGE_SHARED_SECRET, url: e.CALL_BRIDGE_URL },
     adminApiKey: e.ADMIN_API_KEY,

@@ -6,7 +6,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     databaseUrl: "postgres://yongi_test:yongi_test@127.0.0.1:54329/yongi_test",
     sessionSecret: "test-session-secret",
     phoneEncKey: "test-phone-key",
-    llm: { provider: "recorded" },
+    llm: { provider: "recorded", reasoningEffort: "low" },
     pouchi: { adapter: "mock" },
     bridge: { sharedSecret: "test-bridge-secret" },
     adminApiKey: "test-admin-key",

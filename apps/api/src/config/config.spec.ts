@@ -17,6 +17,37 @@ function without(name: string): Record<string, string> {
   return copy;
 }
 
+describe("LLM_PROVIDER=openai", () => {
+  const OPENAI = { ...GOOD, LLM_PROVIDER: "openai" };
+  it("키와 모델이 있으면 설정이 된다", () => {
+    const cfg = loadConfig({ ...OPENAI, LLM_API_KEY: "k", LLM_MODEL: "m" });
+    expect(cfg.llm).toEqual({ provider: "openai", apiKey: "k", model: "m", reasoningEffort: "low" });
+  });
+  it("추론 세기는 비우면 low, 허용 값은 그대로", () => {
+    const base = { ...OPENAI, LLM_API_KEY: "k", LLM_MODEL: "m" };
+    expect(loadConfig(base).llm.reasoningEffort).toBe("low");
+    expect(loadConfig({ ...base, LLM_REASONING_EFFORT: "" }).llm.reasoningEffort).toBe("low");
+    for (const v of ["none", "low", "medium", "high"]) expect(loadConfig({ ...base, LLM_REASONING_EFFORT: v }).llm.reasoningEffort).toBe(v);
+  });
+  it("추론 세기가 허용 값 밖이면 그 이름을 말하고 뜨지 않는다", () => {
+    try {
+      loadConfig({ ...OPENAI, LLM_API_KEY: "k", LLM_MODEL: "m", LLM_REASONING_EFFORT: "max" });
+      expect.unreachable("던져야 한다");
+    } catch (e) {
+      expect((e as ConfigError).names).toEqual(["LLM_REASONING_EFFORT"]);
+    }
+  });
+  it.each(["LLM_API_KEY", "LLM_MODEL"])("%s가 비면 그 이름을 말하고 뜨지 않는다", (name) => {
+    const env: Record<string, string> = { ...OPENAI, LLM_API_KEY: "k", LLM_MODEL: "m", [name]: "" };
+    try {
+      loadConfig(env);
+      expect.unreachable("던져야 한다");
+    } catch (e) {
+      expect((e as ConfigError).names).toEqual([name]);
+    }
+  });
+});
+
 describe("loadConfig", () => {
   it("필수 값이 다 있으면 설정을 만든다 (선택 값은 비어도 된다)", () => {
     const cfg = loadConfig({ ...GOOD, ADMIN_API_KEY: "", WORKER: "" });
