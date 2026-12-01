@@ -1,0 +1,35 @@
+import { useContext } from "react";
+import type { ReactNode } from "react";
+import { Pressable, Text, View } from "react-native";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+import { Icon } from "../Icon";
+import { BACK_ICON_SIZE, styles } from "./TopBar.styles";
+
+export type TopBarProps = {
+  title?: string;
+  onBack?: () => void;
+  backLabel?: string;
+  right?: ReactNode;
+};
+
+/** 쌓이는 화면 머리. 안전 영역(위)은 이 부품이 맡는다. onBack이 없으면 뒤로 버튼을 그리지 않고 머리 높이는 그대로. */
+export function TopBar({ title, onBack, backLabel, right }: TopBarProps) {
+  const insets = useContext(SafeAreaInsetsContext);
+  return (
+    <View testID="top-bar" style={[styles.bar, { paddingTop: insets?.top ?? 0 }]}>
+      {onBack ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} style={styles.back}>
+          <Icon name="back" size={BACK_ICON_SIZE} />
+        </Pressable>
+      ) : null}
+      {title ? (
+        <Text accessibilityRole="header" style={styles.title}>
+          {title}
+        </Text>
+      ) : (
+        <View style={styles.spacer} />
+      )}
+      {right ?? null}
+    </View>
+  );
+}

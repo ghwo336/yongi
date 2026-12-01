@@ -1,0 +1,19 @@
+import { AccessibilityInfo } from "react-native";
+import { render, screen } from "@testing-library/react-native";
+import { color } from "../../tokens";
+import { Banner } from "./Banner";
+
+describe("Banner", () => {
+  test("나타날 때 글을 읽어 준다", async () => {
+    const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
+    await render(<Banner icon="offline" text="인터넷이 끊겼어요" />);
+    expect(announce).toHaveBeenCalledWith("인터넷이 끊겼어요");
+    expect(screen.getByTestId("banner").props.accessibilityLiveRegion).toBe("polite");
+    announce.mockRestore();
+  });
+
+  test("검정 띠", async () => {
+    await render(<Banner text="가" />);
+    expect(screen.getByTestId("banner")).toHaveStyle({ backgroundColor: color.ink });
+  });
+});
