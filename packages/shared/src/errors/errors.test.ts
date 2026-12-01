@@ -5,6 +5,8 @@ import {
   CONNECTOR_ERROR_CODES,
   ESCROW_ERROR_CODES,
   PCL_ERROR_CODES,
+  PCL_ERROR_SELECTOR_CODES,
+  codeForPclSelector,
   ROUTER_ERROR_CODES,
   codeForChainError,
   codeForConnectorError,
@@ -43,6 +45,14 @@ describe("체인 오류 대응표 (errors.md 표 전부)", () => {
       NotResolver: "INTERNAL",
       TransferFailed: "INTERNAL",
     });
+  });
+
+  it("PCL 선택자 0x7365bf4c는 CHAIN_LIMIT_UNSET", () => {
+    expect(PCL_ERROR_SELECTOR_CODES["0x7365bf4c"]).toBe("CHAIN_LIMIT_UNSET");
+    expect(codeForPclSelector("0x7365bf4c")).toBe("CHAIN_LIMIT_UNSET");
+    expect(codeForPclSelector("0x7365BF4C" + "00".repeat(32))).toBe("CHAIN_LIMIT_UNSET");
+    expect(codeForPclSelector("0xdeadbeef")).toBeUndefined();
+    expect(codeForPclSelector("")).toBeUndefined();
   });
 
   it("PCL 이름과 연결 오류", () => {

@@ -47,6 +47,22 @@ export const PCL_ERROR_CODES = {
 } as const satisfies Record<string, AppErrorCode>;
 export type PclErrorName = keyof typeof PCL_ERROR_CODES;
 
+/**
+ * 이름 없이 오는 되돌림 4바이트 선택자 → AppErrorCode (errors.md CHAIN_LIMIT_UNSET 줄: "empty metadata value", 0x7365bf4c).
+ * 1b에서 테스트넷 녹화 바이트로 다시 맞춘다. (확인 필요: 마루 코어)
+ */
+export const PCL_ERROR_SELECTOR_CODES = {
+  "0x7365bf4c": "CHAIN_LIMIT_UNSET",
+} as const satisfies Record<string, AppErrorCode>;
+
+/** 되돌림 데이터(0x...)의 앞 4바이트로 PCL 오류를 찾는다. 모르면 undefined. */
+export function codeForPclSelector(revertData: string): AppErrorCode | undefined {
+  const selector = revertData.slice(0, 10).toLowerCase();
+  return Object.hasOwn(PCL_ERROR_SELECTOR_CODES, selector)
+    ? (PCL_ERROR_SELECTOR_CODES as Record<string, AppErrorCode>)[selector]
+    : undefined;
+}
+
 /** ConnectorError → AppErrorCode (errors.md "연결 오류"). */
 export const CONNECTOR_ERROR_CODES = {
   UNAVAILABLE: "SERVICE_UNAVAILABLE",
