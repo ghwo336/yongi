@@ -1,3 +1,4 @@
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 폴더는 없어진다.
 import { StyleSheet, Text } from "react-native";
 import type { TextStyle } from "react-native";
 import { color, fontFamily, fontSize } from "@yongi/ui";
@@ -20,6 +21,7 @@ export function ScreenDesc({ text, center, lineHeight = 23 }: { text: string; ce
 
 const bold: TextStyle["fontWeight"] = "700";
 
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
   title: { fontFamily, fontWeight: bold, color: color.ink },
   title2: { fontSize: fontSize.title2, lineHeight: 32, letterSpacing: -0.3 },

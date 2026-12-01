@@ -15,7 +15,7 @@ export type MockApi = {
   count(key: string): number;
 };
 
-export function createMockApi(handlers: Record<string, MockHandler> = {}, options: { token?: string | null } = {}): MockApi {
+export function createMockApi(handlers: Record<string, MockHandler> = {}, options: { token?: string | null; onAuthRequired?: () => void } = {}): MockApi {
   const table = { ...handlers };
   const requests: MockApi["requests"] = [];
   const fetchImpl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -32,6 +32,7 @@ export function createMockApi(handlers: Record<string, MockHandler> = {}, option
   const client = createApiClient({
     baseUrl: "https://api.test",
     getToken: () => (options.token === undefined ? "test-token" : options.token),
+    ...(options.onAuthRequired ? { onAuthRequired: options.onAuthRequired } : {}),
     fetchImpl: fetchImpl as unknown as typeof fetch,
   });
   return {

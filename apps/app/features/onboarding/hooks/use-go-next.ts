@@ -6,6 +6,7 @@ import { meKey } from "../../me/hooks/use-me";
 import type { Me } from "../../me/hooks/use-me";
 import { useServices } from "../../../lib/services";
 import { nextOnboardingRoute } from "../gate";
+import { leaveOnboarding } from "../leave-onboarding";
 import type { OnboardingRoute } from "../gate";
 
 export type GoNextOptions = {
@@ -27,7 +28,8 @@ export function useGoNext() {
       const asked = options.notificationsAsked ?? (await push.hasAsked());
       const route = nextOnboardingRoute(me, asked);
       const stack = !options.replace && (route === "/pick" || route === "/notify");
-      if (stack) router.push(route);
+      if (route === "/") leaveOnboarding(router);
+      else if (stack) router.push(route);
       else router.replace(route);
       return route;
     },

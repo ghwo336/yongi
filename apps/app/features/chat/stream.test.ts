@@ -20,7 +20,8 @@ function harness(history: (since: string) => ChatHistoryItem[]) {
     sinceCalls.push(since);
     return new Response(JSON.stringify({ messages: history(since) }), { status: 200 });
   });
-  const api = createApiClient({ baseUrl: "https://api.example", getToken: () => "tok", fetchImpl: fetchImpl as unknown as typeof fetch });
+  const onAuthRequired = jest.fn();
+  const api = createApiClient({ baseUrl: "https://api.example", getToken: () => "tok", onAuthRequired, fetchImpl: fetchImpl as unknown as typeof fetch });
   const requests: SseRequest[] = [];
   const scripts: ((request: SseRequest, onFrame: (f: SseFrame) => void) => Promise<void>)[] = [];
   const transport: SseTransport = (request, onFrame) => {
@@ -32,7 +33,7 @@ function harness(history: (since: string) => ChatHistoryItem[]) {
     state = chatReducer(state, action);
   };
   const controller = createChatStreamController({ api, transport, getState: () => state, dispatch, sleep: async () => undefined });
-  return { controller, requests, scripts, sinceCalls, getState: () => state, dispatch };
+  return { controller, onAuthRequired, requests, scripts, sinceCalls, getState: () => state, dispatch };
 }
 
 describe("대화 스트림", () => {
@@ -95,6 +96,7 @@ describe("대화 스트림", () => {
     h.controller.start();
     await flush();
     expect(h.requests).toHaveLength(1);
+    expect(h.onAuthRequired).toHaveBeenCalledTimes(1);
   });
 
   it("restart는 연결을 끊고 기록으로 메운 뒤 바로 다시 붙는다", async () => {

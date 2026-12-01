@@ -8,6 +8,7 @@ import { common } from "../../../copy/common";
 import { pick } from "../../../copy/Pick";
 import { KeyboardAvoider } from "../../../lib/keyboard";
 import { useMe, useUpdateMe } from "../../me/hooks/use-me";
+import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
 import { OnboardingFrame } from "../layout/OnboardingFrame";
 import { ScreenDesc, ScreenTitle } from "../layout/ScreenText";
@@ -22,6 +23,7 @@ const DEFAULT_SPECIES: Species = "flower";
  */
 export function PickContainer() {
   const router = useRouter();
+  const canGoBack = router.canGoBack();
   const me = useMe();
   const updateMe = useUpdateMe();
   const goNext = useGoNext();
@@ -53,12 +55,15 @@ export function PickContainer() {
     }
   };
 
+  // 게이트로 바로 왔으면(뒤로 없음) 안드로이드 뒤로를 무시한다 (PickGate). 뒤로가 있으면 기본 동작
+  useBackAction(() => undefined, !canGoBack);
+
   return (
     <YongiThemeProvider species={selected}>
       <KeyboardAvoider>
         <OnboardingFrame
           gap={22}
-          head={<TopBar backLabel={common.back} onBack={router.canGoBack() ? () => router.back() : undefined} />}
+          head={<TopBar backLabel={common.back} onBack={canGoBack ? () => router.back() : undefined} />}
           bottom={<BlockButton size="md" label={pick.cta} busy={saving} disabled={nameDraft.trim() === ""} onPress={() => void save()} />}
         >
           <View style={styles.intro}>
@@ -88,6 +93,7 @@ export function PickContainer() {
   );
 }
 
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
   intro: { gap: 8 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },

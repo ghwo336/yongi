@@ -19,6 +19,10 @@ export function createTokenBatcher(flush: (text: string) => void, schedule: (run
       scheduled = true;
       schedule(emit);
     },
+    /** 모아 둔 것을 버린다 (저장된 말이 왔으니 토큰 초안은 필요 없다). */
+    cancel(): void {
+      pending = "";
+    },
     /** 남은 것을 바로 내보낸다 (done, 스트림 끝). */
     flushNow(): void {
       emit();

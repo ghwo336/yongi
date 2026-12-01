@@ -1,7 +1,8 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
-import { mockRouter, resetRouter } from "../../../testing/router";
+import { act } from "@testing-library/react-native";
+import { emitBeforeRemove, pressAndroidBack, mockRouter, resetRouter } from "../../../testing/router";
 import { PickContainer } from "./PickContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
@@ -68,5 +69,19 @@ describe("PickContainer", () => {
     await waitFor(() => expect(screen.getByText("이름은 열 글자까지예요")).toBeTruthy());
     expect(mockRouter.push).not.toHaveBeenCalled();
     expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it("PickGate(뒤로 없음)에서는 안드로이드 뒤로와 쓸기를 무시한다. 로그아웃도 하지 않는다", async () => {
+    mockRouter.canGoBack.mockReturnValue(false);
+    const { app } = await renderPick();
+    await act(async () => pressAndroidBack());
+    await act(async () => undefined);
+    expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
+    expect(mockRouter.back).not.toHaveBeenCalled();
+  });
+
+  it("Pick(뒤로 있음)에서는 뒤로를 가로채지 않는다", async () => {
+    await renderPick();
+    expect(emitBeforeRemove("GO_BACK")).toBe(false);
   });
 });

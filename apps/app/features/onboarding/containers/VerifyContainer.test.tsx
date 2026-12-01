@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { meKey } from "../../me/hooks/use-me";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
-import { mockRouter, resetRouter } from "../../../testing/router";
+import { emitBeforeRemove, pressAndroidBack, focus, mockRouter, resetRouter } from "../../../testing/router";
 import { VerifyContainer } from "./VerifyContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
@@ -90,5 +90,29 @@ describe("VerifyContainer", () => {
     expect(app.mockApi.count("PATCH /api/me")).toBe(0);
     expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
     await act(async () => release());
+  });
+
+  it("안드로이드 뒤로와 iOS 쓸기도 로그아웃 후 Start", async () => {
+    const { app } = await renderVerify();
+    expect(emitBeforeRemove("REPLACE")).toBe(false);
+    expect(emitBeforeRemove("POP")).toBe(true);
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/start"));
+    expect(app.mockApi.count("POST /api/auth/logout")).toBe(1);
+  });
+
+  it("안드로이드 뒤로 버튼", async () => {
+    const { app } = await renderVerify();
+    await act(async () => pressAndroidBack());
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/start"));
+    expect(app.mockApi.count("POST /api/auth/logout")).toBe(1);
+  });
+
+  it("Pick 같은 다음 화면이 앞에 있으면 안드로이드 뒤로가 로그아웃하지 않는다 (화면이 앞에 있을 때만)", async () => {
+    focus.focused = false;
+    const { app } = await renderVerify();
+    await act(async () => pressAndroidBack());
+    await act(async () => undefined);
+    expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,5 @@
-import { configure, createMockPouchi, login, logout, openSignRequest, PouchiError, setPouchiNative } from "./index";
+import { configure, login, logout, openSignRequest, PouchiError, setPouchiNative, unavailablePouchi } from "./index";
+import { createMockPouchi } from "./mock";
 
 const FAKE_CHAIN = 7;
 const CONFIG = { apiUrl: "https://pouchi.example", tenantId: "tenant", returnUrl: "https://app.example/return", chainId: FAKE_CHAIN };
@@ -50,6 +51,16 @@ describe("목 파우치", () => {
     mock.configure(CONFIG);
     await mock.logout();
     expect(mock.calls.logout).toBe(1);
+  });
+});
+
+describe("기본 구현", () => {
+  it("네이티브가 없으면 모든 호출이 NOT_IMPLEMENTED (목으로 승인되지 않는다)", async () => {
+    setPouchiNative(unavailablePouchi);
+    configure(CONFIG);
+    await expect(login()).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
+    await expect(openSignRequest({ requestId: "r", title: "t" })).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
+    await expect(logout()).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
   });
 });
 

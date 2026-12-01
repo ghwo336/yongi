@@ -37,6 +37,8 @@ export type ApiClientOptions = {
 
 export type ApiClient = {
   call<R extends PlainRoute>(route: R, ...args: CallArgs<R>): Promise<ResponseBody<R>>;
+  /** 스트림이 401로 거절됐을 때 부른다. 토큰이 있을 때만 onAuthRequired를 부른다. */
+  notifyAuthRequired(): void;
   /** SSE 같은 스트림 요청의 주소, 방식, 머리글, 본문 (lib/sse.ts의 transport가 받는다). 본문은 계약 스키마로 검사한다. */
   streamRequest(
     route: RouteDef,
@@ -74,6 +76,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 
   async function call(route: PlainRoute, input: CallInput = {}): Promise<unknown> {
     const url = options.baseUrl + buildPath(route, input.params) + buildQuery(input.query);
+    // 토큰을 실어 보냈을 때만 401이 "세션 거절"이다 (세션을 읽기 전에 나간 요청의 401로 로그아웃하지 않는다)
+    const tokenSent = options.getToken() !== null;
     const requestHeaders = headers(input.idempotencyKey ? { [IDEMPOTENCY_KEY_HEADER]: input.idempotencyKey } : {});
     let body: string | undefined;
     if (route.body) {
@@ -86,13 +90,16 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     } catch (error) {
       throw new ApiNetworkError(error);
     }
-    if (!response.ok) throw await toAppError(response, options.onAuthRequired);
+    if (!response.ok) throw await toAppError(response, tokenSent ? options.onAuthRequired : undefined);
     if (route.response.status === 204) return undefined;
     return route.response.schema.parse(await response.json());
   }
 
   return {
     call: ((route: PlainRoute, input?: CallInput) => call(route, input)) as ApiClient["call"],
+    notifyAuthRequired() {
+      if (options.getToken() !== null) options.onAuthRequired?.();
+    },
     streamRequest(route, input = {}) {
       const url = options.baseUrl + buildPath(route) + buildQuery(input.query);
       const extra: Record<string, string> = {

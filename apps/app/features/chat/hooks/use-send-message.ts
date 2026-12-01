@@ -1,24 +1,42 @@
-import { API_ROUTES, ChatEventSchema } from "@yongi/shared";
-import { useCallback } from "react";
+import { API_ROUTES, AppError, ChatEventSchema } from "@yongi/shared";
+import { useCallback, useEffect, useRef } from "react";
 import { newClientMessageId } from "../../../lib/ids";
 import { useServices } from "../../../lib/services";
+import { SseHttpError } from "../../../lib/sse";
 import type { SseFrame } from "../../../lib/sse";
 import { useDraftStore } from "../store/draft-store";
 import { createTokenBatcher } from "../token-batcher";
 import { useChatDispatch } from "./use-chat-state";
 
 /**
+ * 네트워크 오류로 응답을 못 받은 보내기. 같은 글을 다시 보내면 같은 clientMessageId를 쓴다 (서버가 첫 결과를 돌려주고
+ * 새 말이 아니다, CLAUDE.md 9의 예외: 응답을 네트워크 오류로 못 받았을 때 같은 키로 다시 묻기). 사람이 다시 눌러야 한다.
+ */
+let lastNetworkFailure: { text: string; clientMessageId: string } | undefined;
+
+/**
  * 말 보내기 (`POST /chat/messages`, 응답은 이 요청의 SSE). 내 말풍선은 바로 그리고(clientMessageId), 토큰은 프레임마다 묶어
  * 용이 말 초안(draft)으로 늘려 그린다. 저장된 사건(id 줄)은 대화 캐시에 넣는다 (eventId로 멱등, 스트림과 겹쳐도 한 번).
- * 실패하면 내 말풍선은 그대로 두고 글을 입력칸에 되돌린다 (conversation.md "보내기"). 자동으로 다시 보내지 않는다.
+ * 저장된 말(say)이 오면 초안은 지운다. 실패하면 내 말풍선은 그대로 두고 글을 입력칸에 되돌린다 (conversation.md "보내기").
+ * 세션이 거절되면(401) onAuthRequired. 자동으로 다시 보내지 않는다. 화면이 사라지면 진행 중인 요청을 끊는다.
  */
 export function useSendMessage() {
   const { api, sse } = useServices();
   const dispatch = useChatDispatch();
+  const controllers = useRef(new Set<AbortController>());
+
+  useEffect(() => {
+    const open = controllers.current;
+    return () => {
+      for (const controller of open) controller.abort();
+      open.clear();
+    };
+  }, []);
 
   return useCallback(
     async (text: string): Promise<boolean> => {
-      const clientMessageId = newClientMessageId();
+      const clientMessageId = lastNetworkFailure?.text === text ? lastNetworkFailure.clientMessageId : newClientMessageId();
+      lastNetworkFailure = undefined;
       dispatch({ type: "userSent", clientMessageId, text });
       const batcher = createTokenBatcher((chunk) => dispatch({ type: "draftToken", text: chunk }));
       const onFrame = (frame: SseFrame): void => {
@@ -36,22 +54,35 @@ export function useSendMessage() {
           batcher.flushNow();
           return dispatch({ type: "draftClear" });
         }
+        // 저장된 말이 왔으니 토큰 초안은 그 말로 바뀐다 (겹쳐 보이지 않게 먼저 지운다)
+        if (event.type === "say") {
+          batcher.cancel();
+          dispatch({ type: "draftClear" });
+        }
         // 저장된 사건은 SSE 프레임의 id가 eventId
         if (frame.id !== undefined) dispatch({ type: "event", eventId: frame.id, event });
       };
+      const controller = new AbortController();
+      controllers.current.add(controller);
       try {
         const request = api.streamRequest(API_ROUTES.chatMessages, { body: { text, clientMessageId }, idempotencyKey: clientMessageId });
-        await sse({ ...request, signal: new AbortController().signal }, onFrame);
+        await sse({ ...request, signal: controller.signal }, onFrame);
         batcher.flushNow();
         dispatch({ type: "draftClear" });
         return true;
-      } catch {
-        batcher.flushNow();
+      } catch (error) {
+        if (controller.signal.aborted) return false; // 화면이 사라짐
+        batcher.cancel();
         dispatch({ type: "draftClear" });
         dispatch({ type: "sendFailed", clientMessageId });
+        if (error instanceof SseHttpError && error.status === 401) api.notifyAuthRequired();
+        const serverAnswered = error instanceof SseHttpError || error instanceof AppError;
+        if (!serverAnswered) lastNetworkFailure = { text, clientMessageId };
         const { draft, setDraft } = useDraftStore.getState();
         if (draft === "") setDraft(text);
         return false;
+      } finally {
+        controllers.current.delete(controller);
       }
     },
     [api, sse, dispatch],

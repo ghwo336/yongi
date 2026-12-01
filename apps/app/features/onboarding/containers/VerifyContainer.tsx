@@ -1,11 +1,12 @@
 import { BlockButton, IconPointList, TextButton, TopBar, YongiChip } from "@yongi/ui";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
-import { BackHandler, StyleSheet, View } from "react-native";
+import { useState } from "react";
+import { StyleSheet, View } from "react-native";
 import { common } from "../../../copy/common";
 import { verify } from "../../../copy/Verify";
 import { useServices } from "../../../lib/services";
 import { useUpdateMe } from "../../me/hooks/use-me";
+import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
 import { useIdentityComplete, useIdentityStart } from "../hooks/use-identity";
 import { useLogout } from "../hooks/use-session";
@@ -60,13 +61,8 @@ export function VerifyContainer() {
       router.replace("/start");
     });
 
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      void back();
-      return true;
-    });
-    return () => subscription.remove();
-  });
+  // 안드로이드 뒤로, iOS 쓸기, 머리의 뒤로 모두 로그아웃 후 Start (navigation.md)
+  useBackAction(() => void back());
 
   return (
     <OnboardingFrame
@@ -89,4 +85,5 @@ export function VerifyContainer() {
   );
 }
 
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({ intro: { gap: 10 } });

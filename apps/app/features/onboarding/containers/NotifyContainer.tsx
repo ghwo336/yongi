@@ -5,6 +5,7 @@ import { common } from "../../../copy/common";
 import { notify } from "../../../copy/Notify";
 import { useServices } from "../../../lib/services";
 import { useMe } from "../../me/hooks/use-me";
+import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
 import { usePushToken } from "../hooks/use-push-token";
 import { OnboardingFrame } from "../layout/OnboardingFrame";
@@ -40,6 +41,9 @@ export function NotifyContainer() {
     await goNext({ notificationsAsked: true });
   };
 
+  // 뒤로 버튼이 없다. 안드로이드 뒤로, iOS 쓸기는 "나중에" (navigation.md)
+  useBackAction(() => void later());
+
   return (
     <OnboardingFrame
       centered
@@ -60,4 +64,5 @@ export function NotifyContainer() {
   );
 }
 
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({ list: { alignSelf: "stretch" } });

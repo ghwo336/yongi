@@ -1,5 +1,6 @@
 import { getChainConfig } from "@yongi/shared";
-import { createMockPouchi, setPouchiNative } from "@yongi/pouchi-native";
+import { setPouchiNative } from "@yongi/pouchi-native";
+import { createMockPouchi } from "@yongi/pouchi-native/mock";
 import { configurePouchi, pouchi } from "./pouchi";
 
 describe("pouchi 어댑터", () => {
