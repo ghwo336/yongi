@@ -30,9 +30,9 @@ import { RecordedLlmProvider } from "./llm/recorded-llm.provider";
         if (config.llm.provider === "recorded") return new RecordedLlmProvider();
         if (config.llm.provider === "openai") {
           // 키와 모델은 설정이 이미 확인했다 (LLM_PROVIDER가 recorded가 아니면 필수)
-          const { apiKey, model, reasoningEffort } = config.llm;
+          const { apiKey, model, reasoningEffort, maxOutputTokens } = config.llm;
           if (apiKey === undefined || model === undefined) throw new Error("LLM_API_KEY, LLM_MODEL이 필요하다");
-          return new OpenAiLlmProvider({ apiKey, model, reasoningEffort });
+          return new OpenAiLlmProvider({ apiKey, model, reasoningEffort, maxOutputTokens });
         }
         throw new Error("지원하지 않는 LLM_PROVIDER: " + String(config.llm.provider));
       },

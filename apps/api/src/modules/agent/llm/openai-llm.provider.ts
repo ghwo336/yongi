@@ -7,6 +7,8 @@ export type OpenAiOptions = {
   model: string;
   /** 추론 세기 (LLM_REASONING_EFFORT, 설정이 기본 low로 채운다). */
   reasoningEffort: "none" | "low" | "medium" | "high";
+  /** 답 하나의 글 길이 상한 (LLM_MAX_OUTPUT_TOKENS). */
+  maxOutputTokens: number;
   /** 기본 https://api.openai.com/v1 (시험과 프록시용으로만 바꾼다). */
   baseUrl?: string;
   /** 요청 하나의 전체 시간 상한 (기본 60초). 넘으면 SERVICE_UNAVAILABLE. */
@@ -51,7 +53,17 @@ export class OpenAiLlmProvider implements LlmProvider {
       res = await this.doFetch(this.baseUrl + "/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json", authorization: "Bearer " + this.options.apiKey },
-        body: JSON.stringify({ model: this.options.model, reasoning_effort: this.options.reasoningEffort, messages, stream: true }),
+        body: JSON.stringify({
+          model: this.options.model,
+          // none은 추론을 모르는 모델용: 이 칸을 싣지 않는다
+          ...(this.options.reasoningEffort === "none" ? {} : { reasoning_effort: this.options.reasoningEffort }),
+          max_completion_tokens: this.options.maxOutputTokens,
+          // 공급자에 대화를 저장하지 않게 한다 (safety/privacy.md)
+          store: false,
+          stream_options: { include_usage: true },
+          messages,
+          stream: true,
+        }),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
@@ -66,6 +78,7 @@ export class OpenAiLlmProvider implements LlmProvider {
     if (res.body === null) throw unavailable("빈 응답");
 
     const decoder = new TextDecoder();
+    const state: ReadState = {};
     let buffer = "";
     try {
       for await (const part of res.body as unknown as AsyncIterable<Uint8Array>) {
@@ -74,9 +87,9 @@ export class OpenAiLlmProvider implements LlmProvider {
         while ((idx = buffer.indexOf("\n")) >= 0) {
           const line = buffer.slice(0, idx).replace(/\r$/, "");
           buffer = buffer.slice(idx + 1);
-          const out = readLine(line);
+          const out = readLine(line, state);
           if (out?.end === true) {
-            yield { type: "done" };
+            yield { type: "done", ...(state.finishReason === undefined ? {} : { finishReason: state.finishReason }), ...(state.usage === undefined ? {} : { usage: state.usage }) };
             return;
           }
           if (out?.text !== undefined) yield { type: "text", text: out.text };
@@ -106,17 +119,28 @@ async function errorCodeOf(res: Response): Promise<string | undefined> {
 }
 
 /** SSE 한 줄: 글 조각이면 text, 끝이면 end, 그 밖(주석, 빈 줄, 글 없는 조각)은 undefined. 중간 오류 프레임은 던진다. */
-function readLine(line: string): { text?: string; end?: boolean } | undefined {
+type ReadState = { finishReason?: string; usage?: { promptTokens: number; completionTokens: number } };
+
+function readLine(line: string, state: ReadState): { text?: string; end?: boolean } | undefined {
   if (!line.startsWith("data:")) return undefined;
   const data = line.slice(5).trim();
   if (data === "[DONE]") return { end: true };
-  let json: { choices?: { delta?: { content?: unknown } }[]; error?: { code?: unknown } };
+  let json: {
+    choices?: { delta?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }[];
+    usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } | null;
+    error?: { code?: unknown };
+  };
   try {
     json = JSON.parse(data);
   } catch {
     return undefined;
   }
   if (json.error !== undefined) throw unavailable("공급자 오류");
-  const content = json.choices?.[0]?.delta?.content;
+  const usage = json.usage;
+  if (usage && typeof usage.prompt_tokens === "number" && typeof usage.completion_tokens === "number") state.usage = { promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens };
+  const choice = json.choices?.[0];
+  if (typeof choice?.finish_reason === "string") state.finishReason = choice.finish_reason;
+  // 거절 글(refusal)도 사용자에게 보일 답 글이다
+  const content = typeof choice?.delta?.content === "string" && choice.delta.content !== "" ? choice.delta.content : choice?.delta?.refusal;
   return typeof content === "string" && content !== "" ? { text: content } : undefined;
 }

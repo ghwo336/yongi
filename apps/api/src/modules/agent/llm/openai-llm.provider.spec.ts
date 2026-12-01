@@ -18,7 +18,7 @@ async function collect(it: AsyncIterable<LlmChunk>): Promise<LlmChunk[]> {
 }
 
 function provider(fetchImpl: typeof fetch, extra: { timeoutMs?: number; reasoningEffort?: "none" | "low" | "medium" | "high" } = {}): OpenAiLlmProvider {
-  return new OpenAiLlmProvider({ apiKey: KEY, model: MODEL, reasoningEffort: "low", fetch: fetchImpl, ...extra });
+  return new OpenAiLlmProvider({ apiKey: KEY, model: MODEL, reasoningEffort: "low", maxOutputTokens: 123, fetch: fetchImpl, ...extra });
 }
 
 describe("OpenAiLlmProvider (가짜 fetch)", () => {
@@ -31,17 +31,35 @@ describe("OpenAiLlmProvider (가짜 fetch)", () => {
     await collect(p.stream(request));
     expect(seen?.url).toBe("https://api.openai.com/v1/chat/completions");
     const body = JSON.parse(String(seen?.init.body));
-    expect(body).toEqual({ model: MODEL, reasoning_effort: "low", stream: true, messages: [{ role: "system", content: "시스템" }, { role: "user", content: "안녕" }] });
+    expect(body).toEqual({ model: MODEL, reasoning_effort: "low", max_completion_tokens: 123, store: false, stream_options: { include_usage: true }, stream: true, messages: [{ role: "system", content: "시스템" }, { role: "user", content: "안녕" }] });
     expect(body.tools).toBeUndefined();
     expect((seen?.init.headers as Record<string, string>).authorization).toBe("Bearer " + KEY);
     expect(String(seen?.init.body)).not.toContain(KEY);
   });
 
-  it.each(["none", "low", "medium", "high"] as const)("추론 세기 %s는 설정 그대로 요청에 실린다", async (effort) => {
+  it.each(["low", "medium", "high"] as const)("추론 세기 %s는 설정 그대로 요청에 실린다", async (effort) => {
     let body: { reasoning_effort?: string } = {};
     const p = provider(async (_u, init) => { body = JSON.parse(String(init?.body)); return sseBody(["data: [DONE]"]); }, { reasoningEffort: effort });
     await collect(p.stream(request));
     expect(body.reasoning_effort).toBe(effort);
+  });
+
+  it("추론 세기 none은 reasoning_effort를 싣지 않는다 (추론 미지원 모델용)", async () => {
+    let body: Record<string, unknown> = {};
+    const p = provider(async (_u, init) => { body = JSON.parse(String(init?.body)); return sseBody(["data: [DONE]"]); }, { reasoningEffort: "none" });
+    await collect(p.stream(request));
+    expect("reasoning_effort" in body).toBe(false);
+  });
+
+  it("끝 조각에 종료 이유와 토큰 수를 싣고, 거절 글은 답 글로 흘린다", async () => {
+    const lines = [
+      "data: " + JSON.stringify({ choices: [{ delta: { refusal: "못 해용" } }] }),
+      "data: " + JSON.stringify({ choices: [{ delta: {}, finish_reason: "length" }] }),
+      "data: " + JSON.stringify({ choices: [], usage: { prompt_tokens: 11, completion_tokens: 7 } }),
+      "data: [DONE]",
+    ];
+    const chunks = await collect(provider(async () => sseBody(lines)).stream(request));
+    expect(chunks).toEqual([{ type: "text", text: "못 해용" }, { type: "done", finishReason: "length", usage: { promptTokens: 11, completionTokens: 7 } }]);
   });
 
   it("글 조각을 순서대로 흘리고 [DONE]에서 done (조각이 줄 중간에서 끊겨도)", async () => {
