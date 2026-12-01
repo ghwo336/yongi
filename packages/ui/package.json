@@ -3,13 +3,15 @@
   "version": "0.0.0",
   "private": true,
   "description": "UI 부품 (docs/wiki/tech/app/ui). 시안의 반복 요소를 RN 부품으로 만든다",
-  "main": "./src/index.ts",
+  "main": "harness/index.js",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "jest"
+    "test": "jest",
+    "harness": "STORYBOOK_DISABLE_TELEMETRY=true node scripts/storybook-generate.mjs && STORYBOOK_DISABLE_TELEMETRY=true expo start --dev-client",
+    "storybook-generate": "STORYBOOK_DISABLE_TELEMETRY=true node scripts/storybook-generate.mjs"
   },
   "dependencies": {
     "@yongi/shared": "workspace:*",

@@ -5,5 +5,5 @@
     "types": ["jest"],
     "lib": ["ES2023"]
   },
-  "include": ["src", ".rnstorybook", "jest.setup.ts", "jest.config.mjs"]
+  "include": ["src", ".rnstorybook/**/*", "jest.setup.ts"]
 }
