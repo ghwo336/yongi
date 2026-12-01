@@ -624,5 +624,40 @@ class D0Test(unittest.TestCase):
         self.assertEqual(verify.rule_d0(repo), [])
 
 
+class C12Test(unittest.TestCase):
+    def test_dial_after_number_check_passes(self) -> None:
+        root = make_repo({"apps/call-bridge/src/m.ts": "assertNumberAllowed(to, list);\nawait port.dial(req, emit);\n"})
+        self.assertEqual(verify.rule_c12(root), [])
+
+    def test_dial_without_check_fails(self) -> None:
+        root = make_repo({"apps/call-bridge/src/m.ts": "await port.dial(req, emit);\n"})
+        found = verify.rule_c12(root)
+        self.assertEqual([(v[0], v[1], v[2]) for v in found], [("C12", "apps/call-bridge/src/m.ts", 1)])
+
+    def test_check_after_dial_still_fails(self) -> None:
+        root = make_repo({"apps/call-bridge/src/m.ts": "await port.dial(req, emit);\nassertNumberAllowed(to, list);\n"})
+        self.assertEqual(len(verify.rule_c12(root)), 1)
+
+    def test_twilio_style_create_fails(self) -> None:
+        root = make_repo({"apps/call-bridge/src/t.ts": "await client.calls.create({ to });\n"})
+        self.assertEqual(len(verify.rule_c12(root)), 1)
+
+    def test_method_declaration_and_comments_are_not_calls(self) -> None:
+        root = make_repo({"apps/call-bridge/src/p.ts": "interface P { dial(req: R): Promise<L>; }\n// port.dial(x) 설명\n"})
+        self.assertEqual(verify.rule_c12(root), [])
+
+    def test_tests_and_other_folders_are_not_checked(self) -> None:
+        root = make_repo({"apps/call-bridge/test/a.test.ts": "port.dial(x);\n", "apps/call-bridge/src/a.test.ts": "port.dial(x);\n", "apps/api/src/a.ts": "port.dial(x);\n"})
+        self.assertEqual(verify.rule_c12(root), [])
+
+    def test_allow_marker_needs_reason(self) -> None:
+        root = make_repo({"apps/call-bridge/src/m.ts": "// verify-allow: C12 시험 도구\nport.dial(x);\nport.dial(y);\n"})
+        self.assertEqual([v[2] for v in verify.rule_c12(root)], [3])
+
+    def test_repo_bridge_passes(self) -> None:
+        repo = Path(verify.__file__).resolve().parent.parent
+        self.assertEqual(verify.rule_c12(repo), [])
+
+
 if __name__ == "__main__":
     unittest.main()

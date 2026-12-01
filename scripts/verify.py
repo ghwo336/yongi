@@ -9,7 +9,7 @@
 UI1(ui 부품의 색 코드, 글), D0(라우트 파일의 시안 주석), 그리고 L0(lint, typecheck), T0(test, contracts/가 있으면 contracts:test), A0(ABI 최신).
 루트 package.json에 lint, typecheck, test가 없으면 실패한다.
 T1 예외: 환경 변수 VERIFY_ALLOW_T1="<사유>" (사유를 출력에 남긴다).
-나머지(C12)는 대상 폴더가 생기는 커밋에서 더한다.
+C12(번호 목록 확인 없이 거는 호출)는 apps/call-bridge가 생겨 더했다.
 예외 표식: 그 줄이나 윗줄에 `verify-allow: <규칙> <사유>` (사유 필수). R0은 예외를 받지 않는다.
 Python 3.9에서 돈다.
 """
@@ -640,6 +640,41 @@ def rule_r9(root: Path) -> List[Violation]:
 
 
 RULES.update({"R2": rule_r2, "R3": rule_r3, "R9": rule_r9})
+
+
+# ---------------------------------------------------------------- 전화 브리지 규칙 (call-bridge 레인: C12)
+# apps/call-bridge가 생겨 대상이 있는 규칙. 위 블록들과 따로 두었다 (다른 레인이 같은 파일을 고쳐도 겹치지 않게).
+BRIDGE_SRC = "apps/call-bridge/src/"
+# 전화를 거는 호출 (메서드 호출 모양만 본다. `dial(req...)` 선언은 걸리지 않는다)
+C12_DIAL = re.compile(r"\.(?:dial|originate|makeCall)\(|\bcalls\.create\(|\.calls\.create\(")
+C12_CHECK = re.compile(r"\bassertNumberAllowed\(")
+
+
+def rule_c12(root: Path) -> List[Violation]:
+    """번호 목록 확인 없이 거는 호출 (CLAUDE.md 12, demo-twilio.md "하지 말 것"). apps/call-bridge/src의 시험이 아닌 소스에서
+    dial, originate, makeCall, calls.create 호출이 있으면 같은 파일의 윗줄에 `assertNumberAllowed(` 호출이 먼저 있어야 한다.
+    예외는 그 줄에 `verify-allow: C12 사유`."""
+    found: List[Violation] = []
+    for rel in candidate_files(root):
+        if skipped(rel) or not rel.startswith(BRIDGE_SRC) or not rel.endswith((".ts", ".tsx", ".js", ".mjs")):
+            continue
+        if rel.endswith((".spec.ts", ".test.ts")):
+            continue
+        text = read_text(root, rel)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        checked = False
+        for i, line in enumerate(lines):
+            code = line.split("//", 1)[0]
+            if C12_CHECK.search(code):
+                checked = True
+            if C12_DIAL.search(code) and not checked and not allowed(lines, i, "C12"):
+                found.append(("C12", rel, i + 1, "번호 목록 확인(assertNumberAllowed) 없이 거는 호출"))
+    return found
+
+
+RULES.update({"C12": rule_c12})
 
 
 # ---------------------------------------------------------------- 게이트 (L0, T0)
