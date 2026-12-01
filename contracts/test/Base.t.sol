@@ -22,13 +22,13 @@ abstract contract RouterBase is Test {
     address internal stranger = makeAddr("stranger");
 
     function setUp() public virtual {
+        registry = new MockIdentityRegistry();
         ErrandRouter impl = new ErrandRouter();
         router = ErrandRouter(
-            address(new ERC1967Proxy(address(impl), abi.encodeCall(ErrandRouter.initialize, (owner))))
+            address(
+                new ERC1967Proxy(address(impl), abi.encodeCall(ErrandRouter.initialize, (owner, address(registry))))
+            )
         );
-        registry = new MockIdentityRegistry();
-        vm.prank(owner);
-        router.setIdentityRegistry(address(registry));
         vm.prank(owner);
         router.registerService(SERVICE, payee);
         _enroll(user);

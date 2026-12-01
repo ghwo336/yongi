@@ -59,6 +59,13 @@ export const errandRouterAbi = [
   },
   {
     "type": "function",
+    "name": "acceptOwnership",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "enroll",
     "inputs": [],
     "outputs": [],
@@ -102,6 +109,11 @@ export const errandRouterAbi = [
     "inputs": [
       {
         "name": "initialOwner",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "registry",
         "type": "address",
         "internalType": "address"
       }
@@ -215,6 +227,19 @@ export const errandRouterAbi = [
   },
   {
     "type": "function",
+    "name": "pendingOwner",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "proxiableUUID",
     "inputs": [],
     "outputs": [
@@ -262,7 +287,7 @@ export const errandRouterAbi = [
     "name": "renounceOwnership",
     "inputs": [],
     "outputs": [],
-    "stateMutability": "nonpayable"
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -280,6 +305,11 @@ export const errandRouterAbi = [
       }
     ],
     "outputs": [
+      {
+        "name": "active",
+        "type": "bool",
+        "internalType": "bool"
+      },
       {
         "name": "enabled",
         "type": "bool",
@@ -306,7 +336,7 @@ export const errandRouterAbi = [
         "internalType": "uint64"
       },
       {
-        "name": "usedInWindow",
+        "name": "used",
         "type": "uint128",
         "internalType": "uint128"
       },
@@ -498,6 +528,11 @@ export const errandRouterAbi = [
         "name": "used",
         "type": "uint128",
         "internalType": "uint128"
+      },
+      {
+        "name": "windowSetAt",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
@@ -629,6 +664,19 @@ export const errandRouterAbi = [
   },
   {
     "type": "event",
+    "name": "IdentityRegistrySet",
+    "inputs": [
+      {
+        "name": "registry",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "Initialized",
     "inputs": [
       {
@@ -636,6 +684,25 @@ export const errandRouterAbi = [
         "type": "uint64",
         "indexed": false,
         "internalType": "uint64"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "OwnershipTransferStarted",
+    "inputs": [
+      {
+        "name": "previousOwner",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "newOwner",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
       }
     ],
     "anonymous": false
@@ -943,6 +1010,17 @@ export const errandRouterAbi = [
   },
   {
     "type": "error",
+    "name": "ServiceExists",
+    "inputs": [
+      {
+        "name": "serviceId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "ServiceExpired",
     "inputs": [
       {
@@ -992,6 +1070,11 @@ export const errandRouterAbi = [
   {
     "type": "error",
     "name": "WalletPaused",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroPayee",
     "inputs": []
   }
 ] as const;

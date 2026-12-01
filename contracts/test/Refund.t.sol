@@ -49,6 +49,27 @@ contract RefundTest is RouterBase {
         router.refund{value: 10 ether}(REF);
     }
 
+    // 검사 순서: NotPaid, NotPayee, BadAmount
+    function test_refund_order_notPaid_beforeNotPayee() public {
+        vm.deal(stranger, 10 ether);
+        vm.prank(stranger);
+        vm.expectRevert(ErrandRouter.NotPaid.selector);
+        router.refund{value: 1}(keccak256("none"));
+        // 이미 환불된 것도 남이 부르면 NotPaid
+        vm.prank(payee);
+        router.refund{value: 10 ether}(REF);
+        vm.prank(stranger);
+        vm.expectRevert(ErrandRouter.NotPaid.selector);
+        router.refund{value: 1}(REF);
+    }
+
+    function test_refund_order_notPayee_beforeBadAmount() public {
+        vm.deal(stranger, 10 ether);
+        vm.prank(stranger);
+        vm.expectRevert(ErrandRouter.NotPayee.selector);
+        router.refund{value: 1}(REF); // 남이 틀린 금액으로: NotPayee 가 먼저
+    }
+
     function test_refund_sameAmountOnly() public {
         vm.startPrank(payee);
         vm.expectRevert(ErrandRouter.BadAmount.selector);
@@ -83,12 +104,23 @@ contract RefundTest is RouterBase {
     }
 
     function test_refund_restoresUsage_sameWindow() public {
-        (,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
+        vm.warp(block.timestamp + 1); // 한도를 쓴 초와 결제한 초가 같으면 돌려주지 않는다 (아래 시험)
+        vm.prank(user);
+        router.pay{value: 1 ether}(SERVICE, keccak256("later"), QUOTE);
+        vm.prank(payee);
+        router.refund{value: 1 ether}(keccak256("later"));
+        (,,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
+        assertEq(used, 10 ether); // 11 에서 1 만큼 돌려받았다
+    }
+
+    // 창 길이를 바꾼 같은 초의 결제는 돌려주지 않는다 (보수적)
+    function test_refund_sameSecondAsWindowSet_doesNotRestore() public {
+        (,,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
         assertEq(used, 10 ether);
         vm.prank(payee);
         router.refund{value: 10 ether}(REF);
-        (,,,,, used,) = router.serviceStatus(user, SERVICE);
-        assertEq(used, 0);
+        (,,,,,, used,) = router.serviceStatus(user, SERVICE);
+        assertEq(used, 10 ether);
     }
 
     function test_refund_doesNotRestoreUsage_otherWindow() public {
@@ -97,7 +129,7 @@ contract RefundTest is RouterBase {
         router.pay{value: 5 ether}(SERVICE, keccak256("b"), QUOTE);
         vm.prank(payee);
         router.refund{value: 10 ether}(REF); // 지난 창의 결제
-        (,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
+        (,,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
         assertEq(used, 5 ether);
     }
 
@@ -139,7 +171,32 @@ contract RefundTest is RouterBase {
         router.pay{value: 1 ether}(sid, keccak256("x"), QUOTE);
         (,,,,, uint8 status,) = router.payments(keccak256("x"));
         assertEq(status, 0);
-        (,,,,, uint128 used,) = router.serviceStatus(user, sid);
+        (,,,,,, uint128 used,) = router.serviceStatus(user, sid);
         assertEq(used, 0);
+    }
+
+    // 회귀: 창 길이를 바꾼 뒤 옛 결제를 환불해도 새 창 사용량이 줄지 않는다 (불변식 5)
+    function test_refund_afterWindowChange_doesNotReduceNewWindowUsage() public {
+        bytes32 first = keccak256("first");
+        vm.prank(user);
+        router.setServiceLimit(SERVICE, true, 0, 10 ether, 1 hours, 0);
+        vm.prank(user);
+        router.pay{value: 10 ether}(SERVICE, first, QUOTE);
+        vm.warp(block.timestamp + 10);
+        vm.prank(user);
+        router.setServiceLimit(SERVICE, true, 0, 10 ether, 1 days, 0);
+        vm.warp(block.timestamp + 10);
+        vm.prank(user);
+        router.pay{value: 10 ether}(SERVICE, keccak256("second"), QUOTE);
+        vm.prank(payee);
+        router.refund{value: 10 ether}(first);
+        (,,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
+        assertEq(used, 10 ether);
+        uint256 resetAt = ((block.timestamp / 1 days) + 1) * 1 days;
+        vm.prank(user);
+        vm.expectRevert(
+            abi.encodeWithSelector(ErrandRouter.ExceededServicePeriodLimit.selector, 10 ether, 20 ether, resetAt)
+        );
+        router.pay{value: 10 ether}(SERVICE, keccak256("third"), QUOTE);
     }
 }

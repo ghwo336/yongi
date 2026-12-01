@@ -34,7 +34,7 @@ contract RegistrationTest is RouterBase {
     function test_enroll_registryNotSet_reverts() public {
         ErrandRouter impl = new ErrandRouter();
         ErrandRouter bare = ErrandRouter(
-            address(new ERC1967Proxy(address(impl), abi.encodeCall(ErrandRouter.initialize, (owner))))
+            address(new ERC1967Proxy(address(impl), abi.encodeCall(ErrandRouter.initialize, (owner, address(0)))))
         );
         vm.prank(user);
         vm.expectRevert(ErrandRouter.RegistryNotSet.selector);
@@ -66,10 +66,72 @@ contract RegistrationTest is RouterBase {
         assertFalse(active);
     }
 
-    function test_setIdentityRegistry_ownerOnly() public {
+    function test_setIdentityRegistry_ownerOnly_andEmits() public {
         vm.prank(stranger);
         vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, stranger));
         router.setIdentityRegistry(address(1));
+
+        vm.expectEmit(false, false, false, true, address(router));
+        emit ErrandRouter.IdentityRegistrySet(address(1));
+        vm.prank(owner);
+        router.setIdentityRegistry(address(1));
+        assertEq(router.identityRegistry(), address(1));
+    }
+
+    function test_initialize_setsRegistryAndOwner() public view {
+        assertEq(router.identityRegistry(), address(registry));
+        assertEq(router.owner(), owner);
+    }
+
+    function test_registerService_existing_reverts_payeeUnchanged() public {
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(ErrandRouter.ServiceExists.selector, SERVICE));
+        router.registerService(SERVICE, stranger);
+        (address p,) = router.services(SERVICE);
+        assertEq(p, payee);
+    }
+
+    function test_registerService_existingButStopped_stillExists() public {
+        vm.startPrank(owner);
+        router.setServiceActive(SERVICE, false);
+        vm.expectRevert(abi.encodeWithSelector(ErrandRouter.ServiceExists.selector, SERVICE));
+        router.registerService(SERVICE, stranger);
+        vm.stopPrank();
+    }
+
+    function test_registerService_zeroPayee_reverts() public {
+        vm.prank(owner);
+        vm.expectRevert(ErrandRouter.ZeroPayee.selector);
+        router.registerService(OTHER_SERVICE, address(0));
+    }
+
+    function test_registerService_existingBeforeZeroPayee() public {
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(ErrandRouter.ServiceExists.selector, SERVICE));
+        router.registerService(SERVICE, address(0));
+    }
+
+    function test_ownership_twoStep() public {
+        vm.prank(owner);
+        router.transferOwnership(stranger);
+        assertEq(router.owner(), owner); // 아직 넘어가지 않았다
+        assertEq(router.pendingOwner(), stranger);
+        vm.prank(user);
+        vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, user));
+        router.acceptOwnership();
+        vm.prank(stranger);
+        router.acceptOwnership();
+        assertEq(router.owner(), stranger);
+    }
+
+    function test_renounceOwnership_blocked() public {
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableInvalidOwner.selector, address(0)));
+        router.renounceOwnership();
+        assertEq(router.owner(), owner);
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, stranger));
+        router.renounceOwnership();
     }
 
     // 업그레이드 권한
@@ -91,11 +153,11 @@ contract RegistrationTest is RouterBase {
     function test_implementation_cannotBeInitialized() public {
         ErrandRouter impl = new ErrandRouter();
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        impl.initialize(stranger);
+        impl.initialize(stranger, address(0));
     }
 
     function test_initialize_onlyOnce() public {
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        router.initialize(stranger);
+        router.initialize(stranger, address(0));
     }
 }

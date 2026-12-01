@@ -16,6 +16,7 @@ contract ReentrantPayee {
     Mode public mode;
     bool public swallow; // true면 재진입이 막혀도 자기 receive 는 성공시킨다
     bool public reentered; // 재진입 호출이 성공했는가
+    bytes4 public lastError; // 재진입 호출이 막혔을 때 오류 선택자
     bytes32 public targetRef;
     bytes32 public targetService;
 
@@ -33,17 +34,19 @@ contract ReentrantPayee {
     receive() external payable {
         if (mode == Mode.None) return;
         bool ok;
+        bytes memory ret;
         if (mode == Mode.Pay) {
-            (ok,) = address(router).call{value: msg.value}(
+            (ok, ret) = address(router).call{value: msg.value}(
                 abi.encodeCall(ErrandRouter.pay, (targetService, keccak256("reenter"), bytes32(0)))
             );
         } else if (mode == Mode.Refund) {
             // 방금 받은 돈으로, 아직 기록 중인 결제를 환불하려 든다
-            (ok,) = address(router).call{value: msg.value}(abi.encodeCall(ErrandRouter.refund, (targetRef)));
+            (ok, ret) = address(router).call{value: msg.value}(abi.encodeCall(ErrandRouter.refund, (targetRef)));
         } else {
-            (ok,) = address(router).call(abi.encodeCall(ErrandRouter.enroll, ()));
+            (ok, ret) = address(router).call(abi.encodeCall(ErrandRouter.enroll, ()));
         }
         if (ok) reentered = true;
+        else if (ret.length >= 4) lastError = bytes4(ret);
         if (!ok && !swallow) revert("reentry blocked");
     }
 }

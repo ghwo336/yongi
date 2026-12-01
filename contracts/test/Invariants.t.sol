@@ -29,14 +29,14 @@ contract RouterHandler is Test {
     address public immutable sink; // 등록된 payee 도 payer 도 아닌 주소 (돈이 새면 여기로)
     bytes32[2] public services;
     address[3] public actors;
-    uint64[4] internal windows = [uint64(0), 1 hours, 1 days, 7 days];
+    uint64[3] internal windows = [uint64(1 hours), 1 days, 7 days];
 
-    uint256 public constant REFS = 10;
-    bytes32[10] public refs;
+    uint256 public constant REFS = 32;
+    bytes32[32] public refs;
 
     // 유령: 결제 횟수, 환불 횟수 (심부름 ref 마다)
-    uint256[10] public payCount;
-    uint256[10] public refundCount;
+    uint256[32] public payCount;
+    uint256[32] public refundCount;
     // 유령: 사용자 설정 거울 (사용자 자신의 성공한 호출만 반영)
     mapping(address => mapping(bytes32 => ErrandRouter.UserService)) public mirror;
     mapping(address => bool) public mirrorPaused;
@@ -45,7 +45,9 @@ contract RouterHandler is Test {
     mapping(address => mapping(bytes32 => uint256)) public epoch;
     mapping(bytes32 => uint256) public ghostSum;
     mapping(address => mapping(bytes32 => bytes32)) public lastKey;
-    bytes32[10] public payKey;
+    bytes32[32] public payKey;
+    uint256[32] public payTime;
+    mapping(address => mapping(bytes32 => uint256)) public ghostSetAt; // 창 길이를 마지막으로 바꾼 시각
     // 유령: 돈 흐름
     mapping(address => uint256) public paidTo; // payee 가 결제로 받은 합계
     mapping(address => uint256) public refundedBy; // payee 가 환불로 낸 합계
@@ -54,8 +56,14 @@ contract RouterHandler is Test {
     // 유령: 위반 표시 (참이 되면 안 된다)
     bool public periodViolation;
     bool public foreignRefundSucceeded;
+    bool public payeeChangeSucceeded;
     bool public gateViolation; // 멈춤, 꺼짐, 만료, 서비스 정지인데 결제가 지나감
     bool[2] public serviceActive = [true, true];
+    // 진행 횟수 (핸들러가 실제로 일을 했는지 본다)
+    uint256 public payOk;
+    uint256 public payFail;
+    uint256 public refundOk;
+    uint256 public refundFail;
 
     constructor(ErrandRouter r, address owner_, address eoaPayee_, HandlerPayeeContract cp, address[3] memory actors_) {
         router = r;
@@ -68,6 +76,22 @@ contract RouterHandler is Test {
         services[1] = keccak256("market");
         for (uint256 i = 0; i < REFS; i++) {
             refs[i] = keccak256(abi.encode("ref", i));
+        }
+    }
+
+    /// setUp 에서 한 번: 사용자마다 두 서비스에 켜짐과 유효한 한도를 쓴다 (사용자 자신의 호출).
+    function seed() external {
+        for (uint256 i = 0; i < actors.length; i++) {
+            for (uint256 j = 0; j < services.length; j++) {
+                address who = actors[i];
+                bytes32 sid = services[j];
+                vm.prank(who);
+                router.setServiceLimit(sid, true, 0, 100 ether, 1 days, 0);
+                epoch[who][sid] += 1;
+                ghostSetAt[who][sid] = block.timestamp;
+                mirror[who][sid] = ErrandRouter.UserService(true, 0, 100 ether, 1 days, 0);
+                maxLimitEver[who][sid] = 100 ether;
+            }
         }
     }
 
@@ -87,22 +111,26 @@ contract RouterHandler is Test {
     function setLimit(uint256 a, uint256 s, bool enabled, uint256 cap, uint256 limit, uint256 w, uint256 exp) external {
         address who = _actor(a);
         bytes32 sid = _service(s);
-        uint128 c = uint128(bound(cap, 0, 60 ether));
-        uint128 l = uint128(bound(limit, 0, 200 ether));
-        uint64 win = windows[w % windows.length];
-        uint64 e = exp % 4 == 0 ? uint64(block.timestamp + bound(exp, 1, 3 days)) : 0;
+        uint128 c = cap % 2 == 0 ? 0 : uint128(bound(cap, 10 ether, 60 ether));
+        // 8번에 1번은 한도를 안 정한 모양(0, 0), 아니면 창 길이가 있는 유효한 한도
+        bool unset = limit % 8 == 0;
+        uint128 l = unset ? 0 : uint128(bound(limit, 20 ether, 200 ether));
+        uint64 win = unset ? 0 : windows[w % windows.length];
+        uint64 e = exp % 8 == 0 ? uint64(block.timestamp + bound(exp, 1, 3 days)) : 0;
         vm.prank(who);
         try router.setServiceLimit(sid, enabled, c, l, win, e) {
             if (mirror[who][sid].windowSec != win) {
                 epoch[who][sid] += 1;
                 lastKey[who][sid] = bytes32(0);
+                ghostSetAt[who][sid] = block.timestamp;
             }
             mirror[who][sid] = ErrandRouter.UserService(enabled, c, l, win, e);
             if (l > maxLimitEver[who][sid]) maxLimitEver[who][sid] = l;
         } catch {}
     }
 
-    function setEnabled(uint256 a, uint256 s, bool enabled) external {
+    function setEnabled(uint256 a, uint256 s, uint256 flip) external {
+        bool enabled = flip % 4 != 0;
         address who = _actor(a);
         bytes32 sid = _service(s);
         vm.prank(who);
@@ -110,7 +138,8 @@ contract RouterHandler is Test {
         mirror[who][sid].enabled = enabled;
     }
 
-    function setPaused(uint256 a, bool value) external {
+    function setPaused(uint256 a, uint256 flip) external {
+        bool value = flip % 8 == 0;
         address who = _actor(a);
         vm.prank(who);
         router.setPaused(value);
@@ -121,10 +150,15 @@ contract RouterHandler is Test {
         address who = _actor(a);
         bytes32 sid = _service(s);
         uint256 i = r % REFS;
-        uint128 v = uint128(bound(amount, 0, 80 ether));
+        uint128 limit = mirror[who][sid].periodLimit;
+        // 대부분은 한도 안의 금액, 8번에 1번은 경계 밖까지 넓게
+        uint128 v = amount % 8 == 0
+            ? uint128(bound(amount, 0, 300 ether))
+            : uint128(bound(amount, 1, limit == 0 ? 1 ether : limit));
         if (who.balance < v) return;
         vm.prank(who);
         try router.pay{value: v}(sid, refs[i], keccak256("q")) {
+            payOk += 1;
             payCount[i] += 1;
             address p = _payeeOf(sid);
             paidTo[p] += v;
@@ -138,9 +172,12 @@ contract RouterHandler is Test {
             bytes32 key = keccak256(abi.encode(who, sid, win, (block.timestamp / win) * win, epoch[who][sid]));
             ghostSum[key] += v;
             payKey[i] = key;
+            payTime[i] = block.timestamp;
             lastKey[who][sid] = key;
             if (ghostSum[key] > mirror[who][sid].periodLimit) periodViolation = true;
-        } catch {}
+        } catch {
+            payFail += 1;
+        }
     }
 
     // ---- payee 동작
@@ -160,8 +197,11 @@ contract RouterHandler is Test {
                 ok = true;
             } catch {}
         }
+        if (!ok) refundFail += 1;
         if (ok) {
-            ghostSum[payKey[i]] -= amount;
+            refundOk += 1;
+            // 창 길이를 바꾼 같은 초 이전의 결제는 지금 창 사용량에 들어간 적이 없다 (위키 규칙, 같은 초는 돌려주지 않음)
+            if (payTime[i] > ghostSetAt[payer][psid]) ghostSum[payKey[i]] -= amount;
             refundCount[i] += 1;
             refundedBy[p] += amount;
             refundedTo[payer] += amount;
@@ -181,14 +221,17 @@ contract RouterHandler is Test {
     }
 
     // ---- 소유자 동작 (사용자 한도, 켜짐, 멈춤, 돈에 닿으면 안 된다)
-    function ownerRegister(uint256 s) external {
+    /// 이미 등록된 서비스의 payee 를 바꾸려 든다. 성공하면 위반.
+    function ownerRegister(uint256 s, uint256 newPayee) external {
         bytes32 sid = _service(s);
         vm.prank(owner);
-        router.registerService(sid, _payeeOf(sid));
-        serviceActive[s % services.length] = true;
+        try router.registerService(sid, address(uint160(bound(newPayee, 1, type(uint160).max)))) {
+            payeeChangeSucceeded = true;
+        } catch {}
     }
 
-    function ownerSetActive(uint256 s, bool active) external {
+    function ownerSetActive(uint256 s, uint256 flip) external {
+        bool active = flip % 4 != 0;
         vm.prank(owner);
         router.setServiceActive(_service(s), active);
         serviceActive[s % services.length] = active;
@@ -242,9 +285,10 @@ contract InvariantsTest is RouterBase {
         handler = new RouterHandler(router, owner, payee, contractPayee, actors);
         vm.deal(owner, FUNDS);
         vm.deal(handler.sink(), FUNDS);
+        handler.seed();
         initialTotal = _total();
         targetContract(address(handler));
-        bytes4[] memory selectors = new bytes4[](11);
+        bytes4[] memory selectors = new bytes4[](16);
         selectors[0] = RouterHandler.setLimit.selector;
         selectors[1] = RouterHandler.setEnabled.selector;
         selectors[2] = RouterHandler.setPaused.selector;
@@ -256,6 +300,12 @@ contract InvariantsTest is RouterBase {
         selectors[8] = RouterHandler.ownerSetRegistry.selector;
         selectors[9] = RouterHandler.ownerCallsUserFunctions.selector;
         selectors[10] = RouterHandler.warp.selector;
+        // 결제와 환불을 더 자주 부른다
+        selectors[11] = RouterHandler.pay.selector;
+        selectors[12] = RouterHandler.pay.selector;
+        selectors[13] = RouterHandler.pay.selector;
+        selectors[14] = RouterHandler.refund.selector;
+        selectors[15] = RouterHandler.refund.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
     }
 
@@ -292,7 +342,7 @@ contract InvariantsTest is RouterBase {
 
     // 불변식 3: 같은 errandRef 는 한 번 결제, 한 번 환불. 기록과 유령 횟수가 같다.
     function invariant_3_oncePaidOnceRefunded() public view {
-        for (uint256 i = 0; i < 10; i++) {
+        for (uint256 i = 0; i < handler.REFS(); i++) {
             uint256 pc = handler.payCount(i);
             uint256 rc = handler.refundCount(i);
             assertLe(pc, 1, "pay once");
@@ -331,7 +381,7 @@ contract InvariantsTest is RouterBase {
         for (uint256 i = 0; i < 3; i++) {
             for (uint256 j = 0; j < 2; j++) {
                 bytes32 sid = handler.services(j);
-                (, uint128 used) = router.usage(actors[i], sid);
+                (, uint128 used,) = router.usage(actors[i], sid);
                 assertLe(used, handler.maxLimitEver(actors[i], sid), "used");
                 bytes32 key = handler.lastKey(actors[i], sid);
                 assertEq(used, key == bytes32(0) ? 0 : handler.ghostSum(key), "ledger");
@@ -342,6 +392,46 @@ contract InvariantsTest is RouterBase {
     // 불변식 6: 소유자(운영자)는 서비스를 정지할 수 있지만 사용자 돈을 옮기거나 남의 결제를 환불시킬 수 없다.
     function invariant_6_ownerCannotMoveMoneyOrRefund() public view {
         assertFalse(handler.foreignRefundSucceeded(), "foreign refund");
+        assertFalse(handler.payeeChangeSucceeded(), "payee changed");
+        (address p0,) = router.services(handler.services(0));
+        (address p1,) = router.services(handler.services(1));
+        assertEq(p0, payee, "payee 0");
+        assertEq(p1, address(contractPayee), "payee 1");
         assertEq(owner.balance, FUNDS, "owner balance");
+    }
+
+    /// 아무 것도 안 하는 인바리언트가 되지 않게 결제와 환불 횟수를 센다. 실행(run) 사이에 상태가 되돌려지므로
+    /// 환경 변수로 누적하고, 50번 넘게 돈 뒤에는 실행당 평균 결제 1회 이상, 환불 0.25회 이상을 요구한다.
+    /// INVARIANT_STATS=true 로 돌리면 누적 횟수를 출력한다.
+    function afterInvariant() public {
+        uint256 runs = vm.envOr("STAT_RUNS", uint256(0)) + 1;
+        uint256 pays = vm.envOr("STAT_PAY_OK", uint256(0)) + handler.payOk();
+        uint256 payFails = vm.envOr("STAT_PAY_FAIL", uint256(0)) + handler.payFail();
+        uint256 refunds = vm.envOr("STAT_REFUND_OK", uint256(0)) + handler.refundOk();
+        uint256 refundFails = vm.envOr("STAT_REFUND_FAIL", uint256(0)) + handler.refundFail();
+        vm.setEnv("STAT_RUNS", vm.toString(runs));
+        vm.setEnv("STAT_PAY_OK", vm.toString(pays));
+        vm.setEnv("STAT_PAY_FAIL", vm.toString(payFails));
+        vm.setEnv("STAT_REFUND_OK", vm.toString(refunds));
+        vm.setEnv("STAT_REFUND_FAIL", vm.toString(refundFails));
+        if (runs >= 50) {
+            assertGe(pays, runs, "too few successful pays");
+            assertGe(refunds * 4, runs, "too few successful refunds");
+        }
+        if (vm.envOr("INVARIANT_STATS", false)) {
+            emit log_named_uint("STATS runs", runs);
+            emit log_named_uint("STATS payOk", pays);
+            emit log_named_uint("STATS payFail", payFails);
+            emit log_named_uint("STATS refundOk", refunds);
+            emit log_named_uint("STATS refundFail", refundFails);
+        }
+    }
+
+    /// 핸들러 자체가 결제와 환불을 해내는지 (한 번 직접 돌려 본다).
+    function test_handler_completesPayAndRefund() public {
+        handler.pay(0, 0, 10 ether, 0);
+        assertEq(handler.payOk(), 1);
+        handler.refund(0, 0);
+        assertEq(handler.refundOk(), 1);
     }
 }

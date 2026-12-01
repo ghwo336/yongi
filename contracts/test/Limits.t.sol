@@ -92,7 +92,8 @@ contract LimitsTest is RouterBase {
     }
 
     function test_serviceStatus_closedByDefault() public view {
-        (bool e,,, uint64 w,, uint128 used, uint64 resetAt) = router.serviceStatus(user, SERVICE);
+        (bool active, bool e,,, uint64 w,, uint128 used, uint64 resetAt) = router.serviceStatus(user, SERVICE);
+        assertTrue(active);
         assertFalse(e);
         assertEq(w, 0);
         assertEq(used, 0);
@@ -103,7 +104,7 @@ contract LimitsTest is RouterBase {
         vm.warp(10 * DAY + 5);
         vm.prank(user);
         router.setServiceLimit(SERVICE, true, 0, 100, DAY, 0);
-        (,,,,, uint128 used, uint64 resetAt) = router.serviceStatus(user, SERVICE);
+        (,,,,,, uint128 used, uint64 resetAt) = router.serviceStatus(user, SERVICE);
         assertEq(used, 0);
         assertEq(resetAt, 11 * DAY);
     }
@@ -124,5 +125,38 @@ contract LimitsTest is RouterBase {
         assertEq(w, DAY);
         assertEq(exp, 0);
         assertFalse(router.paused(user));
+    }
+
+    function test_serviceStatus_activeReflectsOperator() public {
+        vm.prank(owner);
+        router.setServiceActive(SERVICE, false);
+        (bool active,,,,,,,) = router.serviceStatus(user, SERVICE);
+        assertFalse(active);
+        (bool unregistered,,,,,,,) = router.serviceStatus(user, OTHER_SERVICE);
+        assertFalse(unregistered);
+    }
+
+    function test_serviceStatus_fullShape() public {
+        vm.warp(10 * DAY + 5);
+        vm.prank(user);
+        router.setServiceLimit(SERVICE, true, 7, 100, DAY, 20 * DAY);
+        (
+            bool active,
+            bool enabled,
+            uint128 perTxCap,
+            uint128 periodLimit,
+            uint64 windowSec,
+            uint64 expiresAt,
+            uint128 used,
+            uint64 resetAt
+        ) = router.serviceStatus(user, SERVICE);
+        assertTrue(active);
+        assertTrue(enabled);
+        assertEq(perTxCap, 7);
+        assertEq(periodLimit, 100);
+        assertEq(windowSec, DAY);
+        assertEq(expiresAt, 20 * DAY);
+        assertEq(used, 0);
+        assertEq(resetAt, 11 * DAY);
     }
 }

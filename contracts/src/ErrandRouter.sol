@@ -3,6 +3,7 @@ pragma solidity 0.8.28;
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
+import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable/access/Ownable2StepUpgradeable.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {ReentrancyGuardUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardUpgradeable.sol";
 import {IIdentityRegistry} from "./interfaces/IIdentityRegistry.sol";
@@ -10,7 +11,7 @@ import {IIdentityRegistry} from "./interfaces/IIdentityRegistry.sol";
 /// 사용자 지갑이 서비스에 돈을 낼 때 지나는 유일한 길.
 /// 돈이 나가는 곳은 둘뿐이다: pay는 등록된 서비스 payee로, refund는 그 결제의 payer로.
 /// 컨트랙트는 돈을 보관하지 않는다 (받은 만큼 같은 호출 안에서 보낸다).
-contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, ReentrancyGuardUpgradeable {
+contract ErrandRouter is Initializable, Ownable2StepUpgradeable, UUPSUpgradeable, ReentrancyGuardUpgradeable {
     // ------------------------------------------------------------ 타입
     struct Service {
         address payee;
@@ -28,6 +29,7 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
     struct Usage {
         uint64 windowStart;
         uint128 used;
+        uint64 windowSetAt; // windowSec 을 마지막으로 바꾼 시각
     }
 
     struct Payment {
@@ -79,6 +81,7 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
     event ErrandRefunded(bytes32 indexed errandRef, address indexed payer, uint256 amount);
     event ServiceRegistered(bytes32 indexed serviceId, address payee);
     event ServiceActiveSet(bytes32 indexed serviceId, bool active);
+    event IdentityRegistrySet(address registry);
 
     // ------------------------------------------------------------ 오류
     error WalletPaused();
@@ -96,6 +99,8 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
     error NotPaid();
     error TransferFailed();
     error RegistryNotSet();
+    error ServiceExists(bytes32 serviceId);
+    error ZeroPayee();
 
     // ------------------------------------------------------------ 시작
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -103,10 +108,13 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
         _disableInitializers();
     }
 
-    function initialize(address initialOwner) external initializer {
+    /// 프록시를 만드는 같은 거래에서 부른다 (다른 사람이 먼저 불러 소유자가 되지 못하게).
+    function initialize(address initialOwner, address registry) external initializer {
         __Ownable_init(initialOwner);
+        __Ownable2Step_init();
         __UUPSUpgradeable_init();
         __ReentrancyGuard_init();
+        _setIdentityRegistry(registry);
     }
 
     // ------------------------------------------------------------ 사용자 지갑: 등록
@@ -133,7 +141,7 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
         if (periodLimit > 0 && windowSec == 0) revert BadWindow();
         UserService storage us = userServices[msg.sender][serviceId];
         if (us.windowSec != windowSec) {
-            delete usage[msg.sender][serviceId];
+            usage[msg.sender][serviceId] = Usage({windowStart: 0, used: 0, windowSetAt: uint64(block.timestamp)});
         }
         us.enabled = enabled;
         us.perTxCap = perTxCap;
@@ -230,12 +238,14 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
         p.status = STATUS_REFUNDED;
         address payer = p.payer;
 
-        // 결제와 같은 창이면 사용량을 그만큼 돌려준다
+        // 결제가 지금 창 안에 있고 창 길이를 바꾼 뒤의 결제일 때만 사용량을 돌려준다.
+        // (창을 바꾸기 전 결제는 지금 창 사용량에 들어간 적이 없다. 창을 바꾼 같은 초의 결제는 앞뒤를 가릴 수 없어
+        // 돌려주지 않는다. 사용량이 한도를 넘게 되는 쪽보다 안전하다.)
         UserService storage us = userServices[payer][p.serviceId];
         uint64 windowSec = us.windowSec;
         if (windowSec != 0) {
             Usage storage u = usage[payer][p.serviceId];
-            if (u.windowStart == uint64((uint256(p.paidAt) / windowSec) * windowSec)) {
+            if (u.windowStart == uint64((uint256(p.paidAt) / windowSec) * windowSec) && p.paidAt > u.windowSetAt) {
                 u.used = u.used > amount ? u.used - amount : 0;
             }
         }
@@ -250,21 +260,23 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
     }
 
     // ------------------------------------------------------------ 읽기
-    /// 앱 표시용 (서버가 읽는다). usedInWindow 는 이번 창 사용량, resetAt 은 창이 끝나는 시각
-    /// (periodLimit 이 0이면 다시 채워지지 않으므로 0).
+    /// 앱 표시용 (서버가 읽는다). active 는 운영자의 서비스 상태, used 는 이번 창 사용량,
+    /// resetAt 은 창이 끝나는 시각 (periodLimit 이 0이면 다시 채워지지 않으므로 0).
     function serviceStatus(address wallet, bytes32 serviceId)
         external
         view
         returns (
+            bool active,
             bool enabled,
             uint128 perTxCap,
             uint128 periodLimit,
             uint64 windowSec,
             uint64 expiresAt,
-            uint128 usedInWindow,
+            uint128 used,
             uint64 resetAt
         )
     {
+        active = services[serviceId].active;
         UserService memory us = userServices[wallet][serviceId];
         enabled = us.enabled;
         perTxCap = us.perTxCap;
@@ -274,7 +286,7 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
         if (us.periodLimit > 0) {
             uint64 start = _windowStart(us.windowSec);
             Usage memory u = usage[wallet][serviceId];
-            usedInWindow = u.windowStart == start ? u.used : 0;
+            used = u.windowStart == start ? u.used : 0;
             resetAt = start + us.windowSec;
         }
     }
@@ -284,8 +296,10 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
     }
 
     // ------------------------------------------------------------ 소유자(운영자): 서비스와 설정
-    /// 서비스 등록. 사용자 돈을 움직이지 못한다. 등록하면 켜진다.
+    /// 서비스 등록. 새 serviceId 만 받는다 (등록된 payee 를 바꿀 수 없다). 사용자 돈을 움직이지 못한다. 등록하면 켜진다.
     function registerService(bytes32 serviceId, address payee) external onlyOwner {
+        if (services[serviceId].payee != address(0)) revert ServiceExists(serviceId);
+        if (payee == address(0)) revert ZeroPayee();
         services[serviceId] = Service({payee: payee, active: true});
         emit ServiceRegistered(serviceId, payee);
         emit ServiceActiveSet(serviceId, true);
@@ -298,7 +312,17 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
     }
 
     function setIdentityRegistry(address registry) external onlyOwner {
+        _setIdentityRegistry(registry);
+    }
+
+    function _setIdentityRegistry(address registry) internal {
         identityRegistry = registry;
+        emit IdentityRegistrySet(registry);
+    }
+
+    /// 소유권을 버리면 업그레이드와 서비스 등록이 영영 막히므로 막는다. 넘기기는 두 단계(transferOwnership, acceptOwnership).
+    function renounceOwnership() public view override onlyOwner {
+        revert OwnableInvalidOwner(address(0));
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
