@@ -1,0 +1,63 @@
+import { BlockButton, IconPointList, TextButton, YongiAvatar } from "@yongi/ui";
+import { useState } from "react";
+import { StyleSheet, View } from "react-native";
+import { common } from "../../../copy/common";
+import { notify } from "../../../copy/Notify";
+import { useServices } from "../../../lib/services";
+import { useMe } from "../../me/hooks/use-me";
+import { useGoNext } from "../hooks/use-go-next";
+import { usePushToken } from "../hooks/use-push-token";
+import { OnboardingFrame } from "../layout/OnboardingFrame";
+import { ScreenTitle } from "../layout/ScreenText";
+
+/**
+ * Notify: 알림 허락 (notify.md). 허락이면 토큰을 등록하고, 거절이나 "나중에"는 같이 다음으로 간다.
+ * 토큰 등록이 실패해도 넘어간다 (다음에 앱이 앞으로 올 때 다시 등록, `lib/push`).
+ */
+export function NotifyContainer() {
+  const { push } = useServices();
+  const me = useMe();
+  const pushToken = usePushToken();
+  const goNext = useGoNext();
+  const [busy, setBusy] = useState(false);
+
+  const turnOn = async (): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const permission = await push.requestPermission();
+      if (permission.granted && permission.token) {
+        await pushToken.mutateAsync({ token: permission.token, platform: permission.platform }).catch(() => undefined);
+      }
+      await goNext({ notificationsAsked: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const later = async (): Promise<void> => {
+    if (busy) return;
+    await goNext({ notificationsAsked: true });
+  };
+
+  return (
+    <OnboardingFrame
+      centered
+      gap={22}
+      bottom={
+        <>
+          <BlockButton size="md" label={notify.cta} busy={busy} onPress={() => void turnOn()} />
+          <TextButton tone="muted" label={common.later} disabled={busy} onPress={() => void later()} />
+        </>
+      }
+    >
+      <YongiAvatar species={me.data?.user.species ?? "flower"} size={88} backdrop="tint" />
+      <ScreenTitle size="title3" center text={notify.title} />
+      <View style={styles.list}>
+        <IconPointList marker="dot" panel items={notify.points.map((text) => ({ text }))} />
+      </View>
+    </OnboardingFrame>
+  );
+}
+
+const styles = StyleSheet.create({ list: { alignSelf: "stretch" } });

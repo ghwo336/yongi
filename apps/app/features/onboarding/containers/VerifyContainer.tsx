@@ -1,0 +1,92 @@
+import { BlockButton, IconPointList, TextButton, TopBar, YongiChip } from "@yongi/ui";
+import { useRouter } from "expo-router";
+import { useEffect, useState } from "react";
+import { BackHandler, StyleSheet, View } from "react-native";
+import { common } from "../../../copy/common";
+import { verify } from "../../../copy/Verify";
+import { useServices } from "../../../lib/services";
+import { useUpdateMe } from "../../me/hooks/use-me";
+import { useGoNext } from "../hooks/use-go-next";
+import { useIdentityComplete, useIdentityStart } from "../hooks/use-identity";
+import { useLogout } from "../hooks/use-session";
+import { OnboardingFrame } from "../layout/OnboardingFrame";
+import { ScreenDesc, ScreenTitle } from "../layout/ScreenText";
+
+type Busy = "verify" | "defer" | "logout" | null;
+
+/**
+ * Verify: 본인 인증 (verify.md, 가입 흐름의 `(auth)/verify`). 서버를 부르는 세 버튼은 누르면 busy,
+ * 그동안 나머지는 비활성. 뒤로(TopBar, 안드로이드 뒤로)는 로그아웃 후 Start (Q-26 열림, Claude 제안).
+ * 인증 창을 여는 방식은 Q-11이라 창을 못 열면(실패, 취소) 화면 그대로 둔다.
+ */
+export function VerifyContainer() {
+  const router = useRouter();
+  const { identity } = useServices();
+  const identityStart = useIdentityStart();
+  const identityComplete = useIdentityComplete();
+  const updateMe = useUpdateMe();
+  const logout = useLogout();
+  const goNext = useGoNext();
+  const [busy, setBusy] = useState<Busy>(null);
+
+  const run = async (kind: Exclude<Busy, null>, work: () => Promise<void>): Promise<void> => {
+    if (busy !== null) return;
+    setBusy(kind);
+    try {
+      await work();
+    } catch {
+      // 인증 실패, 취소: 화면 그대로
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const verifyNow = () =>
+    run("verify", async () => {
+      const { url } = await identityStart.mutateAsync();
+      const result = await identity.open(url);
+      if (result === null) return;
+      await identityComplete.mutateAsync(result);
+      await goNext();
+    });
+  const defer = () =>
+    run("defer", async () => {
+      await updateMe.mutateAsync({ verifyDeferred: true });
+      await goNext();
+    });
+  const back = () =>
+    run("logout", async () => {
+      await logout.mutateAsync();
+      router.replace("/start");
+    });
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      void back();
+      return true;
+    });
+    return () => subscription.remove();
+  });
+
+  return (
+    <OnboardingFrame
+      gap={24}
+      head={<TopBar backLabel={common.back} onBack={() => void back()} />}
+      bottom={
+        <>
+          <BlockButton size="md" label={verify.cta} busy={busy === "verify"} disabled={busy !== null && busy !== "verify"} onPress={() => void verifyNow()} />
+          <TextButton tone="muted" label={common.later} busy={busy === "defer"} disabled={busy !== null && busy !== "defer"} onPress={() => void defer()} />
+        </>
+      }
+    >
+      <View style={styles.intro}>
+        <YongiChip species="flower" text={verify.chip} />
+        <ScreenTitle text={verify.title} />
+        <ScreenDesc text={verify.desc} />
+      </View>
+      <IconPointList marker="icon" panel divided items={verify.points.map((point) => ({ icon: point.icon, text: point.text }))} />
+    </OnboardingFrame>
+  );
+}
+
+const styles = StyleSheet.create({ intro: { gap: 10 } });
