@@ -1,0 +1,24 @@
+import { render, screen } from "@testing-library/react-native";
+import { HIDDEN } from "../../testing";
+import { color } from "../../tokens";
+import { FactNote } from "./FactNote";
+
+describe("FactNote", () => {
+  test("글을 읽고 아이콘은 읽지 않는다", async () => {
+    await render(<FactNote text="마루 체인이 확인해요" icon="shield" />);
+    expect(screen.getByText("마루 체인이 확인해요")).toBeTruthy();
+    expect(screen.getByTestId("icon-shield", HIDDEN).props.accessible).toBe(false);
+  });
+
+  test("아이콘 없이 그린다", async () => {
+    await render(<FactNote text="안내" />);
+    expect(screen.queryByTestId("icon-shield", HIDDEN)).toBeNull();
+  });
+
+  test("회색과 검정", async () => {
+    await render(<FactNote text="회색" tone="muted" />);
+    expect(screen.getByText("회색")).toHaveStyle({ color: color.muted });
+    await render(<FactNote text="검정" tone="ink" />);
+    expect(screen.getByText("검정")).toHaveStyle({ color: color.ink });
+  });
+});

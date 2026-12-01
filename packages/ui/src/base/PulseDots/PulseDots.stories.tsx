@@ -1,0 +1,20 @@
+import type { Meta, StoryObj } from "@storybook/react-native";
+import { PulseDots } from "./PulseDots";
+
+const meta = {
+  title: "base/PulseDots",
+  component: PulseDots,
+  args: { size: 8, count: 3, tone: "accent", animate: true },
+} satisfies Meta<typeof PulseDots>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/** 8 x 3 꽃색 (파우치 대기) */
+export const Size8x3Accent: Story = {};
+/** 6 x 1 꽃색 (진행 카드 시간 옆) */
+export const Size6x1Accent: Story = { args: { size: 6, count: 1 } };
+/** 4 x 3 회색 (기다리는 줄) */
+export const Size4x3Muted: Story = { args: { size: 4, count: 3, tone: "muted" } };
+/** 정지 */
+export const Still: Story = { args: { animate: false } };

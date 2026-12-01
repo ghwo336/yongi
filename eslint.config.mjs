@@ -11,6 +11,7 @@ export default tseslint.config(
       "**/.expo/**",
       "contracts/out/**",
       "contracts/cache/**",
+      "packages/ui/.rnstorybook/storybook.requires.ts",
       "design/**",
       "docs/**",
       "packages/shared/src/abi/**",

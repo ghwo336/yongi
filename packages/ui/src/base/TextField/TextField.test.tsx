@@ -1,0 +1,41 @@
+import { AccessibilityInfo } from "react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
+import { color } from "../../tokens";
+import { TextField } from "./TextField";
+
+describe("TextField", () => {
+  test("라벨과 입력이 이어진다", async () => {
+    await render(<TextField label="이름" value="꽃용이" onChangeText={() => undefined} />);
+    expect(screen.getByLabelText("이름")).toHaveDisplayValue("꽃용이");
+    expect(screen.getByText("이름")).toBeTruthy();
+  });
+
+  test("글을 바꾸면 onChangeText", async () => {
+    const onChangeText = jest.fn();
+    await render(<TextField label="이름" value="" onChangeText={onChangeText} />);
+    await fireEvent.changeText(screen.getByLabelText("이름"), "물용이");
+    expect(onChangeText).toHaveBeenCalledWith("물용이");
+  });
+
+  test("도움말을 그린다", async () => {
+    await render(<TextField label="가" value="" onChangeText={() => undefined} help="지금까지 20,000원 씀" />);
+    expect(screen.getByText("지금까지 20,000원 씀")).toBeTruthy();
+  });
+
+  test("오류: 테두리 1.5 danger, 아래 danger 글, 읽어 준다", async () => {
+    const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
+    await render(<TextField label="가" value="1" onChangeText={() => undefined} error="클 수 없어요" help="도움말" />);
+    expect(screen.getByLabelText("가")).toHaveStyle({ borderWidth: 1.5, borderColor: color.danger });
+    expect(screen.getByText("클 수 없어요")).toHaveStyle({ color: color.danger });
+    expect(screen.queryByText("도움말")).toBeNull();
+    expect(announce).toHaveBeenCalledWith("클 수 없어요");
+    announce.mockRestore();
+  });
+
+  test("여러 줄은 라벨을 그리지 않고 접근성 라벨은 label", async () => {
+    await render(<TextField label="자세히" value="" onChangeText={() => undefined} multiline placeholder="적어 주세요" />);
+    expect(screen.queryByText("자세히")).toBeNull();
+    expect(screen.getByLabelText("자세히")).toBeTruthy();
+    expect(screen.getByPlaceholderText("적어 주세요")).toBeTruthy();
+  });
+});

@@ -17,7 +17,9 @@
     "contracts:build": "cd contracts && forge build",
     "contracts:test": "cd contracts && forge test",
     "contracts:abi": "pnpm contracts:build && node contracts/scripts/gen-abi.mjs",
-    "contracts:abi:check": "pnpm contracts:build && node contracts/scripts/gen-abi.mjs --check"
+    "contracts:abi:check": "pnpm contracts:build && node contracts/scripts/gen-abi.mjs --check",
+    "ui:tokens": "python3 -I scripts/gen_tokens.py",
+    "ui:harness": "pnpm --filter @yongi/ui run harness"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -1,0 +1,54 @@
+import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
+import { color, species } from "../../tokens";
+import { Composer } from "./Composer";
+
+const base = {
+  placeholder: "꽃용이에게 시키기",
+  micLabel: "말로 시키기",
+  sendLabel: "보내기",
+  onChange: () => undefined,
+  onSubmit: () => undefined,
+};
+
+describe("Composer", () => {
+  test("빈 칸은 검정 마이크 버튼만 있다", async () => {
+    await render(<Composer {...base} value="" />);
+    expect(screen.getByRole("button", { name: "말로 시키기" })).toHaveStyle({ backgroundColor: color.ink, width: 40 });
+    expect(screen.queryByRole("button", { name: "보내기" })).toBeNull();
+  });
+
+  test("글이 있으면 마이크 자리가 꽃색 보내기 버튼 (36)", async () => {
+    await render(<Composer {...base} value="내일 점심" />);
+    expect(screen.getByRole("button", { name: "보내기" })).toHaveStyle({ backgroundColor: species.flower.accent, width: 36 });
+    expect(screen.queryByRole("button", { name: "말로 시키기" })).toBeNull();
+  });
+
+  test("보내기 버튼과 키보드 return이 onSubmit을 부른다", async () => {
+    const onSubmit = jest.fn();
+    await render(<Composer {...base} value="내일 점심" onSubmit={onSubmit} />);
+    await userEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await fireEvent(screen.getByTestId("composer-input"), "submitEditing");
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  test("보내기 막힘이면 모양은 그대로 두고 부르지 않는다", async () => {
+    const onSubmit = jest.fn();
+    await render(<Composer {...base} value="내일 점심" onSubmit={onSubmit} submitBlocked />);
+    expect(screen.getByRole("button", { name: "보내기" })).toBeTruthy();
+    await userEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await fireEvent(screen.getByTestId("composer-input"), "submitEditing");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  test("글을 쓰면 onChange", async () => {
+    const onChange = jest.fn();
+    await render(<Composer {...base} value="" onChange={onChange} />);
+    await fireEvent.changeText(screen.getByTestId("composer-input"), "점심");
+    expect(onChange).toHaveBeenCalledWith("점심");
+  });
+
+  test("공백만 있으면 마이크 모양", async () => {
+    await render(<Composer {...base} value="   " />);
+    expect(screen.getByRole("button", { name: "말로 시키기" })).toBeTruthy();
+  });
+});

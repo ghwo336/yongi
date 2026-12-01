@@ -6,7 +6,7 @@
   --rules-only  규칙만 보고 린트, 타입, 테스트는 건너뛴다
 
 지금 있는 규칙: R0 R1 R4 R5 R8 R10, E1(예시 env 파일 5개), T1(변경한 소스에 시험이 같이 있나),
-그리고 L0(lint, typecheck), T0(test, contracts/가 있으면 contracts:test), A0(ABI 최신).
+UI1(ui 부품의 색 코드, 글), 그리고 L0(lint, typecheck), T0(test, contracts/가 있으면 contracts:test), A0(ABI 최신).
 루트 package.json에 lint, typecheck, test가 없으면 실패한다.
 T1 예외: 환경 변수 VERIFY_ALLOW_T1="<사유>" (사유를 출력에 남긴다).
 나머지(R2, R3, R9, D0, C12)는 대상 폴더가 생기는 커밋에서 더한다.
@@ -387,6 +387,65 @@ def rule_t1(root: Path) -> List[Violation]:
         ("T1", pkg, 0, "소스 " + str(len(files)) + "개를 바꿨는데 같은 패키지의 시험이 없다 (" + files[0] + " 등). 예외는 VERIFY_ALLOW_T1=\"<사유>\"")
         for pkg, files in sorted(missing.items())
     ]
+# ======================================================== UI1 (레인 B: packages/ui 부품)
+# docs/wiki/tech/app/ui/_index.md "반드시 지킬 규칙": 부품 안에 색 코드와 글을 직접 쓰지 않는다.
+# 값은 tokens.ts에서, 글은 props로. 리드가 규칙 번호를 정하면 이름을 바꾼다.
+UI_PART_PREFIX = "packages/ui/src/"
+UI_PART_EXT = (".ts", ".tsx")
+UI_EXEMPT_SUFFIX = (".stories.tsx", ".test.tsx", ".art.ts")
+UI_EXEMPT_NAMES = {"tokens.ts", "stories.test.tsx", "jest.setup.ts"}
+UI_EXEMPT_DIRS = ("packages/ui/src/testing/",)
+UI_COLOR = re.compile(r"#[0-9A-Fa-f]{3,8}\b|\brgba?\(|\bhsla?\(")
+UI_HANGUL = re.compile("[\uAC00-\uD7A3]")
+
+
+def ui_code_part(line: str, in_block: bool) -> Tuple[str, bool]:
+    """줄에서 주석을 빼고 남은 코드와, 블록 주석 안에 있는지를 돌려준다 (근사)."""
+    text = line
+    if in_block:
+        end = text.find("*/")
+        if end == -1:
+            return "", True
+        text = text[end + 2 :]
+        in_block = False
+    while True:
+        start = text.find("/*")
+        if start == -1:
+            break
+        end = text.find("*/", start + 2)
+        if end == -1:
+            return text[:start], True
+        text = text[:start] + text[end + 2 :]
+    slash = text.find("//")
+    if slash != -1:
+        text = text[:slash]
+    return text, in_block
+
+
+def rule_ui1(root: Path) -> List[Violation]:
+    """ui 부품(스토리, 시험, 그림 에셋, tokens.ts 빼고)에 색 코드, 한글 글이 있으면 실패."""
+    found: List[Violation] = []
+    for rel in candidate_files(root):
+        if not rel.startswith(UI_PART_PREFIX) or not rel.endswith(UI_PART_EXT):
+            continue
+        if rel.endswith(UI_EXEMPT_SUFFIX) or rel.startswith(UI_EXEMPT_DIRS):
+            continue
+        if rel.rsplit("/", 1)[-1] in UI_EXEMPT_NAMES or skipped(rel):
+            continue
+        text = read_text(root, rel)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        in_block = False
+        for i, line in enumerate(lines):
+            code, in_block = ui_code_part(line, in_block)
+            if allowed(lines, i, "UI1"):
+                continue
+            if UI_COLOR.search(code):
+                found.append(("UI1", rel, i + 1, "부품 안 색 코드 (tokens.ts의 값을 쓴다)"))
+            elif UI_HANGUL.search(code):
+                found.append(("UI1", rel, i + 1, "부품 안 글 (글은 props로 받는다)"))
+    return found
 
 
 RULES: Dict[str, Callable[[Path], List[Violation]]] = {
@@ -398,6 +457,7 @@ RULES: Dict[str, Callable[[Path], List[Violation]]] = {
     "R5": rule_r5,
     "R8": rule_r8,
     "R10": rule_r10,
+    "UI1": rule_ui1,
 }
 
 

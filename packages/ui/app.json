@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "yongi-ui-harness",
+    "slug": "yongi-ui-harness",
+    "version": "0.0.0",
+    "orientation": "portrait",
+    "platforms": ["ios", "android"]
+  }
+}

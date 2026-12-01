@@ -1,0 +1,37 @@
+import Svg from "react-native-svg";
+import type { IconName } from "@yongi/shared";
+import type { ColorToken } from "../../tokens";
+import { resolveColor, useYongiTheme } from "../theme";
+import { ICON_PATHS } from "./Icon.paths";
+import { DEFAULT_ICON_SIZE, DEFAULT_ICON_STROKE, ICON_VIEW_BOX } from "./Icon.styles";
+
+export type IconProps = {
+  name: IconName;
+  size?: 13 | 14 | 16 | 18 | 20 | 21 | 22 | 26;
+  color?: ColorToken;
+  strokeWidth?: number;
+};
+
+/** 선 아이콘 하나. 장식이라 접근성에서 숨긴다 (뜻이 있으면 쓰는 쪽이 라벨을 준다). */
+export function Icon({ name, size = DEFAULT_ICON_SIZE, color = "ink", strokeWidth = DEFAULT_ICON_STROKE }: IconProps) {
+  const theme = useYongiTheme();
+  const Shape = ICON_PATHS[name];
+  return (
+    <Svg
+      testID={`icon-${name}`}
+      width={size}
+      height={size}
+      viewBox={ICON_VIEW_BOX}
+      fill="none"
+      stroke={resolveColor(color, theme)}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      accessible={false}
+      importantForAccessibility="no-hide-descendants"
+      accessibilityElementsHidden
+    >
+      <Shape />
+    </Svg>
+  );
+}
