@@ -9,7 +9,7 @@
   "packageManager": "pnpm@12.18.0",
   "scripts": {
     "verify": "python3 -I scripts/verify.py",
-    "test": "python3 -I -m unittest discover -s scripts -p 'test_*.py' && pnpm -r --if-present run test",
+    "test": "python3 -I -m unittest discover -s scripts -p 'test_*.py' && pnpm -r --workspace-concurrency=1 --if-present run test",
     "lint": "eslint .",
     "typecheck": "pnpm -r --if-present run typecheck",
     "check:dash": "python3 -I scripts/verify.py --only R1",
