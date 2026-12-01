@@ -14,6 +14,8 @@ export const StoredQuoteSchema = z.object({
   serviceName: z.string().min(1),
   amountAokrw: z.string().regex(/^[0-9]+$/),
   quoteHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+  /** 고른 후보 (연결 안에서 유일). "늘 먹던 거"로 다시 찾을 때 `RecentErrand.offerRef`가 된다. 카드의 확인 해시에는 들어가지 않는다. */
+  offerRef: z.string().min(1).optional(),
   expiresAtMs: z.number().int().nonnegative().optional(),
   lines: z.array(
     z.object({ label: z.string(), qty: z.number().int().positive(), unitAokrw: z.string().regex(/^[0-9]+$/), amountAokrw: z.string().regex(/^[0-9]+$/) }),

@@ -1,5 +1,9 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { AppError } from "@yongi/shared";
+import type { ConfirmCard } from "@yongi/shared";
+import { CLOCK } from "../../common/clock";
+import type { Clock } from "../../common/clock";
+import { CardsService } from "../cards/cards.service";
 import { ConnectorsService } from "../connectors/connectors.service";
 import { ErrandsService } from "../errands/errands.service";
 import { ErrandActionsService } from "../errand-actions/errand-actions.service";
@@ -8,20 +12,28 @@ import { UsersService } from "../users/users.service";
 import { CallsService } from "../calls/calls.service";
 import { MarketService } from "../market/market.service";
 import { PeerService } from "../peer/peer.service";
+import { MAX_CARD_TOOLS, MAX_TOOL_CALLS } from "./limits";
 import { LLM_PROVIDER } from "./llm/llm-provider";
-import type { LlmMessage, LlmProvider } from "./llm/llm-provider";
+import type { LlmMessage, LlmProvider, LlmToolCall } from "./llm/llm-provider";
 import { DashFilter } from "./output-filter";
 import { buildSystemPrompt } from "./prompts/system.ko";
+import { AgentToolRegistry } from "./tools/registry";
 
 /** 에이전트 차례를 여는 이유 (agent-runtime.md "확장 지점"). 지금은 사용자 말 하나. 사건 trigger는 뒤 단계가 더한다. */
 export type AgentTrigger = { kind: "user_message"; text: string };
-/** 차례가 내보내는 것. 지금은 글 조각뿐이다 (카드와 심부름 사건은 도구가 붙을 때 더한다). */
-export type AgentTurnEvent = { type: "token"; text: string };
+/** 차례가 내보내는 것: 글 조각, 서버가 만든 확인 카드 (chat이 confirm_card 사건으로 저장하고 보낸다). */
+export type AgentTurnEvent = { type: "token"; text: string } | { type: "card"; card: ConfirmCard };
+
+type Counters = { toolCalls: number; cardTools: number };
+type ToolRun = { content: string; card?: ConfirmCard };
+
+const json = (value: unknown): string => JSON.stringify(value, (_k, v: unknown) => (typeof v === "bigint" ? v.toString(10) : v));
 
 /**
- * agent: LLM 계획 루프, 도구 실행, 말 거르기
- * 지금은 대화만 하는 한 차례(`runTurn`)가 있다: 도구 없음, 말 거르기와 토큰 상한은 아직 없다.
- * 나머지 업무는 `docs/wiki/tech/server/modules/agent.md` 순서대로 채운다.
+ * agent: LLM 계획 루프, 도구 실행, 말 거르기 (agent-runtime.md "루프").
+ * 한 차례: 모델 호출 -> 도구 호출이 오면 서버가 실행해 결과를 돌려주고 다시 모델 호출 -> 글만 오면 끝.
+ * 한 메시지에 도구 10회, 카드 도구 2회가 상한이고, 도구는 허용 목록과 등록부 안에서만, 입력은 zod로 검사한다. 모델이 속아도 닿는 곳은 확인 카드까지다:
+ * 도구에는 결제나 전화를 시작하는 길이 없다 (CLAUDE.md 3). 아직 없는 것: 하루 토큰 상한(llm_usage), 서버 사실과 다른 숫자 거르기 (줄표 거르기만 있다).
  */
 @Injectable()
 export class AgentService {
@@ -36,29 +48,67 @@ export class AgentService {
     @Inject(CallsService) protected readonly calls: CallsService,
     @Inject(MarketService) protected readonly market: MarketService,
     @Inject(PeerService) protected readonly peer: PeerService,
+    @Inject(CardsService) protected readonly cards: CardsService,
+    @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(AgentToolRegistry) private readonly registry: AgentToolRegistry,
     @Inject(LLM_PROVIDER) protected readonly llm: LlmProvider,
   ) {}
 
   /**
    * 에이전트 한 차례 (입구는 이 하나, Y-16). `history`는 이 말 앞의 최근 대화 (chat이 골라 준다, 이 말은 안 들어 있다).
-   * 모델에는 시스템 프롬프트(용이 이름과 종만)와 대화 글만 간다. 도구는 주지 않는다 (CLAUDE.md 3).
+   * 모델에는 시스템 프롬프트(용이 이름과 종만)와 대화 글, 도구 결과만 간다. 카드는 모델에 주지 않고 `card` 사건으로 내보낸다.
    */
   async *runTurn(userId: string, trigger: AgentTrigger, history: readonly LlmMessage[]): AsyncGenerator<AgentTurnEvent> {
     const user = await this.users.get(userId);
     const system = buildSystemPrompt({ yongiName: user.yongiName, species: user.species as "forest" | "water" | "flower" | "star" | null });
     const messages: LlmMessage[] = [...history, { role: "user", content: trigger.text }];
     const filter = new DashFilter();
+    const counters: Counters = { toolCalls: 0, cardTools: 0 };
+    const cards: ConfirmCard[] = [];
+    let spoke = false;
     try {
-      for await (const chunk of this.llm.stream({ system, messages, tools: [] })) {
-        if (chunk.type === "text") {
-          const text = filter.push(chunk.text);
-          if (text !== "") yield { type: "token", text };
-        } else if (chunk.type === "tool_call") {
-          throw new AppError("INTERNAL", "이 차례에는 도구가 없다");
-        } else {
-          // 쓴 토큰 수만 적는다 (글은 적지 않는다). 하루 상한(llm_usage)은 아직 없다.
-          this.logger.log("llm 사용 user=" + userId + " prompt=" + (chunk.usage?.promptTokens ?? "?") + " completion=" + (chunk.usage?.completionTokens ?? "?") + " finish=" + (chunk.finishReason ?? "?"));
-          if (chunk.finishReason === "length" || chunk.finishReason === "content_filter") this.logger.warn("llm 답이 온전하지 않다 finish=" + chunk.finishReason);
+      for (;;) {
+        // 도구 호출을 다 썼으면 도구 없이 불러 말로 마무리하게 한다
+        const toolsLeft = counters.toolCalls < MAX_TOOL_CALLS;
+        const calls: LlmToolCall[] = [];
+        let roundText = "";
+        let separate = spoke;
+        for await (const chunk of this.llm.stream({ system, messages, tools: toolsLeft ? this.registry.defs() : [] })) {
+          if (chunk.type === "text") {
+            const text = filter.push(chunk.text);
+            if (text === "") continue;
+            // 도구를 사이에 두고 이어지는 글은 줄을 바꿔 붙인다
+            yield { type: "token", text: separate ? "\n" + text : text };
+            separate = false;
+            spoke = true;
+            roundText += text;
+          } else if (chunk.type === "tool_call") {
+            calls.push({ id: chunk.id, name: chunk.name, input: chunk.input });
+          } else {
+            // 쓴 토큰 수만 적는다 (글은 적지 않는다). 하루 상한(llm_usage)은 아직 없다.
+            this.logger.log("llm 사용 user=" + userId + " prompt=" + (chunk.usage?.promptTokens ?? "?") + " completion=" + (chunk.usage?.completionTokens ?? "?") + " finish=" + (chunk.finishReason ?? "?"));
+            if (chunk.finishReason === "length" || chunk.finishReason === "content_filter") this.logger.warn("llm 답이 온전하지 않다 finish=" + chunk.finishReason);
+          }
+        }
+        const rest = filter.flush();
+        if (rest !== "") {
+          yield { type: "token", text: rest };
+          roundText += rest;
+        }
+        if (calls.length === 0) break;
+        if (!toolsLeft) {
+          // 도구를 줄 수 없는데 모델이 도구를 불렀다: 부름은 무시하고 끝낸다
+          this.logger.warn("도구 상한 뒤에 모델이 도구를 불렀다");
+          break;
+        }
+        messages.push({ role: "assistant", content: roundText, toolCalls: calls });
+        for (const call of calls) {
+          const run = await this.runTool(userId, call, counters);
+          messages.push({ role: "tool", content: run.content, toolCallId: call.id });
+          if (run.card !== undefined) {
+            cards.push(run.card);
+            yield { type: "card", card: run.card };
+          }
         }
       }
     } catch (error) {
@@ -66,7 +116,36 @@ export class AgentService {
       if (error instanceof AppError) this.logger.warn("llm 오류 " + error.code + ": " + error.message);
       throw error;
     }
-    const rest = filter.flush();
-    if (rest !== "") yield { type: "token", text: rest };
+    // 카드는 떴는데 모델이 말을 안 했으면 카드의 용이 말(서버가 쓴 글)을 쓴다. 새 문구를 만들지 않는다
+    const first = cards[0];
+    if (!spoke && first !== undefined) yield { type: "token", text: first.say };
+  }
+
+  /** 도구 호출 하나: 허용 목록과 등록부, 상한, 입력 검사 순서로 거르고 실행한다. 어떤 실패도 모델에게 오류 결과로 돌려주고 차례는 계속된다. */
+  private async runTool(userId: string, call: LlmToolCall, counters: Counters): Promise<ToolRun> {
+    counters.toolCalls += 1;
+    if (counters.toolCalls > MAX_TOOL_CALLS) return { content: json({ error: "TOOL_LIMIT", message: "도구는 한 메시지에 " + MAX_TOOL_CALLS + "번까지다. 지금까지 알아낸 것으로 말로 답한다" }) };
+    const tool = this.registry.get(call.name);
+    if (tool === undefined) {
+      this.logger.warn("허용되지 않은 도구 요청 user=" + userId + " name=" + call.name.slice(0, 40));
+      return { content: json({ error: "UNKNOWN_TOOL", message: "그런 도구는 없다" }) };
+    }
+    if (tool.emitsCard) {
+      if (counters.cardTools >= MAX_CARD_TOOLS) return { content: json({ error: "CARD_LIMIT", message: "카드는 한 메시지에 " + MAX_CARD_TOOLS + "장까지다" }) };
+      counters.cardTools += 1;
+    }
+    const parsed = tool.input.safeParse(call.input ?? {});
+    if (!parsed.success) {
+      const fields = [...new Set(parsed.error.issues.map((i) => i.path.join(".") || "(입력)"))];
+      return { content: json({ error: "BAD_ARGUMENTS", fields, message: "입력이 맞지 않는다. 다시 확인한다" }) };
+    }
+    try {
+      const out = await tool.run(parsed.data, { userId, nowMs: this.clock.nowMs() });
+      return { content: json(out.result), ...(out.card === undefined ? {} : { card: out.card }) };
+    } catch (error) {
+      if (error instanceof AppError) return { content: json({ error: error.code, message: error.message }) };
+      this.logger.error("도구 오류 name=" + tool.name + " " + (error instanceof Error ? error.name : "unknown"));
+      return { content: json({ error: "INTERNAL", message: "도구를 쓰다 막혔다" }) };
+    }
   }
 }
