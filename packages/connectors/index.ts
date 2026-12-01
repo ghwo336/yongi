@@ -2,3 +2,4 @@
 export * from "./core";
 export { orderMock } from "./order-mock";
 export { reservationMock } from "./reservation-mock";
+export { subscriptionMock } from "./subscription-mock";
