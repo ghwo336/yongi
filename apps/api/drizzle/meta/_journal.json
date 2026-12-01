@@ -15,6 +15,13 @@
       "when": 1796096524836,
       "tag": "0001_errands_consents",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796096692291,
+      "tag": "0002_identities",
+      "breakpoints": true
     }
   ]
 }
