@@ -12,7 +12,6 @@ export const DeploymentSchema = z.object({
     errandRouter: AddressSchema.optional(),
     errandRouterImpl: AddressSchema.optional(),
     marketEscrow: AddressSchema.optional(),
-    peerPay: AddressSchema.optional(),
   }),
   blocks: z.record(z.string(), z.number().int().nonnegative()).optional(),
   policyHash: Hex32Schema.optional(),

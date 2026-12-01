@@ -70,6 +70,12 @@ describe("배포 파일", () => {
     expect(() => parseDeployment({ ...raw, contracts: { errandRouter: "0x12" } }, { chainId: TESTNET.chainId, profile: "testnet" })).toThrow();
   });
 
+  it("peerPay 칸은 없다 (Y-18: 용이끼리는 2차 초안, 1차 컨트랙트는 중고 하나)", () => {
+    const raw = { chainId: TESTNET.chainId, profile: "testnet", contracts: { peerPay: ADDR } };
+    const d = parseDeployment(raw, { chainId: TESTNET.chainId, profile: "testnet" });
+    expect("peerPay" in d.contracts).toBe(false);
+  });
+
   it("1a에는 배포가 없다", () => {
     expect(findDeployment(TESTNET.chainId, "testnet")).toBeUndefined();
   });
