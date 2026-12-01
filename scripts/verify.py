@@ -261,7 +261,9 @@ def rule_r8(root: Path) -> List[Violation]:
 # ---------------------------------------------------------------- R10
 CHAIN_CONFIG_DIR = "packages/shared/src/config/"
 CHAIN_VALUE_PATTERNS = [
-    (re.compile(r"\b450815\b"), "테스트넷 체인 ID"),
+    (re.compile(r"(?<![0-9A-Za-z_])450_?815n?(?![0-9A-Za-z_])"), "테스트넷 체인 ID"),
+    (re.compile(r"(?<![0-9A-Za-z_])0x0*6e0ff(?![0-9A-Za-z_])", re.IGNORECASE), "테스트넷 체인 ID (16진수)"),
+    (re.compile(r"(?<![0-9A-Za-z_])41_?001n?(?![0-9A-Za-z_])"), "메인넷 프리뷰 체인 ID (잠정, facts.md)"),
     (re.compile(r"https?://[A-Za-z0-9.-]*maroo\.io\b"), "마루 RPC 또는 탐색기 주소"),
     (re.compile(r"wss?://[A-Za-z0-9.-]*maroo\.io\b"), "마루 웹소켓 주소"),
     (re.compile(r"\b0x[0-9a-fA-F]{40}\b"), "체인 주소 (컨트랙트, 프리컴파일, 레지스트리)"),
@@ -273,7 +275,12 @@ R10_SKIP_PREFIX = (
     "design/",
     "packages/shared/src/abi/",  # 생성물
 )
-R10_SKIP_BASE = {"verify.py", "test_verify.py"}
+R10_SKIP_PATHS = {"scripts/verify.py", "scripts/test_verify.py"}
+# 예시 env 파일에는 체인 값 이름 자체를 두지 않는다 (CLAUDE.md 10)
+ENV_CHAIN_NAME = re.compile(
+    r"(?<![A-Z0-9_])(?:[A-Z0-9_]*CHAIN_ID[A-Z0-9_]*|[A-Z0-9_]*RPC[A-Z0-9_]*"
+    r"|(?!(?:EMAIL|MAIL|IP|MAC|HOST)_)[A-Z0-9_]*_ADDRESS[A-Z0-9_]*)\s*="
+)
 # 컨트랙트 폴더(소스, 테스트, 배포 스크립트)는 0x 주소 모양을 다룬다. 체인 ID와 RPC 주소는 여기서도 안 된다.
 R10_ADDRESS_SKIP_PREFIX = ("contracts/",)
 
@@ -285,7 +292,7 @@ def rule_r10(root: Path) -> List[Violation]:
     for rel in candidate_files(root):
         if skipped(rel) or rel.startswith(R10_SKIP_PREFIX) or rel.endswith(R10_SKIP_EXT):
             continue
-        if rel.rsplit("/", 1)[-1] in R10_SKIP_BASE:
+        if rel in R10_SKIP_PATHS:
             continue
         text = read_text(root, rel)
         if text is None:
@@ -294,6 +301,11 @@ def rule_r10(root: Path) -> List[Violation]:
         for i, line in enumerate(lines):
             if allowed(lines, i, "R10"):
                 continue
+            if is_example_env(rel.rsplit("/", 1)[-1]):
+                code = line.lstrip().lstrip("#").strip()
+                if ENV_CHAIN_NAME.search(code):
+                    found.append(("R10", rel, i + 1, "예시 env에 체인 값 이름 (packages/shared/src/config에만 둔다)"))
+                    continue
             for pattern, message in CHAIN_VALUE_PATTERNS:
                 if message.startswith("체인 주소") and rel.startswith(R10_ADDRESS_SKIP_PREFIX):
                     continue

@@ -134,9 +134,35 @@ class R10Test(unittest.TestCase):
         )
         found = verify.rule_r10(root)
         self.assertEqual(
-            sorted(v[1] for v in found),
+            sorted(set(v[1] for v in found)),
             ["apps/api/.env.example", "apps/api/src/a.ts", "apps/api/src/c.ts", "apps/api/src/d.ts", "apps/app/src/b.ts"],
         )
+
+    def test_example_env_chain_names_fail(self) -> None:
+        root = make_repo(
+            {
+                "apps/api/.env.example": "CHAIN_" + "ID=\nMAROO_RPC_" + "URL=\n# ESCROW_ADDRESS=\nEMAIL_ADDRESS=\nDATABASE_URL=\n",
+            }
+        )
+        self.assertEqual([v[2] for v in verify.rule_r10(root)], [1, 2, 3])
+
+    def test_number_spellings_fail(self) -> None:
+        a = "45" + "0_815"
+        b = "0x" + "6e0ff"
+        c = "41" + "001"
+        d = "45" + "0815n"
+        root = make_repo({"apps/api/src/" + n + ".ts": "const x = " + v + ";\n" for n, v in zip("abcd", (a, b, c, d))})
+        self.assertEqual(len(verify.rule_r10(root)), 4)
+
+    def test_only_scripts_verify_files_are_exempt(self) -> None:
+        chain_id = "45" + "0815"
+        root = make_repo(
+            {
+                "scripts/verify.py": "x = " + chain_id + "\n",
+                "apps/api/src/verify.py": "x = " + chain_id + "\n",
+            }
+        )
+        self.assertEqual([v[1] for v in verify.rule_r10(root)], ["apps/api/src/verify.py"])
 
     def test_config_dir_and_generated_abi_are_exempt(self) -> None:
         chain_id = "45" + "0815"
