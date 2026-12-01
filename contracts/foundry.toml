@@ -21,6 +21,8 @@ fs_permissions = [{ access = "read", path = "out" }]
 
 [fuzz]
 runs = 512
+# 게이트가 결정적이도록 시드를 고정한다 (인바리언트도 이 시드를 쓴다). 다른 시드는 FOUNDRY_FUZZ_SEED 나 --fuzz-seed 로.
+seed = "0x59"
 
 [invariant]
 runs = 128

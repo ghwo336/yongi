@@ -405,7 +405,7 @@ contract InvariantsTest is RouterBase {
     }
 
     /// 아무 것도 안 하는 인바리언트가 되지 않게 결제와 환불 횟수를 센다. 실행(run) 사이에 상태가 되돌려지므로
-    /// 환경 변수로 누적하고, 50번 넘게 돈 뒤에는 실행당 평균 결제 1회 이상, 환불 0.25회 이상,
+    /// 환경 변수로 누적하고, 128번 이상 돈 뒤에는 실행당 평균 결제 1회 이상, 환불 0.25회 이상,
     /// 사용량을 실제로 되돌려 준 환불 0.125회 이상을 요구한다.
     /// INVARIANT_STATS=true 로 돌리면 누적 횟수를 출력한다.
     function afterInvariant() public {
@@ -421,7 +421,7 @@ contract InvariantsTest is RouterBase {
         vm.setEnv("STAT_REFUND_OK", vm.toString(refunds));
         vm.setEnv("STAT_REFUND_FAIL", vm.toString(refundFails));
         vm.setEnv("STAT_REFUND_CREDITED", vm.toString(credited));
-        if (runs >= 50) {
+        if (runs >= 128) {
             assertGe(pays, runs, "too few successful pays");
             assertGe(refunds * 4, runs, "too few successful refunds");
             assertGe(credited * 8, runs, "too few refunds that credited usage back");

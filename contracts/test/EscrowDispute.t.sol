@@ -486,6 +486,24 @@ contract EscrowDisputeTest is EscrowBase {
         escrow.settleByBoth(REF, false, DEADLINE, _sign(buyerPk, REF, false), _sign(sellerPk, REF, false));
     }
 
+    /// 컨트랙트와 따로, 원시 필드로 EIP-712 다이제스트를 직접 만들어 settleDigest 와 비교한다.
+    function test_settleDigest_matchesIndependentEip712() public view {
+        bytes32 typehash = keccak256("Settle(bytes32 errandRef,bool toSeller,uint64 deadline)");
+        bytes32 domainTypehash = keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+        bytes32 domainSeparator = keccak256(
+            abi.encode(domainTypehash, keccak256(bytes("MarketEscrow")), keccak256(bytes("1")), block.chainid, address(escrow))
+        );
+        bool[2] memory dirs = [true, false];
+        uint64[3] memory dls = [uint64(0), uint64(1_234_567), type(uint64).max];
+        for (uint256 i = 0; i < 2; i++) {
+            for (uint256 j = 0; j < 3; j++) {
+                bytes32 structHash = keccak256(abi.encode(typehash, REF, dirs[i], dls[j]));
+                bytes32 expected = keccak256(abi.encodePacked("\x19\x01", domainSeparator, structHash));
+                assertEq(escrow.settleDigest(REF, dirs[i], dls[j]), expected);
+            }
+        }
+    }
+
     function test_settle_domainIsMarketEscrowV1() public view {
         (, string memory name, string memory version,, address verifying,,) = escrow.eip712Domain();
         assertEq(name, "MarketEscrow");
