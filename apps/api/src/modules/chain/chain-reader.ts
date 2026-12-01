@@ -231,15 +231,24 @@ export class ChainReader {
   };
 
   readonly eas = {
-    /** 본인 인증 attestation (identity). EAS 주소가 설정에 없으면 설정 없음 오류 (Q-11). */
-    attestation: async (uid: Hex): Promise<{ recipient: Address; schema: Hex; revoked: boolean; expiresAtMs: number | null } | null> => {
-      const address = this.settings.eas;
-      if (address === undefined) throw new AppError("INTERNAL", "설정 없음: EAS 주소 (Q-11, packages/shared config)");
+    /**
+     * 고정해 둔 스키마와 발행자 (shared 설정). 없으면 본인 인증 확인은 거절한다: 아무 스키마, 아무 발행자의 attestation이나 믿지 않는다 (Q-11).
+     * 가장 가까운 코드로 SERVICE_UNAVAILABLE (errors.md에 새 코드를 만들지 않는다).
+     */
+    pinned: (): { address: Address; schema: Hex; attester: Address } => {
+      const eas = this.settings.eas;
+      if (eas === undefined) throw new AppError("SERVICE_UNAVAILABLE", "본인 인증을 아직 확인할 수 없다: EAS 주소, 스키마, 발행자가 설정에 없다 (Q-11)");
+      return eas;
+    },
+    /** 본인 인증 attestation (identity). 설정이 없으면 거절한다. */
+    attestation: async (uid: Hex): Promise<{ recipient: Address; schema: Hex; attester: Address; revoked: boolean; expiresAtMs: number | null } | null> => {
+      const { address } = this.eas.pinned();
       const a = await this.client.readContract({ address, abi: EAS_ABI, functionName: "getAttestation", args: [uid] });
       if (a.time === 0n) return null;
       return {
         recipient: a.recipient,
         schema: a.schema,
+        attester: a.attester,
         revoked: a.revocationTime !== 0n,
         expiresAtMs: a.expirationTime === 0n ? null : secToMs(a.expirationTime),
       };

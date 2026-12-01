@@ -253,7 +253,8 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
   it("라우터 주소가 설정에 없으면 설정 없음 오류로 실패한다 (조용히 다른 값으로 바꾸지 않는다)", async () => {
     const reader = new ChainReader({ config: TESTNET }, mockRpc({}));
     await expect(reader.router.paused(WALLET)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("ErrandRouter") });
-    await expect(reader.eas.attestation(REF)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("EAS") });
+    await expect(reader.eas.attestation(REF)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", message: expect.stringContaining("EAS") });
+    expect(() => reader.eas.pinned()).toThrow(/스키마/);
   });
 
   it("identity.transferLimit: 빈 값은 null, 값이 있으면 uint256", async () => {

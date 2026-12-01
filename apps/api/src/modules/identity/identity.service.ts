@@ -37,10 +37,14 @@ export class IdentityService {
   async complete(userId: string, walletAddress: Address, result: IdentityResult): Promise<IdentityView> {
     const uid = Hex32Schema.safeParse(result["attestationUid"]);
     if (!uid.success) throw new AppError("VALIDATION", "인증 결과에 attestationUid가 없다", { field: "result.attestationUid" });
+    // 고정한 스키마, 발행자가 없으면 여기서 거절한다 (SERVICE_UNAVAILABLE). 있으면 그 스키마와 발행자의 attestation만 인정한다.
+    const pinned = this.chain.eas.pinned();
     const attestation = await this.chain.eas.attestation(uid.data);
     const now = this.clock.nowMs();
     const ok =
       attestation !== null &&
+      attestation.schema.toLowerCase() === pinned.schema.toLowerCase() &&
+      attestation.attester.toLowerCase() === pinned.attester.toLowerCase() &&
       !attestation.revoked &&
       (attestation.expiresAtMs === null || attestation.expiresAtMs > now) &&
       attestation.recipient.toLowerCase() === walletAddress.toLowerCase();

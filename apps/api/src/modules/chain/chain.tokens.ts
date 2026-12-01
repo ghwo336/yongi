@@ -1,4 +1,5 @@
 import type { Address, ChainConfig } from "@yongi/shared";
+import type { Hex } from "viem";
 import { getChainConfig, findDeployment } from "@yongi/shared";
 import type { Transport } from "viem";
 import { http } from "viem";
@@ -15,8 +16,10 @@ export type ChainSettings = {
   /** 로그를 읽기 시작할 블록 (배포 결과 파일의 `blocks`). 0부터 훑지 않는다. 없으면 로그를 읽는 기능은 설정 없음 오류로 실패한다. */
   routerFromBlock?: bigint;
   identityFromBlock?: bigint;
-  /** EAS 주소는 shared 설정에 아직 없다 (Q-11). */
-  eas?: Address;
+  /**
+   * 본인 인증 EAS: 주소, 스키마, 발행자(attester). 셋이 shared 설정에 고정되기 전(Q-11)에는 없다. 없으면 본인 인증 확인은 거절한다.
+   */
+  eas?: { address: Address; schema: Hex; attester: Address };
 };
 
 export function defaultChainSettings(): ChainSettings {

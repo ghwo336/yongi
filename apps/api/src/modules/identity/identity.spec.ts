@@ -1,4 +1,4 @@
-import { API_ROUTES, ErrorResponseSchema } from "@yongi/shared";
+import { API_ROUTES, AppError, ErrorResponseSchema } from "@yongi/shared";
 import type { Address } from "@yongi/shared";
 import { keccak256, toBytes } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -22,9 +22,21 @@ const OTHER = "0x00000000000000000000000000000000000000c3" as Address;
 const UID = keccak256(toBytes("attestation-1"));
 const NOW = 1_800_000_000_000;
 
-type Att = { recipient: Address; schema: `0x${string}`; revoked: boolean; expiresAtMs: number | null } | null;
+const SCHEMA = keccak256(toBytes("schema"));
+// verify-allow: R10 시험용 가짜 주소 (체인 값 아님)
+const ATTESTER = "0x00000000000000000000000000000000000000aa" as Address;
+type Att = { recipient: Address; schema: `0x${string}`; attester: Address; revoked: boolean; expiresAtMs: number | null } | null;
+let pinnedMissing = false;
 let attestation: Att = null;
-const fakeChain = { eas: { attestation: async () => attestation } };
+const fakeChain = {
+  eas: {
+    attestation: async () => attestation,
+    pinned: () => {
+      if (pinnedMissing) throw new AppError("SERVICE_UNAVAILABLE", "설정 없음");
+      return { address: ATTESTER, schema: SCHEMA, attester: ATTESTER };
+    },
+  },
+};
 const clock = { nowMs: () => NOW };
 
 describe("IdentityService (체인 목)", () => {
@@ -45,12 +57,12 @@ describe("IdentityService (체인 목)", () => {
   });
 
   it("인증 안 됨: attestation이 없음, 폐기됨, 기한 지남, 남의 지갑이면 기록하지 않는다", async () => {
-    const schema = keccak256(toBytes("schema"));
+    const schema = SCHEMA;
     const cases: Att[] = [
       null,
-      { recipient: WALLET, schema, revoked: true, expiresAtMs: null },
-      { recipient: WALLET, schema, revoked: false, expiresAtMs: NOW },
-      { recipient: OTHER, schema, revoked: false, expiresAtMs: null },
+      { recipient: WALLET, schema, attester: ATTESTER, revoked: true, expiresAtMs: null },
+      { recipient: WALLET, schema, attester: ATTESTER, revoked: false, expiresAtMs: NOW },
+      { recipient: OTHER, schema, attester: ATTESTER, revoked: false, expiresAtMs: null },
     ];
     for (const c of cases) {
       attestation = c;
@@ -59,8 +71,25 @@ describe("IdentityService (체인 목)", () => {
     expect(await svc.status(userId)).toEqual({ verified: false });
   });
 
+  it("고정한 스키마와 발행자가 아니면 인증 안 됨 (남의 스키마, 남의 발행자의 attestation은 믿지 않는다)", async () => {
+    const good = { recipient: WALLET, schema: SCHEMA, attester: ATTESTER, revoked: false, expiresAtMs: null };
+    attestation = { ...good, schema: keccak256(toBytes("other-schema")) };
+    expect(await svc.complete(userId, WALLET, { attestationUid: UID })).toEqual({ verified: false });
+    attestation = { ...good, attester: OTHER };
+    expect(await svc.complete(userId, WALLET, { attestationUid: UID })).toEqual({ verified: false });
+    expect(await svc.status(userId)).toEqual({ verified: false });
+  });
+
+  it("스키마, 발행자가 설정에 고정되기 전(Q-11)에는 확인을 거절한다 (SERVICE_UNAVAILABLE, 기록 없음)", async () => {
+    attestation = { recipient: WALLET, schema: SCHEMA, attester: ATTESTER, revoked: false, expiresAtMs: null };
+    pinnedMissing = true;
+    await expect(svc.complete(userId, WALLET, { attestationUid: UID })).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    pinnedMissing = false;
+    expect(await svc.status(userId)).toEqual({ verified: false });
+  });
+
   it("인증됨: 내 지갑에 온 유효한 attestation이면 기록하고 methodLabel을 준다 (주소 대소문자 무시)", async () => {
-    attestation = { recipient: WALLET.toUpperCase().replace("0X", "0x") as Address, schema: keccak256(toBytes("schema")), revoked: false, expiresAtMs: NOW + 1 };
+    attestation = { recipient: WALLET.toUpperCase().replace("0X", "0x") as Address, schema: SCHEMA, attester: ATTESTER, revoked: false, expiresAtMs: NOW + 1 };
     expect(await svc.complete(userId, WALLET, { attestationUid: UID })).toEqual({ verified: true, methodLabel: "카카오로 됨" });
     expect(await svc.status(userId)).toEqual({ verified: true, methodLabel: "카카오로 됨" });
   });
@@ -72,7 +101,7 @@ describe("IdentityService (체인 목)", () => {
 
   it("account.deleted를 받으면 그 사용자의 행만 지운다", async () => {
     const other = await insertUser(t.db);
-    attestation = { recipient: OTHER, schema: keccak256(toBytes("schema")), revoked: false, expiresAtMs: null };
+    attestation = { recipient: OTHER, schema: SCHEMA, attester: ATTESTER, revoked: false, expiresAtMs: null };
     await svc.complete(other, OTHER, { attestationUid: UID });
     await svc.onAccountDeleted({ userId });
     expect(await svc.status(userId)).toEqual({ verified: false });
@@ -111,7 +140,7 @@ describe("identity 컨트롤러 (통합)", () => {
     attestation = null;
     const no = await callRoute(app, API_ROUTES.identityComplete, { token: "tok", body: { result: { attestationUid: UID } } });
     expect(no.data.identity).toEqual({ verified: false });
-    attestation = { recipient: WALLET, schema: keccak256(toBytes("schema")), revoked: false, expiresAtMs: null };
+    attestation = { recipient: WALLET, schema: SCHEMA, attester: ATTESTER, revoked: false, expiresAtMs: null };
     const yes = await callRoute(app, API_ROUTES.identityComplete, { token: "tok", body: { result: { attestationUid: UID } } });
     expect(yes.data.identity).toEqual({ verified: true, methodLabel: "카카오로 됨" });
   });
