@@ -70,6 +70,20 @@ describe("api 클라이언트", () => {
     expect(onAuthRequired).toHaveBeenCalledTimes(1);
   });
 
+  it("토큰 없이 보낸 요청의 401은 onAuthRequired를 부르지 않는다 (세션을 읽기 전 요청)", async () => {
+    const { client, onAuthRequired } = setup(() => jsonResponse(401, { error: { code: "AUTH_REQUIRED", message: "x" } }), null);
+    await expect(client.call(API_ROUTES.meGet)).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+    expect(onAuthRequired).not.toHaveBeenCalled();
+    client.notifyAuthRequired();
+    expect(onAuthRequired).not.toHaveBeenCalled();
+  });
+
+  it("notifyAuthRequired는 토큰이 있을 때 onAuthRequired를 부른다", () => {
+    const { client, onAuthRequired } = setup(() => jsonResponse(200, {}));
+    client.notifyAuthRequired();
+    expect(onAuthRequired).toHaveBeenCalledTimes(1);
+  });
+
   it("네트워크 오류는 ApiNetworkError이고 쓰기를 다시 보내지 않는다", async () => {
     const { client, fetchImpl } = setup(() => {
       throw new TypeError("Network request failed");

@@ -76,6 +76,7 @@ export function createChatStreamController(deps: ChatStreamDeps): ChatStreamCont
         attempt = 0;
       } catch (error) {
         if (isAuthError(error)) {
+          if (error instanceof SseHttpError) deps.api.notifyAuthRequired();
           deps.onConnection?.("closed");
           return;
         }

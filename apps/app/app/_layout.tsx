@@ -1,5 +1,4 @@
 import { IBMPlexSansKR_400Regular } from "@expo-google-fonts/ibm-plex-sans-kr";
-import { QueryClientProvider } from "@tanstack/react-query";
 import { fontFamily } from "@yongi/ui";
 import { useFonts } from "expo-font";
 import { Stack, useRouter } from "expo-router";
@@ -8,12 +7,11 @@ import { StatusBar } from "expo-status-bar";
 import { useMemo, useRef } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { GateContainer } from "../features/onboarding/containers/GateContainer";
-import { ThemeFromMe } from "../features/onboarding/containers/ThemeFromMe";
+import { AppRoot } from "../features/onboarding/containers/AppRoot";
 import { createAppServices } from "../lib/app-services";
 import { readAppConfigFromBundle } from "../lib/config";
 import { configurePouchi } from "../lib/pouchi";
-import { createQueryClient, ServicesProvider } from "../lib/services";
+import { createQueryClient } from "../lib/services";
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -39,15 +37,10 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <ServicesProvider services={services}>
-          <QueryClientProvider client={queryClient}>
-            <ThemeFromMe>
-              <StatusBar style="dark" />
-              <Stack screenOptions={{ headerShown: false }} />
-              <GateContainer />
-            </ThemeFromMe>
-          </QueryClientProvider>
-        </ServicesProvider>
+        <AppRoot services={services} queryClient={queryClient}>
+          <StatusBar style="dark" />
+          <Stack screenOptions={{ headerShown: false }} />
+        </AppRoot>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

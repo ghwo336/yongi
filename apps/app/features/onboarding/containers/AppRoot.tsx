@@ -1,0 +1,46 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import { ServicesProvider, useServices } from "../../../lib/services";
+import type { AppServices } from "../../../lib/services";
+import { GateContainer } from "./GateContainer";
+import { ThemeFromMe } from "./ThemeFromMe";
+
+/**
+ * 저장된 세션을 읽은 뒤에야 화면(보호된 요청)을 그린다. 읽기 전에 나간 요청은 토큰이 없어 401을 받고,
+ * 그것이 로그아웃으로 이어지면 앱을 다시 켤 때마다 로그아웃된다 (세션은 secure-store에서 비동기로 올라온다).
+ */
+function SessionReady({ children }: { children: ReactNode }) {
+  const { session } = useServices();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void session
+      .load()
+      .catch(() => null)
+      .then(() => {
+        if (alive) setReady(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [session]);
+  return ready ? <>{children}</> : null;
+}
+
+/** 루트 틀의 알맹이: 서비스, 쿼리 캐시, 세션 읽기, 테마, 문지기. `_layout.tsx`가 `<Stack />`을 children으로 넣는다. */
+export function AppRoot({ services, queryClient, children }: { services: AppServices; queryClient: QueryClient; children: ReactNode }) {
+  return (
+    <ServicesProvider services={services}>
+      <QueryClientProvider client={queryClient}>
+        <SessionReady>
+          <ThemeFromMe>
+            {children}
+            <GateContainer />
+          </ThemeFromMe>
+        </SessionReady>
+      </QueryClientProvider>
+    </ServicesProvider>
+  );
+}
