@@ -26,7 +26,8 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const typing = value.trim().length > 0;
   const submit = () => {
-    if (!submitBlocked) onSubmit();
+    if (!typing || submitBlocked) return;
+    onSubmit();
   };
   return (
     <View testID="composer" style={[styles.bar, typing ? styles.barTyping : styles.barEmpty]}>
