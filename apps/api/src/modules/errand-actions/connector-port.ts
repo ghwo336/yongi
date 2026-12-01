@@ -6,7 +6,7 @@ import type { Hex } from "viem";
  * 이 파일의 모양은 interface.md 타입의 사본이다 (패키지 의존을 만들지 않는다). 금액은 aokrw bigint, 시각은 ms.
  * `errandRef`는 심부름 id (UUID v7)다. 체인 결제 키(bytes32)가 아니다.
  *
- * 연결 레인이 `ConnectorsService`에 이 메서드들을 구현한다. 아직 없으면 `connectorCalls()`가 SERVICE_UNAVAILABLE을 던진다 (없는 데이터를 지어내지 않는다).
+ * 연결 레인이 `ConnectorsService`에 이 이름과 인자 순서로 구현한다 (connectors.md "내보내는 것"). 아직 없으면 `connectorCalls()`가 SERVICE_UNAVAILABLE을 던진다 (없는 데이터를 지어내지 않는다).
  */
 export type PortQuote = {
   offerRef: string;
@@ -37,8 +37,8 @@ export type PortPlacement = PortStatus & { externalRef: string };
 export type PortCancel = { cancelled: true; refundable: boolean } | { cancelled: false; reason: "too_late" | "already_done" };
 
 export interface ConnectorCalls {
-  quote(input: { userId: string; serviceId: string; offerRef: string; params: Record<string, unknown> }): Promise<PortQuote>;
-  place(input: { userId: string; serviceId: string; errandRef: string; quote: PortQuote; paid: PortPaidProof }): Promise<PortPlacement>;
-  status(input: { userId: string; serviceId: string; errandRef: string }): Promise<PortStatus>;
-  cancel(input: { userId: string; serviceId: string; errandRef: string }): Promise<PortCancel>;
+  quote(userId: string, serviceId: string, offerRef: string, params: Record<string, unknown>): Promise<PortQuote>;
+  place(userId: string, serviceId: string, errandRef: string, quote: PortQuote, paid: PortPaidProof): Promise<PortPlacement>;
+  status(userId: string, serviceId: string, errandRef: string): Promise<PortStatus>;
+  cancel(userId: string, serviceId: string, errandRef: string): Promise<PortCancel>;
 }

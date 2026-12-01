@@ -33,7 +33,14 @@ export type CreateErrandInput = {
   source?: "server" | "job" | "user";
 };
 
-export type ErrandDetail = { errand: ErrandRecord; receipt?: Receipt; refundReceipt?: Receipt; cancellable: boolean };
+export type ErrandDetail = {
+  errand: ErrandRecord;
+  receipt?: Receipt;
+  refundReceipt?: Receipt;
+  cancellable: boolean;
+  /** 사건 기록 (상세 화면 단계 글의 재료), 오래된 것부터. */
+  events: Array<{ type: string; substep: string | null; atMs: number }>;
+};
 
 const ReceiptsSchema = z.object({ pay: ReceiptSchema.optional(), refund: ReceiptSchema.optional() });
 
@@ -192,6 +199,7 @@ export class ErrandsService {
     const parsed = receipts.success ? receipts.data : {};
     return {
       errand: toRecord(row),
+      events: await this.eventsOf(errandId),
       ...(parsed.pay === undefined ? {} : { receipt: parsed.pay }),
       ...(parsed.refund === undefined ? {} : { refundReceipt: parsed.refund }),
       cancellable: row.status === "waiting_external" && row.substep !== "cancel_requested" && parsed.pay !== undefined,

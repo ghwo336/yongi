@@ -138,7 +138,7 @@ export class ErrandActionsService implements OnModuleInit {
     // 2. 견적 다시 확인
     let fresh: PortQuote;
     try {
-      fresh = await calls.quote({ userId: errand.userId, serviceId, offerRef: stored.offerRef ?? "", params: stored.quoteParams ?? {} });
+      fresh = await calls.quote(errand.userId, serviceId, stored.offerRef ?? "", stored.quoteParams ?? {});
     } catch (e) {
       return this.blocked(errand, codeOf(e));
     }
@@ -237,12 +237,14 @@ export class ErrandActionsService implements OnModuleInit {
     if (errand.status !== "waiting_external" || !(await this.errands.claimPlacement(errand.id))) return;
     let placement;
     try {
-      placement = await this.connectorCalls().place({
-        userId: errand.userId,
-        serviceId: errand.serviceId ?? "",
+      placement = await this.connectorCalls().place(errand.userId, errand.serviceId ?? "", errand.id, this.portQuote(stored), {
         errandRef: errand.id,
-        quote: this.portQuote(stored),
-        paid: { errandRef: errand.id, txHash: judged.txHash, logIndex: judged.logIndex, payer: wallet, amountAokrw: BigInt(stored.amountAokrw), quoteHash: stored.quoteHash as Hex, paidAtMs: judged.paidAtMs },
+        txHash: judged.txHash,
+        logIndex: judged.logIndex,
+        payer: wallet,
+        amountAokrw: BigInt(stored.amountAokrw),
+        quoteHash: stored.quoteHash as Hex,
+        paidAtMs: judged.paidAtMs,
       });
     } catch (e) {
       this.logger.error("운영 알림: 결제 뒤 접수에 실패해 환불로 간다 (심부름 " + errand.id + "): " + codeOf(e));
@@ -298,7 +300,7 @@ export class ErrandActionsService implements OnModuleInit {
   async pollStatus(errandId: string): Promise<void> {
     const errand = await this.errands.find(errandId);
     if (errand === null || errand.status !== "waiting_external" || errand.substep === null || errand.substep === "placing" || errand.substep === "cancel_requested") return;
-    const status = await this.connectorCalls().status({ userId: errand.userId, serviceId: errand.serviceId ?? "", errandRef: errand.id });
+    const status = await this.connectorCalls().status(errand.userId, errand.serviceId ?? "", errand.id);
     if (status.substep !== undefined && status.substep !== errand.substep) {
       await this.errands.applyEvent(errand.id, { type: "progressed", source: "server", substep: status.substep });
     }
@@ -347,7 +349,7 @@ export class ErrandActionsService implements OnModuleInit {
   private async startRefund(errand: ErrandRecord, reason: RefundWatchPayload["reason"]): Promise<void> {
     await this.errands.applyEvent(errand.id, { type: "cancel_requested", source: "server", payload: { refundable: true, reason } });
     try {
-      const result = await this.connectorCalls().cancel({ userId: errand.userId, serviceId: errand.serviceId ?? "", errandRef: errand.id });
+      const result = await this.connectorCalls().cancel(errand.userId, errand.serviceId ?? "", errand.id);
       if (!result.cancelled || !result.refundable) this.logger.error("운영 알림: 환불해야 하는 결제인데 연결이 환불을 받지 않는다 (심부름 " + errand.id + ")");
     } catch (e) {
       this.logger.error("운영 알림: 환불 요청에 실패했다 (심부름 " + errand.id + "): " + codeOf(e));
@@ -413,7 +415,7 @@ export class ErrandActionsService implements OnModuleInit {
     if (!detail.cancellable) throw new AppError("VALIDATION", "지금은 취소할 수 없다");
     const errand = detail.errand;
     await this.consent.consume(body.consentToken, { userId, errandId, payloadHash: this.cards.payloadHash(errand, "cancel"), action: "cancel" });
-    const result = await this.connectorCalls().cancel({ userId, serviceId: errand.serviceId ?? "", errandRef: errand.id });
+    const result = await this.connectorCalls().cancel(userId, errand.serviceId ?? "", errand.id);
     if (!result.cancelled) throw new AppError("VALIDATION", result.reason === "too_late" ? "취소할 수 있는 시간이 지났다" : "이미 끝난 심부름이라 취소할 수 없다");
     await this.errands.applyEvent(errandId, { type: "cancel_requested", source: "user", payload: { refundable: result.refundable, reason: "user" } });
     if (result.refundable) {

@@ -371,8 +371,9 @@ describe("ErrandActionsService (실제 Postgres, 체인은 가짜 전송, 파우
       const res = await svc.complete(userId, errand.id, { result: { txHash: tx } });
       expect(res.errand).toMatchObject({ status: "waiting_external" });
       expect(connectors.place).toHaveBeenCalledTimes(1);
-      const arg = connectors.place.mock.calls[0]?.[0];
-      expect(arg).toMatchObject({ errandRef: errand.id, serviceId: SERVICE, paid: { txHash: tx, logIndex: 3, payer: WALLET, amountAokrw: 9_500n * WON } });
+      const [placeUser, placeService, placeRef, , paid] = connectors.place.mock.calls[0] ?? [];
+      expect([placeUser, placeService, placeRef]).toEqual([userId, SERVICE, errand.id]);
+      expect(paid).toMatchObject({ errandRef: errand.id, txHash: tx, logIndex: 3, payer: WALLET, amountAokrw: 9_500n * WON });
       const detail = await errands.getDetail(userId, errand.id);
       expect(detail.receipt).toMatchObject({ kind: "pay", amount: "9,500원", proofs: ["주문 서비스에 준 권한 안"] });
       expect(detail.errand).toMatchObject({ status: "waiting_external", substep: "accepted" });
@@ -494,6 +495,17 @@ describe("ErrandActionsService (실제 Postgres, 체인은 가짜 전송, 파우
         expect(live[0]?.type === "live_card" ? live[0].live.checks?.map((c) => c.state) : []).toEqual(["pass", "pass", "wait", "todo"]);
         await svc.pollStatus(errand.id);
         expect(published.filter((e) => e.type === "live_card")).toHaveLength(1);
+        // 상세 화면 단계 글: 서버가 사건을 사람 말로 바꾼 것
+        const detail = await errands.getDetail(userId, errand.id);
+        const steps = cards.view(detail.errand, { detail: true, events: detail.events }).detail?.steps ?? [];
+        expect(steps.map((s) => [s.label, s.state])).toEqual([
+          ["쓸 돈 정함", "done"],
+          ["9,500원 보냄", "done"],
+          ["가게가 받음", "done"],
+          ["만드는 중", "done"],
+          ["배달 출발", "now"],
+          ["도착", "todo"],
+        ]);
       });
 
       it("도착(outcome done): external_done -> done, 끝 카드, 다녀옴 말풍선(영수증 링크), 평가", async () => {
