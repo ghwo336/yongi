@@ -17,7 +17,8 @@ function bootstrap(): void {
     telephony,
     sink: new HttpEventSink(config.apiEventsUrl, config.sharedSecret, consoleLogger),
     clock: systemClock,
-    allowedNumbers: config.allowedNumbers,
+    allowedCallNumbers: config.allowedCallNumbers,
+    allowedHandoffNumbers: config.allowedHandoffNumbers,
     log: consoleLogger,
   });
   const server = createHttpServer(createHandler({ secret: config.sharedSecret, manager, now: Date.now, log: consoleLogger }), consoleLogger);

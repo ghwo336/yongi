@@ -23,11 +23,12 @@ export class HttpEventSink implements EventSink {
 
   async send(events: CallEvent[]): Promise<void> {
     const body = JSON.stringify(events);
+    const path = new URL(this.url).pathname; // 서명하는 경로는 선에 실리는 그대로
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const res = await this.doFetch(this.url, {
           method: "POST",
-          headers: { "content-type": "application/json", ...signHeaders(this.secret, body, this.now()) },
+          headers: { "content-type": "application/json", ...signHeaders(this.secret, "POST", path, body, this.now()) },
           body,
           signal: AbortSignal.timeout(10_000),
         });

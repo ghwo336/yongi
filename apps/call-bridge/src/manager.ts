@@ -1,9 +1,9 @@
 import { CallStartBodySchema, type CallEvent, type CallInject } from "@yongi/shared";
-import { assertNumberAllowed, maskNumber, NumberNotAllowedError } from "./allowlist";
+import { assertNumberAllowed, maskNumber, maskNumbers, NumberNotAllowedError } from "./allowlist";
 import type { Clock } from "./clock";
 import type { Logger } from "./log";
 import { DISCLOSURE_MARKER } from "./phrases";
-import { CallSession } from "./session";
+import { CallSession, type InjectResult } from "./session";
 import type { EventSink } from "./sink";
 import type { CallEventDraft, Telephony } from "./telephony/port";
 
@@ -15,7 +15,10 @@ export type ManagerDeps = {
   telephony: Telephony;
   sink: EventSink;
   clock: Clock;
-  allowedNumbers: readonly string[];
+  /** 거는 번호(to)의 번호 목록 */
+  allowedCallNumbers: readonly string[];
+  /** 넘기기 번호(handoffTo)의 번호 목록 */
+  allowedHandoffNumbers: readonly string[];
   log: Logger;
 };
 
@@ -38,8 +41,8 @@ export class CallManager {
     if (this.sessions.has(plan.callRef)) return { ok: true, duplicate: true };
 
     try {
-      assertNumberAllowed(to, this.deps.allowedNumbers);
-      if (plan.handoffTo !== undefined) assertNumberAllowed(plan.handoffTo, this.deps.allowedNumbers);
+      assertNumberAllowed(to, this.deps.allowedCallNumbers);
+      if (plan.handoffTo !== undefined) assertNumberAllowed(plan.handoffTo, this.deps.allowedHandoffNumbers);
     } catch (e) {
       if (e instanceof NumberNotAllowedError) return { ok: false, code: "number_not_allowed", message: e.message };
       throw e;
@@ -48,21 +51,21 @@ export class CallManager {
       return { ok: false, code: "first_line_missing_disclosure", message: "firstLine에 AI 비서라는 고지가 없다" };
     }
 
-    const session = new CallSession(plan, this.deps.clock, (e) => this.deliver(e), this.deps.log);
+    const session = new CallSession(plan, this.deps.clock, (e) => this.deliver(e), this.deps.log, this.deps.allowedHandoffNumbers);
     this.sessions.set(plan.callRef, session);
     this.deps.log.info("통화 시작 " + plan.callRef + " -> " + maskNumber(to) + " (" + this.deps.telephony.kind + ")");
     try {
-      const leg = await this.deps.telephony.dial({ to, plan }, (d: CallEventDraft) => session.onDraft(d));
+      const leg = await this.deps.telephony.dial({ to, plan }, (d: CallEventDraft) => session.onDraft(d), session.gate);
       session.attach(leg);
     } catch (e) {
       // 전화망 오류: 다시 걸지 않는다. 오류로 끝났다고 알린다.
-      this.deps.log.error("dial 실패 " + plan.callRef + ": " + (e instanceof Error ? e.name + " " + e.message : "알 수 없음"));
+      this.deps.log.error("dial 실패 " + plan.callRef + ": " + (e instanceof Error ? e.name + " " + maskNumbers(e.message) : "알 수 없음"));
       session.fail();
     }
     return { ok: true, duplicate: false };
   }
 
-  inject(callRef: string, body: CallInject): "ok" | "unknown_call" | "no_such_question" {
+  inject(callRef: string, body: CallInject): "ok" | "unknown_call" | InjectResult {
     const s = this.sessions.get(callRef);
     return s ? s.inject(body) : "unknown_call";
   }
@@ -74,15 +77,15 @@ export class CallManager {
     return "ok";
   }
 
-  handoff(callRef: string): "ok" | "unknown_call" | "not_possible" {
+  requestHandoff(callRef: string): "ok" | "unknown_call" | "not_possible" {
     const s = this.sessions.get(callRef);
     if (!s) return "unknown_call";
-    return s.handoff() ? "ok" : "not_possible";
+    return s.requestHandoff() ? "ok" : "not_possible";
   }
 
-  /** 모든 통화 정리 (종료 때). 끊고 shareable을 지운다. */
+  /** 브리지가 내려간다: 진행 중인 통화를 오류로 끝내고 shareable을 지운다 (사용자가 끊은 것이 아니다). */
   shutdown(): void {
-    for (const s of this.sessions.values()) s.hangup();
+    for (const s of this.sessions.values()) s.abort();
   }
 
   /** 끝난 통화 기록 정리 대신 callRef 재사용 방지를 위해 보관한다 (메모리 상한은 3단계에서 정한다). */

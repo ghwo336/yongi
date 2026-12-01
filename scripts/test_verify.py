@@ -625,34 +625,68 @@ class D0Test(unittest.TestCase):
 
 
 class C12Test(unittest.TestCase):
-    def test_dial_after_number_check_passes(self) -> None:
-        root = make_repo({"apps/call-bridge/src/m.ts": "assertNumberAllowed(to, list);\nawait port.dial(req, emit);\n"})
-        self.assertEqual(verify.rule_c12(root), [])
+    P = "apps/call-bridge/src/m.ts"
+
+    def check(self, code: str) -> List[int]:
+        root = make_repo({self.P: code})
+        return [v[2] for v in verify.rule_c12(root)]
+
+    def test_dial_after_check_of_same_number_passes(self) -> None:
+        self.assertEqual(self.check("function f(to: string) {\n  assertNumberAllowed(to, list);\n  return port.dial({ to, plan }, emit);\n}\n"), [])
+
+    def test_check_inside_try_block_counts_for_the_function(self) -> None:
+        code = "async start(to: string) {\n  try {\n    assertNumberAllowed(to, a);\n  } catch (e) {\n    return 1;\n  }\n  await t.dial({ to }, emit);\n}\n"
+        self.assertEqual(self.check(code), [])
 
     def test_dial_without_check_fails(self) -> None:
-        root = make_repo({"apps/call-bridge/src/m.ts": "await port.dial(req, emit);\n"})
-        found = verify.rule_c12(root)
-        self.assertEqual([(v[0], v[1], v[2]) for v in found], [("C12", "apps/call-bridge/src/m.ts", 1)])
+        self.assertEqual(self.check("function f(to: string) {\n  return port.dial({ to }, emit);\n}\n"), [2])
 
-    def test_check_after_dial_still_fails(self) -> None:
-        root = make_repo({"apps/call-bridge/src/m.ts": "await port.dial(req, emit);\nassertNumberAllowed(to, list);\n"})
-        self.assertEqual(len(verify.rule_c12(root)), 1)
+    def test_check_after_dial_fails(self) -> None:
+        self.assertEqual(self.check("function f(to: string) {\n  port.dial({ to }, emit);\n  assertNumberAllowed(to, list);\n}\n"), [2])
 
-    def test_twilio_style_create_fails(self) -> None:
-        root = make_repo({"apps/call-bridge/src/t.ts": "await client.calls.create({ to });\n"})
-        self.assertEqual(len(verify.rule_c12(root)), 1)
+    def test_check_in_another_function_does_not_count(self) -> None:
+        code = "function a(to: string) {\n  assertNumberAllowed(to, l);\n}\nfunction b(to: string) {\n  port.dial({ to }, emit);\n}\n"
+        self.assertEqual(self.check(code), [5])
 
-    def test_method_declaration_and_comments_are_not_calls(self) -> None:
-        root = make_repo({"apps/call-bridge/src/p.ts": "interface P { dial(req: R): Promise<L>; }\n// port.dial(x) 설명\n"})
-        self.assertEqual(verify.rule_c12(root), [])
+    def test_check_of_a_different_number_does_not_count(self) -> None:
+        code = "function f(to: string, other: string) {\n  assertNumberAllowed(other, l);\n  port.dial({ to }, emit);\n}\n"
+        self.assertEqual(self.check(code), [3])
+
+    def test_arrow_function_is_its_own_scope(self) -> None:
+        code = "function f(to: string) {\n  assertNumberAllowed(to, l);\n  run(() => {\n    port.dial({ to }, emit);\n  });\n}\n"
+        self.assertEqual(self.check(code), [4])
+
+    def test_handoff_leg_needs_its_own_check(self) -> None:
+        self.assertEqual(self.check("class S {\n  go() {\n    this.leg.handoff(this.plan.handoffTo);\n  }\n}\n"), [3])
+        ok = "class S {\n  go() {\n    assertNumberAllowed(this.plan.handoffTo, l);\n    this.leg.handoff(this.plan.handoffTo);\n  }\n}\n"
+        self.assertEqual(self.check(ok), [])
+
+    def test_conference_and_participants_create_are_flagged(self) -> None:
+        self.assertEqual(self.check("function f(to: string) {\n  client.conferences(sid).participants.create({ to });\n}\n"), [2])
+        self.assertEqual(self.check("function f(to: string) {\n  conference(to);\n}\n"), [2])
+
+    def test_aliased_calls_create_is_flagged(self) -> None:
+        self.assertEqual(self.check("function f(to: string) {\n  const c = client.calls;\n  c.create({ to });\n}\n"), [2])
+        self.assertEqual(self.check("function f(to: string) {\n  const { create } = client.calls;\n}\n"), [2])
+        self.assertEqual(self.check("function f(to: string) {\n  client.calls.create({ to });\n}\n"), [2])
+
+    def test_comments_and_strings_are_ignored(self) -> None:
+        code = "/** port.dial(to) 설명 */\n/*\n port.dial(x)\n*/\n// port.dial(y)\nconst s = 'port.dial(z)';\nconst t = `calls.create(${1})`;\n"
+        self.assertEqual(self.check(code), [])
+
+    def test_assert_in_a_block_comment_does_not_count(self) -> None:
+        code = "function f(to: string) {\n  /* assertNumberAllowed(to, l); */\n  port.dial({ to }, emit);\n}\n"
+        self.assertEqual(self.check(code), [3])
+
+    def test_method_declaration_is_not_a_call(self) -> None:
+        self.assertEqual(self.check("interface P { dial(req: R): Promise<L>; }\nclass M { dial(req: R) { return 1; } }\n"), [])
 
     def test_tests_and_other_folders_are_not_checked(self) -> None:
         root = make_repo({"apps/call-bridge/test/a.test.ts": "port.dial(x);\n", "apps/call-bridge/src/a.test.ts": "port.dial(x);\n", "apps/api/src/a.ts": "port.dial(x);\n"})
         self.assertEqual(verify.rule_c12(root), [])
 
     def test_allow_marker_needs_reason(self) -> None:
-        root = make_repo({"apps/call-bridge/src/m.ts": "// verify-allow: C12 시험 도구\nport.dial(x);\nport.dial(y);\n"})
-        self.assertEqual([v[2] for v in verify.rule_c12(root)], [3])
+        self.assertEqual(self.check("// verify-allow: C12 시험 도구\nport.dial(x);\nport.dial(y);\n"), [3])
 
     def test_repo_bridge_passes(self) -> None:
         repo = Path(verify.__file__).resolve().parent.parent

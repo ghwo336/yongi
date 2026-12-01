@@ -31,7 +31,7 @@ async function fakeApi() {
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
       const raw = Buffer.concat(chunks).toString("utf8");
-      const verified = verifyRequest(SECRET, req.headers, raw, Date.now()).ok;
+      const verified = verifyRequest(SECRET, req.headers, req.method ?? "", req.url ?? "", raw, Date.now()).ok;
       received.push({ events: CallEventsBodySchema.parse(JSON.parse(raw)), verified });
       res.writeHead(204).end();
     });
@@ -48,14 +48,14 @@ describe("브리지 HTTP", () => {
   it("서명 없는 요청, 틀린 서명, 오래된 서명은 401이고 아무것도 걸지 않는다", async () => {
     const telephony = new MockTelephony();
     const api = await fakeApi();
-    const manager = new CallManager({ telephony, sink: new HttpEventSink(api.url, SECRET, silentLogger), clock: systemClock, allowedNumbers: [SHOP_NUMBER], log: silentLogger });
+    const manager = new CallManager({ telephony, sink: new HttpEventSink(api.url, SECRET, silentLogger), clock: systemClock, allowedCallNumbers: [SHOP_NUMBER], allowedHandoffNumbers: [], log: silentLogger });
     const base = await listen(createHttpServer(createHandler({ secret: SECRET, manager, now: Date.now, log: silentLogger }), silentLogger));
     const body = JSON.stringify({ to: SHOP_NUMBER, plan: makePlan() });
 
     expect((await post(base, "/calls", body, {})).status).toBe(401);
-    const good = signHeaders(SECRET, body, Date.now());
+    const good = signHeaders(SECRET, "POST", "/calls", body, Date.now());
     expect((await post(base, "/calls", body, { ...good, [BRIDGE_SIGNATURE_HEADER]: "00".repeat(32) })).status).toBe(401);
-    expect((await post(base, "/calls", body, signHeaders(SECRET, body, Date.now() - 400_000))).status).toBe(401);
+    expect((await post(base, "/calls", body, signHeaders(SECRET, "POST", "/calls", body, Date.now() - 400_000))).status).toBe(401);
     expect((await post(base, "/calls", body, { ...good, [BRIDGE_TIMESTAMP_HEADER]: String(Math.floor(Date.now() / 1000) - 1000) })).status).toBe(401);
     expect(telephony.calls).toHaveLength(0);
 
@@ -65,10 +65,9 @@ describe("브리지 HTTP", () => {
 
   it("번호 목록 밖은 403, 모양 틀림은 400, 모르는 통화는 404, 질문 없는 답은 409", async () => {
     const telephony = new MockTelephony();
-    const manager = new CallManager({ telephony, sink: { send: () => Promise.resolve() }, clock: systemClock, allowedNumbers: [SHOP_NUMBER], log: silentLogger });
+    const manager = new CallManager({ telephony, sink: { send: () => Promise.resolve() }, clock: systemClock, allowedCallNumbers: [SHOP_NUMBER], allowedHandoffNumbers: [], log: silentLogger });
     const base = await listen(createHttpServer(createHandler({ secret: SECRET, manager, now: Date.now, log: silentLogger }), silentLogger));
-    const signed = (body: string) => signHeaders(SECRET, body, Date.now());
-    const send = (path: string, body: string) => post(base, path, body, signed(body));
+    const send = (path: string, body: string) => post(base, path, body, signHeaders(SECRET, "POST", path, body, Date.now()));
 
     const out = JSON.stringify({ to: USER_NUMBER, plan: makePlan() });
     const r = await send("/calls", out);
@@ -86,12 +85,22 @@ describe("브리지 HTTP", () => {
     expect((await send("/calls/call-1/hangup", "")).status).toBe(204);
   });
 
+  it("잘못된 경로 인코딩은 500이 아니라 400, 서명은 다른 경로에 쓸 수 없다", async () => {
+    const manager = new CallManager({ telephony: new MockTelephony(), sink: { send: () => Promise.resolve() }, clock: systemClock, allowedCallNumbers: [SHOP_NUMBER], allowedHandoffNumbers: [], log: silentLogger });
+    const base = await listen(createHttpServer(createHandler({ secret: SECRET, manager, now: Date.now, log: silentLogger }), silentLogger));
+    const bad = "/calls/%E0%A4%A/hangup";
+    expect((await post(base, bad, "", signHeaders(SECRET, "POST", bad, "", Date.now()))).status).toBe(400);
+    const forA = signHeaders(SECRET, "POST", "/calls/a/hangup", "", Date.now());
+    expect((await post(base, "/calls/b/hangup", "", forA)).status).toBe(401);
+    expect((await post(base, "/calls/a/hangup", "", forA)).status).toBe(404); // 서명은 맞고 통화가 없다
+  });
+
   it("같은 callRef의 POST /calls 재시도는 204이고 새 전화를 걸지 않는다", async () => {
     const telephony = new MockTelephony();
-    const manager = new CallManager({ telephony, sink: { send: () => Promise.resolve() }, clock: systemClock, allowedNumbers: [SHOP_NUMBER], log: silentLogger });
+    const manager = new CallManager({ telephony, sink: { send: () => Promise.resolve() }, clock: systemClock, allowedCallNumbers: [SHOP_NUMBER], allowedHandoffNumbers: [], log: silentLogger });
     const handler = createHandler({ secret: SECRET, manager, now: Date.now, log: silentLogger });
     const body = JSON.stringify({ to: SHOP_NUMBER, plan: makePlan() });
-    const req = { method: "POST", path: "/calls", headers: { ...signHeaders(SECRET, body, Date.now()) }, rawBody: body };
+    const req = { method: "POST", path: "/calls", headers: { ...signHeaders(SECRET, "POST", "/calls", body, Date.now()) }, rawBody: body };
     expect((await handler(req)).status).toBe(204);
     expect((await handler(req)).status).toBe(204);
     expect(telephony.calls).toHaveLength(1);
@@ -113,12 +122,12 @@ describe("브리지 HTTP", () => {
       telephony: new ScriptedTelephony(systemClock, () => scene),
       sink: new HttpEventSink(api.url, SECRET, silentLogger),
       clock: systemClock,
-      allowedNumbers: [SHOP_NUMBER],
+      allowedCallNumbers: [SHOP_NUMBER], allowedHandoffNumbers: [],
       log: silentLogger,
     });
     const base = await listen(createHttpServer(createHandler({ secret: SECRET, manager, now: Date.now, log: silentLogger }), silentLogger));
     const body = JSON.stringify({ to: SHOP_NUMBER, plan: makePlan() });
-    expect((await post(base, "/calls", body, signHeaders(SECRET, body, Date.now()))).status).toBe(204);
+    expect((await post(base, "/calls", body, signHeaders(SECRET, "POST", "/calls", body, Date.now()))).status).toBe(204);
     for (let i = 0; i < 100 && api.received.length < 6; i += 1) await new Promise((r) => setTimeout(r, 20));
     await manager.flush();
     expect(api.received.every((r) => r.verified)).toBe(true);

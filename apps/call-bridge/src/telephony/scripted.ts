@@ -1,7 +1,7 @@
 import type { CallPlan } from "@yongi/shared";
 import type { Clock } from "../clock";
 import { sceneHasMissingText, REFUND_SUPPORT, SHOP_INQUIRY, type Scene, type SceneStep } from "./scenes";
-import type { CallEventDraft, CallLeg, DialRequest, Telephony } from "./port";
+import type { CallEventDraft, CallGate, CallLeg, DialRequest, Telephony } from "./port";
 
 export class SceneTextMissingError extends Error {
   constructor(public readonly sceneId: string) {
@@ -24,7 +24,7 @@ export class ScriptedTelephony implements Telephony {
     private readonly pick: (plan: CallPlan) => Scene = defaultPick,
   ) {}
 
-  dial(req: DialRequest, emit: (draft: CallEventDraft) => void): Promise<CallLeg> {
+  dial(req: DialRequest, emit: (draft: CallEventDraft) => void, gate: CallGate): Promise<CallLeg> {
     const scene = this.pick(req.plan);
     if (sceneHasMissingText(scene)) return Promise.reject(new SceneTextMissingError(scene.id));
     const { plan } = req;
@@ -59,6 +59,14 @@ export class ScriptedTelephony implements Telephony {
       }
     };
 
+    /** 포트 계약 (port.ts CallGate): 번호는 승인 뒤에만, 용이 말은 첫마디 뒤에만. 막히면 그 사건은 보내지 않는다. */
+    const send = (draft: CallEventDraft): void => {
+      if (draft.type === "dtmf" && !gate.approveDigits()) return;
+      const yongiSpeech = (draft.type === "line" && draft.side === "yongi") || draft.type === "ask_user" || draft.type === "handoff_requested";
+      if (yongiSpeech && !gate.speechReleased()) return;
+      emit(draft);
+    };
+
     const run = (): void => {
       let delay = 0;
       while (rest.length > 0 && !stopped) {
@@ -66,7 +74,7 @@ export class ScriptedTelephony implements Telephony {
         delay += step.afterMs;
         if (step.kind === "await_answer") return; // 답이 올 때까지 멈춘다 (answerAsk가 이어 간다)
         const draft = draftOf(step);
-        if (draft) cancels.push(this.clock.setTimeout(() => !stopped && emit(draft), delay));
+        if (draft) cancels.push(this.clock.setTimeout(() => !stopped && send(draft), delay));
       }
     };
     const stop = (): void => {

@@ -31,16 +31,29 @@ describe("loadConfig", () => {
     }
   });
 
-  it("번호 목록을 읽고 비면 빈 목록이다, E.164가 아니면 뜨지 않는다 (오류 글에 번호 전문 없음)", () => {
-    expect(loadConfig({ ...base, ALLOWED_NUMBERS: "+821012345678, +821099998888" }).allowedNumbers).toEqual(["+821012345678", "+821099998888"]);
-    expect(loadConfig({ ...base, ALLOWED_NUMBERS: "" }).allowedNumbers).toEqual([]);
+  it("거는 번호 목록과 넘기기 번호 목록은 따로 읽고, 비면 빈 목록이다", () => {
+    const c = loadConfig({ ...base, ALLOWED_CALL_NUMBERS: "+821012345678, +821099998888", ALLOWED_HANDOFF_NUMBERS: "+821077776666" });
+    expect(c.allowedCallNumbers).toEqual(["+821012345678", "+821099998888"]);
+    expect(c.allowedHandoffNumbers).toEqual(["+821077776666"]);
+    const empty = loadConfig({ ...base, ALLOWED_CALL_NUMBERS: "" });
+    expect(empty.allowedCallNumbers).toEqual([]);
+    expect(empty.allowedHandoffNumbers).toEqual([]);
+  });
+
+  it("twilio의 TWILIO_FROM_NUMBER는 E.164여야 한다", () => {
+    const twilio = { ...base, TELEPHONY: "twilio", TWILIO_ACCOUNT_SID: "a", TWILIO_AUTH_TOKEN: "b", VOICE_MODEL_API_KEY: "c", VOICE_MODEL: "d", BRIDGE_PUBLIC_URL: "https://example.test" };
+    expect(() => loadConfig({ ...twilio, TWILIO_FROM_NUMBER: "02-1234-5678" })).toThrow(/TWILIO_FROM_NUMBER/);
+    expect(loadConfig({ ...twilio, TWILIO_FROM_NUMBER: "+15550000000" }).twilio?.fromNumber).toBe("+15550000000");
+  });
+
+  it("E.164가 아니면 뜨지 않는다 (오류 글에 번호 전문 없음)", () => {
     let message = "";
     try {
-      loadConfig({ ...base, ALLOWED_NUMBERS: "010-1234-5678" });
+      loadConfig({ ...base, ALLOWED_HANDOFF_NUMBERS: "010-1234-5678" });
     } catch (e) {
       message = (e as Error).message;
     }
-    expect(message).toContain("ALLOWED_NUMBERS");
+    expect(message).toContain("ALLOWED_HANDOFF_NUMBERS");
     expect(message).not.toContain("010-1234-5678");
   });
 });
