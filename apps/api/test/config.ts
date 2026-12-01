@@ -7,6 +7,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     sessionSecret: "test-session-secret",
     phoneEncKey: "test-phone-key",
     llm: { provider: "recorded", reasoningEffort: "low", maxOutputTokens: 400, historyTurns: 20 },
+    agent: { cardCooldownSec: 30, maxToolCalls: 10 },
     pouchi: { adapter: "mock" },
     bridge: { sharedSecret: "test-bridge-secret" },
     adminApiKey: "test-admin-key",

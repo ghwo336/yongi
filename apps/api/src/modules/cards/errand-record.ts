@@ -17,6 +17,8 @@ export const StoredQuoteSchema = z.object({
   expiresAtMs: z.number().int().nonnegative().optional(),
   /** 연결의 견적 다시 확인용 (payment-flow.md 3.2): 연결 안 상품 id와 고른 값. 연결이 만든 값을 그대로 옮겨 적는다. */
   offerRef: z.string().min(1).optional(),
+  /** 검색 결과의 후보 id (연결의 `search`, `getOffer`가 준 값). `offerRef`는 연결 견적이 준 값이라 둘이 다를 수 있다 (구독, 열차). */
+  searchOfferRef: z.string().min(1).optional(),
   quoteParams: z.record(z.string(), z.unknown()).optional(),
   /** 서명 창 요약 줄 글 ("강남 화로 (예약 서비스)", "보증금"). 없으면 서비스 이름과 제목을 쓴다. */
   payeeLabel: z.string().min(1).optional(),

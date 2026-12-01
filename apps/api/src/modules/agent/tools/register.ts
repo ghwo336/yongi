@@ -5,6 +5,8 @@ import type { Clock } from "../../../common/clock";
 import { ErrandActionsService } from "../../errand-actions/errand-actions.service";
 import { ConnectorsService } from "../../connectors/connectors.service";
 import { ErrandsService } from "../../errands/errands.service";
+import { APP_CONFIG } from "../../../config/config";
+import type { AppConfig } from "../../../config/config";
 import { UsersService } from "../../users/users.service";
 import { buildAgentTools } from "./index";
 import { AgentToolRegistry } from "./registry";
@@ -26,9 +28,10 @@ export class AgentToolsRegistrar implements OnModuleInit {
     @Inject(UsersService) private readonly users: UsersService,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(LIMITS_SOURCE) private readonly limits: LimitsSource,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   onModuleInit(): void {
-    for (const tool of buildAgentTools({ connectors: this.connectors, errands: this.errands, errandActions: this.errandActions, users: this.users, clock: this.clock, limits: this.limits })) this.registry.register(tool);
+    for (const tool of buildAgentTools({ connectors: this.connectors, errands: this.errands, errandActions: this.errandActions, users: this.users, clock: this.clock, limits: this.limits, cardCooldownMs: this.config.agent.cardCooldownSec * 1000 })) this.registry.register(tool);
   }
 }

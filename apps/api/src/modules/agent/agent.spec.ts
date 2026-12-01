@@ -1,5 +1,6 @@
 import { AppError } from "@yongi/shared";
 import { describe, expect, it } from "vitest";
+import { testConfig } from "../../../test/config";
 import { AgentService } from "./agent.service";
 import { DashFilter } from "./output-filter";
 import type { LlmChunk, LlmRequest } from "./llm/llm-provider";
@@ -158,7 +159,7 @@ describe("AgentService.runTurn 줄표 거르기와 오류 로그", () => {
   it("모델이 보낸 줄표가 토큰에 나가지 않는다", async () => {
     const D = String.fromCharCode(0x2014);
     const llm = new RecordedLlmProvider([{ when: /./, chunks: [{ type: "text", text: "네 " }, { type: "text", text: D + " 좋아용" }, { type: "done" }] }]);
-    const service = new AgentService(...([{}, {}, {}, {}, { get: async () => ({ yongiName: null, species: null }) }, {}, {}, {}, {}, { nowMs: () => 0 }, new AgentToolRegistry(), llm] as unknown as ConstructorParameters<typeof AgentService>));
+    const service = new AgentService(...([{}, {}, {}, {}, { get: async () => ({ yongiName: null, species: null }) }, {}, {}, {}, {}, { nowMs: () => 0 }, testConfig(), new AgentToolRegistry(), llm] as unknown as ConstructorParameters<typeof AgentService>));
     const out: string[] = [];
     for await (const e of service.runTurn("u", { kind: "user_message", text: "hi" }, [])) if (e.type === "token") out.push(e.text);
     expect(out.join("")).toBe("네, 좋아용");

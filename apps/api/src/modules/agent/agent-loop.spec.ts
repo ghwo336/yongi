@@ -2,7 +2,7 @@ import { Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { ConfirmCardSchema, formatWon, wonToAokrw } from "@yongi/shared";
 import type { ConfirmCard } from "@yongi/shared";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testConfig } from "../../../test/config";
 import { createTestDb } from "../../../test/db";
 import type { TestDb } from "../../../test/db";
@@ -28,7 +28,7 @@ import { buildAgentTools } from "./tools/index";
 import { unknownLimits } from "./tools/get-limits.tool";
 import { AgentToolRegistry } from "./tools/registry";
 import { AGENT_TOOL_NAMES } from "./tools/tool-names";
-import { wrapData } from "./tools/tool";
+import { unwrapData, wrapData } from "./tools/tool";
 import type { AgentTool } from "./tools/tool";
 
 const noRefund = { addressOf: () => "0x" + "00".repeat(20), refund: () => Promise.reject(new Error("보내면 안 된다")) } as never;
@@ -73,12 +73,12 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
   const users = { get: async (): Promise<typeof user> => user, isServerPaused: async (): Promise<boolean> => user.serverPaused };
 
   function service(llm: LlmProvider, reg: AgentToolRegistry = registry): AgentService {
-    return new AgentService(connectors, errands, forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), cards, clock, reg, llm);
+    return new AgentService(connectors, errands, forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), cards, clock, testConfig(), reg, llm);
   }
 
   function freshRegistry(extra: AgentTool[] = []): AgentToolRegistry {
     const reg = new AgentToolRegistry();
-    for (const tool of buildAgentTools({ connectors, errands, errandActions, users: users as never, clock, limits: unknownLimits })) reg.register(tool);
+    for (const tool of buildAgentTools({ connectors, errands, errandActions, users: users as never, clock, limits: unknownLimits, cardCooldownMs: PAY_CARD_COOLDOWN_MS })) reg.register(tool);
     for (const tool of extra) reg.register(tool);
     return reg;
   }
@@ -363,7 +363,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       const llm = new RecordedLlmProvider([{ when: "m", steps: [[call("1", "search_services", { kind: "order", constraints: { maxAmountWon: "3000" } }), call("2", "search_services", { kind: "order", constraints: { maxAmountWon: 3000 } }), done], [text("ok"), done]] }]);
       await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "m" }, []));
       const [ok, bad] = toolResults(llm.requests.at(-1)).map((m) => m.content);
-      expect((JSON.parse(ok ?? "{}") as { candidates: { offerRef: string }[] }).candidates.map((c) => c.offerRef)).toEqual(["eomuk"]);
+      expect((JSON.parse(ok ?? "{}") as { candidates: { offerRef: string }[] }).candidates.map((c) => unwrapData(c.offerRef))).toEqual(["eomuk"]);
       expect(bad).toContain("BAD_ARGUMENTS");
     });
 
@@ -374,7 +374,86 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       const llm = new RecordedLlmProvider([{ when: "u", steps: [[call("1", "search_services", { kind: "order", usual: true }), done], [text("ok"), done]] }]);
       await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "u" }, []));
       const result = JSON.parse(toolResults(llm.requests.at(-1))[0]?.content ?? "{}") as { candidates: { offerRef: string }[] };
-      expect(result.candidates.map((c) => c.offerRef)).toEqual(["eomuk"]);
+      expect(result.candidates.map((c) => unwrapData(c.offerRef))).toEqual(["eomuk"]);
+    });
+  });
+
+  describe("연결 id 감싸기, 초안 견적, 전화 확인 곳, 설정", () => {
+    it("검색 결과의 offerRef와 줄 이름은 <data>로 감싸 주고, 감싼 채 돌아와도 풀어서 쓴다 (get_offer, draft_errand)", async () => {
+      const llm = new RecordedLlmProvider([
+        {
+          when: "w",
+          steps: [
+            [call("1", "search_services", { kind: "order", query: "김밥" }), done],
+            [call("2", "get_offer", { serviceId: "order-mock", offerRef: '<data source="order-mock">gimbap</data>' }), call("3", "draft_errand", order(1, { optionIds: ['<data source="order-mock">eomuk</data>'] })), done],
+            [text("ok"), done],
+          ],
+        },
+      ]);
+      // 감싼 offerRef를 쓰는 draft 입력으로 바꾼다
+      const events = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "w" }, []));
+      const results = toolResults(llm.requests.at(-1)).map((m) => m.content);
+      expect(JSON.parse(results[0] ?? "{}").candidates[0].offerRef).toBe('<data source="order-mock">gimbap</data>');
+      expect(results[1]).toContain('"offerRef"');
+      expect(results[1]).toContain("<data source=");
+      const draft = JSON.parse(results[2] ?? "{}") as { lines: { label: string }[]; error?: string };
+      expect(draft.error).toBeUndefined();
+      expect(draft.lines.every((l) => l.label.startsWith("<data source=") || l.label === "합계")).toBe(true);
+      expect(cardsOf(events)).toHaveLength(1);
+    });
+
+    it("초안 견적에 검색 후보 id(searchOfferRef)와 연결 견적의 offerRef를 둘 다 저장한다 (quoteParams도)", async () => {
+      const llm = new RecordedLlmProvider([{ when: "q", steps: [[call("1", "draft_errand", order(2)), done], [text("ok"), done]] }]);
+      const events = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "q" }, []));
+      const id = cardsOf(events)[0]?.errandId;
+      const { rows } = await t.pool.query("select quote_json from errands where id = $1", [id]);
+      const stored = (rows[0] as { quote_json: { offerRef: string; searchOfferRef: string; quoteParams: unknown } }).quote_json;
+      expect(stored.searchOfferRef).toBe("gimbap");
+      expect(stored.offerRef).toEqual(expect.any(String));
+      expect(stored.quoteParams).toEqual({ kind: "order", qty: 2, optionIds: [] });
+    });
+
+    it("전화로 확인해야 하는 곳(confirmBy call)은 카드를 만들지 않고 모델이 보는 오류를 준다", async () => {
+      const real = connectors.getOffer.bind(connectors);
+      const spy = vi.spyOn(connectors, "getOffer").mockImplementation(async (...a) => ({ ...(await real(...a)), confirmBy: "call" as const }));
+      try {
+        const llm = new RecordedLlmProvider([{ when: "c", steps: [[call("1", "draft_errand", order(1)), done], [text("전화가 필요해용"), done]] }]);
+        const events = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "c" }, []));
+        expect(toolResults(llm.requests.at(-1))[0]?.content).toContain("CALL_REQUIRED");
+        expect(cardsOf(events)).toHaveLength(0);
+        expect((await t.pool.query("select 1 from errands where user_id = $1", [userId])).rowCount).toBe(0);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("도구 상한은 설정(AGENT_MAX_TOOL_CALLS), 쿨다운은 설정(AGENT_CARD_COOLDOWN_SEC)이 정한다", async () => {
+      let runs = 0;
+      const counting: AgentTool = { ...registry.get("get_context")!, run: async () => { runs += 1; return { result: { ok: true } }; } };
+      const reg = new AgentToolRegistry();
+      reg.register(counting);
+      const llm = new ScriptedLlm((req) => (req.tools.length > 0 ? [call("c" + req.messages.length, "get_context", {}), done] : [text("끝"), done]));
+      const small = new AgentService(connectors, errands, forbid("a"), forbid("p"), users as never, forbid("c"), forbid("m"), forbid("e"), cards, clock, testConfig({ agent: { cardCooldownSec: 1, maxToolCalls: 3 } }), reg, llm);
+      await drain(small.runTurn(userId, { kind: "user_message", text: "계속" }, []));
+      expect(runs).toBe(3);
+    });
+
+    it("토큰 사용은 답 하나에 한 번만 적고 라운드를 합친다", async () => {
+      const logs: string[] = [];
+      const spy = vi.spyOn(Logger.prototype, "log").mockImplementation((m: unknown) => void logs.push(String(m)));
+      try {
+        const llm = new ScriptedLlm((req) =>
+          req.messages.length < 3
+            ? [call("u1", "get_context", {}), { type: "done", usage: { promptTokens: 100, completionTokens: 10 } }]
+            : [text("네"), { type: "done", usage: { promptTokens: 150, completionTokens: 20 } }],
+        );
+        await drain(service(llm).runTurn(userId, { kind: "user_message", text: "u" }, []));
+        const used = logs.filter((l) => l.startsWith("llm 사용"));
+        expect(used).toHaveLength(1);
+        expect(used[0]).toContain("rounds=2 prompt=250 completion=30 tools=1");
+      } finally {
+        spy.mockRestore();
+      }
     });
   });
 

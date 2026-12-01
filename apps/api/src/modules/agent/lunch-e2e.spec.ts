@@ -106,7 +106,7 @@ describe("점심 시켜 줘 끝까지 (실제 Postgres, 녹화 모델, 목 파�
     const actions = new ErrandActionsService(errands, cards, consent, new PaymentService(chain, pouchi), {} as never, connectors, users as never, {} as never, jobs, {} as never, events, clock);
 
     const registry = new AgentToolRegistry();
-    for (const tool of buildAgentTools({ connectors, errands, errandActions: actions, users: users as never, clock, limits: unknownLimits })) registry.register(tool);
+    for (const tool of buildAgentTools({ connectors, errands, errandActions: actions, users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 })) registry.register(tool);
     const llm = new RecordedLlmProvider([
       {
         when: "점심 시켜 줘",
@@ -118,7 +118,7 @@ describe("점심 시켜 줘 끝까지 (실제 Postgres, 녹화 모델, 목 파�
         ],
       },
     ]);
-    const agent = new AgentService(connectors, errands, {} as never, {} as never, users as never, {} as never, {} as never, {} as never, cards, clock, registry, llm as unknown as LlmProvider);
+    const agent = new AgentService(connectors, errands, {} as never, {} as never, users as never, {} as never, {} as never, {} as never, cards, clock, testConfig(), registry, llm as unknown as LlmProvider);
 
     // 1. 대화: 카드가 나온다
     const turn: AgentTurnEvent[] = [];

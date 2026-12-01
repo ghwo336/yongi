@@ -21,6 +21,7 @@ export type AppConfig = {
   sessionSecret: string;
   phoneEncKey: string;
   llm: { provider: LlmProviderName; apiKey?: string; model?: string; reasoningEffort: ReasoningEffort; maxOutputTokens: number; historyTurns: number };
+  agent: { cardCooldownSec: number; maxToolCalls: number };
   pouchi: PouchiConfig;
   bridge: { sharedSecret?: string; url?: string };
   /** 목 가게 정산 EOA 키 (테스트넷 전용). 없으면 목 환불을 거절한다. */
@@ -62,6 +63,7 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     sessionSecret: e.SESSION_SECRET,
     phoneEncKey: e.PHONE_ENC_KEY,
     llm: { provider: e.LLM_PROVIDER, apiKey: e.LLM_API_KEY, model: e.LLM_MODEL, reasoningEffort: e.LLM_REASONING_EFFORT, maxOutputTokens: e.LLM_MAX_OUTPUT_TOKENS, historyTurns: e.LLM_HISTORY_TURNS },
+    agent: { cardCooldownSec: e.AGENT_CARD_COOLDOWN_SEC, maxToolCalls: e.AGENT_MAX_TOOL_CALLS },
     pouchi: {
       adapter: e.POUCHI_ADAPTER,
       tenantId: e.POUCHI_TENANT_ID,
