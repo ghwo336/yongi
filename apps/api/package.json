@@ -25,6 +25,7 @@
     "@nestjs/core": "^12.6.3",
     "@nestjs/event-emitter": "^12.0.3",
     "@nestjs/platform-express": "^12.6.3",
+    "@yongi/connectors": "workspace:*",
     "@yongi/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1",

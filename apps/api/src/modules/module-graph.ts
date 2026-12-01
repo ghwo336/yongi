@@ -21,7 +21,7 @@ export const MODULE_GRAPH = {
   indexer: ["chain", "errands", "jobs"],
   mocks: ["chain", "jobs"],
   chat: ["agent", "cards"],
-  agent: ["connectors", "errands", "errand-actions", "perms", "users", "calls", "market", "peer"],
+  agent: ["connectors", "errands", "errand-actions", "perms", "users", "calls", "market", "peer", "cards"],
   errands: ["cards"],
   cards: ["consent", "users"],
   "errand-actions": ["errands", "cards", "consent", "payment", "calls", "connectors", "users", "notifications", "jobs", "market"],

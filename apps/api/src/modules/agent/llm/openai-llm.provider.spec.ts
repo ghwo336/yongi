@@ -108,12 +108,66 @@ describe("OpenAiLlmProvider (가짜 fetch)", () => {
     await expect(collect(p.stream(request))).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
   });
 
-  it("도구가 들어간 요청은 받지 않는다 (첫 버전은 대화만)", async () => {
-    let called = false;
-    const p = provider(async () => { called = true; return sseBody([]); });
-    const withTool: LlmRequest = { ...request, tools: [{ name: "get_context", description: "d", inputSchema: {} }] };
-    await expect(collect(p.stream(withTool))).rejects.toMatchObject({ code: "INTERNAL" });
-    await expect(collect(p.stream({ ...request, messages: [{ role: "tool", content: "x", toolCallId: "1" }] }))).rejects.toMatchObject({ code: "INTERNAL" });
-    expect(called).toBe(false);
+  describe("도구 호출", () => {
+    const tool = { name: "get_context", description: "지금 정보", inputSchema: { type: "object", properties: {} } };
+    const toolDelta = (part: Record<string, unknown>): string => "data: " + JSON.stringify({ choices: [{ delta: { tool_calls: [part] } }] }) + "\n";
+
+    it("요청: 도구는 function 모양으로, 도구 호출과 결과 줄은 OpenAI 모양으로 간다", async () => {
+      let body: Record<string, unknown> = {};
+      const p = provider(async (_u, init) => { body = JSON.parse(String(init?.body)); return sseBody(["data: [DONE]"]); });
+      await collect(
+        p.stream({
+          system: "s",
+          tools: [tool],
+          messages: [
+            { role: "user", content: "점심" },
+            { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "get_context", input: { a: 1 } }] },
+            { role: "tool", content: "{\"ok\":true}", toolCallId: "c1" },
+          ],
+        }),
+      );
+      expect(body["tools"]).toEqual([{ type: "function", function: { name: "get_context", description: "지금 정보", parameters: tool.inputSchema } }]);
+      expect(body["parallel_tool_calls"]).toBe(false);
+      expect(body["messages"]).toEqual([
+        { role: "system", content: "s" },
+        { role: "user", content: "점심" },
+        { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "get_context", arguments: "{\"a\":1}" } }] },
+        { role: "tool", tool_call_id: "c1", content: "{\"ok\":true}" },
+      ]);
+    });
+
+    it("응답: 나뉘어 오는 도구 호출 조각을 모아 호출 하나로, 인자는 JSON으로 풀어 done 앞에 낸다", async () => {
+      const p = provider(async () =>
+        sseBody([
+          delta("찾아볼게용"),
+          toolDelta({ index: 0, id: "call_1", function: { name: "search_services", arguments: "" } }),
+          toolDelta({ index: 0, function: { arguments: "{\"kind\":" } }),
+          toolDelta({ index: 0, function: { arguments: "\"order\"}" } }),
+          toolDelta({ index: 1, id: "call_2", function: { name: "get_context", arguments: "" } }),
+          "data: " + JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] }),
+          "data: [DONE]",
+        ]),
+      );
+      const chunks = await collect(p.stream({ ...request, tools: [tool] }));
+      expect(chunks).toEqual([
+        { type: "text", text: "찾아볼게용" },
+        { type: "tool_call", id: "call_1", name: "search_services", input: { kind: "order" } },
+        { type: "tool_call", id: "call_2", name: "get_context", input: {} },
+        { type: "done", finishReason: "tool_calls" },
+      ]);
+    });
+
+    it("깨진 인자 JSON은 input null로 낸다 (루프가 형식 오류로 돌려보낸다)", async () => {
+      const p = provider(async () => sseBody([toolDelta({ index: 0, id: "c", function: { name: "get_context", arguments: "{\"kind\":" } }), "data: [DONE]"]));
+      const chunks = await collect(p.stream({ ...request, tools: [tool] }));
+      expect(chunks[0]).toEqual({ type: "tool_call", id: "c", name: "get_context", input: null });
+    });
+
+    it("도구 결과 줄에 호출 id가 없으면 보내지 않는다", async () => {
+      let called = false;
+      const p = provider(async () => { called = true; return sseBody([]); });
+      await expect(collect(p.stream({ ...request, messages: [{ role: "tool", content: "x" }] }))).rejects.toMatchObject({ code: "INTERNAL" });
+      expect(called).toBe(false);
+    });
   });
 });

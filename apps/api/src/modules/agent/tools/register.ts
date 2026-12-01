@@ -1,0 +1,34 @@
+import { Inject, Injectable } from "@nestjs/common";
+import type { OnModuleInit } from "@nestjs/common";
+import { CLOCK } from "../../../common/clock";
+import type { Clock } from "../../../common/clock";
+import { ErrandActionsService } from "../../errand-actions/errand-actions.service";
+import { ConnectorsService } from "../../connectors/connectors.service";
+import { ErrandsService } from "../../errands/errands.service";
+import { UsersService } from "../../users/users.service";
+import { buildAgentTools } from "./index";
+import { AgentToolRegistry } from "./registry";
+import { unknownLimits } from "./get-limits.tool";
+import type { LimitsSource } from "./tool";
+
+/** 한도 읽기 길 (perms가 읽기 함수를 주면 그것으로 바꾼다). 지금은 모른다고만 한다. */
+export const LIMITS_SOURCE = "AGENT_LIMITS_SOURCE";
+export const unknownLimitsProvider = { provide: LIMITS_SOURCE, useValue: unknownLimits };
+
+/** 시작할 때 도구를 등록부에 넣는다 (agent-runtime.md: 도구 정의는 `modules/agent/tools/` 한 곳). */
+@Injectable()
+export class AgentToolsRegistrar implements OnModuleInit {
+  constructor(
+    @Inject(AgentToolRegistry) private readonly registry: AgentToolRegistry,
+    @Inject(ConnectorsService) private readonly connectors: ConnectorsService,
+    @Inject(ErrandsService) private readonly errands: ErrandsService,
+    @Inject(ErrandActionsService) private readonly errandActions: ErrandActionsService,
+    @Inject(UsersService) private readonly users: UsersService,
+    @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(LIMITS_SOURCE) private readonly limits: LimitsSource,
+  ) {}
+
+  onModuleInit(): void {
+    for (const tool of buildAgentTools({ connectors: this.connectors, errands: this.errands, errandActions: this.errandActions, users: this.users, clock: this.clock, limits: this.limits })) this.registry.register(tool);
+  }
+}

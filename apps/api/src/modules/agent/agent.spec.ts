@@ -5,6 +5,7 @@ import { DashFilter } from "./output-filter";
 import type { LlmChunk, LlmRequest } from "./llm/llm-provider";
 import { RecordedLlmProvider } from "./llm/recorded-llm.provider";
 import { buildSystemPrompt, safeYongiName } from "./prompts/system.ko";
+import { AgentToolRegistry } from "./tools/registry";
 import { AGENT_TOOL_NAMES, isAllowedTool } from "./tools/tool-names";
 
 const request = (text: string): LlmRequest => ({ system: "s", messages: [{ role: "user", content: text }], tools: [] });
@@ -72,6 +73,21 @@ describe("RecordedLlmProvider (녹화 응답)", () => {
       }),
     );
     expect(chunks[0]).toEqual({ type: "text", text: "네" });
+  });
+
+  it("steps: 모델을 부를 때마다 다음 단계를 준다 (마지막 사용자 말 뒤 assistant 줄 수가 단계), repeatLast는 마지막을 되풀이한다", async () => {
+    const steps = [[{ type: "tool_call", id: "a", name: "get_context", input: {} }, { type: "done" }], [{ type: "text", text: "끝" }, { type: "done" }]] as const;
+    const p = new RecordedLlmProvider([{ when: "x", steps }]);
+    const assistant = { role: "assistant", content: "", toolCalls: [{ id: "a", name: "get_context", input: {} }] } as const;
+    const base = { system: "s", tools: [] };
+    expect((await collect(p.stream({ ...base, messages: [{ role: "user", content: "x" }] })))[0]?.type).toBe("tool_call");
+    const second = await collect(p.stream({ ...base, messages: [{ role: "user", content: "x" }, assistant, { role: "tool", content: "{}", toolCallId: "a" }] }));
+    expect(second[0]).toEqual({ type: "text", text: "끝" });
+    const third = [{ role: "user", content: "x" }, assistant, { role: "tool", content: "{}", toolCallId: "a" }, assistant, { role: "tool", content: "{}", toolCallId: "a" }] as const;
+    await expect(collect(p.stream({ ...base, messages: third }))).rejects.toMatchObject({ code: "INTERNAL" });
+    const again = new RecordedLlmProvider([{ when: "x", steps, repeatLast: true }]);
+    expect((await collect(again.stream({ ...base, messages: third })))[0]).toEqual({ type: "text", text: "끝" });
+    expect(p.requests).toHaveLength(3);
   });
 
   it("맞는 녹화가 없으면 지어내지 않고 던진다", async () => {
@@ -142,9 +158,9 @@ describe("AgentService.runTurn 줄표 거르기와 오류 로그", () => {
   it("모델이 보낸 줄표가 토큰에 나가지 않는다", async () => {
     const D = String.fromCharCode(0x2014);
     const llm = new RecordedLlmProvider([{ when: /./, chunks: [{ type: "text", text: "네 " }, { type: "text", text: D + " 좋아용" }, { type: "done" }] }]);
-    const service = new AgentService(...([{}, {}, {}, {}, { get: async () => ({ yongiName: null, species: null }) }, {}, {}, {}, llm] as unknown as ConstructorParameters<typeof AgentService>));
+    const service = new AgentService(...([{}, {}, {}, {}, { get: async () => ({ yongiName: null, species: null }) }, {}, {}, {}, {}, { nowMs: () => 0 }, new AgentToolRegistry(), llm] as unknown as ConstructorParameters<typeof AgentService>));
     const out: string[] = [];
-    for await (const e of service.runTurn("u", { kind: "user_message", text: "hi" }, [])) out.push(e.text);
+    for await (const e of service.runTurn("u", { kind: "user_message", text: "hi" }, [])) if (e.type === "token") out.push(e.text);
     expect(out.join("")).toBe("네, 좋아용");
   });
 });

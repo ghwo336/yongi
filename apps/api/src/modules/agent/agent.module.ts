@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import { CallsModule } from "../calls/calls.module";
+import { CardsModule } from "../cards/cards.module";
 import { ConnectorsModule } from "../connectors/connectors.module";
 import { ErrandActionsModule } from "../errand-actions/errand-actions.module";
 import { ErrandsModule } from "../errands/errands.module";
@@ -14,15 +15,20 @@ import { LLM_PROVIDER } from "./llm/llm-provider";
 import type { LlmProvider } from "./llm/llm-provider";
 import { OpenAiLlmProvider } from "./llm/openai-llm.provider";
 import { RecordedLlmProvider } from "./llm/recorded-llm.provider";
+import { AgentToolRegistry } from "./tools/registry";
+import { AgentToolsRegistrar, unknownLimitsProvider } from "./tools/register";
 
 /**
- * LLM 계획 루프와 도구. 의존: connectors, errands, errand-actions, perms, users, calls, market, peer.
+ * LLM 계획 루프와 도구. 의존: connectors, errands, errand-actions, perms, users, calls, market, peer, cards.
  * LlmProvider는 LLM_PROVIDER 설정이 고른다 (recorded, openai. 허용 값 밖이면 config가 이미 뜨지 않는다).
  */
 @Module({
-  imports: [ConnectorsModule, ErrandsModule, ErrandActionsModule, PermsModule, UsersModule, CallsModule, MarketModule, PeerModule],
+  imports: [ConnectorsModule, ErrandsModule, ErrandActionsModule, PermsModule, UsersModule, CallsModule, MarketModule, PeerModule, CardsModule],
   providers: [
     AgentService,
+    AgentToolRegistry,
+    AgentToolsRegistrar,
+    unknownLimitsProvider,
     {
       provide: LLM_PROVIDER,
       inject: [APP_CONFIG],

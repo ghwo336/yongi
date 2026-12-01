@@ -149,4 +149,18 @@ describe("예시 파일과 스키마", () => {
       expect(() => loadConfig(env), n).toThrow(n);
     }
   });
+
+  it("MOCK_SHOP_KEYS는 비워도 된다. 값이 있으면 JSON {서비스: 0x 64자리}여야 하고, 틀리면 이름만 말하고 값은 말하지 않는다", () => {
+    expect(loadConfig({ ...GOOD }).mockShopKeys).toBeUndefined();
+    const key = "0x" + "ab".repeat(32);
+    expect(loadConfig({ ...GOOD, MOCK_SHOP_KEYS: JSON.stringify({ "order-mock": key }) }).mockShopKeys).toEqual({ "order-mock": key });
+    for (const bad of ["not json", JSON.stringify({ "order-mock": "0x12" }), JSON.stringify({ "other-mock": key })]) {
+      expect(() => loadConfig({ ...GOOD, MOCK_SHOP_KEYS: bad }), bad).toThrow(/MOCK_SHOP_KEYS/);
+    }
+    try {
+      loadConfig({ ...GOOD, MOCK_SHOP_KEYS: JSON.stringify({ "order-mock": "0x12" }) });
+    } catch (error) {
+      expect(String(error)).not.toContain("0x12");
+    }
+  });
 });

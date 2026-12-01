@@ -158,6 +158,12 @@ export class ChatService {
       const history = await this.historyForModel(userId, saved.eventId);
       let text = "";
       for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: body.text }, history)) {
+        if (turnEvent.type === "card") {
+          // 서버가 만든 확인 카드: 저장하고(기록과 이어받기) 이 응답과 연결된 스트림에 보낸다
+          const card = await this.publish(userId, { type: "confirm_card", card: turnEvent.card });
+          yield { event: card.event, eventId: card.eventId };
+          continue;
+        }
         text += turnEvent.text;
         yield { event: { type: "token", text: turnEvent.text } };
       }

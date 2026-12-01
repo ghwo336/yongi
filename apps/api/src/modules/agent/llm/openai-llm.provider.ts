@@ -40,13 +40,23 @@ export class OpenAiLlmProvider implements LlmProvider {
   }
 
   async *stream(request: LlmRequest): AsyncIterable<LlmChunk> {
-    // 첫 버전은 대화만 한다. 도구는 허용 목록 안에서 단계마다 붙인다 (CLAUDE.md 3).
-    if (request.tools.length > 0) throw new AppError("INTERNAL", "OpenAI 공급자는 아직 도구를 받지 않는다");
-    const messages: { role: "system" | "user" | "assistant"; content: string }[] = [{ role: "system", content: request.system }];
+    // 도구는 허용 목록 안에서 agent 루프가 정해 준다 (CLAUDE.md 3). 이 공급자는 받은 목록을 그대로 function으로 싣는다.
+    const messages: Record<string, unknown>[] = [{ role: "system", content: request.system }];
     for (const m of request.messages) {
-      if (m.role === "tool") throw new AppError("INTERNAL", "OpenAI 공급자는 아직 도구 결과를 받지 않는다");
-      messages.push({ role: m.role, content: m.content });
+      if (m.role === "tool") {
+        if (m.toolCallId === undefined) throw new AppError("INTERNAL", "도구 결과 줄에 호출 id가 없다");
+        messages.push({ role: "tool", tool_call_id: m.toolCallId, content: m.content });
+      } else if (m.role === "assistant" && m.toolCalls !== undefined && m.toolCalls.length > 0) {
+        messages.push({
+          role: "assistant",
+          content: m.content === "" ? null : m.content,
+          tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } })),
+        });
+      } else {
+        messages.push({ role: m.role, content: m.content });
+      }
     }
+    const tools = request.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
 
     let res: Response;
     try {
@@ -62,6 +72,7 @@ export class OpenAiLlmProvider implements LlmProvider {
           store: false,
           stream_options: { include_usage: true },
           messages,
+          ...(tools.length === 0 ? {} : { tools, parallel_tool_calls: false }),
           stream: true,
         }),
         signal: AbortSignal.timeout(this.timeoutMs),
@@ -89,6 +100,7 @@ export class OpenAiLlmProvider implements LlmProvider {
           buffer = buffer.slice(idx + 1);
           const out = readLine(line, state);
           if (out?.end === true) {
+            for (const call of finishToolCalls(state)) yield call;
             yield { type: "done", ...(state.finishReason === undefined ? {} : { finishReason: state.finishReason }), ...(state.usage === undefined ? {} : { usage: state.usage }) };
             return;
           }
@@ -119,14 +131,30 @@ async function errorCodeOf(res: Response): Promise<string | undefined> {
 }
 
 /** SSE 한 줄: 글 조각이면 text, 끝이면 end, 그 밖(주석, 빈 줄, 글 없는 조각)은 undefined. 중간 오류 프레임은 던진다. */
-type ReadState = { finishReason?: string; usage?: { promptTokens: number; completionTokens: number } };
+type PartialCall = { id: string; name: string; args: string };
+type ReadState = { finishReason?: string; usage?: { promptTokens: number; completionTokens: number }; calls?: Map<number, PartialCall> };
+
+/** 모인 도구 호출 조각을 호출 하나씩으로 (인자가 온전한 JSON이 아니면 input은 null: 루프가 형식 오류로 돌려보낸다). */
+function finishToolCalls(state: ReadState): LlmChunk[] {
+  const out: LlmChunk[] = [];
+  for (const [, call] of [...(state.calls ?? new Map<number, PartialCall>())].sort((a, b) => a[0] - b[0])) {
+    let input: unknown;
+    try {
+      input = call.args.trim() === "" ? {} : JSON.parse(call.args);
+    } catch {
+      input = null;
+    }
+    out.push({ type: "tool_call", id: call.id, name: call.name, input });
+  }
+  return out;
+}
 
 function readLine(line: string, state: ReadState): { text?: string; end?: boolean } | undefined {
   if (!line.startsWith("data:")) return undefined;
   const data = line.slice(5).trim();
   if (data === "[DONE]") return { end: true };
   let json: {
-    choices?: { delta?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }[];
+    choices?: { delta?: { content?: unknown; refusal?: unknown; tool_calls?: { index?: unknown; id?: unknown; function?: { name?: unknown; arguments?: unknown } }[] }; finish_reason?: unknown }[];
     usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } | null;
     error?: { code?: unknown };
   };
@@ -140,6 +168,15 @@ function readLine(line: string, state: ReadState): { text?: string; end?: boolea
   if (usage && typeof usage.prompt_tokens === "number" && typeof usage.completion_tokens === "number") state.usage = { promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens };
   const choice = json.choices?.[0];
   if (typeof choice?.finish_reason === "string") state.finishReason = choice.finish_reason;
+  for (const part of choice?.delta?.tool_calls ?? []) {
+    if (typeof part.index !== "number") continue;
+    const calls = (state.calls ??= new Map<number, PartialCall>());
+    const call = calls.get(part.index) ?? { id: "", name: "", args: "" };
+    if (typeof part.id === "string") call.id = part.id;
+    if (typeof part.function?.name === "string") call.name += part.function.name;
+    if (typeof part.function?.arguments === "string") call.args += part.function.arguments;
+    calls.set(part.index, call);
+  }
   // 거절 글(refusal)도 사용자에게 보일 답 글이다
   const content = typeof choice?.delta?.content === "string" && choice.delta.content !== "" ? choice.delta.content : choice?.delta?.refusal;
   return typeof content === "string" && content !== "" ? { text: content } : undefined;
