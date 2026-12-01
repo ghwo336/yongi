@@ -14,6 +14,11 @@ import { useChatDispatch } from "./use-chat-state";
  */
 let lastNetworkFailure: { text: string; clientMessageId: string } | undefined;
 
+/** 로그아웃, 세션 거절 때 (다음 사람의 같은 글이 이전 id를 물려받지 않게). */
+export function resetSendMessageState(): void {
+  lastNetworkFailure = undefined;
+}
+
 /**
  * 말 보내기 (`POST /chat/messages`, 응답은 이 요청의 SSE). 내 말풍선은 바로 그리고(clientMessageId), 토큰은 프레임마다 묶어
  * 용이 말 초안(draft)으로 늘려 그린다. 저장된 사건(id 줄)은 대화 캐시에 넣는다 (eventId로 멱등, 스트림과 겹쳐도 한 번).
@@ -75,7 +80,12 @@ export function useSendMessage() {
         batcher.cancel();
         dispatch({ type: "draftClear" });
         dispatch({ type: "sendFailed", clientMessageId });
-        if (error instanceof SseHttpError && error.status === 401) api.notifyAuthRequired();
+        const authFailed = (error instanceof SseHttpError && error.status === 401) || (error instanceof AppError && error.code === "AUTH_REQUIRED");
+        if (authFailed) {
+          // Q-30: 세션이 거절되면 입력 중 글은 버린다 (글을 입력칸에 되돌리지 않는다)
+          api.notifyAuthRequired();
+          return false;
+        }
         const serverAnswered = error instanceof SseHttpError || error instanceof AppError;
         if (!serverAnswered) lastNetworkFailure = { text, clientMessageId };
         const { draft, setDraft } = useDraftStore.getState();

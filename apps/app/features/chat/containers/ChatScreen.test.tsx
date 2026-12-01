@@ -4,6 +4,7 @@ import { SseHttpError } from "../../../lib/sse";
 import type { SseFrame, SseRequest, SseTransport } from "../../../lib/sse";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
+import { resetSendMessageState } from "../hooks/use-send-message";
 import { useDraftStore } from "../store/draft-store";
 import { ChatHeaderContainer } from "./ChatHeaderContainer";
 import { ChatThreadContainer } from "./ChatThreadContainer";
@@ -184,7 +185,24 @@ describe("Home (대화 화면)", () => {
     expect(screen.getAllByText("다시 보낼 말")).toHaveLength(1);
   });
 
-  it("POST가 401이면 세션 거절로 알린다 (글은 입력칸에 돌아온다)", async () => {
+  it("로그아웃(상태 초기화) 뒤에는 같은 글도 새 clientMessageId", async () => {
+    const { requests } = await renderChat({
+      post: async () => {
+        throw new TypeError("network lost");
+      },
+    });
+    await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
+    await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "초기화 시험");
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(useDraftStore.getState().draft).toBe("초기화 시험"));
+    resetSendMessageState();
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(requests.filter((r) => r.method === "POST")).toHaveLength(2));
+    const ids = requests.filter((r) => r.method === "POST").map((r) => (JSON.parse(r.body ?? "{}") as { clientMessageId: string }).clientMessageId);
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  it("POST가 401이면 세션 거절로 알린다 (입력 중 글은 버린다, Q-30)", async () => {
     const { app } = await renderChat({
       post: async () => {
         throw new SseHttpError(401);
@@ -194,7 +212,7 @@ describe("Home (대화 화면)", () => {
     await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "세션 만료 시험");
     await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
     await waitFor(() => expect(app.onAuthRequired).toHaveBeenCalledTimes(1));
-    expect(useDraftStore.getState().draft).toBe("세션 만료 시험");
+    expect(useDraftStore.getState().draft).toBe("");
   });
 
   it("저장된 말이 오면 토큰 초안은 지워져 같은 글이 겹쳐 보이지 않는다", async () => {

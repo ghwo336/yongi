@@ -7,11 +7,12 @@ import { StatusBar } from "expo-status-bar";
 import { useMemo, useRef } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { resetSendMessageState } from "../features/chat/hooks/use-send-message";
 import { AppRoot } from "../features/onboarding/containers/AppRoot";
 import { createAppServices } from "../lib/app-services";
 import { readAppConfigFromBundle } from "../lib/config";
 import { setPouchiNative } from "@yongi/pouchi-native";
-import { createMockPouchi } from "@yongi/pouchi-native/mock";
+import type * as PouchiMock from "@yongi/pouchi-native/mock";
 import { configurePouchi } from "../lib/pouchi";
 import { createQueryClient } from "../lib/services";
 
@@ -27,12 +28,18 @@ export default function RootLayout() {
     // Q-30 (Claude 제안, 호재 님 확인 필요): 세션이 만료되면 바로 Start로 보낸다. 입력 중 글은 버린다.
     void services.session.clear();
     queryClient.clear();
+    resetSendMessageState();
     router.replace("/start");
   };
   const services = useMemo(() => {
     const config = readAppConfigFromBundle();
     // 목 모드는 명시적으로 켠 개발 빌드에서만 (readAppConfig가 그 밖에서는 거절한다). 기본은 NOT_IMPLEMENTED
-    if (config.pouchiMock) setPouchiNative(createMockPouchi());
+    // 목은 개발 빌드 번들에서만 읽는다 (release 번들에는 들어가지 않는다)
+    if (__DEV__ && config.pouchiMock) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { createMockPouchi } = require("@yongi/pouchi-native/mock") as typeof PouchiMock;
+      setPouchiNative(createMockPouchi());
+    }
     configurePouchi(config.pouchi);
     return createAppServices(config, () => authRequired.current());
   }, []);
