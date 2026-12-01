@@ -52,4 +52,14 @@ describe("PillButton", () => {
     await render(<PillButton label="취소" kind="dangerSoft" onPress={() => undefined} />);
     expect(screen.getByText("취소")).toHaveStyle({ color: color.danger });
   });
+
+  test.each([
+    ["sm", 36],
+    ["md", 44],
+    ["lg", 50],
+  ] as const)("터치 영역 %s는 44 이상", async (sizeName, height) => {
+    await render(<PillButton label="가" size={sizeName} onPress={() => undefined} />);
+    const slop = screen.getByRole("button").props.hitSlop as number;
+    expect(height + slop * 2).toBeGreaterThanOrEqual(44);
+  });
 });

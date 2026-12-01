@@ -2,6 +2,7 @@ import { Pressable, Text } from "react-native";
 import type { IconName } from "@yongi/shared";
 import type { ColorToken } from "../../tokens";
 import { Icon } from "../Icon";
+import { size as sizeTokens } from "../../tokens";
 import { FONT, HEIGHT, ICON_SIZE, PADDING_H, styles } from "./PillButton.styles";
 
 export type PillButtonProps = {
@@ -32,13 +33,14 @@ const ICON_COLOR: Record<NonNullable<PillButtonProps["kind"]>, ColorToken> = {
 export function PillButton({ label, kind = "primary", size = "md", onPress, disabled, busy, icon, hitSlop }: PillButtonProps) {
   const inactive = Boolean(disabled || busy);
   const height = HEIGHT[size];
+  const slop = hitSlop ?? Math.max(0, Math.ceil((sizeTokens.touchMin - height) / 2));
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: inactive, busy: Boolean(busy) }}
       disabled={inactive}
-      hitSlop={hitSlop}
+      hitSlop={slop}
       onPress={inactive ? undefined : onPress}
       style={[styles.base, styles[kind], { height, borderRadius: height / 2, paddingHorizontal: PADDING_H[size] }]}
     >

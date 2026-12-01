@@ -1,6 +1,6 @@
 import { Pressable, Text, View } from "react-native";
 import { useYongiTheme } from "../theme";
-import { styles } from "./KvRow.styles";
+import { ACTION_SLOP, styles } from "./KvRow.styles";
 
 export type KvRowProps = {
   label: string;
@@ -47,7 +47,7 @@ export function KvRow({ label, value, tone = "default", size = "md", action }: K
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={action.label}
-        hitSlop={12}
+        hitSlop={ACTION_SLOP}
         onPress={action.onPress}
         style={styles.actionBox}
       >
