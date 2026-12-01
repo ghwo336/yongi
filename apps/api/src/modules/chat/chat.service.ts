@@ -10,6 +10,7 @@ import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import { AgentService } from "../agent/agent.service";
 import { CardsService } from "../cards/cards.service";
+import { ChatNotifier } from "./chat-notify";
 import { ChatStreamHub } from "./chat-stream.hub";
 import type { StreamItem } from "./chat-stream.hub";
 import { ChatRepository } from "./chat.repository";
@@ -55,6 +56,7 @@ export class ChatService {
   constructor(
     @Inject(ChatRepository) private readonly repo: ChatRepository,
     @Inject(ChatStreamHub) private readonly hub: ChatStreamHub,
+    @Inject(ChatNotifier) private readonly notifier: ChatNotifier,
     @Inject(AgentService) private readonly agent: AgentService,
     // 아직 쓰지 않는 의존 (모듈 표: cards)
     @Inject(CardsService) protected readonly cards: CardsService,
@@ -118,6 +120,8 @@ export class ChatService {
     }
     const item: StreamItem = { eventId: row.id, event };
     this.hub.publish(userId, item);
+    // 다른 프로세스(api <-> 작업자)의 스트림 연결에도 보낸다 (LISTEN/NOTIFY)
+    await this.notifier.notify(userId, row.id);
     return item;
   }
 

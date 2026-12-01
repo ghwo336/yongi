@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, asc, desc, eq, gt, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { chatMessages } from "../../db/schema";
@@ -14,6 +14,16 @@ export class ChatRepository {
   async insert(row: typeof chatMessages.$inferInsert): Promise<ChatRow | undefined> {
     const [inserted] = await this.db.insert(chatMessages).values(row).onConflictDoNothing().returning();
     return inserted;
+  }
+
+  async findById(id: string): Promise<ChatRow | undefined> {
+    const [row] = await this.db.select().from(chatMessages).where(eq(chatMessages.id, id));
+    return row;
+  }
+
+  /** Postgres NOTIFY (다른 프로세스의 스트림에 알린다). 채널 이름은 상수, 내용은 바인딩 값이다. */
+  async notify(channel: string, payload: string): Promise<void> {
+    await this.db.execute(sql`select pg_notify(${channel}, ${payload})`);
   }
 
   async findByClientId(userId: string, clientMessageId: string): Promise<ChatRow | undefined> {
