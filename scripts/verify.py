@@ -5,15 +5,17 @@
   --only        그 규칙만 본다 (check:dash는 R1, check:wiki는 R8)
   --rules-only  규칙만 보고 린트, 타입, 테스트는 건너뛴다
 
-지금 있는 규칙: R0 R1 R4 R5 R8 R10, E1(예시 env 파일 5개),
+지금 있는 규칙: R0 R1 R4 R5 R8 R10, E1(예시 env 파일 5개), T1(변경한 소스에 시험이 같이 있나),
 그리고 L0(lint, typecheck), T0(test). 루트 package.json에 lint, typecheck, test가 없으면 실패한다.
-나머지(R2, R3, R9, D0, C12, T1)는 대상 폴더가 생기는 커밋에서 더한다.
+T1 예외: 환경 변수 VERIFY_ALLOW_T1="<사유>" (사유를 출력에 남긴다).
+나머지(R2, R3, R9, D0, C12)는 대상 폴더가 생기는 커밋에서 더한다.
 예외 표식: 그 줄이나 윗줄에 `verify-allow: <규칙> <사유>` (사유 필수). R0은 예외를 받지 않는다.
 Python 3.9에서 돈다.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -350,8 +352,45 @@ def rule_e1(root: Path) -> List[Violation]:
     ]
 
 
+# ---------------------------------------------------------------- T1
+T1_SOURCE = re.compile(r"^((?:packages|apps)/[^/]+)/src/.+\.(?:ts|tsx|js|jsx|mjs|cjs)$")
+T1_TEST = re.compile(r"(\.test\.|\.spec\.|/__tests__/|/test/|/tests/)")
+
+
+def rule_t1(root: Path) -> List[Violation]:
+    """스테이징한 소스가 있는 패키지는 같은 패키지의 시험 파일도 스테이징해야 한다.
+    스테이징한 것이 없으면 건너뛴다. 예외는 환경 변수 VERIFY_ALLOW_T1에 사유."""
+    staged = [
+        p
+        for p in git(root, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z").split("\0")
+        if p
+    ]
+    sources: Dict[str, List[str]] = {}
+    tested = set()
+    for rel in staged:
+        m = T1_SOURCE.match(rel)
+        if not m:
+            continue
+        if T1_TEST.search(rel) or rel.endswith(".d.ts"):
+            tested.add(m.group(1))
+        else:
+            sources.setdefault(m.group(1), []).append(rel)
+    missing = {pkg: files for pkg, files in sources.items() if pkg not in tested}
+    if not missing:
+        return []
+    reason = os.environ.get("VERIFY_ALLOW_T1", "").strip()
+    if reason:
+        print("  T1 예외 (VERIFY_ALLOW_T1): " + reason)
+        return []
+    return [
+        ("T1", pkg, 0, "소스 " + str(len(files)) + "개를 바꿨는데 같은 패키지의 시험이 없다 (" + files[0] + " 등). 예외는 VERIFY_ALLOW_T1=\"<사유>\"")
+        for pkg, files in sorted(missing.items())
+    ]
+
+
 RULES: Dict[str, Callable[[Path], List[Violation]]] = {
     "E1": rule_e1,
+    "T1": rule_t1,
     "R0": rule_r0,
     "R1": rule_r1,
     "R4": rule_r4,

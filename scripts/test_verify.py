@@ -2,6 +2,7 @@
 실행: pnpm test (python3 -I -m unittest discover -s scripts -p 'test_*.py')"""
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 import unittest
@@ -305,6 +306,42 @@ class GateTest(unittest.TestCase):
         found = verify.missing_scripts({"lint": "x"})
         self.assertEqual([v[3] for v in found], ["루트 scripts에 typecheck이 없다", "루트 scripts에 test이 없다"])
         self.assertEqual(verify.missing_scripts({"lint": "a", "typecheck": "b", "test": "c"}), [])
+
+
+class T1Test(unittest.TestCase):
+    def setUp(self) -> None:
+        self._saved = os.environ.pop("VERIFY_ALLOW_T1", None)
+
+    def tearDown(self) -> None:
+        os.environ.pop("VERIFY_ALLOW_T1", None)
+        if self._saved is not None:
+            os.environ["VERIFY_ALLOW_T1"] = self._saved
+
+    def test_source_without_test_fails(self) -> None:
+        root = make_repo({"packages/a/src/x.ts": "export const x = 1;\n"})
+        stage(root, "packages/a/src/x.ts")
+        found = verify.rule_t1(root)
+        self.assertEqual([(v[0], v[1]) for v in found], [("T1", "packages/a")])
+
+    def test_source_with_test_in_same_package_passes(self) -> None:
+        root = make_repo({"packages/a/src/x.ts": "1\n", "packages/a/src/x.test.ts": "1\n"})
+        stage(root, "packages/a/src/x.ts", "packages/a/src/x.test.ts")
+        self.assertEqual(verify.rule_t1(root), [])
+
+    def test_test_in_other_package_does_not_count(self) -> None:
+        root = make_repo({"packages/a/src/x.ts": "1\n", "packages/b/src/y.test.ts": "1\n"})
+        stage(root, "packages/a/src/x.ts", "packages/b/src/y.test.ts")
+        self.assertEqual(len(verify.rule_t1(root)), 1)
+
+    def test_nothing_staged_is_skipped(self) -> None:
+        root = make_repo({"packages/a/src/x.ts": "1\n"})
+        self.assertEqual(verify.rule_t1(root), [])
+
+    def test_env_var_allows_with_reason(self) -> None:
+        root = make_repo({"packages/a/src/x.ts": "1\n"})
+        stage(root, "packages/a/src/x.ts")
+        os.environ["VERIFY_ALLOW_T1"] = "타입만 바꿈"
+        self.assertEqual(verify.rule_t1(root), [])
 
 
 class R8Test(unittest.TestCase):
