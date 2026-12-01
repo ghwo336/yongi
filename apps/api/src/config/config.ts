@@ -1,4 +1,4 @@
-import { DatabaseEnvSchema, EnvSchema } from "./env";
+import { DatabaseEnvSchema, EnvSchema, MockShopKeysSchema } from "./env";
 import type { LlmProviderName, ReasoningEffort } from "./env";
 
 /** 서버가 읽는 설정. process.env는 이 파일(과 main.ts)만 읽는다. */
@@ -9,6 +9,8 @@ export type AppConfig = {
   llm: { provider: LlmProviderName; apiKey?: string; model?: string; reasoningEffort: ReasoningEffort; maxOutputTokens: number; historyTurns: number };
   pouchi: { adapter: "beta8" | "mock"; tenantId?: string; appKey?: string };
   bridge: { sharedSecret?: string; url?: string };
+  /** 목 가게 정산 EOA 키 (테스트넷 전용). 없으면 목 환불을 거절한다. */
+  mockShopKeys?: Record<string, string>;
   adminApiKey?: string;
   expoAccessToken?: string;
   /** true면 jobs 작업자로만 뜬다 (WORKER=1). */
@@ -42,6 +44,7 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     llm: { provider: e.LLM_PROVIDER, apiKey: e.LLM_API_KEY, model: e.LLM_MODEL, reasoningEffort: e.LLM_REASONING_EFFORT, maxOutputTokens: e.LLM_MAX_OUTPUT_TOKENS, historyTurns: e.LLM_HISTORY_TURNS },
     pouchi: { adapter: e.POUCHI_ADAPTER, tenantId: e.POUCHI_TENANT_ID, appKey: e.POUCHI_APP_KEY },
     bridge: { sharedSecret: e.BRIDGE_SHARED_SECRET, url: e.CALL_BRIDGE_URL },
+    ...(e.MOCK_SHOP_KEYS === undefined ? {} : { mockShopKeys: MockShopKeysSchema.parse(JSON.parse(e.MOCK_SHOP_KEYS)) as Record<string, string> }),
     adminApiKey: e.ADMIN_API_KEY,
     expoAccessToken: e.EXPO_ACCESS_TOKEN,
     worker: e.WORKER === "1",

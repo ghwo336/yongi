@@ -30,6 +30,7 @@ import { AGENT_TOOL_NAMES } from "./tools/tool-names";
 import { wrapData } from "./tools/tool";
 import type { AgentTool } from "./tools/tool";
 
+const noRefund = { addressOf: () => "0x" + "00".repeat(20), refund: () => Promise.reject(new Error("보내면 안 된다")) } as never;
 const call = (id: string, name: string, input: unknown): LlmChunk => ({ type: "tool_call", id, name, input });
 const text = (t: string): LlmChunk => ({ type: "text", text: t });
 const done: LlmChunk = { type: "done" };
@@ -86,7 +87,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
     t = await createTestDb();
     userId = await insertUser(t.db, { yongiName: "꽃순이", species: "flower" });
     const jobs = new JobsService(testConfig({ databaseUrl: t.url }));
-    const mocks = new MocksService({} as ChainReader, jobs, new MocksRepository(t.db));
+    const mocks = new MocksService({} as ChainReader, jobs, new MocksRepository(t.db), testConfig(), noRefund);
     connectors = new ConnectorsService(mocks, {} as NotificationsService, jobs, clock);
     errands = new ErrandsService(new ErrandsRepository(t.db), new EventEmitter2());
     cards = new CardsService(new ConsentService(new ConsentRepository(t.db), testConfig(), clock, jobs), users as never, clock);

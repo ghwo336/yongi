@@ -30,6 +30,9 @@ const required = z.preprocess(
   z.string({ error: "필수 값이 비어 있다" }),
 );
 
+/** MOCK_SHOP_KEYS: 목 서비스 id -> 키. 값은 검사만 하고 오류 글에 넣지 않는다. */
+export const MockShopKeysSchema = z.partialRecord(z.enum(["order-mock", "reservation-mock", "subscription-mock", "transport-mock"]), z.string().regex(/^0x[0-9a-fA-F]{64}$/));
+
 const shape = {
     DATABASE_URL: required,
     SESSION_SECRET: required,
@@ -53,6 +56,8 @@ const shape = {
       (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
       z.enum(REASONING_EFFORTS, { error: "허용 값 밖이다 (허용: " + REASONING_EFFORTS.join(", ") + ", 비우면 low)" }).default("low"),
     ),
+    /** [선택] 목 가게 정산 EOA 키 (테스트넷 전용, 우리 테스트 가게 키, 사용자 키 아님). JSON {"order-mock":"0x...", ...}. 비면 목 환불은 설정 없음 오류로 거절한다 (mock-services.md). */
+    MOCK_SHOP_KEYS: blank,
     BRIDGE_SHARED_SECRET: blank,
     GOOGLE_OAUTH_CLIENT_SECRET: blank,
     GOOGLE_OAUTH_CLIENT_ID: blank,
@@ -86,6 +91,10 @@ export const EnvSchema = z
     if (env.LLM_PROVIDER !== "recorded") {
       need("LLM_API_KEY", "LLM_PROVIDER가 recorded가 아닐 때");
       need("LLM_MODEL", "LLM_PROVIDER가 recorded가 아닐 때");
+    }
+    if (env.MOCK_SHOP_KEYS !== undefined) {
+      const parsed = MockShopKeysSchema.safeParse((() => { try { return JSON.parse(env.MOCK_SHOP_KEYS) as unknown; } catch { return null; } })());
+      if (!parsed.success) ctx.addIssue({ code: "custom", path: ["MOCK_SHOP_KEYS"], message: "JSON {서비스 id: 0x 키 64자리}여야 한다 (값은 출력하지 않는다)" });
     }
     if (env.POUCHI_ADAPTER === "beta8") {
       need("POUCHI_TENANT_ID", "POUCHI_ADAPTER=beta8일 때");

@@ -1,6 +1,7 @@
 import { makePaid } from "@yongi/connectors/testing";
 import type { Candidate, Quote } from "@yongi/connectors";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { testConfig } from "../../../test/config";
 import { createTestDb } from "../../../test/db";
 import type { TestDb } from "../../../test/db";
 import type { Clock } from "../../common/clock";
@@ -11,13 +12,14 @@ import { MocksRepository } from "../mocks/mocks.repository";
 import { MocksService } from "../mocks/mocks.service";
 import { CONNECTOR_TIMEOUT_MS, ConnectorsService } from "./connectors.service";
 
+const noRefund = { addressOf: () => "0x" + "00".repeat(20), refund: () => Promise.reject(new Error("보내면 안 된다")) } as never;
 // 2026-12-05 12:00 KST (토요일). 연결 패키지 시험의 기준 시각과 같다
 const NOW = Date.UTC(2026, 11, 5, 3, 0, 0);
 
 describe("ConnectorsService (실제 Postgres에 목 상태를 둔다)", () => {
   let t: TestDb;
   const clock = { ms: NOW, nowMs(): number { return this.ms; } } as Clock & { ms: number };
-  const mocksOf = (): MocksService => new MocksService({} as ChainReader, {} as JobsService, new MocksRepository(t.db));
+  const mocksOf = (): MocksService => new MocksService({} as ChainReader, {} as JobsService, new MocksRepository(t.db), testConfig(), noRefund);
   const serviceOf = (mocks: MocksService = mocksOf()): ConnectorsService => new ConnectorsService(mocks, {} as NotificationsService, {} as JobsService, clock);
   let svc: ConnectorsService;
   const USER = "u1";

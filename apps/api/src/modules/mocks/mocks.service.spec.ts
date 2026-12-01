@@ -4,13 +4,25 @@ import { createTestDb } from "../../../test/db";
 import type { TestDb } from "../../../test/db";
 import type { ChainReader } from "../chain/chain-reader";
 import type { JobsService } from "../jobs/jobs.service";
+import { testConfig } from "../../../test/config";
 import { MocksRepository } from "./mocks.repository";
+import type { MockRefundSender } from "./refund-sender";
 import { DEFAULT_SWITCHES, MocksService } from "./mocks.service";
 
 describe("MocksService (MockPort, Postgres)", () => {
   let t: TestDb;
   let mocks: MocksService;
-  const make = (): MocksService => new MocksService({} as ChainReader, {} as JobsService, new MocksRepository(t.db));
+  const ROUTER = "0x" + "11".repeat(20);
+  const SHOP = "0x" + "22".repeat(20);
+  const KEY = "0x" + "33".repeat(32);
+  const sent: { key: string; router: string; ref: string; amount: bigint }[] = [];
+  const sender: MockRefundSender = {
+    addressOf: () => SHOP as never,
+    refund: async (key, router, ref, amount) => { sent.push({ key, router, ref, amount }); return ("0x" + "44".repeat(32)) as never; },
+  };
+  let payment: { status: "none" | "paid" | "refunded"; payee: string; amount: bigint } = { status: "paid", payee: SHOP, amount: 7n };
+  const chain = { router: { payment: async () => payment }, routerAddress: () => ROUTER } as unknown as ChainReader;
+  const make = (config = testConfig(), c: ChainReader = {} as ChainReader): MocksService => new MocksService(c, {} as JobsService, new MocksRepository(t.db), config, sender);
 
   beforeAll(async () => {
     t = await createTestDb();
@@ -55,7 +67,32 @@ describe("MocksService (MockPort, Postgres)", () => {
     expect(await mocks.state.get("reservation-mock", "e1")).toEqual({ other: true });
   });
 
-  it("환불은 아직 연결되지 않아 돈이 간 척하지 않고 던진다", async () => {
-    await expect(mocks.refund("order-mock", "e1")).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+  describe("환불 (목 가게 키, 설정 뒤에서)", () => {
+    const REF = "0190c0de-0000-7000-8000-000000000009";
+    const withKey = (): MocksService => make(testConfig({ mockShopKeys: { "order-mock": KEY } }), chain);
+
+    it("키가 비어 있으면 설정 없음 오류로 거절하고 아무것도 보내지 않는다", async () => {
+      sent.length = 0;
+      await expect(make(testConfig(), chain).refund("order-mock", REF)).rejects.toThrow(/MOCK_SHOP_KEYS/);
+      expect(sent).toHaveLength(0);
+    });
+
+    it("결제된 건은 그 결제의 금액으로 ErrandRouter 환불을 보낸다 (받는 곳은 코드가 정하지 않는다)", async () => {
+      sent.length = 0;
+      payment = { status: "paid", payee: SHOP, amount: 7n };
+      await withKey().refund("order-mock", REF);
+      expect(sent).toEqual([{ key: KEY, router: ROUTER, ref: "0x" + "0".repeat(32) + REF.replace(/-/g, ""), amount: 7n }]);
+    });
+
+    it("이미 환불됨이면 다시 보내지 않고, 결제가 없거나 다른 가게의 결제면 거절한다", async () => {
+      sent.length = 0;
+      payment = { status: "refunded", payee: SHOP, amount: 7n };
+      await withKey().refund("order-mock", REF);
+      payment = { status: "none", payee: SHOP, amount: 0n };
+      await expect(withKey().refund("order-mock", REF)).rejects.toMatchObject({ code: "INTERNAL" });
+      payment = { status: "paid", payee: "0x" + "99".repeat(20), amount: 7n };
+      await expect(withKey().refund("order-mock", REF)).rejects.toMatchObject({ code: "INTERNAL" });
+      expect(sent).toHaveLength(0);
+    });
   });
 });
