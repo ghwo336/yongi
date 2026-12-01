@@ -230,7 +230,7 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
     it("한 번에 쓸 돈 넘음 (blocked-more.md)", async () => {
       const card = await svc.blocked(await orderOf(62_000n * WON), "CHAIN_PER_TX_LIMIT", { perTxLimitAokrw: 50_000n * WON });
       expect(card.say).toBe("62,000원이라 한 번에 쓸 돈 50,000원을 넘어서 못 갔어용.");
-      expect(card.lines).toEqual([{ label: "한 번에 쓸 돈", value: "50,000원" }, { label: "이번 주문", value: "62,000원", tone: "danger" }]);
+      expect(card.lines).toEqual([{ label: "한 번에 쓸 돈", value: "50,000원" }]);
       expect(card.notes).toEqual([NOTE]);
     });
 
@@ -287,9 +287,22 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
       }
     });
 
-    it("주문이 아닌 종류는 시안에 없는 '이번 ...' 줄을 만들지 않는다", async () => {
-      const card = await svc.blocked(await errand({ kind: "train" }, { kind: "train" }), "CHAIN_PER_TX_LIMIT", { perTxLimitAokrw: 5n * WON });
-      expect(card.lines.map((l) => l.label)).toEqual(["한 번에 쓸 돈"]);
+    it("주문이 아닌 종류는 시안에 출처가 없는 '이번 ...' 줄을 만들지 않고, 잔액 부족의 첫 줄은 예약(보증금)만", async () => {
+      const train = await errand({ kind: "train" }, { kind: "train" });
+      expect((await svc.blocked(train, "CHAIN_SERVICE_PERIOD_LIMIT", { periodLimitAokrw: 5n * WON, usedAokrw: 1n * WON })).lines.map((l) => l.label)).toEqual(["합쳐서 쓸 돈", "지금까지 씀"]);
+      const order = await errand();
+      expect((await svc.blocked(order, "CHAIN_INSUFFICIENT_FUNDS", { balanceAokrw: 1n * WON })).lines.map((l) => l.label)).toEqual(["지갑에 있는 돈", "모자란 돈"]);
+    });
+
+    it("보드가 없는 코드의 말은 errors.md 용이 말 그대로", async () => {
+      const says: Array<[string, string]> = [
+        ["CHAIN_SERVICE_PER_TX", "주문 서비스에서 한 번에 쓸 돈을 넘어용"],
+        ["CHAIN_SERVICE_EXPIRED", "주문 서비스 권한이 끝났어용"],
+        ["CHAIN_NOT_ENROLLED", "용이 준비가 덜 끝났어용"],
+        ["CHAIN_LIMIT_UNSET", "한도 설정이 덜 끝났어용"],
+        ["INTERNAL", "앗, 뭔가 꼬였어용"],
+      ];
+      for (const [code, say] of says) expect((await svc.blocked(await errand(), code as never)).say, code).toBe(say);
     });
   });
 });
