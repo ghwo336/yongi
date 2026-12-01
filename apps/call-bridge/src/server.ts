@@ -18,7 +18,7 @@ export function createHandler(deps: { secret: string; manager: CallManager; now:
   return async (req: HttpRequest): Promise<HttpResponse> => {
     if (req.method === "GET" && req.path === "/health") return { status: 200, body: { ok: true } };
 
-    const auth = verifyRequest(deps.secret, req.headers, req.rawBody, deps.now());
+    const auth = verifyRequest(deps.secret, req.headers, req.method, req.path, req.rawBody, deps.now());
     if (!auth.ok) {
       deps.log.warn("서명 거절: " + auth.reason);
       return json(401, "bad_signature", auth.reason);
@@ -39,7 +39,12 @@ export function createHandler(deps: { secret: string; manager: CallManager; now:
 
     const m = /^\/calls\/([^/]+)\/(inject|hangup|handoff)$/.exec(req.path);
     if (!m) return json(404, "not_found");
-    const callRef = decodeURIComponent(m[1] as string);
+    let callRef: string;
+    try {
+      callRef = decodeURIComponent(m[1] as string);
+    } catch {
+      return json(400, "invalid_path", "경로가 잘못됐다");
+    }
     const action = m[2];
 
     if (action === "inject") {
@@ -53,12 +58,12 @@ export function createHandler(deps: { secret: string; manager: CallManager; now:
       if (!parsed.success) return json(400, "invalid_body", "CallInject가 아니다");
       const r = deps.manager.inject(callRef, parsed.data);
       if (r === "ok") return { status: 204 };
-      return r === "unknown_call" ? json(404, "unknown_call") : json(409, "no_such_question");
+      return r === "unknown_call" ? json(404, "unknown_call") : json(409, r);
     }
     if (action === "hangup") {
       return deps.manager.hangup(callRef) === "ok" ? { status: 204 } : json(404, "unknown_call");
     }
-    const r = deps.manager.handoff(callRef);
+    const r = deps.manager.requestHandoff(callRef);
     if (r === "ok") return { status: 204 };
     return r === "unknown_call" ? json(404, "unknown_call") : json(409, "handoff_not_possible");
   };

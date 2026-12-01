@@ -12,6 +12,7 @@ abstract contract EscrowBase is RouterBase {
     uint128 internal constant PRICE = 50_000 ether;
     uint256 internal constant T0 = 1_000_000;
     uint256 internal constant DAY = 1 days;
+    uint64 internal constant DEADLINE = uint64(T0 + 365 days); // 합의 서명 기한 (시간 시험이 닿지 않는 먼 값)
 
     MarketEscrow internal escrow;
     address internal operator = makeAddr("operator");
@@ -76,10 +77,14 @@ abstract contract EscrowBase is RouterBase {
     }
 
     function _status(bytes32 ref) internal view returns (uint8 s) {
-        (,,,, s) = escrow.deals(ref);
+        (,,,,, s) = escrow.deals(ref);
     }
 
     function _receivedAt(bytes32 ref) internal view returns (uint64 r) {
-        (,,, r,) = escrow.deals(ref);
+        (,,,, r,) = escrow.deals(ref);
+    }
+
+    function _shippedAt(bytes32 ref) internal view returns (uint64 r) {
+        (,,, r,,) = escrow.deals(ref);
     }
 }

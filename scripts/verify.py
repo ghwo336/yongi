@@ -645,15 +645,121 @@ RULES.update({"R2": rule_r2, "R3": rule_r3, "R9": rule_r9})
 # ---------------------------------------------------------------- 전화 브리지 규칙 (call-bridge 레인: C12)
 # apps/call-bridge가 생겨 대상이 있는 규칙. 위 블록들과 따로 두었다 (다른 레인이 같은 파일을 고쳐도 겹치지 않게).
 BRIDGE_SRC = "apps/call-bridge/src/"
-# 전화를 거는 호출 (메서드 호출 모양만 본다. `dial(req...)` 선언은 걸리지 않는다)
-C12_DIAL = re.compile(r"\.(?:dial|originate|makeCall)\(|\bcalls\.create\(|\.calls\.create\(")
-C12_CHECK = re.compile(r"\bassertNumberAllowed\(")
+# 거는 호출: 첫 전화(dial, originate, makeCall, calls.create), 넘기기 두 번째 다리(handoff, conference, participants.create)
+C12_SITE = re.compile(
+    r"\.(?:dial|originate|makeCall|handoff)\s*\("
+    r"|\bcalls\s*\.\s*create\s*\("
+    r"|\.participants\s*\.\s*create\s*\("
+    r"|\.conferences?\s*(?:\(|\.)"
+    r"|\bconferences?\s*\("
+    # calls를 변수나 구조 분해로 옮겨 쥐는 모양 (별칭으로 calls.create를 부르는 길)
+    r"|=\s*[\w$.]*\.calls\s*(?=[;,)\n])"
+    r"|\bcalls\s*\[\s*(?=[\"'])"
+)
+C12_CHECK = re.compile(r"\bassertNumberAllowed\s*\(\s*([^,()]+?)\s*,")
+C12_NOT_FUNCTION_HEAD = re.compile(r"^(?:else\s+)?(?:if|for|while|switch|catch|with|try|do)\b")
+
+
+def strip_ts_comments_and_strings(text: str) -> str:
+    """주석(//, /* */, JSDoc)과 문자열 안 글자를 같은 길이의 공백으로 바꾼다 (줄바꿈과 위치는 그대로)."""
+    out: List[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if c == "/" and nxt == "/":
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+        elif c == "/" and nxt == "*":
+            while i < n and not (text[i] == "*" and i + 1 < n and text[i + 1] == "/"):
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            out.append("  ")
+            i += 2
+        elif c in "\"'`":
+            quote = c
+            out.append(c)
+            i += 1
+            while i < n and text[i] != quote:
+                if text[i] == "\\" and i + 1 < n:
+                    out.append("  ")
+                    i += 2
+                    continue
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            out.append(quote)
+            i += 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def function_ids(code: str) -> List[int]:
+    """code의 글자마다 그 자리를 감싸는 가장 가까운 함수 본문의 번호 (함수 밖은 -1)."""
+    ids = [-1] * len(code)
+    stack: List[Tuple[bool, int]] = []  # (함수 본문인가, 번호)
+    counter = 0
+    boundary = 0
+    for i, ch in enumerate(code):
+        if ch == "{":
+            head = code[boundary:i].strip()
+            is_fn = bool(
+                re.search(r"=>\s*$", head)
+                or re.search(r"\bfunction\b", head)
+                or (re.search(r"\)\s*(?::[^;{}=]*)?$", head) and not C12_NOT_FUNCTION_HEAD.match(head))
+            )
+            fid = -1
+            if is_fn:
+                counter += 1
+                fid = counter
+            stack.append((is_fn, fid))
+            boundary = i + 1
+        elif ch == "}":
+            if stack:
+                stack.pop()
+            boundary = i + 1
+        elif ch == ";":
+            boundary = i + 1
+        current = -1
+        for is_fn, fid in reversed(stack):
+            if is_fn:
+                current = fid
+                break
+        ids[i] = current
+    return ids
+
+
+def call_args(code: str, start: int) -> str:
+    """start 뒤 첫 여는 괄호의 짝까지의 글 (괄호가 없으면 빈 글)."""
+    open_at = code.find("(", start)
+    if open_at < 0 or code[start:open_at].strip(" \t\n.") not in ("", "dial", "originate", "makeCall", "handoff", "calls", "create", "participants", "conference", "conferences"):
+        return ""
+    depth = 0
+    for i in range(open_at, len(code)):
+        if code[i] == "(":
+            depth += 1
+        elif code[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return code[open_at + 1 : i]
+    return code[open_at + 1 :]
+
+
+def c12_expr(expr: str) -> str:
+    return re.sub(r"^this\.", "", expr.strip())
+
+
+def c12_in_args(expr: str, args: str) -> bool:
+    return bool(re.search(r"(?<![\w$.])(?:this\.)?" + re.escape(c12_expr(expr)) + r"(?![\w$])", args))
 
 
 def rule_c12(root: Path) -> List[Violation]:
     """번호 목록 확인 없이 거는 호출 (CLAUDE.md 12, demo-twilio.md "하지 말 것"). apps/call-bridge/src의 시험이 아닌 소스에서
-    dial, originate, makeCall, calls.create 호출이 있으면 같은 파일의 윗줄에 `assertNumberAllowed(` 호출이 먼저 있어야 한다.
-    예외는 그 줄에 `verify-allow: C12 사유`."""
+    첫 전화(dial, originate, makeCall, calls.create, calls를 옮겨 쥔 별칭)와 넘기기 두 번째 다리(handoff, conference, participants.create)를 부르면,
+    같은 함수 안 윗자리에서 그 호출의 인자에 들어간 번호 식별자를 `assertNumberAllowed(<그 식별자>, ...)`로 먼저 확인해야 한다.
+    주석(블록, JSDoc 포함)과 문자열 안의 글은 보지 않는다. 예외는 그 줄이나 윗줄에 `verify-allow: C12 사유`."""
     found: List[Violation] = []
     for rel in candidate_files(root):
         if skipped(rel) or not rel.startswith(BRIDGE_SRC) or not rel.endswith((".ts", ".tsx", ".js", ".mjs")):
@@ -663,14 +769,23 @@ def rule_c12(root: Path) -> List[Violation]:
         text = read_text(root, rel)
         if text is None:
             continue
-        lines = text.splitlines()
-        checked = False
-        for i, line in enumerate(lines):
-            code = line.split("//", 1)[0]
-            if C12_CHECK.search(code):
-                checked = True
-            if C12_DIAL.search(code) and not checked and not allowed(lines, i, "C12"):
-                found.append(("C12", rel, i + 1, "번호 목록 확인(assertNumberAllowed) 없이 거는 호출"))
+        code = strip_ts_comments_and_strings(text)
+        ids = function_ids(code)
+        checks = [(m.start(), ids[m.start()], m.group(1)) for m in C12_CHECK.finditer(code)]
+        raw_lines = text.splitlines()
+        reported = set()
+        for m in C12_SITE.finditer(code):
+            line_no = code.count("\n", 0, m.start())
+            if line_no in reported:
+                continue
+            if allowed(raw_lines, line_no, "C12"):
+                continue
+            args = call_args(code, m.start())
+            fid = ids[m.start()]
+            ok = any(pos < m.start() and cfid == fid and c12_in_args(expr, args) for pos, cfid, expr in checks)
+            if not ok:
+                reported.add(line_no)
+                found.append(("C12", rel, line_no + 1, "같은 함수 안에서 그 번호를 assertNumberAllowed로 먼저 확인하지 않고 거는 호출"))
     return found
 
 

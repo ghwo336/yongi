@@ -26,8 +26,10 @@ const shape = z.object({
   ),
   BRIDGE_SHARED_SECRET: required,
   API_EVENTS_URL: z.preprocess(blank, z.url({ error: "필수이고 http(s) 주소여야 한다", protocol: /^https?$/ })),
-  /** 쉼표로 나눈 E.164 목록. 이 브리지 쪽 번호 목록 확인(서버 검사와 별개로 한 번 더). 비면 어떤 번호도 걸지 않는다. */
-  ALLOWED_NUMBERS: optional,
+  /** 쉼표로 나눈 E.164 목록. 거는 번호(to)의 번호 목록 확인 (서버 검사와 별개로 한 번 더). 비면 어떤 번호도 걸지 않는다. */
+  ALLOWED_CALL_NUMBERS: optional,
+  /** 쉼표로 나눈 E.164 목록. 넘기기 번호(handoffTo)의 번호 목록 확인. 비면 넘기기 계획을 받지 않는다. */
+  ALLOWED_HANDOFF_NUMBERS: optional,
   TWILIO_ACCOUNT_SID: optional,
   TWILIO_AUTH_TOKEN: optional,
   TWILIO_FROM_NUMBER: optional,
@@ -51,9 +53,20 @@ export type Config = {
   telephony: TelephonyKind;
   sharedSecret: string;
   apiEventsUrl: string;
-  allowedNumbers: readonly string[];
+  allowedCallNumbers: readonly string[];
+  allowedHandoffNumbers: readonly string[];
   twilio?: { accountSid: string; authToken: string; fromNumber: string; voiceModelApiKey: string; voiceModel: string; publicUrl: string };
 };
+
+function parseNumberList(name: string, raw: string | undefined): string[] {
+  const list = (raw ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+  const bad = list.find((n) => !E164.test(n));
+  if (bad !== undefined) throw new ConfigError("call-bridge 설정 오류\n" + name + ": E.164 모양이 아닌 항목이 있다 (끝 4자리 " + bad.slice(-4) + ")");
+  return list;
+}
 
 /** 환경에서 설정을 읽는다. 틀리면 변수 이름을 담은 ConfigError를 던진다. */
 export function loadConfig(env: Record<string, string | undefined>): Config {
@@ -63,19 +76,16 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     throw new ConfigError("call-bridge 설정 오류\n" + lines.join("\n"));
   }
   const e = parsed.data;
-  const allowedNumbers = (e.ALLOWED_NUMBERS ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter((s) => s !== "");
-  const badNumber = allowedNumbers.find((n) => !E164.test(n));
-  if (badNumber !== undefined) {
-    throw new ConfigError("call-bridge 설정 오류\nALLOWED_NUMBERS: E.164 모양이 아닌 항목이 있다 (끝 4자리 " + badNumber.slice(-4) + ")");
-  }
-  const config: Config = { telephony: e.TELEPHONY, sharedSecret: e.BRIDGE_SHARED_SECRET, apiEventsUrl: e.API_EVENTS_URL, allowedNumbers };
+  const allowedCallNumbers = parseNumberList("ALLOWED_CALL_NUMBERS", e.ALLOWED_CALL_NUMBERS);
+  const allowedHandoffNumbers = parseNumberList("ALLOWED_HANDOFF_NUMBERS", e.ALLOWED_HANDOFF_NUMBERS);
+  const config: Config = { telephony: e.TELEPHONY, sharedSecret: e.BRIDGE_SHARED_SECRET, apiEventsUrl: e.API_EVENTS_URL, allowedCallNumbers, allowedHandoffNumbers };
   if (e.TELEPHONY === "twilio") {
     const missing = TWILIO_REQUIRED.filter((name) => e[name] === undefined);
     if (missing.length > 0) {
       throw new ConfigError("call-bridge 설정 오류 (TELEPHONY=twilio)\n" + missing.map((n) => n + ": 필수 값이 비어 있다").join("\n"));
+    }
+    if (!E164.test(e.TWILIO_FROM_NUMBER as string)) {
+      throw new ConfigError("call-bridge 설정 오류 (TELEPHONY=twilio)\nTWILIO_FROM_NUMBER: E.164 모양이 아니다");
     }
     config.twilio = {
       accountSid: e.TWILIO_ACCOUNT_SID as string,

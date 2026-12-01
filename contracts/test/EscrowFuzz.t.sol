@@ -134,7 +134,7 @@ contract EscrowFuzzTest is EscrowBase {
         assertEq(canDispute, after_ < WIN, "dispute closes at receivedAt + 3 days");
     }
 
-    /// 건넨 상태에서의 이의는 shipBy + 3일 전까지.
+    /// 건넨 상태에서의 이의는 건넨 시각 + 3일 전까지.
     function testFuzz_shippedDisputeEdge(uint64 offset, uint64 at) public {
         offset = uint64(bound(offset, 1, 10 days));
         at = uint64(bound(at, 0, 20 days));
@@ -142,7 +142,7 @@ contract EscrowFuzzTest is EscrowBase {
         vm.prank(seller);
         escrow.markShipped(REF);
         vm.warp(T0 + at);
-        assertEq(_tryDispute(REF), T0 + at < T0 + offset + WIN);
+        assertEq(_tryDispute(REF), T0 + at < T0 + WIN); // 건넨 시각은 T0
     }
 
     /// 이의가 열려 있는 한 풀리지 않는다: Disputed 는 시간이 지나도 release 가 안 된다.
@@ -168,7 +168,7 @@ contract EscrowFuzzTest is EscrowBase {
 
     // ------------------------------------------------------------ 합의 서명
     function _sign(uint256 pk, bool toSeller) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, escrow.settleDigest(REF, toSeller));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, escrow.settleDigest(REF, toSeller, DEADLINE));
         return abi.encodePacked(r, s, v);
     }
 
@@ -187,12 +187,12 @@ contract EscrowFuzzTest is EscrowBase {
         bytes memory sb = _sign(bPk, toSeller);
         bytes memory ss = _sign(sPk, toSeller);
         if (submitOpposite) {
-            vm.expectRevert(MarketEscrow.NotResolver.selector);
-            escrow.settleByBoth(REF, !toSeller, sb, ss);
+            vm.expectRevert(MarketEscrow.BadSignature.selector);
+            escrow.settleByBoth(REF, !toSeller, DEADLINE, sb, ss);
         } else {
             uint256 sellerBefore = sl.balance;
             uint256 buyerBefore = b.balance;
-            escrow.settleByBoth(REF, toSeller, sb, ss);
+            escrow.settleByBoth(REF, toSeller, DEADLINE, sb, ss);
             assertEq(sl.balance, sellerBefore + (toSeller ? PRICE : 0));
             assertEq(b.balance, buyerBefore + (toSeller ? 0 : PRICE));
         }

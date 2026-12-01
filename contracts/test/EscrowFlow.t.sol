@@ -12,7 +12,7 @@ contract EscrowFlowTest is EscrowBase {
     event Released(bytes32 indexed errandRef, address indexed seller, uint128 amount);
     event Refunded(bytes32 indexed errandRef, address indexed buyer, uint128 amount);
 
-    // ------------------------------------------------------------ markShipped (1 WrongState, 2 NotResolver, 3 TooLate)
+    // ------------------------------------------------------------ markShipped (1 WrongState, 2 NotParty, 3 ShipDeadlinePassed)
     function test_markShipped_bySeller() public {
         _funded();
         vm.expectEmit(true, true, false, true, address(escrow));
@@ -22,6 +22,16 @@ contract EscrowFlowTest is EscrowBase {
         assertEq(_status(REF), escrow.STATUS_SHIPPED());
     }
 
+    function test_markShipped_recordsShippedAt() public {
+        _funded();
+        assertEq(_shippedAt(REF), 0);
+        vm.warp(T0 + 5 hours);
+        vm.prank(seller);
+        escrow.markShipped(REF);
+        assertEq(_shippedAt(REF), T0 + 5 hours);
+        assertEq(_receivedAt(REF), 0);
+    }
+
     function test_markShipped_byOperator() public {
         _funded();
         vm.prank(operator);
@@ -29,16 +39,28 @@ contract EscrowFlowTest is EscrowBase {
         assertEq(_status(REF), escrow.STATUS_SHIPPED());
     }
 
-    function test_markShipped_notSellerNorOperator_NotResolver() public {
+    function test_markShipped_notSellerNorOperator_NotParty() public {
         _funded();
         vm.prank(buyer);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
         escrow.markShipped(REF);
         vm.prank(stranger);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
         escrow.markShipped(REF);
         vm.prank(resolver);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
+        escrow.markShipped(REF);
+    }
+
+    // 건넬 기한이 지났을 때: 판매자도 운영자도 ShipDeadlinePassed, 권한 없는 쪽은 NotParty 가 먼저
+    function test_markShipped_afterDeadline_ShipDeadlinePassed_forSellerAndOperator() public {
+        _funded();
+        vm.warp(T0 + 1 days + 1);
+        vm.prank(seller);
+        vm.expectRevert(MarketEscrow.ShipDeadlinePassed.selector);
+        escrow.markShipped(REF);
+        vm.prank(operator);
+        vm.expectRevert(MarketEscrow.ShipDeadlinePassed.selector);
         escrow.markShipped(REF);
     }
 
@@ -60,7 +82,7 @@ contract EscrowFlowTest is EscrowBase {
         uint256 shipBy = T0 + 1 days;
         vm.warp(shipBy + 1);
         vm.prank(seller);
-        vm.expectRevert(MarketEscrow.TooLate.selector);
+        vm.expectRevert(MarketEscrow.ShipDeadlinePassed.selector);
         escrow.markShipped(REF);
         vm.warp(shipBy);
         vm.prank(seller);
@@ -73,7 +95,7 @@ contract EscrowFlowTest is EscrowBase {
         vm.warp(T0 + 1 days + 1);
         // 3 보다 2 가 먼저
         vm.prank(stranger);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
         escrow.markShipped(REF);
         // 2 보다 1 이 먼저
         vm.prank(seller);
@@ -91,7 +113,7 @@ contract EscrowFlowTest is EscrowBase {
         assertEq(_status(REF), escrow.STATUS_REFUNDED());
     }
 
-    // ------------------------------------------------------------ markReceived (1 WrongState, 2 NotResolver)
+    // ------------------------------------------------------------ markReceived (1 WrongState, 2 NotParty)
     function test_markReceived_byBuyer_recordsTime() public {
         _shipped();
         vm.warp(T0 + 5);
@@ -110,16 +132,16 @@ contract EscrowFlowTest is EscrowBase {
         assertEq(_status(REF), escrow.STATUS_RECEIVED());
     }
 
-    function test_markReceived_sellerOrStranger_NotResolver() public {
+    function test_markReceived_sellerOrStranger_NotParty() public {
         _shipped();
         vm.prank(seller);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
         escrow.markReceived(REF);
         vm.prank(stranger);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
         escrow.markReceived(REF);
         vm.prank(resolver);
-        vm.expectRevert(MarketEscrow.NotResolver.selector);
+        vm.expectRevert(MarketEscrow.NotParty.selector);
         escrow.markReceived(REF);
     }
 

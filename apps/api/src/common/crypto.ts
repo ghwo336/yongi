@@ -55,6 +55,6 @@ export function decryptText(secret: string, sealed: string): string {
 }
 
 /** 서버와 브리지 사이 HMAC (api.md 내부 API). 서명 대상 글은 shared의 bridgeSignatureMessage가 정한다. */
-export function signInternal(secret: string, timestampSec: number, rawBody: string): string {
-  return createHmac("sha256", secret).update(bridgeSignatureMessage(timestampSec, rawBody)).digest("hex");
+export function signInternal(secret: string, timestampSec: number, method: string, path: string, rawBody: string): string {
+  return createHmac("sha256", secret).update(bridgeSignatureMessage(timestampSec, method, path, rawBody)).digest("hex");
 }
