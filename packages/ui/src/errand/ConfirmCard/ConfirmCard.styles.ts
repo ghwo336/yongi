@@ -1,0 +1,31 @@
+import { StyleSheet } from "react-native";
+import { color, fontSize, lineHeight, radius } from "../../tokens";
+import { weight } from "../../typography";
+
+/** 시안 Confirm, CardStates 보드: 회색 껍데기 모서리 20, 안쪽 11 / 16, 사이 10, 최대 320. 흰 판 안 줄 사이 8, 버튼 둘은 반씩 사이 8 */
+export const MAX_WIDTH = 320;
+/** 지남은 카드 전체 투명도 0.5 (CardStates 보드) */
+export const EXPIRED_OPACITY = 0.5;
+export const RESULT_ICON_SIZE = 14;
+/** 결과 줄의 아이콘 선 두께 (CardStates 보드 2) */
+export const RESULT_ICON_STROKE = 2;
+
+export const styles = StyleSheet.create({
+  shell: {
+    alignSelf: "flex-start",
+    maxWidth: MAX_WIDTH,
+    gap: 10,
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+    borderRadius: radius.card,
+    backgroundColor: color.surface,
+  },
+  expired: { opacity: EXPIRED_OPACITY },
+  say: { fontSize: fontSize.body, lineHeight: lineHeight.body, color: color.ink },
+  lines: { gap: 8 },
+  buttons: { flexDirection: "row", gap: 8 },
+  slot: { flex: 1 },
+  result: { flexDirection: "row", alignItems: "center", gap: 6 },
+  resultLabel: { fontSize: fontSize.sub2, color: color.muted, fontWeight: weight.regular },
+  signCancel: { fontSize: fontSize.small, lineHeight: 18, color: color.muted, paddingHorizontal: 2 },
+});
