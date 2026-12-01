@@ -5,8 +5,9 @@ import { AppError, bytes32ToErrandRef } from "@yongi/shared";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
 import { EVENTS } from "../../common/events";
+import { JOB_CHAIN_LOG } from "../../common/job-names";
 import type { ChainLimitChangedEvent, ChainPausedChangedEvent } from "../../common/events";
-import { ChainReader } from "../chain/chain-reader";
+import { ChainReader, MAX_LOG_BLOCK_RANGE } from "../chain/chain-reader";
 import type { RouterLog } from "../chain/chain-reader";
 import { ErrandsService } from "../errands/errands.service";
 import { JobsService } from "../jobs/jobs.service";
@@ -15,14 +16,10 @@ import { IndexerRepository } from "./indexer.repository";
 /** 이 모듈이 읽는 곳의 이름 (chain_cursor 한 줄). */
 export const CURSOR_NAME = "errand-router";
 export const JOB_INDEXER_POLL = "indexer.poll";
-/**
- * 결제, 환불 로그를 판정하는 작업의 이름. 처리기는 errand-actions가 등록한다 (indexer는 errand-actions를 import하지 않는다, 모듈 표).
- * 로그만 믿고 상태를 옮기지 않는다: 남이 같은 errandRef로 다른 금액을 냈을 수 있어, 카드 값과 맞는지 payment.judge가 본다.
- */
-export const JOB_CHAIN_LOG = "errand.chain_log";
+export { JOB_CHAIN_LOG };
 export const POLL_EVERY_MS = 3_000;
 /** 한 번에 읽는 블록 수 상한 (RPC 범위 제한). */
-export const MAX_BLOCK_RANGE = 2_000n;
+export const MAX_BLOCK_RANGE = MAX_LOG_BLOCK_RANGE;
 /** 되감기 대비: 가장 최근 몇 블록은 읽지 않는다 (마루 확정 깊이는 확인 필요, 설정으로 바꾼다). */
 export const DEFAULT_CONFIRMATIONS = 1n;
 

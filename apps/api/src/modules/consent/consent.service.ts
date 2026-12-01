@@ -83,6 +83,11 @@ export class ConsentService implements OnModuleInit {
     });
   }
 
+  /** 그 심부름에 아직 살아 있는 토큰(카드)이 있나. 같은 일로 사건이 두 번 와도 카드를 두 번 내지 않으려고 본다. */
+  async hasLive(errandId: string, action: ConsentAction): Promise<boolean> {
+    return this.repo.hasLive(errandId, action, new Date(this.clock.nowMs()));
+  }
+
   /** `consent.expire` 작업: 만료 뒤 보관 시간이 지난 토큰 행을 정리한다. 두 번 돌아도 결과가 같다. */
   async expire(): Promise<number> {
     return this.repo.deleteExpiredBefore(new Date(this.clock.nowMs() - CONSENT_RETENTION_MS));

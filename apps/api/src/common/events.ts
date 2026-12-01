@@ -22,7 +22,12 @@ export type ChatPublishEvent = { userId: string; event: ChatEvent };
 export type WalletFundedEvent = { userId: string; balance: bigint };
 
 /** 사용자 한도나 멈춤이 서명 뒤 체인에서 바뀐 것이 확인됐다 (perms.md). 기다리던 심부름이 있으면 errand-actions가 새 확인 카드를 낸다. */
-export type PermsChangedEvent = { userId: string; serviceId?: string };
+export type PermsChangedEvent = {
+  userId: string;
+  serviceId?: string;
+  /** `false`면 체인 멈춤이 풀렸다 (멈춤 때문에 막힌 심부름이 새 확인 카드를 받는다). */
+  paused?: boolean;
+};
 
 /** 인덱서가 읽은 체인 한도, 멈춤 바뀜. */
 export type ChainLimitChangedEvent = { wallet: string; serviceId: string };

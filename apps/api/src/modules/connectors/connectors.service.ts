@@ -4,7 +4,7 @@ import type {
   BaseConnector, CancelResult, Candidate, ConnectorCtx, ExternalStatus, Offer, PaidProof, PayableConnector, Placement, Quote, QuoteParams,
   SearchableConnector, SearchInput,
 } from "@yongi/connectors";
-import { AppError, codeForConnectorError } from "@yongi/shared";
+import { AppError, MockServiceId, codeForConnectorError } from "@yongi/shared";
 import type { ErrandKind, ServiceId } from "@yongi/shared";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
@@ -112,6 +112,22 @@ export class ConnectorsService {
     if (connector.cancel === undefined) throw new AppError("INTERNAL", serviceId + "는 취소가 없다");
     const cancel = connector.cancel.bind(connector);
     return this.call(userId, (ctx) => cancel(errandRef, ctx));
+  }
+
+  /**
+   * 결제는 됐는데 연결에 접수 상태가 없는 심부름(접수가 실패했거나, 결제 뒤에 사용자가 그만둔 심부름)의 환불. 연결의 `cancel`은 접수 상태가 있어야 하므로
+   * 이 경우는 목 가게 환불 포트(`mocks.refund`, 체인이 이미 환불됨이면 보내지 않는다)로 직접 한다. 목 서비스만: 실제 서비스는 서비스가 스스로 환불한다 (stop-and-refund.md).
+   * 받는 곳은 컨트랙트가 원래 결제한 지갑으로 고정한다 (이 코드가 정하지 않는다).
+   */
+  async refundUnplaced(serviceId: ServiceId, errandRef: string): Promise<void> {
+    this.payable(serviceId);
+    const mock = MockServiceId.safeParse(serviceId);
+    if (!mock.success) throw new AppError("SERVICE_UNAVAILABLE", serviceId + "는 서버가 환불을 부를 수 없다");
+    try {
+      await this.mocks.refund(mock.data, errandRef);
+    } catch (error) {
+      throw toAppError(error);
+    }
   }
 
   private searchable(id: string): SearchableConnector {

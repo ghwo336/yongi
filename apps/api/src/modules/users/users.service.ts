@@ -86,6 +86,18 @@ export class UsersService {
     return account.walletAddress as Address;
   }
 
+  /** 체인 로그의 지갑 주소로 사용자를 찾는다 (인덱서가 알린 한도, 멈춤 바뀜을 사용자에게 잇는다). 우리 사용자가 아니면 null. */
+  async userIdOfWallet(address: string): Promise<string | null> {
+    return (await this.repo.findAccountByWalletAnyCase(address))?.userId ?? null;
+  }
+
+  /** 파우치 지갑 id (서명 요청을 받을 지갑, `pouchi_accounts.walletId`). 실제 파우치는 서명 요청에 이것이 필수다. */
+  async pouchiWalletIdOf(userId: string): Promise<string> {
+    const account = await this.repo.findAccount(userId);
+    if (account === undefined) throw new AppError("NOT_FOUND", "지갑이 없다");
+    return account.walletId;
+  }
+
   async isServerPaused(userId: string): Promise<boolean> {
     return (await this.get(userId)).serverPaused;
   }

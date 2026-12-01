@@ -5,7 +5,7 @@ import type { Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { mockRpc, revertError } from "../../../test/mock-rpc";
 import { ERRAND_ROUTER_ABI, MARKET_ESCROW_ERRORS_ABI, PCL_ERRORS_ABI, IDENTITY_REGISTRY_ABI } from "./abi";
-import { ChainReader } from "./chain-reader";
+import { ChainReader, MAX_LOG_BLOCK_RANGE } from "./chain-reader";
 import { decodeChainError } from "./decode-chain-error";
 
 // verify-allow: R10 시험용 가짜 주소 (체인 값 아님)
@@ -237,6 +237,21 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
     expect(seen).toHaveLength(2);
     const onlyPaid = await reader.router.logs({ fromBlock: 0n, toBlock: 10n, errandRef: REF, names: ["ErrandPaid"] });
     expect(onlyPaid.map((l) => l.name)).toEqual(["ErrandPaid"]);
+  });
+
+  it("router.logs: 상한보다 넓은 범위는 상한 크기로 쪼개 읽는다 (RPC 범위 제한)", async () => {
+    const ranges: Array<[bigint, bigint]> = [];
+    const reader = make({
+      eth_getLogs: (params) => {
+        const f = params[0] as { fromBlock: string; toBlock: string };
+        const range: [bigint, bigint] = [BigInt(f.fromBlock), BigInt(f.toBlock)];
+        if (range[1] - range[0] + 1n > MAX_LOG_BLOCK_RANGE) throw new Error("범위가 너무 넓다");
+        ranges.push(range);
+        return [];
+      },
+    });
+    await reader.router.logs({ fromBlock: 10n, toBlock: 5_000n, names: ["ErrandPaid"] });
+    expect(ranges).toEqual([[10n, 2_009n], [2_010n, 4_009n], [4_010n, 5_000n]]);
   });
 
   it("로그는 0블록부터 훑지 않는다: 시작 블록이 설정에 없으면 설정 없음 오류, 있으면 그 값", async () => {

@@ -186,13 +186,20 @@ export class ErrandsService {
     return (await this.repo.waitingOnService(userId, serviceId)).map(toRecord);
   }
 
+  /** 그 종류의 가장 최근 사건에 적힌 값 (예: 취소 요청의 이유). 없으면 null. */
+  async lastPayload(errandId: string, type: string): Promise<Record<string, unknown> | null> {
+    const rows = (await this.repo.eventsOf(errandId)).filter((r) => r.type === type);
+    const last = rows.at(-1);
+    return last === undefined ? null : ((last.payloadJson ?? {}) as Record<string, unknown>);
+  }
+
   /** 사건 기록 (상세 화면의 단계 글 재료), 오래된 것부터. */
   async eventsOf(errandId: string): Promise<Array<{ type: string; substep: string | null; atMs: number; toStatus: string | null }>> {
     const rows = await this.repo.eventsOf(errandId);
     return rows.map((r) => ({ type: r.type, substep: ((r.payloadJson as { substep?: string } | null)?.substep) ?? null, atMs: r.createdAt.getTime(), toStatus: r.toStatus }));
   }
 
-  /** 상세: 영수증(결제, 환불)과 취소 가능 여부. 취소는 결제된 뒤 환불 기다리기 전의 `waiting_external`에서만. */
+  /** 상세: 영수증(결제, 환불)과 취소 가능 여부. 취소는 결제된 뒤 환불 기다리기 전, 접수 중이 아닌 `waiting_external`에서만. */
   async getDetail(userId: string, errandId: string): Promise<ErrandDetail> {
     const row = await this.mustOwn(userId, errandId);
     const receipts = ReceiptsSchema.safeParse(row.receiptJson ?? {});
@@ -202,7 +209,8 @@ export class ErrandsService {
       events: await this.eventsOf(errandId),
       ...(parsed.pay === undefined ? {} : { receipt: parsed.pay }),
       ...(parsed.refund === undefined ? {} : { refundReceipt: parsed.refund }),
-      cancellable: row.status === "waiting_external" && row.substep !== "cancel_requested" && parsed.pay !== undefined,
+      // 접수 중(placing)에는 취소하지 않는다: 접수와 취소가 엇갈려 가게에는 주문이 있는데 취소만 된 상태가 생기지 않게 한다
+      cancellable: row.status === "waiting_external" && row.substep !== "cancel_requested" && row.substep !== "placing" && parsed.pay !== undefined,
     };
   }
 
