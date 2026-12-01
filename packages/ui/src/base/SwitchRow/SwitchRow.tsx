@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Text } from "../../Text";
 import { SwitchTrack } from "../Switch/SwitchTrack";
 import { styles } from "./SwitchRow.styles";
 

@@ -1,6 +1,7 @@
 import { useContext } from "react";
 import type { ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Text } from "../../Text";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { Icon } from "../Icon";
 import { BACK_ICON_SIZE, styles } from "./TopBar.styles";

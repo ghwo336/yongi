@@ -1,4 +1,5 @@
-import { Pressable, Text } from "react-native";
+import { Pressable } from "react-native";
+import { Text } from "../../Text";
 import { HEIGHT, RADIUS, styles } from "./BlockButton.styles";
 
 export type BlockButtonProps = {

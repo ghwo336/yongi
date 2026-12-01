@@ -28,4 +28,10 @@ describe("KvRow", () => {
     await userEvent.press(screen.getByRole("button", { name: "바꾸기" }));
     expect(onPress).toHaveBeenCalledTimes(1);
   });
+
+  test("동작 터치 영역은 44 이상", async () => {
+    await render(<KvRow label="가" value="값" action={{ label: "바꾸기", onPress: () => undefined }} />);
+    const slop = screen.getByRole("button", { name: "바꾸기" }).props.hitSlop as { top: number; bottom: number };
+    expect(18 + slop.top + slop.bottom).toBeGreaterThanOrEqual(44);
+  });
 });

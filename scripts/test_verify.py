@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import subprocess
 import tempfile
 import unittest
@@ -418,6 +419,23 @@ class UI1Test(unittest.TestCase):
     def test_repo_ui_parts_are_clean(self) -> None:
         repo = Path(verify.__file__).resolve().parent.parent
         self.assertEqual(verify.rule_ui1(repo), [])
+
+
+class UI2Test(unittest.TestCase):
+    def test_drift_fails_and_same_passes(self) -> None:
+        import gen_tokens
+
+        data = {"color": {"ink": "#111111"}, "species": {}, "font": {}, "fontSize": {}, "lineHeight": {},
+                "radius": {}, "size": {}, "space": {}, "shadow": {}, "motion": {}}
+        text = gen_tokens.render(data)
+        root = make_repo({"design/tokens.json": json.dumps(data), "packages/ui/src/tokens.ts": text})
+        self.assertEqual(verify.rule_ui2(root), [])
+        (root / "packages/ui/src/tokens.ts").write_text(text + "// 손으로 고침\n", encoding="utf-8")
+        self.assertEqual([v[0] for v in verify.rule_ui2(root)], ["UI2"])
+
+    def test_repo_tokens_are_in_sync(self) -> None:
+        repo = Path(verify.__file__).resolve().parent.parent
+        self.assertEqual(verify.rule_ui2(repo), [])
 
 
 if __name__ == "__main__":

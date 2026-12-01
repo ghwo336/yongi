@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import type { ComponentRef } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { TextInput } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { useYongiTheme } from "../../base/theme";
 import { color } from "../../tokens";
@@ -25,7 +26,8 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const typing = value.trim().length > 0;
   const submit = () => {
-    if (!submitBlocked) onSubmit();
+    if (!typing || submitBlocked) return;
+    onSubmit();
   };
   return (
     <View testID="composer" style={[styles.bar, typing ? styles.barTyping : styles.barEmpty]}>

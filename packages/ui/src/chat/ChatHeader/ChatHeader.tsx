@@ -1,5 +1,6 @@
 import { useContext } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Text } from "../../Text";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import type { Species } from "@yongi/shared";
 import { Icon } from "../../base/Icon";
@@ -22,6 +23,8 @@ export function ChatHeader({ name, species, menuLabel, onMenu }: ChatHeaderProps
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={menuLabel}
+        disabled={!onMenu}
+        accessibilityState={{ disabled: !onMenu }}
         onPress={onMenu}
         style={[styles.menu, { top: top + MENU_TOP_OFFSET }]}
       >

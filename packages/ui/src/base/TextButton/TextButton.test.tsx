@@ -41,4 +41,10 @@ describe("TextButton", () => {
     expect(screen.getByTestId("icon-shield", HIDDEN)).toBeTruthy();
     expect(screen.getByRole("button", { name: "영수증" })).toHaveStyle({ borderTopWidth: 1 });
   });
+
+  test("위 테두리 줄도 터치 영역 44 (높이 40 + hitSlop)", async () => {
+    await render(<TextButton label="영수증" onPress={() => undefined} topBorder />);
+    const slop = screen.getByRole("button").props.hitSlop as number;
+    expect(40 + slop * 2).toBeGreaterThanOrEqual(44);
+  });
 });

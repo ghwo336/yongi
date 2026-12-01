@@ -51,4 +51,11 @@ describe("Composer", () => {
     await render(<Composer {...base} value="   " />);
     expect(screen.getByRole("button", { name: "말로 시키기" })).toBeTruthy();
   });
+
+  test.each(["", "   "])("글이 비어 있으면(%j) 키보드 return이 보내지 않는다", async (value) => {
+    const onSubmit = jest.fn();
+    await render(<Composer {...base} value={value} onSubmit={onSubmit} />);
+    await fireEvent(screen.getByTestId("composer-input"), "submitEditing");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
 });

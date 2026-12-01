@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Text } from "../../Text";
 import Svg, { Path } from "react-native-svg";
 import type { Species } from "@yongi/shared";
 import { color, species as speciesColors } from "../../tokens";

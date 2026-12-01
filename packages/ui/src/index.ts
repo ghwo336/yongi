@@ -3,3 +3,4 @@ export * from "./base";
 export * from "./yongi";
 export * from "./onboarding";
 export * from "./chat";
+export { fontFamily } from "./Text";

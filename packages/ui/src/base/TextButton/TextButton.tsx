@@ -1,8 +1,9 @@
-import { Pressable, Text } from "react-native";
+import { Pressable } from "react-native";
+import { Text } from "../../Text";
 import type { IconName } from "@yongi/shared";
 import { Icon } from "../Icon";
 import { resolveColor, useYongiTheme } from "../theme";
-import { ICON_SIZE, styles } from "./TextButton.styles";
+import { ICON_SIZE, TOP_BORDER_SLOP, styles } from "./TextButton.styles";
 
 export type TextButtonProps = {
   label: string;
@@ -25,7 +26,7 @@ export function TextButton({ label, onPress, icon, tone = "muted", topBorder, bu
       accessibilityLabel={label}
       accessibilityState={{ disabled: inactive, busy: Boolean(busy) }}
       disabled={inactive}
-      hitSlop={hitSlop}
+      hitSlop={hitSlop ?? (topBorder ? TOP_BORDER_SLOP : undefined)}
       onPress={inactive ? undefined : onPress}
       style={[styles.base, topBorder ? styles.topBorder : null]}
     >

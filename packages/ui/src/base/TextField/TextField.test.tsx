@@ -1,6 +1,6 @@
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, Platform } from "react-native";
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import { color } from "../../tokens";
+import { color, size } from "../../tokens";
 import { TextField } from "./TextField";
 
 describe("TextField", () => {
@@ -37,5 +37,32 @@ describe("TextField", () => {
     expect(screen.queryByText("자세히")).toBeNull();
     expect(screen.getByLabelText("자세히")).toBeTruthy();
     expect(screen.getByPlaceholderText("적어 주세요")).toBeTruthy();
+  });
+
+  test("입력칸 높이는 토큰 inputHeight", async () => {
+    await render(<TextField label="가" value="" onChangeText={() => undefined} />);
+    expect(screen.getByLabelText("가")).toHaveStyle({ height: size.inputHeight });
+  });
+
+  test("Android는 오류를 announce하지 않고 live region만", async () => {
+    const restore = jest.replaceProperty(Platform, "OS", "android");
+    const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
+    await render(<TextField label="가" value="1" onChangeText={() => undefined} error="안 돼요" />);
+    expect(announce).not.toHaveBeenCalled();
+    expect(screen.getByText("안 돼요").props.accessibilityLiveRegion).toBe("polite");
+    announce.mockRestore();
+    restore.restore();
+  });
+
+  test("여러 줄은 1짜리 테두리가 없다 (오류일 때만 1.5)", async () => {
+    await render(<TextField label="자세히" value="" onChangeText={() => undefined} multiline />);
+    expect(screen.getByLabelText("자세히")).toHaveStyle({ borderWidth: 0 });
+    await render(<TextField label="자세히" value="" onChangeText={() => undefined} multiline error="안 돼요" />);
+    expect(screen.getByLabelText("자세히")).toHaveStyle({ borderWidth: 1.5 });
+  });
+
+  test("날짜 칸의 글자는 17, 600", async () => {
+    await render(<TextField label="끝나는 날" value="12월 7일까지" onChangeText={() => undefined} kind="date" />);
+    expect(screen.getByLabelText("끝나는 날")).toHaveStyle({ fontSize: 17, fontWeight: "600" });
   });
 });

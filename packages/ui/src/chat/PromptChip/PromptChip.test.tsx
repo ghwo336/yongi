@@ -1,6 +1,6 @@
 import { render, screen, userEvent } from "@testing-library/react-native";
 import { HIDDEN } from "../../testing";
-import { color } from "../../tokens";
+import { color, radius } from "../../tokens";
 import { PromptChip } from "./PromptChip";
 
 describe("PromptChip", () => {
@@ -15,5 +15,10 @@ describe("PromptChip", () => {
     await render(<PromptChip icon="order" text="점심" onPress={() => undefined} />);
     expect(screen.getByRole("button")).toHaveStyle({ backgroundColor: color.surface });
     expect(screen.getByTestId("icon-order", HIDDEN)).toBeTruthy();
+  });
+
+  test("모서리는 토큰 panel", async () => {
+    await render(<PromptChip icon="order" text="점심" onPress={() => undefined} />);
+    expect(screen.getByRole("button")).toHaveStyle({ borderRadius: radius.panel });
   });
 });

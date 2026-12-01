@@ -1,4 +1,5 @@
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Text } from "../../Text";
 import type { IconName } from "@yongi/shared";
 import { color } from "../../tokens";
 import { Icon } from "../Icon";

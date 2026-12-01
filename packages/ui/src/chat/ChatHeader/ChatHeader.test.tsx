@@ -28,4 +28,9 @@ describe("ChatHeader", () => {
     );
     expect(screen.getByTestId("chat-header")).toHaveStyle({ paddingTop: 47 });
   });
+
+  test("onMenu가 없으면 메뉴 버튼은 비활성", async () => {
+    await render(<ChatHeader name="꽃용이" species="flower" menuLabel="메뉴" />);
+    expect(screen.getByRole("button", { name: "메뉴" })).toBeDisabled();
+  });
 });

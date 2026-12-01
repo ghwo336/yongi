@@ -4,6 +4,8 @@ import { weight } from "../../typography";
 
 export const ICON_GAP = 8;
 export const ICON_SIZE = 16;
+/** 위 테두리 줄은 높이 40이라 위아래 2씩 넓혀 터치 영역 44를 채운다 */
+export const TOP_BORDER_SLOP = 2;
 
 export const styles = StyleSheet.create({
   /** 가운데 글자 버튼 ("나중에", "파우치 다시 열기"): 높이 44, 글 15 */

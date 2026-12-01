@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Text } from "../../Text";
 import { useYongiTheme } from "../../base/theme";
 import { color } from "../../tokens";
 import { MAX_WIDTH, styles } from "./Bubble.styles";

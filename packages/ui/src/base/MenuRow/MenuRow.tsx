@@ -1,5 +1,7 @@
-import { Pressable, Text } from "react-native";
+import { Pressable } from "react-native";
+import { Text } from "../../Text";
 import type { IconName } from "@yongi/shared";
+import { size } from "../../tokens";
 import { Icon } from "../Icon";
 import { useYongiTheme } from "../theme";
 import { styles } from "./MenuRow.styles";
@@ -29,12 +31,12 @@ export function MenuRow({ icon, label, value, valueTone = "muted", tone = "defau
       onPress={onPress}
       style={styles.row}
     >
-      <Icon name={icon} size={20} color={danger ? "danger" : "ink"} />
+      <Icon name={icon} size={size.icon[4]} color={danger ? "danger" : "ink"} />
       <Text style={[styles.label, danger ? styles.labelDanger : null]}>{label}</Text>
       {value ? (
         <Text style={[styles.value, valueTone === "accent" ? { color: theme.accent } : null]}>{value}</Text>
       ) : null}
-      {chevron ? <Icon name="chevron" size={16} color="chevron" /> : null}
+      {chevron ? <Icon name="chevron" size={size.icon[2]} color="chevron" /> : null}
     </Pressable>
   );
 }
