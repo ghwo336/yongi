@@ -21,7 +21,7 @@ export function Switch({ value, onChange, disabled, busy, label }: SwitchProps) 
       hitSlop={{ top: 6, bottom: 6 }}
       onPress={() => onChange(!value)}
     >
-      <SwitchTrack value={value} disabled={disabled} />
+      <SwitchTrack value={value} disabled={disabled} busy={busy} />
     </Pressable>
   );
 }

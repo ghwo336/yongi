@@ -36,4 +36,10 @@ describe("Switch", () => {
     await render(<Switch value={false} onChange={() => undefined} label="나" />);
     expect(screen.getByTestId("switch-track")).toHaveStyle({ backgroundColor: color.switchOff });
   });
+
+  test("진행 중이면 트랙에 busy를 넘긴다 (모양은 그대로)", async () => {
+    await render(<Switch value onChange={() => undefined} label="가" busy />);
+    expect(screen.getByTestId("switch-track").props.accessibilityState).toEqual({ busy: true });
+    expect(screen.getByTestId("switch-track")).toHaveStyle({ backgroundColor: species.flower.accent });
+  });
 });
