@@ -5,3 +5,4 @@ export * from "./onboarding";
 export * from "./chat";
 export { fontFamily } from "./Text";
 export * from "./errand";
+export * from "./money";
