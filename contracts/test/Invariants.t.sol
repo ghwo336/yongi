@@ -64,6 +64,7 @@ contract RouterHandler is Test {
     uint256 public payFail;
     uint256 public refundOk;
     uint256 public refundFail;
+    uint256 public refundCredited; // 환불이 컨트랙트 사용량을 실제로 줄인 횟수 (사용량 되돌리기 길)
 
     constructor(ErrandRouter r, address owner_, address eoaPayee_, HandlerPayeeContract cp, address[3] memory actors_) {
         router = r;
@@ -187,6 +188,7 @@ contract RouterHandler is Test {
         (address payer, bytes32 psid, address p, uint128 amount,, uint8 status,) = router.payments(refs[i]);
         if (status == 0 || psid != sid) return; // 이미 환불된 것도 다시 시도한다 (실패해야 한다)
         bool ok;
+        (, uint128 usedBefore,) = router.usage(payer, psid);
         if (p == address(contractPayee)) {
             try contractPayee.refund(refs[i], amount) {
                 ok = true;
@@ -200,6 +202,8 @@ contract RouterHandler is Test {
         if (!ok) refundFail += 1;
         if (ok) {
             refundOk += 1;
+            (, uint128 usedAfter,) = router.usage(payer, psid);
+            if (usedAfter < usedBefore) refundCredited += 1;
             // 창 길이를 바꾼 같은 초 이전의 결제는 지금 창 사용량에 들어간 적이 없다 (위키 규칙, 같은 초는 돌려주지 않음)
             if (payTime[i] > ghostSetAt[payer][psid]) ghostSum[payKey[i]] -= amount;
             refundCount[i] += 1;
@@ -401,7 +405,8 @@ contract InvariantsTest is RouterBase {
     }
 
     /// 아무 것도 안 하는 인바리언트가 되지 않게 결제와 환불 횟수를 센다. 실행(run) 사이에 상태가 되돌려지므로
-    /// 환경 변수로 누적하고, 50번 넘게 돈 뒤에는 실행당 평균 결제 1회 이상, 환불 0.25회 이상을 요구한다.
+    /// 환경 변수로 누적하고, 50번 넘게 돈 뒤에는 실행당 평균 결제 1회 이상, 환불 0.25회 이상,
+    /// 사용량을 실제로 되돌려 준 환불 0.125회 이상을 요구한다.
     /// INVARIANT_STATS=true 로 돌리면 누적 횟수를 출력한다.
     function afterInvariant() public {
         uint256 runs = vm.envOr("STAT_RUNS", uint256(0)) + 1;
@@ -409,14 +414,17 @@ contract InvariantsTest is RouterBase {
         uint256 payFails = vm.envOr("STAT_PAY_FAIL", uint256(0)) + handler.payFail();
         uint256 refunds = vm.envOr("STAT_REFUND_OK", uint256(0)) + handler.refundOk();
         uint256 refundFails = vm.envOr("STAT_REFUND_FAIL", uint256(0)) + handler.refundFail();
+        uint256 credited = vm.envOr("STAT_REFUND_CREDITED", uint256(0)) + handler.refundCredited();
         vm.setEnv("STAT_RUNS", vm.toString(runs));
         vm.setEnv("STAT_PAY_OK", vm.toString(pays));
         vm.setEnv("STAT_PAY_FAIL", vm.toString(payFails));
         vm.setEnv("STAT_REFUND_OK", vm.toString(refunds));
         vm.setEnv("STAT_REFUND_FAIL", vm.toString(refundFails));
+        vm.setEnv("STAT_REFUND_CREDITED", vm.toString(credited));
         if (runs >= 50) {
             assertGe(pays, runs, "too few successful pays");
             assertGe(refunds * 4, runs, "too few successful refunds");
+            assertGe(credited * 8, runs, "too few refunds that credited usage back");
         }
         if (vm.envOr("INVARIANT_STATS", false)) {
             emit log_named_uint("STATS runs", runs);
@@ -424,6 +432,7 @@ contract InvariantsTest is RouterBase {
             emit log_named_uint("STATS payFail", payFails);
             emit log_named_uint("STATS refundOk", refunds);
             emit log_named_uint("STATS refundFail", refundFails);
+            emit log_named_uint("STATS refundCredited", credited);
         }
     }
 
