@@ -82,6 +82,13 @@ contract BoundaryTest is RouterBase {
 
     // ---- 퍼즈: 독립 모델과 결과가 같다
     function testFuzz_pay_matchesModel(uint256 amount, uint128 cap, uint128 limit) public {
+        // 한도와 상한을 가끔 0(정하지 않음)으로 두고, 금액은 대부분 한도 주변으로 맞춘다 (8번에 1번만 uint256 전체)
+        if (cap % 3 == 0) cap = 0;
+        if (limit % 7 == 0) limit = 0;
+        if (amount % 8 != 0) {
+            uint256 hi = (cap != 0 && cap < limit ? uint256(cap) : uint256(limit)) + 2;
+            amount = bound(amount, 0, hi);
+        }
         _grant(cap, limit);
         bytes4 expected;
         if (amount == 0 || amount > MAX) {
@@ -121,18 +128,22 @@ contract BoundaryTest is RouterBase {
     }
 
     // 창 경계 퍼즈: 같은 창 안 합계는 한도를 넘지 못하고, 새 창에서는 다시 채워진다
-    function testFuzz_windowRollover(uint64 start, uint128 limit, uint128 a, uint128 b) public {
+    function testFuzz_windowRollover(uint8 pickWindow, uint64 start, uint128 limit, uint128 a, uint128 b) public {
+        uint64[5] memory windows = [uint64(1), 60, 1 hours, 1 days, 30 days];
+        uint64 win = windows[pickWindow % windows.length];
         start = uint64(bound(start, 1, type(uint40).max));
         limit = uint128(bound(limit, 1, MAX / 2));
         a = uint128(bound(a, 1, limit));
         b = uint128(bound(b, 1, limit));
         vm.warp(start);
-        _grant(0, limit);
+        vm.prank(user);
+        router.setServiceLimit(SERVICE, true, 0, limit, win, 0);
         (bool ok,) = _tryPay(a, keccak256("a"));
         assertTrue(ok);
+        // 두 결제가 같은 창 안일 때만 합계가 한도를 넘지 못한다 (창이 1초면 같은 블록 초라 같은 창)
         (bool ok2,) = _tryPay(b, keccak256("b"));
         assertEq(ok2, uint256(a) + b <= limit);
-        uint256 nextWindow = ((uint256(start) / DAY) + 1) * DAY;
+        uint256 nextWindow = ((uint256(start) / win) + 1) * win;
         vm.warp(nextWindow);
         (bool ok3,) = _tryPay(limit, keccak256("c"));
         assertTrue(ok3);
@@ -147,7 +158,16 @@ contract BoundaryTest is RouterBase {
         router.setServiceLimit(sid, true, 0, 100 ether, DAY, 0);
         vm.prank(user);
         router.setServiceLimit(SERVICE, true, 0, 100 ether, DAY, 0);
+        // 악성 payee 자신도 등록하고 한도를 정한다. 그래야 재진입 호출이 가드까지 가서 막힌다 (다른 검사에 먼저 걸리지 않는다).
+        registry.mint(address(mal));
+        vm.startPrank(address(mal));
+        router.enroll();
+        router.setServiceLimit(sid, true, 0, 100 ether, DAY, 0);
+        router.setServiceLimit(SERVICE, true, 0, 100 ether, DAY, 0);
+        vm.stopPrank();
     }
+
+    bytes4 internal constant GUARD = bytes4(keccak256("ReentrancyGuardReentrantCall()"));
 
     function test_reentrancy_payInsidePay_blocked() public {
         ReentrantPayee mal = new ReentrantPayee(router);
@@ -168,6 +188,7 @@ contract BoundaryTest is RouterBase {
         vm.prank(user);
         router.pay{value: 5 ether}(sid, REF, QUOTE);
         assertFalse(mal.reentered());
+        assertEq(mal.lastError(), GUARD);
         assertEq(address(mal).balance, 5 ether);
         assertEq(address(router).balance, 0);
         (,,,,, uint8 status,) = router.payments(keccak256("reenter"));
@@ -186,6 +207,7 @@ contract BoundaryTest is RouterBase {
         vm.prank(user);
         router.pay{value: 1 ether}(sid, keccak256("second"), QUOTE);
         assertFalse(mal.reentered());
+        assertEq(mal.lastError(), GUARD);
         (,,,,, uint8 status,) = router.payments(keccak256("first"));
         assertEq(status, 1);
         assertEq(address(router).balance, 0);
@@ -211,20 +233,24 @@ contract BoundaryTest is RouterBase {
         vm.prank(address(mal));
         router.refund{value: 3 ether}(keccak256("p2"));
         assertFalse(payerContract.reentered());
+        assertEq(payerContract.lastError(), GUARD);
         assertEq(address(payerContract).balance, 3 ether);
         assertEq(address(router).balance, 0);
         (,,,,, uint8 status,) = router.payments(keccak256("p2"));
         assertEq(status, 2);
     }
 
-    function test_reentrancy_enrollIsHarmless() public {
+    // enroll 에는 재진입 가드가 없다. 자기 지갑을 등록할 뿐이라 해가 없고, 결제는 그대로 끝난다.
+    function test_reentrancy_enrollInsidePay_isHarmless() public {
         ReentrantPayee mal = new ReentrantPayee(router);
         bytes32 sid = _maliciousService(mal);
         mal.arm(ReentrantPayee.Mode.Enroll, true, bytes32(0), sid);
         vm.prank(user);
         router.pay{value: 1 ether}(sid, REF, QUOTE);
-        // 신원이 없는 payee 컨트랙트는 enroll 에 실패한다
-        assertFalse(mal.reentered());
-        assertFalse(router.enrolled(address(mal)));
+        assertTrue(mal.reentered());
+        assertTrue(router.enrolled(address(mal)));
+        assertEq(address(router).balance, 0);
+        (,,,,, uint8 status,) = router.payments(REF);
+        assertEq(status, 1);
     }
 }

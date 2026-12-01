@@ -49,6 +49,27 @@ contract RefundTest is RouterBase {
         router.refund{value: 10 ether}(REF);
     }
 
+    // 검사 순서: NotPaid, NotPayee, BadAmount
+    function test_refund_order_notPaid_beforeNotPayee() public {
+        vm.deal(stranger, 10 ether);
+        vm.prank(stranger);
+        vm.expectRevert(ErrandRouter.NotPaid.selector);
+        router.refund{value: 1}(keccak256("none"));
+        // 이미 환불된 것도 남이 부르면 NotPaid
+        vm.prank(payee);
+        router.refund{value: 10 ether}(REF);
+        vm.prank(stranger);
+        vm.expectRevert(ErrandRouter.NotPaid.selector);
+        router.refund{value: 1}(REF);
+    }
+
+    function test_refund_order_notPayee_beforeBadAmount() public {
+        vm.deal(stranger, 10 ether);
+        vm.prank(stranger);
+        vm.expectRevert(ErrandRouter.NotPayee.selector);
+        router.refund{value: 1}(REF); // 남이 틀린 금액으로: NotPayee 가 먼저
+    }
+
     function test_refund_sameAmountOnly() public {
         vm.startPrank(payee);
         vm.expectRevert(ErrandRouter.BadAmount.selector);

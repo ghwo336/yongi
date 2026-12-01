@@ -226,6 +226,50 @@ contract PayTest is RouterBase {
         assertEq(bytes4(data), ErrandRouter.ExceededServicePeriodLimit.selector);
     }
 
+
+    // 이웃한 검사의 우선순위 (앞 검사가 뒤 검사보다 먼저 걸린다)
+    function test_pay_order_2_beforeServiceInactive() public {
+        vm.deal(stranger, 10 ether);
+        vm.expectRevert(ErrandRouter.NotEnrolled.selector);
+        vm.prank(stranger);
+        router.pay{value: 1 ether}(OTHER_SERVICE, REF, QUOTE);
+    }
+
+    function test_pay_order_3_beforeServiceDisabled() public {
+        // 서비스가 정지이고 사용자도 꺼 둠: 정지가 먼저
+        vm.prank(owner);
+        router.setServiceActive(SERVICE, false);
+        vm.prank(user);
+        router.setServiceEnabled(SERVICE, false);
+        vm.expectRevert(abi.encodeWithSelector(ErrandRouter.ServiceInactive.selector, SERVICE));
+        _pay(user, 1 ether, REF);
+    }
+
+    function test_pay_order_4_beforeServiceExpired() public {
+        uint64 exp = uint64(block.timestamp + 1);
+        vm.prank(user);
+        router.setServiceLimit(SERVICE, false, 0, 1000 ether, DAY, exp);
+        vm.warp(exp);
+        vm.expectRevert(abi.encodeWithSelector(ErrandRouter.ServiceDisabled.selector, SERVICE));
+        _pay(user, 1 ether, REF);
+    }
+
+    function test_pay_order_6_beforePerTx() public {
+        _grant(user, SERVICE, 1 ether, 1000 ether, DAY, 0);
+        vm.expectRevert(ErrandRouter.BadAmount.selector);
+        _pay(user, 0, REF);
+        uint256 big = uint256(type(uint128).max) + 1;
+        vm.deal(user, big);
+        vm.expectRevert(ErrandRouter.BadAmount.selector);
+        _pay(user, big, REF);
+    }
+
+    function test_pay_order_6_beforePeriodZero() public {
+        _grant(user, SERVICE, 0, 0, 0, 0);
+        vm.expectRevert(ErrandRouter.BadAmount.selector);
+        _pay(user, 0, REF);
+    }
+
     // 사용량은 사용자와 서비스별로 따로
     function test_usage_isPerUserAndPerService() public {
         _grant(user2, SERVICE, 0, 10 ether, DAY, 0);
