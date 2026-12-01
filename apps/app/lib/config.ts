@@ -5,6 +5,8 @@
 export type AppConfig = {
   apiUrl: string;
   pouchi: { apiUrl: string; tenantId: string; returnUrl: string };
+  /** 개발 목 모드: 파우치 네이티브 대신 목 구현을 끼운다. 개발 빌드(__DEV__)에서만 켤 수 있다. */
+  pouchiMock: boolean;
 };
 
 const NAMES = [
@@ -13,8 +15,9 @@ const NAMES = [
   "EXPO_PUBLIC_POUCHI_TENANT_ID",
   "EXPO_PUBLIC_POUCHI_RETURN_URL",
 ] as const;
+const MOCK_NAME = "EXPO_PUBLIC_POUCHI_MOCK";
 export type AppEnvName = (typeof NAMES)[number];
-export type AppEnv = Partial<Record<AppEnvName, string | undefined>>;
+export type AppEnv = Partial<Record<AppEnvName | typeof MOCK_NAME, string | undefined>>;
 
 export class ConfigError extends Error {
   readonly missing: AppEnvName[];
@@ -25,11 +28,22 @@ export class ConfigError extends Error {
   }
 }
 
-/** 비면 이름을 말하고 멈춘다 (.env.example 머리말). */
-export function readAppConfig(env: AppEnv): AppConfig {
+/** 개발 목 모드를 개발 빌드가 아닌 곳에서 켜려 했다. */
+export class MockModeRefusedError extends Error {
+  constructor() {
+    super(MOCK_NAME + "는 개발 빌드에서만 켤 수 있다");
+    this.name = "MockModeRefusedError";
+  }
+}
+
+/** 비면 이름을 말하고 멈춘다 (.env.example 머리말). `dev`는 개발 빌드 여부 (기본 __DEV__). */
+export function readAppConfig(env: AppEnv, dev: boolean = __DEV__): AppConfig {
   const missing = NAMES.filter((name) => !env[name]);
   if (missing.length > 0) throw new ConfigError(missing);
+  const wantsMock = env[MOCK_NAME] === "1";
+  if (wantsMock && !dev) throw new MockModeRefusedError();
   return {
+    pouchiMock: wantsMock,
     apiUrl: (env.EXPO_PUBLIC_API_URL ?? "").replace(/\/+$/, ""),
     pouchi: {
       apiUrl: env.EXPO_PUBLIC_POUCHI_API_URL ?? "",
@@ -46,5 +60,6 @@ export function readAppConfigFromBundle(): AppConfig {
     EXPO_PUBLIC_POUCHI_API_URL: process.env.EXPO_PUBLIC_POUCHI_API_URL,
     EXPO_PUBLIC_POUCHI_TENANT_ID: process.env.EXPO_PUBLIC_POUCHI_TENANT_ID,
     EXPO_PUBLIC_POUCHI_RETURN_URL: process.env.EXPO_PUBLIC_POUCHI_RETURN_URL,
+    EXPO_PUBLIC_POUCHI_MOCK: process.env.EXPO_PUBLIC_POUCHI_MOCK,
   });
 }

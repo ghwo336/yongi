@@ -19,7 +19,7 @@ export type PouchiNative = {
   logout(): Promise<void>;
 };
 
-export type PouchiErrorCode = "NOT_CONFIGURED" | "BUSY" | "LOGIN_CANCELLED";
+export type PouchiErrorCode = "NOT_CONFIGURED" | "NOT_IMPLEMENTED" | "BUSY" | "LOGIN_CANCELLED";
 
 /** 문자열 throw 대신 코드를 가진 오류 (code-style.md). */
 export class PouchiError extends Error {

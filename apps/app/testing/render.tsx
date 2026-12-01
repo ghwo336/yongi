@@ -1,7 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react-native";
-import { createMockPouchi } from "@yongi/pouchi-native";
-import type { MockPouchi } from "@yongi/pouchi-native";
+import { createMockPouchi } from "@yongi/pouchi-native/mock";
+import type { MockPouchi } from "@yongi/pouchi-native/mock";
 import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { createSessionStore } from "../lib/session";

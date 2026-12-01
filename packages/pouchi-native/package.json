@@ -5,7 +5,8 @@
   "description": "파우치 네이티브 모듈의 JS API (docs/wiki/tech/app/pouchi-native.md). 지금은 목 구현만",
   "main": "src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./mock": "./src/mock.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",

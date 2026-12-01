@@ -1,4 +1,4 @@
-import { ConfigError, readAppConfig } from "./config";
+import { ConfigError, MockModeRefusedError, readAppConfig } from "./config";
 
 const FULL = {
   EXPO_PUBLIC_API_URL: "https://api.example/",
@@ -9,7 +9,8 @@ const FULL = {
 
 describe("앱 설정", () => {
   it("공개값을 읽고 서버 주소 끝 슬래시를 뗀다", () => {
-    expect(readAppConfig(FULL)).toEqual({
+    expect(readAppConfig(FULL, true)).toEqual({
+      pouchiMock: false,
       apiUrl: "https://api.example",
       pouchi: { apiUrl: "https://pouchi.example", tenantId: "tenant", returnUrl: "https://app.example/return" },
     });
@@ -19,5 +20,12 @@ describe("앱 설정", () => {
     const attempt = () => readAppConfig({ ...FULL, EXPO_PUBLIC_POUCHI_TENANT_ID: "", EXPO_PUBLIC_API_URL: undefined });
     expect(attempt).toThrow(ConfigError);
     expect(attempt).toThrow("EXPO_PUBLIC_API_URL, EXPO_PUBLIC_POUCHI_TENANT_ID");
+  });
+
+  it("개발 목 모드는 개발 빌드에서만 켠다 (그 밖에서는 거절)", () => {
+    const env = { ...FULL, EXPO_PUBLIC_POUCHI_MOCK: "1" };
+    expect(readAppConfig(env, true).pouchiMock).toBe(true);
+    expect(() => readAppConfig(env, false)).toThrow(MockModeRefusedError);
+    expect(readAppConfig(FULL, false).pouchiMock).toBe(false);
   });
 });

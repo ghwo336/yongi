@@ -10,6 +10,8 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AppRoot } from "../features/onboarding/containers/AppRoot";
 import { createAppServices } from "../lib/app-services";
 import { readAppConfigFromBundle } from "../lib/config";
+import { setPouchiNative } from "@yongi/pouchi-native";
+import { createMockPouchi } from "@yongi/pouchi-native/mock";
 import { configurePouchi } from "../lib/pouchi";
 import { createQueryClient } from "../lib/services";
 
@@ -29,6 +31,8 @@ export default function RootLayout() {
   };
   const services = useMemo(() => {
     const config = readAppConfigFromBundle();
+    // 목 모드는 명시적으로 켠 개발 빌드에서만 (readAppConfig가 그 밖에서는 거절한다). 기본은 NOT_IMPLEMENTED
+    if (config.pouchiMock) setPouchiNative(createMockPouchi());
     configurePouchi(config.pouchi);
     return createAppServices(config, () => authRequired.current());
   }, []);
