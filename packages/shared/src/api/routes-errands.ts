@@ -1,0 +1,185 @@
+import { z } from "zod";
+import { CallStatus } from "../domain/status";
+import { AppErrorCode } from "../errors/codes";
+import { ChatEventSchema, ChatHistoryItemSchema } from "../events/chat";
+import { AokrwStringSchema } from "../money";
+import { ConfirmCardSchema, ReceiptSchema, SignResultBodySchema, SignStepSchema } from "./card";
+import { IdParamsSchema, json, noContent, sse } from "./route";
+import type { RouteDef } from "./route";
+import {
+  ErrandViewSchema,
+  PermsPrepareResultSchema,
+  PermsViewSchema,
+  ServicePermSchema,
+  SuggestionViewSchema,
+  TranscriptLineSchema,
+} from "./views";
+
+/** 사용자 API: 대화, 심부름, 확인, 권한, 통화, 제안 (api.md 사용자 API 표 가운데). */
+export const ChatMessageBodySchema = z.object({
+  text: z.string().min(1),
+  clientMessageId: z.string().min(1),
+  contextErrandId: z.string().min(1).optional(),
+});
+
+export const ChatHistoryQuerySchema = z.object({
+  /** 위로 넘길 때 더 오래된 것. */
+  cursor: z.string().min(1).optional(),
+  /** 그 eventId 뒤의 것을 오래된 순서로 (끊긴 뒤 메우기). */
+  since: z.string().min(1).optional(),
+});
+
+/** 탭 ↔ 상태: running = planning, awaiting_confirm, running, waiting_external, needs_info / done = done / failed = failed, blocked (cancelled는 전체에만). */
+export const ErrandTabSchema = z.enum(["all", "running", "done", "failed"]);
+export const ErrandsQuerySchema = z.object({ tab: ErrandTabSchema.optional(), cursor: z.string().min(1).optional() });
+
+export const ConfirmBodySchema = z.object({
+  consentToken: z.string().min(1),
+  /** 환불 전화: 말해도 되는 정보 키 (ConfirmCard.shareable[].key). */
+  shared: z.array(z.string()).optional(),
+});
+
+/** 결제와 전화의 유일한 입구의 응답. blocked는 항상 card를 같이 준다 (스트림을 기다리지 않는다). */
+export const ConfirmResponseSchema = z.discriminatedUnion("next", [
+  z.object({ next: z.literal("sign"), step: SignStepSchema }),
+  /** 처음 쓰는 서비스라 한도부터 (Grant 시트). */
+  z.object({ next: z.literal("grant"), serviceId: z.string().min(1) }),
+  z.object({ next: z.literal("call_started"), callRef: z.string().min(1) }),
+  /** 시간대 밖이라 정한 시각에 건다. */
+  z.object({ next: z.literal("call_scheduled"), atMs: z.number().int().nonnegative() }),
+  z.object({
+    next: z.literal("blocked"),
+    code: AppErrorCode,
+    serviceId: z.string().min(1).optional(),
+    card: ConfirmCardSchema,
+  }),
+  /** 만료, 가격 바뀜. */
+  z.object({ next: z.literal("new_card"), card: ConfirmCardSchema }),
+  /** 돈 없는 확인 (action 'peer'). */
+  z.object({ next: z.literal("done") }),
+]);
+export type ConfirmResponse = z.infer<typeof ConfirmResponseSchema>;
+
+/** 영수증 판정. 서명이 둘인 일(한도 올리고 결제)은 첫 판정 뒤 다음 step을 준다. */
+export const ConfirmCompleteResponseSchema = z.union([
+  z.object({ errand: ErrandViewSchema }),
+  z.object({ next: z.literal("sign"), step: SignStepSchema }),
+]);
+
+export const AnswerBodySchema = z.union([
+  z.object({ optionId: z.string().min(1) }),
+  z.object({ text: z.string().min(1) }),
+]);
+
+const ServiceParamsSchema = z.object({ serviceId: z.string().min(1) });
+const CallRefParamsSchema = z.object({ callRef: z.string().min(1) });
+const errandOut = json(z.object({ errand: ErrandViewSchema }));
+
+export const PermsPrepareBodySchema = z.object({
+  enabled: z.boolean().optional(),
+  perTxCap: AokrwStringSchema.optional(),
+  periodLimit: AokrwStringSchema.optional(),
+  windowSec: z.number().int().nonnegative().optional(),
+  expiresAtMs: z.number().int().nonnegative().optional(),
+});
+
+const PausedOut = json(z.object({ paused: PermsViewSchema.shape.paused }));
+
+export const ERRAND_ROUTES = {
+  chatMessages: {
+    server: "api", method: "POST", path: "/chat/messages", auth: "session",
+    body: ChatMessageBodySchema, response: sse(ChatEventSchema),
+  },
+  /** 앱이 켜져 있는 동안 한 줄. 프레임의 id: 줄 = eventId. Last-Event-ID 헤더로 이어 받는다. */
+  chatStream: { server: "api", method: "GET", path: "/chat/stream", auth: "session", response: sse(ChatEventSchema) },
+  chatHistory: {
+    server: "api", method: "GET", path: "/chat/history", auth: "session",
+    query: ChatHistoryQuerySchema,
+    response: json(z.object({ messages: z.array(ChatHistoryItemSchema), nextCursor: z.string().min(1).optional() })),
+  },
+  errandsList: {
+    server: "api", method: "GET", path: "/errands", auth: "session",
+    query: ErrandsQuerySchema,
+    response: json(z.object({ errands: z.array(ErrandViewSchema), nextCursor: z.string().min(1).optional() })),
+  },
+  errandsStats: { server: "api", method: "GET", path: "/errands/stats", auth: "session", response: json(z.object({ doneCount: z.number().int().nonnegative() })) },
+  errandsGet: {
+    server: "api", method: "GET", path: "/errands/:id", auth: "session", params: IdParamsSchema,
+    response: json(
+      z.object({
+        errand: ErrandViewSchema,
+        receipt: ReceiptSchema.optional(),
+        refundReceipt: ReceiptSchema.optional(),
+        call: z.object({ transcript: z.array(TranscriptLineSchema) }).optional(),
+        cancellable: z.boolean(),
+      }),
+    ),
+  },
+  errandsConfirm: {
+    server: "api", method: "POST", path: "/errands/:id/confirm", auth: "session", params: IdParamsSchema,
+    body: ConfirmBodySchema, response: json(ConfirmResponseSchema),
+  },
+  errandsConfirmComplete: {
+    server: "api", method: "POST", path: "/errands/:id/confirm/complete", auth: "session", params: IdParamsSchema,
+    body: SignResultBodySchema, response: json(ConfirmCompleteResponseSchema),
+  },
+  errandsDecline: { server: "api", method: "POST", path: "/errands/:id/decline", auth: "session", params: IdParamsSchema, response: errandOut },
+  errandsCancelPrepare: {
+    server: "api", method: "POST", path: "/errands/:id/cancel/prepare", auth: "session", params: IdParamsSchema,
+    response: json(z.object({ card: ConfirmCardSchema })),
+  },
+  errandsCancel: {
+    server: "api", method: "POST", path: "/errands/:id/cancel", auth: "session", params: IdParamsSchema,
+    body: z.object({ consentToken: z.string().min(1) }), response: errandOut,
+  },
+  errandsRate: {
+    server: "api", method: "POST", path: "/errands/:id/rate", auth: "session", params: IdParamsSchema,
+    body: z.object({ face: z.union([z.literal(1), z.literal(2), z.literal(3)]) }), response: noContent,
+  },
+  errandsResume: {
+    server: "api", method: "POST", path: "/errands/:id/resume", auth: "session", params: IdParamsSchema,
+    response: json(z.object({ next: z.literal("new_card"), card: ConfirmCardSchema })),
+  },
+  errandsAnswer: {
+    server: "api", method: "POST", path: "/errands/:id/answer", auth: "session", params: IdParamsSchema,
+    body: AnswerBodySchema, response: errandOut,
+  },
+  permsGet: { server: "api", method: "GET", path: "/perms/:serviceId", auth: "session", params: ServiceParamsSchema, response: json(ServicePermSchema) },
+  permsList: { server: "api", method: "GET", path: "/perms", auth: "session", response: json(PermsViewSchema) },
+  permsPrepare: {
+    server: "api", method: "POST", path: "/perms/:serviceId/prepare", auth: "session", params: ServiceParamsSchema,
+    body: PermsPrepareBodySchema, response: json(PermsPrepareResultSchema),
+  },
+  permsComplete: {
+    server: "api", method: "POST", path: "/perms/:serviceId/complete", auth: "session", params: ServiceParamsSchema,
+    body: SignResultBodySchema, response: json(z.object({ perm: ServicePermSchema })),
+  },
+  permsGlobalPrepare: {
+    server: "api", method: "POST", path: "/perms/global/prepare", auth: "session",
+    body: z.object({ perTxLimit: AokrwStringSchema }), response: json(SignStepSchema),
+  },
+  permsGlobalComplete: {
+    server: "api", method: "POST", path: "/perms/global/complete", auth: "session",
+    body: SignResultBodySchema, response: json(z.object({ global: PermsViewSchema.shape.global })),
+  },
+  /** 멈춤: 서버 멈춤을 즉시 켜고 서명을 돌려준다. 깨우기: 서명만 (서버 멈춤은 complete 뒤 해제). */
+  permsPausePrepare: {
+    server: "api", method: "POST", path: "/perms/pause/prepare", auth: "session",
+    body: z.object({ paused: z.boolean() }), response: json(SignStepSchema),
+  },
+  permsPauseComplete: { server: "api", method: "POST", path: "/perms/pause/complete", auth: "session", body: SignResultBodySchema, response: PausedOut },
+  /** 서버만 걸린 멈춤을 서명 없이 푼다. 체인 멈춤이 걸려 있으면 거절. */
+  permsPauseCancel: { server: "api", method: "POST", path: "/perms/pause/cancel", auth: "session", response: PausedOut },
+  callsInterject: {
+    server: "api", method: "POST", path: "/calls/:callRef/interject", auth: "session", params: CallRefParamsSchema,
+    body: z.object({ text: z.string().min(1), clientMessageId: z.string().min(1) }), response: noContent,
+  },
+  callsHangup: { server: "api", method: "POST", path: "/calls/:callRef/hangup", auth: "session", params: CallRefParamsSchema, response: noContent },
+  callsHandoff: {
+    server: "api", method: "POST", path: "/calls/:callRef/handoff", auth: "session", params: CallRefParamsSchema,
+    response: json(z.object({ status: CallStatus })),
+  },
+  suggestionsList: { server: "api", method: "GET", path: "/suggestions", auth: "session", response: json(z.object({ suggestions: z.array(SuggestionViewSchema) })) },
+  suggestionsAccept: { server: "api", method: "POST", path: "/suggestions/:id/accept", auth: "session", params: IdParamsSchema, response: errandOut },
+  suggestionsDismiss: { server: "api", method: "POST", path: "/suggestions/:id/dismiss", auth: "session", params: IdParamsSchema, response: noContent },
+} as const satisfies Record<string, RouteDef>;
