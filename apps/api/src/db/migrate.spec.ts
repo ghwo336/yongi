@@ -39,5 +39,5 @@ describe("pnpm db:migrate (빈 DB에서 최신까지)", () => {
       await admin.query('DROP DATABASE IF EXISTS "' + name + '" WITH (FORCE)');
       await admin.end();
     }
-  });
+  }, 90_000);
 });

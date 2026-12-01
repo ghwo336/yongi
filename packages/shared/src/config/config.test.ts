@@ -90,3 +90,10 @@ describe("배포 파일", () => {
     expect(findDeployment(TESTNET.chainId, "testnet")).toBeUndefined();
   });
 });
+
+describe("8004 레지스트리 시작 블록", () => {
+  it("아직 모르면 null (0블록부터 훑지 않게 읽는 쪽이 설정 없음 오류로 실패한다)", async () => {
+    const { TESTNET } = await import("./chain");
+    expect(TESTNET.identityRegistryFromBlock).toBeNull();
+  });
+});

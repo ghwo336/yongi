@@ -244,7 +244,7 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
     expect(() => bare.routerFromBlock()).toThrow(/ErrandRouter 배포 블록/);
     await expect(bare.identity.agentIds(WALLET)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("시작 블록") });
     const seen: unknown[][] = [];
-    const reader = new ChainReader({ ...settings, identityFromBlock: 77n, routerFromBlock: 12n }, mockRpc({ eth_getLogs: (p) => (seen.push(p), []) }));
+    const reader = new ChainReader({ config: { ...TESTNET, identityRegistryFromBlock: 77 }, errandRouter: ROUTER, routerFromBlock: 12n }, mockRpc({ eth_getLogs: (p) => (seen.push(p), []) }));
     expect(reader.routerFromBlock()).toBe(12n);
     await reader.identity.agentIds(WALLET);
     expect((seen[0]?.[0] as { fromBlock: string }).fromBlock).toBe("0x4d");

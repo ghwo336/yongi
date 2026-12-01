@@ -22,9 +22,13 @@ export type BlockedContext = {
 const CHAIN_NOTE = { icon: "shield", text: "보내기 전에 마루 체인에 물어봐서 돈은 안 나갔어요", chain: true } as const;
 const QUIT = { label: "그만둘래", action: { do: "decline" } } as const;
 
-/** 줄 이름에 쓰는 "이번 ○○": 시안은 주문(blocked.md)과 보증금(no-funds.md)만 있다. 다른 종류는 줄을 만들지 않는다. */
-const THIS_ITEM: Partial<Record<ErrandRecord["kind"], string>> = { order: "이번 주문" };
-const DEPOSIT_ITEM: Partial<Record<ErrandRecord["kind"], string>> = { reservation: "보증금", order: "이번 주문" };
+/**
+ * 서비스 기간 한도 카드의 금액 줄 이름: 시안(blocked.md)은 주문의 "이번 주문"뿐이다. 다른 종류는 이름의 출처가 없어 줄을 만들지 않는다.
+ * 한 번에 쓸 돈 카드(blocked-more.md)의 금액 줄은 "이번 {물건}"인데 화면 문서가 물건 이름의 출처를 정하지 않아 줄을 만들지 않는다 (시안 요청 대상).
+ */
+const PERIOD_ITEM: Partial<Record<ErrandRecord["kind"], string>> = { order: "이번 주문" };
+/** 잔액 부족 카드의 첫 줄 이름: 시안(no-funds.md)은 예약의 "보증금"뿐이다. */
+const DEPOSIT_ITEM: Partial<Record<ErrandRecord["kind"], string>> = { reservation: "보증금" };
 
 function base(errand: ErrandRecord, say: string, lines: FactLine[], rest: Partial<ConfirmCard>): ConfirmCard {
   return { errandId: errand.id, action: "none", variant: "blocked", say, lines, notes: [], ...rest };
@@ -33,13 +37,13 @@ function base(errand: ErrandRecord, say: string, lines: FactLine[], rest: Partia
 export function buildBlockedCard(errand: ErrandRecord, quote: StoredQuote, code: AppErrorCode, ctx: BlockedContext): ConfirmCard {
   const amount = BigInt(quote.amountAokrw);
   const service = quote.serviceName;
-  const thisItem = THIS_ITEM[errand.kind];
   switch (code) {
     case "CHAIN_SERVICE_PERIOD_LIMIT": {
       const lines: FactLine[] = [];
       if (ctx.periodLimitAokrw !== undefined) lines.push({ label: "합쳐서 쓸 돈", value: formatWon(ctx.periodLimitAokrw) });
       if (ctx.usedAokrw !== undefined) lines.push({ label: "지금까지 씀", value: formatWon(ctx.usedAokrw) });
-      if (thisItem !== undefined) lines.push({ label: thisItem, value: formatWon(amount), tone: "danger" });
+      const periodItem = PERIOD_ITEM[errand.kind];
+      if (periodItem !== undefined) lines.push({ label: periodItem, value: formatWon(amount), tone: "danger" });
       return base(errand, "못 갔어용. " + service + "에서 합쳐서 쓸 돈이 모자라용.", lines, {
         notes: [CHAIN_NOTE],
         primary: { label: "한도 늘리기", action: { do: "resume" } },
@@ -49,7 +53,6 @@ export function buildBlockedCard(errand: ErrandRecord, quote: StoredQuote, code:
     case "CHAIN_PER_TX_LIMIT": {
       const lines: FactLine[] = [];
       if (ctx.perTxLimitAokrw !== undefined) lines.push({ label: "한 번에 쓸 돈", value: formatWon(ctx.perTxLimitAokrw) });
-      if (thisItem !== undefined) lines.push({ label: thisItem, value: formatWon(amount), tone: "danger" });
       const say = ctx.perTxLimitAokrw === undefined ? "한 번에 쓸 돈을 넘어서 못 갔어용." : formatWon(amount) + "이라 한 번에 쓸 돈 " + formatWon(ctx.perTxLimitAokrw) + "을 넘어서 못 갔어용.";
       return base(errand, say, lines, { notes: [CHAIN_NOTE], primary: { label: "한도 늘리기", action: { do: "resume" } }, secondary: QUIT });
     }
@@ -87,17 +90,16 @@ export function buildBlockedCard(errand: ErrandRecord, quote: StoredQuote, code:
         secondary: QUIT,
       });
     }
-    // 시안에 카드가 없는 막힘 (CHAIN_SERVICE_PER_TX, CHAIN_SERVICE_EXPIRED, CHAIN_NOT_ENROLLED, CHAIN_LIMIT_UNSET 등):
-    // 줄과 주 버튼을 만들지 않고 errors.md의 용이 말과 공통 "그만둘래"만 둔다. 시안 요청 대상 (보고).
+    // 시안에 카드가 없는 막힘: 줄과 주 버튼을 만들지 않고 errors.md의 용이 말과 공통 "그만둘래"만 둔다 (글은 errors.md 그대로, 시안 요청 대상).
     case "CHAIN_SERVICE_PER_TX":
-      return base(errand, service + "에서 한 번에 쓸 돈을 넘어서 못 갔어용.", [], { secondary: QUIT });
+      return base(errand, service + "에서 한 번에 쓸 돈을 넘어용", [], { secondary: QUIT });
     case "CHAIN_SERVICE_EXPIRED":
-      return base(errand, service + " 권한이 끝나서 못 갔어용.", [], { secondary: QUIT });
+      return base(errand, service + " 권한이 끝났어용", [], { secondary: QUIT });
     case "CHAIN_NOT_ENROLLED":
-      return base(errand, "용이 준비가 덜 끝나서 못 갔어용.", [], { secondary: QUIT });
+      return base(errand, "용이 준비가 덜 끝났어용", [], { secondary: QUIT });
     case "CHAIN_LIMIT_UNSET":
-      return base(errand, "한도 설정이 덜 끝나서 못 갔어용.", [], { secondary: QUIT });
+      return base(errand, "한도 설정이 덜 끝났어용", [], { secondary: QUIT });
     default:
-      return base(errand, "못 갔어용.", [], { secondary: QUIT });
+      return base(errand, "앗, 뭔가 꼬였어용", [], { secondary: QUIT });
   }
 }

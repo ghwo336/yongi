@@ -109,6 +109,21 @@ describe("ConsentService (확인 토큰, 실제 Postgres)", () => {
     await expect(svc.consume(keep.token, { userId: userA, errandId: otherErrand, payloadHash: "k" })).resolves.toBeDefined();
   });
 
+  it("같은 심부름에 동시에 카드를 여럿 내도 살아 있는 토큰은 하나 (발급을 줄 세운다)", async () => {
+    const e = await insertErrand(t.db, userA);
+    for (let round = 0; round < 3; round += 1) {
+      const issued = await Promise.all(Array.from({ length: 8 }, (_, i) => svc.issue({ userId: userA, errandId: e, action: "pay", payloadHash: "r" + round + "-" + i })));
+      const results = await Promise.allSettled(
+        issued.map((tk, i) => svc.consume(tk.token, { userId: userA, errandId: e, payloadHash: "r" + round + "-" + i })),
+      );
+      const live = results.filter((r) => r.status === "fulfilled").length;
+      // 쓰기 전에 모두 발급이 끝난 뒤이므로 마지막으로 발급된 하나만 살아 있다
+      expect(live).toBe(1);
+    }
+    const open = await t.pool.query("select count(*)::int as n from consents where errand_id = $1 and used_at is null and expires_at > $2", [e, new Date(clock.now)]);
+    expect(open.rows[0].n).toBe(0);
+  });
+
   it("해시는 도메인마다 다르다 (세션 해시를 확인 토큰으로 내밀 수 없다)", () => {
     const a = keyedHash("secret", "session", "token");
     const b = keyedHash("secret", "consent", "token");
