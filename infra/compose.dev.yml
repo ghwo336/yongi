@@ -1,0 +1,24 @@
+# 로컬 개발 전용 Postgres. 배포와 상관없고, 운영 값이나 비밀이 아니다.
+# 시험용(compose.test.yml)과 따로 둔다: 시험은 끝나면 지우지만 개발 데이터는 남긴다 (이름 붙은 볼륨).
+# 띄우기: docker compose -f infra/compose.dev.yml up -d --wait
+# 멈추기: docker compose -f infra/compose.dev.yml stop   (데이터까지 지우려면 down -v)
+# 접속 주소(내 컴퓨터에서만 열림): postgres://yongi_dev:yongi_dev@127.0.0.1:54330/yongi_dev
+name: yongi-dev
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: yongi_dev
+      POSTGRES_PASSWORD: yongi_dev
+      POSTGRES_DB: yongi_dev
+    ports:
+      - "127.0.0.1:54330:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U yongi_dev -d yongi_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  pgdata:

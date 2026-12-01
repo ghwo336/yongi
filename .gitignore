@@ -6,6 +6,11 @@ node_modules/
 .expo/
 dist/
 build/
+# Expo 개발 빌드가 만드는 네이티브 폴더 (expo run:ios, run:android). 설정은 app.json이 원본
+apps/app/ios/
+apps/app/android/
+packages/ui/ios/
+packages/ui/android/
 *.log
 .DS_Store
 
