@@ -74,6 +74,21 @@ describe("RecordedLlmProvider (녹화 응답)", () => {
     expect(chunks[0]).toEqual({ type: "text", text: "네" });
   });
 
+  it("steps: 모델을 부를 때마다 다음 단계를 준다 (마지막 사용자 말 뒤 assistant 줄 수가 단계), repeatLast는 마지막을 되풀이한다", async () => {
+    const steps = [[{ type: "tool_call", id: "a", name: "get_context", input: {} }, { type: "done" }], [{ type: "text", text: "끝" }, { type: "done" }]] as const;
+    const p = new RecordedLlmProvider([{ when: "x", steps }]);
+    const assistant = { role: "assistant", content: "", toolCalls: [{ id: "a", name: "get_context", input: {} }] } as const;
+    const base = { system: "s", tools: [] };
+    expect((await collect(p.stream({ ...base, messages: [{ role: "user", content: "x" }] })))[0]?.type).toBe("tool_call");
+    const second = await collect(p.stream({ ...base, messages: [{ role: "user", content: "x" }, assistant, { role: "tool", content: "{}", toolCallId: "a" }] }));
+    expect(second[0]).toEqual({ type: "text", text: "끝" });
+    const third = [{ role: "user", content: "x" }, assistant, { role: "tool", content: "{}", toolCallId: "a" }, assistant, { role: "tool", content: "{}", toolCallId: "a" }] as const;
+    await expect(collect(p.stream({ ...base, messages: third }))).rejects.toMatchObject({ code: "INTERNAL" });
+    const again = new RecordedLlmProvider([{ when: "x", steps, repeatLast: true }]);
+    expect((await collect(again.stream({ ...base, messages: third })))[0]).toEqual({ type: "text", text: "끝" });
+    expect(p.requests).toHaveLength(3);
+  });
+
   it("맞는 녹화가 없으면 지어내지 않고 던진다", async () => {
     await expect(collect(provider.stream(request("모르는 말")))).rejects.toBeInstanceOf(AppError);
     await expect(collect(new RecordedLlmProvider().stream(request("아무 말")))).rejects.toMatchObject({ code: "INTERNAL" });
