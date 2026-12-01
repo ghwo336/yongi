@@ -29,6 +29,21 @@ def stage(root: Path, *paths: str, force: bool = False) -> None:
     subprocess.run(cmd, cwd=str(root), check=True)
 
 
+class SkippedTest(unittest.TestCase):
+    def test_source_folder_named_cache_is_scanned(self) -> None:
+        chain_id = "45" + "0815"
+        root = make_repo({"apps/api/src/modules/cache/a.ts": "const id = " + chain_id + ";\n"})
+        self.assertEqual(len(verify.rule_r10(root)), 1)
+
+    def test_build_output_at_known_roots_is_skipped(self) -> None:
+        self.assertTrue(verify.skipped("contracts/out/A.json"))
+        self.assertTrue(verify.skipped("contracts/cache/x"))
+        self.assertTrue(verify.skipped("apps/api/dist/a.js"))
+        self.assertTrue(verify.skipped("packages/shared/node_modules/x/a.ts"))
+        self.assertFalse(verify.skipped("apps/api/src/build/a.ts"))
+        self.assertFalse(verify.skipped("apps/api/src/out/a.ts"))
+
+
 class R0Test(unittest.TestCase):
     def test_clean_repo_passes(self) -> None:
         root = make_repo({".gitignore": "docs/\n", "a.txt": "x\n"})

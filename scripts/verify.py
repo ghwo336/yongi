@@ -26,7 +26,14 @@ EM_DASH = chr(0x2014)
 EN_DASH = chr(0x2013)
 MAX_TEXT_BYTES = 1_000_000
 SKIP_NAMES = {"pnpm-lock.yaml", "package-lock.json"}
-SKIP_DIR_PARTS = {"node_modules", ".git", "out", "dist", "build", "cache", ".expo"}
+# 어느 깊이에서든 건너뛰는 폴더 이름
+SKIP_DIR_PARTS = {"node_modules", ".git", ".expo"}
+# 알려진 위치의 빌드 산출물만 건너뛴다 (src/modules/cache 같은 소스 폴더는 본다)
+SKIP_PATH_PATTERNS = (
+    re.compile(r"^contracts/(out|cache|broadcast)/"),
+    re.compile(r"^(apps|packages)/[^/]+/(dist|build|out|\.expo)/"),
+    re.compile(r"^(dist|build)/"),
+)
 
 
 def git(root: Path, *args: str) -> str:
@@ -71,7 +78,9 @@ def read_text(root: Path, rel: str) -> Optional[str]:
 
 def skipped(rel: str) -> bool:
     parts = set(rel.split("/"))
-    return bool(parts & SKIP_DIR_PARTS) or rel.rsplit("/", 1)[-1] in SKIP_NAMES
+    if parts & SKIP_DIR_PARTS or rel.rsplit("/", 1)[-1] in SKIP_NAMES:
+        return True
+    return any(p.match(rel) for p in SKIP_PATH_PATTERNS)
 
 
 def allowed(lines: List[str], index: int, rule: str) -> bool:
