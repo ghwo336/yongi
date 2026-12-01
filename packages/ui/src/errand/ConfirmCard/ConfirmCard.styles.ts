@@ -20,6 +20,8 @@ export const styles = StyleSheet.create({
     borderRadius: radius.card,
     backgroundColor: color.surface,
   },
+  /** 버튼 하나(CallBlocked 보드: 너비 100%, 최대 320)와 씀, 지남(CardStates 보드: 너비 320)은 최대 너비까지 꽉 찬다 */
+  wide: { width: "100%" },
   expired: { opacity: EXPIRED_OPACITY },
   say: { fontSize: fontSize.body, lineHeight: lineHeight.body, color: color.ink },
   lines: { gap: 8 },

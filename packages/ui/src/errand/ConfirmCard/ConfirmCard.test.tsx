@@ -28,6 +28,15 @@ describe("ConfirmCard", () => {
     expect(screen.queryByTestId("panel")).toBeNull();
   });
 
+  test("버튼 하나, 씀, 지남은 최대 너비(320)까지 꽉 차고 버튼 둘은 내용 너비", async () => {
+    await render(<ConfirmCard say="x" secondary={{ label: "알겠어", onPress: jest.fn() }} />);
+    expect(screen.getByTestId("confirm-card")).toHaveStyle({ width: "100%", maxWidth: 320 });
+    await screen.rerender(<ConfirmCard {...base} />);
+    expect(screen.getByTestId("confirm-card")).not.toHaveStyle({ width: "100%" });
+    await screen.rerender(<ConfirmCard {...base} life="used" usedLabel="다녀와" />);
+    expect(screen.getByTestId("confirm-card")).toHaveStyle({ width: "100%" });
+  });
+
   test("버튼을 누르면 각 콜백", async () => {
     await render(<ConfirmCard {...base} />);
     await userEvent.press(screen.getByRole("button", { name: "다녀와" }));
