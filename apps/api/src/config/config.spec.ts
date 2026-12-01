@@ -63,6 +63,9 @@ describe("LLM_PROVIDER=openai", () => {
   });
 });
 
+// verify-allow: R5 시험용 가짜 값 (비밀 아님)
+const POUCHI_REAL = { POUCHI_TENANT_ID: "t", POUCHI_APP_KEY: "k", POUCHI_API_URL: "https://pouchi.invalid", POUCHI_APP_ID: "app.example.test", POUCHI_APP_ORIGIN: "https://app.example.test" };
+
 describe("loadConfig", () => {
   it("필수 값이 다 있으면 설정을 만든다 (선택 값은 비어도 된다)", () => {
     const cfg = loadConfig({ ...GOOD, ADMIN_API_KEY: "", WORKER: "" });
@@ -102,7 +105,7 @@ describe("loadConfig", () => {
   it("LLM_PROVIDER, POUCHI_ADAPTER가 허용 값 밖이면 뜨지 않는다", () => {
     expect(() => loadConfig({ ...GOOD, LLM_PROVIDER: "openai" })).toThrow(/LLM_PROVIDER/);
     expect(() => loadConfig({ ...GOOD, POUCHI_ADAPTER: "v5" })).toThrow(/POUCHI_ADAPTER/);
-    expect(loadConfig({ ...GOOD, POUCHI_ADAPTER: "beta8", POUCHI_TENANT_ID: "t", POUCHI_APP_KEY: "k" }).pouchi.adapter).toBe("beta8");
+    expect(loadConfig({ ...GOOD, POUCHI_ADAPTER: "beta8", ...POUCHI_REAL }).pouchi.adapter).toBe("beta8");
   });
 
   it("WORKER는 비우거나 1만 허용한다", () => {
@@ -110,13 +113,21 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...GOOD, WORKER: "yes" })).toThrow(/WORKER/);
   });
 
-  it("조건 필수: POUCHI_ADAPTER=beta8이면 파우치 키 두 값이 필요하다", () => {
+  it("조건 필수: POUCHI_ADAPTER=beta8이면 파우치 값 다섯이 필요하다 (선택 셋은 비어도 된다)", () => {
     try {
       loadConfig({ ...GOOD, POUCHI_ADAPTER: "beta8" });
       expect.unreachable();
     } catch (e) {
-      expect((e as ConfigError).names).toEqual(["POUCHI_TENANT_ID", "POUCHI_APP_KEY"]);
+      expect((e as ConfigError).names).toEqual(["POUCHI_TENANT_ID", "POUCHI_APP_KEY", "POUCHI_API_URL", "POUCHI_APP_ID", "POUCHI_APP_ORIGIN"]);
     }
+    const cfg = loadConfig({ ...GOOD, POUCHI_ADAPTER: "beta8", ...POUCHI_REAL, POUCHI_APP_NAME: "", POUCHI_BRIDGE_ISSUER: "", POUCHI_ENVIRONMENT: "" });
+    expect(cfg.pouchi).toMatchObject({ tenantId: "t", apiUrl: "https://pouchi.invalid", appId: "app.example.test", appOrigin: "https://app.example.test" });
+    expect(cfg.pouchi.appName).toBeUndefined();
+    expect(cfg.pouchi.environment).toBeUndefined();
+  });
+
+  it("mock이면 파우치 값을 읽지 않아도 된다", () => {
+    expect(loadConfig({ ...GOOD, POUCHI_ADAPTER: "mock" }).pouchi.tenantId).toBeUndefined();
   });
 });
 

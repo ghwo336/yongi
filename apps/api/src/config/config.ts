@@ -1,13 +1,26 @@
 import { DatabaseEnvSchema, EnvSchema } from "./env";
 import type { LlmProviderName, ReasoningEffort } from "./env";
 
+/** 파우치 설정. beta8이면 tenantId, appKey, apiUrl, appId, appOrigin이 있다 (env 스키마가 보장). appKey는 로그에 찍지 않는다. */
+export type PouchiConfig = {
+  adapter: "beta8" | "mock";
+  tenantId?: string;
+  appKey?: string;
+  apiUrl?: string;
+  appId?: string;
+  appOrigin?: string;
+  appName?: string;
+  bridgeIssuer?: string;
+  environment?: string;
+};
+
 /** 서버가 읽는 설정. process.env는 이 파일(과 main.ts)만 읽는다. */
 export type AppConfig = {
   databaseUrl: string;
   sessionSecret: string;
   phoneEncKey: string;
   llm: { provider: LlmProviderName; apiKey?: string; model?: string; reasoningEffort: ReasoningEffort; maxOutputTokens: number; historyTurns: number };
-  pouchi: { adapter: "beta8" | "mock"; tenantId?: string; appKey?: string };
+  pouchi: PouchiConfig;
   bridge: { sharedSecret?: string; url?: string };
   adminApiKey?: string;
   expoAccessToken?: string;
@@ -40,7 +53,17 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     sessionSecret: e.SESSION_SECRET,
     phoneEncKey: e.PHONE_ENC_KEY,
     llm: { provider: e.LLM_PROVIDER, apiKey: e.LLM_API_KEY, model: e.LLM_MODEL, reasoningEffort: e.LLM_REASONING_EFFORT, maxOutputTokens: e.LLM_MAX_OUTPUT_TOKENS, historyTurns: e.LLM_HISTORY_TURNS },
-    pouchi: { adapter: e.POUCHI_ADAPTER, tenantId: e.POUCHI_TENANT_ID, appKey: e.POUCHI_APP_KEY },
+    pouchi: {
+      adapter: e.POUCHI_ADAPTER,
+      tenantId: e.POUCHI_TENANT_ID,
+      appKey: e.POUCHI_APP_KEY,
+      apiUrl: e.POUCHI_API_URL,
+      appId: e.POUCHI_APP_ID,
+      appOrigin: e.POUCHI_APP_ORIGIN,
+      appName: e.POUCHI_APP_NAME,
+      bridgeIssuer: e.POUCHI_BRIDGE_ISSUER,
+      environment: e.POUCHI_ENVIRONMENT,
+    },
     bridge: { sharedSecret: e.BRIDGE_SHARED_SECRET, url: e.CALL_BRIDGE_URL },
     adminApiKey: e.ADMIN_API_KEY,
     expoAccessToken: e.EXPO_ACCESS_TOKEN,
