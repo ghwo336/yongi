@@ -127,9 +127,12 @@ describe("에러 필터, 파이프, 가드 (통합)", () => {
     const now = Math.floor(Date.now() / 1000);
     const send = (ts: number, sig: string) =>
       t.call("POST", "/internal", { rawBody: body, headers: { "content-type": "application/json", "x-timestamp": String(ts), "x-signature": sig } });
-    expect((await send(now, signInternal("test-bridge-secret", now, body))).status).toBe(201);
-    expect((await send(now, signInternal("wrong-secret", now, body))).status).toBe(403);
-    expect((await send(now - 301, signInternal("test-bridge-secret", now - 301, body))).status).toBe(403);
+    expect((await send(now, signInternal("test-bridge-secret", now, "POST", "/api/internal", body))).status).toBe(201);
+    expect((await send(now, signInternal("wrong-secret", now, "POST", "/api/internal", body))).status).toBe(403);
+    expect((await send(now, signInternal("test-bridge-secret", now, "POST", "/api/other", body))).status).toBe(403); // 다른 경로 서명
+    expect((await send(now, signInternal("test-bridge-secret", now, "GET", "/api/internal", body))).status).toBe(403); // 다른 메서드 서명
+    expect((await send(now, signInternal("test-bridge-secret", now, "POST", "/api/internal", body).toUpperCase())).status).toBe(403); // 대문자 16진
+    expect((await send(now - 301, signInternal("test-bridge-secret", now - 301, "POST", "/api/internal", body))).status).toBe(403);
     expect((await t.call("POST", "/internal", { rawBody: body, headers: { "content-type": "application/json" } })).status).toBe(403);
   });
 
@@ -140,7 +143,7 @@ describe("에러 필터, 파이프, 가드 (통합)", () => {
       const body = "[]";
       const r = await empty.call("POST", "/internal", {
         rawBody: body,
-        headers: { "content-type": "application/json", "x-timestamp": String(now), "x-signature": signInternal("", now, body) },
+        headers: { "content-type": "application/json", "x-timestamp": String(now), "x-signature": signInternal("", now, "POST", "/api/internal", body) },
       });
       expect(r.status).toBe(403);
     } finally {
