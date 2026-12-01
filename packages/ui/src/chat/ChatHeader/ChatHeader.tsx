@@ -23,6 +23,8 @@ export function ChatHeader({ name, species, menuLabel, onMenu }: ChatHeaderProps
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={menuLabel}
+        disabled={!onMenu}
+        accessibilityState={{ disabled: !onMenu }}
         onPress={onMenu}
         style={[styles.menu, { top: top + MENU_TOP_OFFSET }]}
       >
