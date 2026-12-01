@@ -1,0 +1,21 @@
+{
+  "name": "@yongi/call-bridge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "용이 전화 브리지. 1b까지는 TELEPHONY=mock, scripted만 돈다 (진짜 전화와 음성 모델 SDK는 이 패키지에만 들어온다, 3단계)",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run",
+    "dev": "tsx --env-file-if-exists=.env.call src/main.ts"
+  },
+  "dependencies": {
+    "@yongi/shared": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

@@ -23,6 +23,7 @@
     "ui:harness": "pnpm --filter @yongi/ui run harness",
     "dev:api": "pnpm --filter @yongi/api dev",
     "dev:app": "pnpm --filter @yongi/app dev",
+    "dev:call-bridge": "pnpm --filter @yongi/call-bridge dev",
     "db:migrate": "pnpm --filter @yongi/api db:migrate"
   },
   "devDependencies": {
