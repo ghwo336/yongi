@@ -205,7 +205,7 @@ describe("PaymentService", () => {
 
     it("성공: 결제 기록, ErrandPaid 로그 인자, 성공한 영수증, 이 지갑의 성공한 UserOperationEvent가 카드 값과 같을 때만", async () => {
       paid();
-      expect(await svc.judge(input)).toEqual({ outcome: "confirmed", txHash: TX, logIndex: 3, blockNumber: 42n, paidAtMs: 1_800_000_000_000, checked: { permission: true } });
+      expect(await svc.judge(input)).toEqual({ outcome: "confirmed", txHash: TX, logIndex: 3, blockNumber: 42n, paidAtMs: 1_800_000_000_000, payee: PAYEE, checked: { permission: true } });
       expect(svc.proofsOf({ checked: { permission: true } }, "예약 서비스")).toEqual([{ kind: "permission", serviceLabel: "예약 서비스" }]);
     });
 

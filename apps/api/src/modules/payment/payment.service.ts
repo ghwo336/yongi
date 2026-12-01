@@ -28,6 +28,8 @@ export type PreflightResult =
       ok: false;
       code: AppErrorCode;
       serviceId?: Hex;
+      /** 서비스 기간 한도가 0 = 처음 쓰는 서비스 (한도를 안 정함). confirm이 막힘 카드 대신 `next: 'grant'`를 준다 (errand-router.md "0 값"). */
+      needsGrant?: boolean;
       balanceAokrw?: bigint;
       chainArgs?: Readonly<Record<string, unknown>>;
       /** cards.blocked에 그대로 넘기는 읽은 값. 서비스 기간 한도의 "지금까지 씀"은 오류 인자(wouldBeUsed)에서 계산하지 않고 serviceStatus.used를 읽는다. */
@@ -55,7 +57,7 @@ export type LogFact = { txHash: Hex; logIndex: number; blockNumber: bigint };
 
 /** 판정의 세 결과: 성공, 실패, 모름("확인하는 중"). 실패에는 코드가 붙는다. */
 export type Judgement =
-  | ({ outcome: "confirmed"; paidAtMs: number; checked: { permission: true } } & LogFact)
+  | ({ outcome: "confirmed"; paidAtMs: number; payee: Address; checked: { permission: true } } & LogFact)
   | { outcome: "failed"; code: AppErrorCode; reason: string }
   | { outcome: "unknown" };
 
@@ -114,13 +116,15 @@ export class PaymentService {
     if (result.ok) return { ok: true };
     const { code, named, serviceId } = result.error;
     const blockedContext: { periodLimitAokrw?: bigint; usedAokrw?: bigint; perTxLimitAokrw?: bigint } = {};
+    let needsGrant = false;
     if (code === "CHAIN_SERVICE_PERIOD_LIMIT") {
       const status = await this.chain.router.serviceStatus(input.wallet, input.serviceId as ServiceId);
       blockedContext.usedAokrw = status.used;
       blockedContext.periodLimitAokrw = status.periodLimit;
+      needsGrant = status.periodLimit === 0n;
     }
     if (code === "CHAIN_PER_TX_LIMIT" && typeof named["max"] === "bigint") blockedContext.perTxLimitAokrw = named["max"];
-    return { ok: false, code, chainArgs: named, blockedContext, ...(serviceId === undefined ? {} : { serviceId }) };
+    return { ok: false, code, chainArgs: named, blockedContext, ...(needsGrant ? { needsGrant } : {}), ...(serviceId === undefined ? {} : { serviceId }) };
   }
 
   /** 서명 지시 (길 NA): 파우치 서명 요청을 만들고 요약 줄을 붙인다. `errandRef`가 멱등 키라 같은 심부름은 같은 요청이다. */
@@ -149,6 +153,11 @@ export class PaymentService {
       sign: { mode: "request", requestId: request.requestId, title: options.title, expiresAtMs: request.expiresAtMs },
       summary: options.summary,
     };
+  }
+
+  /** 결제 기록에 적힌 받는 곳 (환불 영수증의 "보낸 곳"). 체인 읽기. */
+  async payeeOf(errandRef: Hex): Promise<Address> {
+    return (await this.chain.router.payment(errandRef)).payee;
   }
 
   /** 서명 요청 상태 (agents가 다시 시도할 때 거절, 기한 지난 요청을 새 키로 바꾸는 데 쓴다). */
@@ -213,6 +222,7 @@ export class PaymentService {
       logIndex: fact.logIndex,
       blockNumber: fact.blockNumber,
       paidAtMs: payment.paidAtMs,
+      payee: payment.payee,
       // 서버가 이 판정에서 실제로 확인한 것 (영수증 확인 줄은 이것에서만 만든다)
       checked: { permission: true },
     };

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import type { AppErrorCode, ConfirmCard, ErrandView, FactLine } from "@yongi/shared";
+import type { AppErrorCode, ChatEvent, ConfirmCard, ErrandView, FactLine, LiveCardView } from "@yongi/shared";
 import { AppError, formatDayLabel, formatWon, withParticle } from "@yongi/shared";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
@@ -8,6 +8,10 @@ import { ConsentService } from "../consent/consent.service";
 import type { ConsentAction } from "../consent/consent.service";
 import { UsersService } from "../users/users.service";
 import { buildBlockedCard } from "./blocked-card";
+import { buildSteps } from "./detail-steps";
+import type { StepEvent } from "./detail-steps";
+import { buildLiveCard, buildRating, buildResult, refundedText } from "./live-card";
+import type { LiveMode } from "./live-card";
 import type { BlockedContext } from "./blocked-card";
 import { KIND_ICON, StoredQuoteSchema } from "./errand-record";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
@@ -87,8 +91,28 @@ export class CardsService {
     return buildBlockedCard(errand, this.quoteOf(errand), code, yongiName === undefined ? context : { ...context, yongiName });
   }
 
+  /** 진행 카드 (결제 중, 가게 기다림, 끝). 같은 errandId면 앱이 그 자리에서 바꾼다. */
+  live(errand: ErrandRecord, mode: LiveMode, substep: string | null = errand.substep): LiveCardView {
+    return buildLiveCard(errand, this.quoteOf(errand), mode, substep, this.clock.nowMs());
+  }
+
+  /** 다녀옴 말풍선. 영수증 링크는 영수증이 있을 때만. */
+  result(errand: ErrandRecord, hasReceipt: boolean): Extract<ChatEvent, { type: "result" }> {
+    return buildResult(errand, this.quoteOf(errand), hasReceipt);
+  }
+
+  /** 평가 말풍선 (주문만, 아니면 null). */
+  rating(errand: ErrandRecord): Extract<ChatEvent, { type: "rating" }> | null {
+    return buildRating(errand);
+  }
+
+  /** 취소 환불이 닿은 뒤 말. */
+  refundedSay(errand: ErrandRecord): string {
+    return refundedText(this.quoteOf(errand));
+  }
+
   /** 심부름 한 건의 화면 모양 (내역 행, 상세). `detail`은 상세에서만 (단계별 글은 심부름 종류 명세와 함께 단계 2). */
-  view(errand: ErrandRecord, options: { detail?: boolean } = {}): ErrandView {
+  view(errand: ErrandRecord, options: { detail?: boolean; events?: readonly StepEvent[] } = {}): ErrandView {
     const quote = StoredQuoteSchema.safeParse(errand.quote);
     const title = quote.success ? quote.data.title : "심부름";
     const sub = quote.success ? (quote.data.sub ?? "") : "";
@@ -108,7 +132,7 @@ export class CardsService {
     if (LIVE.has(errand.status)) view.live = { startedAtMs: errand.createdAtMs, note: sub };
     if (options.detail === true) {
       const lines: FactLine[] = quote.success ? quote.data.lines.map((l) => ({ label: l.label, value: formatWon(BigInt(l.amountAokrw)) })) : [];
-      view.detail = { headerIcon: icon, subtitle: sub, steps: [], lines };
+      view.detail = { headerIcon: icon, subtitle: sub, steps: quote.success ? buildSteps(errand, quote.data, options.events ?? []) : [], lines };
     }
     return view;
   }
