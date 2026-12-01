@@ -37,8 +37,11 @@ export type ApiClientOptions = {
 
 export type ApiClient = {
   call<R extends PlainRoute>(route: R, ...args: CallArgs<R>): Promise<ResponseBody<R>>;
-  /** SSE 같은 스트림 요청에 쓰는 주소와 머리글 (lib/sse.ts). */
-  streamRequest(route: RouteDef, input?: { query?: Record<string, string>; lastEventId?: string }): { url: string; headers: Record<string, string> };
+  /** SSE 같은 스트림 요청의 주소, 방식, 머리글, 본문 (lib/sse.ts의 transport가 받는다). 본문은 계약 스키마로 검사한다. */
+  streamRequest(
+    route: RouteDef,
+    input?: { query?: Record<string, string>; lastEventId?: string; body?: unknown; idempotencyKey?: string },
+  ): { url: string; method: "GET" | "POST"; headers: Record<string, string>; body?: string };
 };
 
 type CallInput = { params?: Record<string, string>; query?: Record<string, string | undefined>; body?: unknown } & Extras;
@@ -92,7 +95,14 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     call: ((route: PlainRoute, input?: CallInput) => call(route, input)) as ApiClient["call"],
     streamRequest(route, input = {}) {
       const url = options.baseUrl + buildPath(route) + buildQuery(input.query);
-      return { url, headers: headers({ Accept: "text/event-stream", ...(input.lastEventId ? { "Last-Event-ID": input.lastEventId } : {}) }) };
+      const extra: Record<string, string> = {
+        Accept: "text/event-stream",
+        ...(input.lastEventId ? { "Last-Event-ID": input.lastEventId } : {}),
+        ...(input.idempotencyKey ? { [IDEMPOTENCY_KEY_HEADER]: input.idempotencyKey } : {}),
+      };
+      const method = route.method === "POST" ? "POST" : "GET";
+      if (!route.body) return { url, method, headers: headers(extra) };
+      return { url, method, headers: headers({ ...extra, "Content-Type": "application/json" }), body: JSON.stringify(route.body.parse(input.body)) };
     },
   };
 }

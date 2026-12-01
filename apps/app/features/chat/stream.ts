@@ -70,9 +70,9 @@ export function createChatStreamController(deps: ChatStreamDeps): ChatStreamCont
         if (mine !== generation) return;
         const controller = new AbortController();
         abort = controller;
-        const { url, headers } = deps.api.streamRequest(API_ROUTES.chatStream, { lastEventId: deps.getState()?.lastEventId });
+        const { url, method, headers } = deps.api.streamRequest(API_ROUTES.chatStream, { lastEventId: deps.getState()?.lastEventId });
         deps.onConnection?.("open");
-        await deps.transport({ url, method: "GET", headers, signal: controller.signal }, handleFrame);
+        await deps.transport({ url, method, headers, signal: controller.signal }, handleFrame);
         attempt = 0;
       } catch (error) {
         if (isAuthError(error)) {

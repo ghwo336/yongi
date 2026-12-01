@@ -88,10 +88,20 @@ describe("api 클라이언트", () => {
     expect(() => buildPath({ path: "/errands/:id" })).toThrow();
   });
 
+  it("스트림 POST 요청: 본문을 스키마로 검사해 담는다", () => {
+    const { client } = setup(() => jsonResponse(200, {}));
+    const request = client.streamRequest(API_ROUTES.chatMessages, { body: { text: "안녕", clientMessageId: "c1" } });
+    expect(request.method).toBe("POST");
+    expect(JSON.parse(request.body ?? "")).toEqual({ text: "안녕", clientMessageId: "c1" });
+    expect(request.headers["Content-Type"]).toBe("application/json");
+    expect(() => client.streamRequest(API_ROUTES.chatMessages, { body: { text: "" } })).toThrow();
+  });
+
   it("스트림 요청: 주소와 Last-Event-ID", () => {
     const { client } = setup(() => jsonResponse(200, {}));
     const request = client.streamRequest(API_ROUTES.chatStream, { lastEventId: "e1" });
     expect(request.url).toBe("https://api.example/api/chat/stream");
+    expect(request.method).toBe("GET");
     expect(request.headers).toMatchObject({ Accept: "text/event-stream", "Last-Event-ID": "e1", Authorization: "Bearer tok" });
   });
 });
