@@ -15,6 +15,12 @@ export const StoredQuoteSchema = z.object({
   amountAokrw: z.string().regex(/^[0-9]+$/),
   quoteHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
   expiresAtMs: z.number().int().nonnegative().optional(),
+  /** 연결의 견적 다시 확인용 (payment-flow.md 3.2): 연결 안 상품 id와 고른 값. 연결이 만든 값을 그대로 옮겨 적는다. */
+  offerRef: z.string().min(1).optional(),
+  quoteParams: z.record(z.string(), z.unknown()).optional(),
+  /** 서명 창 요약 줄 글 ("강남 화로 (예약 서비스)", "보증금"). 없으면 서비스 이름과 제목을 쓴다. */
+  payeeLabel: z.string().min(1).optional(),
+  what: z.string().min(1).optional(),
   lines: z.array(
     z.object({ label: z.string(), qty: z.number().int().positive(), unitAokrw: z.string().regex(/^[0-9]+$/), amountAokrw: z.string().regex(/^[0-9]+$/) }),
   ),
@@ -33,6 +39,8 @@ export type ErrandRecord = {
   quote: unknown;
   errorCode: string | null;
   createdAtMs: number;
+  /** 파우치 서명 요청 id (길 NA). confirm이 남기고 complete의 판정이 이 요청을 본다. */
+  signRequestId?: string | null;
 };
 
 export const KIND_ICON: Record<ErrandKind, IconName> = {
