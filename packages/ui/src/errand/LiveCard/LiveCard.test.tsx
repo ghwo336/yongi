@@ -2,6 +2,7 @@ import { act, render, screen, userEvent } from "@testing-library/react-native";
 import { Text } from "react-native";
 import { HIDDEN } from "../../testing";
 import { color, radius, species } from "../../tokens";
+import { CheckRow } from "../CheckRow";
 import { LiveCard } from "./LiveCard";
 import { formatElapsed } from "./LiveCard.elapsed";
 
@@ -69,8 +70,35 @@ describe("LiveCard", () => {
       <LiveCard {...base} state="paying" compact startedAtMs={1_000_000} inlineNote={<Text>자리 확인하는 중</Text>} onPress={onPress} />,
     );
     expect(screen.getByText("자리 확인하는 중")).toBeTruthy();
+    expect(screen.getByTestId("live-card-box", HIDDEN)).toHaveStyle({ width: 40, height: 40 });
     await userEvent.press(screen.getByRole("button", { name: "점심 들고 오는 중, 주문 서비스, 9,500원" }));
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  test("누를 수 있어도 안쪽 줄은 따로 읽힌다", async () => {
+    const onPress = jest.fn();
+    await render(
+      <LiveCard {...base} state="waiting" onPress={onPress}>
+        <CheckRow state="pass" text="가게가 받음" a11yPrefix="확인됨" />
+        <CheckRow state="wait" text="만드는 중" a11yPrefix="기다리는 중" />
+      </LiveCard>,
+    );
+    expect(screen.getByLabelText("확인됨, 가게가 받음")).toBeTruthy();
+    expect(screen.getByLabelText("기다리는 중, 만드는 중")).toBeTruthy();
+    await userEvent.press(screen.getByRole("button", { name: "점심 들고 오는 중, 주문 서비스, 9,500원" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  test("누를 수 없는 카드의 라벨에는 끝 글과 진행 중 글이 든다", async () => {
+    await render(<LiveCard {...base} state="done" doneLabel="다녀옴" />);
+    expect(screen.getByLabelText("점심 들고 오는 중, 주문 서비스, 9,500원, 다녀옴")).toBeTruthy();
+    await screen.rerender(<LiveCard {...base} state="waiting" statusLabel="진행 중" />);
+    expect(screen.getByLabelText("점심 들고 오는 중, 주문 서비스, 9,500원, 진행 중")).toBeTruthy();
+  });
+
+  test("시간 글은 고정폭 숫자", async () => {
+    await render(<LiveCard {...base} state="waiting" startedAtMs={1_000_000} />);
+    expect(screen.getByTestId("live-card-time")).toHaveStyle({ fontVariant: ["tabular-nums"] });
   });
 
   test("기본 크기에서는 안쪽 메모를 그리지 않고 children은 그대로 그린다", async () => {

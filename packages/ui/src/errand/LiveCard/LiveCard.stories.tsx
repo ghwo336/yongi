@@ -4,6 +4,7 @@ import { YongiAvatar } from "../../yongi/YongiAvatar";
 import { Panel } from "../../base/Panel";
 import { CheckRow } from "../CheckRow";
 import { LiveCard } from "./LiveCard";
+import { styles } from "./LiveCard.styles";
 
 const NOW = Date.now();
 
@@ -48,7 +49,7 @@ export const Compact: Story = {
     inlineNote: (
       <>
         <YongiAvatar species="flower" size={20} />
-        <Text>가게가 자리 확인하는 중이에용</Text>
+        <Text style={styles.inlineNoteText}>가게가 자리 확인하는 중이에용</Text>
       </>
     ),
     onPress: () => {},
