@@ -21,7 +21,7 @@ describe("LLM_PROVIDER=openai", () => {
   const OPENAI = { ...GOOD, LLM_PROVIDER: "openai" };
   it("키와 모델이 있으면 설정이 된다", () => {
     const cfg = loadConfig({ ...OPENAI, LLM_API_KEY: "k", LLM_MODEL: "m" });
-    expect(cfg.llm).toEqual({ provider: "openai", apiKey: "k", model: "m", reasoningEffort: "low" });
+    expect(cfg.llm).toEqual({ provider: "openai", apiKey: "k", model: "m", reasoningEffort: "low", maxOutputTokens: 400, historyTurns: 20 });
   });
   it("추론 세기는 비우면 low, 허용 값은 그대로", () => {
     const base = { ...OPENAI, LLM_API_KEY: "k", LLM_MODEL: "m" };
@@ -35,6 +35,21 @@ describe("LLM_PROVIDER=openai", () => {
       expect.unreachable("던져야 한다");
     } catch (e) {
       expect((e as ConfigError).names).toEqual(["LLM_REASONING_EFFORT"]);
+    }
+  });
+  it("출력 토큰 상한과 대화 턴 수는 비우면 기본값, 양의 정수만 받는다", () => {
+    const base = { ...OPENAI, LLM_API_KEY: "k", LLM_MODEL: "m" };
+    expect(loadConfig({ ...base, LLM_MAX_OUTPUT_TOKENS: "", LLM_HISTORY_TURNS: "" }).llm).toMatchObject({ maxOutputTokens: 400, historyTurns: 20 });
+    expect(loadConfig({ ...base, LLM_MAX_OUTPUT_TOKENS: "150", LLM_HISTORY_TURNS: "8" }).llm).toMatchObject({ maxOutputTokens: 150, historyTurns: 8 });
+    for (const name of ["LLM_MAX_OUTPUT_TOKENS", "LLM_HISTORY_TURNS"]) {
+      for (const bad of ["0", "-1", "1.5", "abc", "999999"]) {
+        try {
+          loadConfig({ ...base, [name]: bad });
+          expect.unreachable("던져야 한다: " + name + "=" + bad);
+        } catch (e) {
+          expect((e as ConfigError).names).toEqual([name]);
+        }
+      }
     }
   });
   it.each(["LLM_API_KEY", "LLM_MODEL"])("%s가 비면 그 이름을 말하고 뜨지 않는다", (name) => {

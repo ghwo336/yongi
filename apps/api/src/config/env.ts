@@ -13,6 +13,18 @@ export const POUCHI_ADAPTERS = ["beta8", "mock"] as const;
 
 /** 빈 문자열은 없는 값으로 본다 (예시 파일은 이름만 있고 값이 비어 있다). */
 const blank = z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().optional());
+/** 양의 정수 (비우면 기본값). 정수가 아니거나 0 이하나 상한 넘으면 뜨지 않는다. */
+const positiveInt = (name: string, fallback: number, max: number) =>
+  z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z
+      .string()
+      .regex(/^[1-9][0-9]*$/, { error: name + "은 양의 정수여야 한다 (비우면 " + fallback + ")" })
+      .transform(Number)
+      .refine((n) => n <= max, { error: name + "은 " + max + " 이하여야 한다" })
+      .optional()
+      .transform((n) => n ?? fallback),
+  );
 const required = z.preprocess(
   (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
   z.string({ error: "필수 값이 비어 있다" }),
@@ -32,6 +44,10 @@ const shape = {
     ),
     LLM_API_KEY: blank,
     LLM_MODEL: blank,
+    /** [선택] 모델 답 하나의 글 길이 상한 (토큰). 비면 400. */
+    LLM_MAX_OUTPUT_TOKENS: positiveInt("LLM_MAX_OUTPUT_TOKENS", 400, 32000),
+    /** [선택] 모델에 넘기는 최근 대화 턴 수 (사용자 말과 용이 말, 카드 제외). 비면 20. */
+    LLM_HISTORY_TURNS: positiveInt("LLM_HISTORY_TURNS", 20, 100),
     /** [선택] 비면 low. 허용 값 밖이면 뜨지 않는다. */
     LLM_REASONING_EFFORT: z.preprocess(
       (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),

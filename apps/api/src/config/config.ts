@@ -6,7 +6,7 @@ export type AppConfig = {
   databaseUrl: string;
   sessionSecret: string;
   phoneEncKey: string;
-  llm: { provider: LlmProviderName; apiKey?: string; model?: string; reasoningEffort: ReasoningEffort };
+  llm: { provider: LlmProviderName; apiKey?: string; model?: string; reasoningEffort: ReasoningEffort; maxOutputTokens: number; historyTurns: number };
   pouchi: { adapter: "beta8" | "mock"; tenantId?: string; appKey?: string };
   bridge: { sharedSecret?: string; url?: string };
   adminApiKey?: string;
@@ -39,7 +39,7 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     databaseUrl: e.DATABASE_URL,
     sessionSecret: e.SESSION_SECRET,
     phoneEncKey: e.PHONE_ENC_KEY,
-    llm: { provider: e.LLM_PROVIDER, apiKey: e.LLM_API_KEY, model: e.LLM_MODEL, reasoningEffort: e.LLM_REASONING_EFFORT },
+    llm: { provider: e.LLM_PROVIDER, apiKey: e.LLM_API_KEY, model: e.LLM_MODEL, reasoningEffort: e.LLM_REASONING_EFFORT, maxOutputTokens: e.LLM_MAX_OUTPUT_TOKENS, historyTurns: e.LLM_HISTORY_TURNS },
     pouchi: { adapter: e.POUCHI_ADAPTER, tenantId: e.POUCHI_TENANT_ID, appKey: e.POUCHI_APP_KEY },
     bridge: { sharedSecret: e.BRIDGE_SHARED_SECRET, url: e.CALL_BRIDGE_URL },
     adminApiKey: e.ADMIN_API_KEY,
