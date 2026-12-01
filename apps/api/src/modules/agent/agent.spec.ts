@@ -1,5 +1,7 @@
 import { AppError } from "@yongi/shared";
 import { describe, expect, it } from "vitest";
+import { AgentService } from "./agent.service";
+import { DashFilter } from "./output-filter";
 import type { LlmChunk, LlmRequest } from "./llm/llm-provider";
 import { RecordedLlmProvider } from "./llm/recorded-llm.provider";
 import { buildSystemPrompt, safeYongiName } from "./prompts/system.ko";
@@ -101,5 +103,48 @@ describe("시스템 프롬프트", () => {
 
   it("긴 줄표와 짧은 줄표 문자가 없다 (CLAUDE.md 1)", () => {
     for (const code of [8211, 8212]) expect(buildSystemPrompt({})).not.toContain(String.fromCharCode(code));
+  });
+});
+
+describe("DashFilter (말 거르기: 줄표 없애기)", () => {
+  const D1 = String.fromCharCode(0x2014);
+  const D2 = String.fromCharCode(0x2013);
+  const run = (pieces: string[]): string => {
+    const f = new DashFilter();
+    return pieces.map((p) => f.push(p)).join("") + f.flush();
+  };
+
+  it("줄표와 둘레 공백은 쉼표와 공백 하나로", () => {
+    expect(run(["좋아용 " + D1 + " 같이 해용"])).toBe("좋아용, 같이 해용");
+    expect(run(["a" + D2 + "b"])).toBe("a, b");
+  });
+
+  it("조각 사이에 걸쳐도 같다 (공백, 줄표, 공백이 따로 와도)", () => {
+    expect(run(["좋아용 ", D1, " 같이 해용"])).toBe("좋아용, 같이 해용");
+    expect(run(["좋아용", " ", D2 + " ", "해용"])).toBe("좋아용, 해용");
+  });
+
+  it("보통 글은 그대로 (공백도 보존, 끝 공백은 flush로)", () => {
+    expect(run(["안녕 ", "하세용 ", "반가워용"])).toBe("안녕 하세용 반가워용");
+    expect(run(["끝 "])).toBe("끝 ");
+  });
+
+  it("어떤 나눔으로도 줄표가 남지 않는다", () => {
+    const text = "가 " + D1 + " 나" + D2 + "다 " + D1 + D2 + " 라";
+    for (let i = 0; i <= text.length; i += 1) {
+      const out = run([text.slice(0, i), text.slice(i)]);
+      expect(out.includes(D1) || out.includes(D2)).toBe(false);
+    }
+  });
+});
+
+describe("AgentService.runTurn 줄표 거르기와 오류 로그", () => {
+  it("모델이 보낸 줄표가 토큰에 나가지 않는다", async () => {
+    const D = String.fromCharCode(0x2014);
+    const llm = new RecordedLlmProvider([{ when: /./, chunks: [{ type: "text", text: "네 " }, { type: "text", text: D + " 좋아용" }, { type: "done" }] }]);
+    const service = new AgentService(...([{}, {}, {}, {}, { get: async () => ({ yongiName: null, species: null }) }, {}, {}, {}, llm] as unknown as ConstructorParameters<typeof AgentService>));
+    const out: string[] = [];
+    for await (const e of service.runTurn("u", { kind: "user_message", text: "hi" }, [])) out.push(e.text);
+    expect(out.join("")).toBe("네, 좋아용");
   });
 });
