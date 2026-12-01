@@ -1,0 +1,63 @@
+import { Inject, Injectable } from "@nestjs/common";
+import { AppError, BRIDGE_SIGNATURE_HEADER, BRIDGE_TIMESTAMP_HEADER } from "@yongi/shared";
+import { CLOCK } from "../../common/clock";
+import type { Clock } from "../../common/clock";
+import { signInternal } from "../../common/crypto";
+import { APP_CONFIG } from "../../config/config";
+import type { AppConfig } from "../../config/config";
+
+export const BRIDGE_FETCH = "CALL_BRIDGE_FETCH";
+export const BRIDGE_TIMEOUT_MS = 8000;
+
+/** 브리지가 거절한 이유 (본문 `code`). 번호 목록 밖은 서버 쪽 코드로 바꾼다. */
+const REJECT_CODES: Record<string, "CALL_NUMBER_NOT_ALLOWED"> = { number_not_allowed: "CALL_NUMBER_NOT_ALLOWED" };
+
+/**
+ * 서버 -> 브리지 호출 (api.md "내부 API"): HMAC 서명(`X-Timestamp`, `X-Signature`, 메서드와 경로까지 묶음), 시간 제한 8초.
+ * 자동으로 다시 부르지 않는다 (CLAUDE.md 9): 실패는 그대로 위로 올라가고 사람이 다시 누를 때만 다시 건다.
+ * 본문과 오류 글에 번호를 싣지 않는다 (번호는 본문 안에만 있고 로그에 남기지 않는다).
+ */
+@Injectable()
+export class BridgeClient {
+  constructor(
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(BRIDGE_FETCH) private readonly doFetch: typeof fetch,
+  ) {}
+
+  async post(path: string, body?: unknown): Promise<void> {
+    const { url, sharedSecret } = this.config.bridge;
+    if (url === undefined || sharedSecret === undefined) throw new AppError("SERVICE_UNAVAILABLE", "설정 없음: CALL_BRIDGE_URL, BRIDGE_SHARED_SECRET (전화 브리지)");
+    const raw = body === undefined ? "" : JSON.stringify(body);
+    const target = new URL(url.replace(/\/+$/, "") + path);
+    // 서명하는 경로는 선에 실리는 그대로 (브리지가 받는 경로)
+    const ts = Math.floor(this.clock.nowMs() / 1000);
+    let res: Response;
+    try {
+      res = await this.doFetch(target, {
+        method: "POST",
+        headers: {
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+          [BRIDGE_TIMESTAMP_HEADER]: String(ts),
+          [BRIDGE_SIGNATURE_HEADER]: signInternal(sharedSecret, ts, "POST", target.pathname, raw),
+        },
+        ...(body === undefined ? {} : { body: raw }),
+        signal: AbortSignal.timeout(BRIDGE_TIMEOUT_MS),
+      });
+    } catch {
+      throw new AppError("SERVICE_UNAVAILABLE", "전화 브리지에 닿지 못했다");
+    }
+    if (res.status === 204 || res.ok) return;
+    let code: string | undefined;
+    try {
+      code = ((await res.json()) as { code?: unknown }).code as string | undefined;
+    } catch {
+      code = undefined;
+    }
+    const mapped = code === undefined ? undefined : REJECT_CODES[code];
+    if (mapped !== undefined) throw new AppError(mapped, "브리지가 번호 목록 밖이라 거절했다");
+    if (res.status === 404) throw new AppError("NOT_FOUND", "그 통화는 이미 끝났다");
+    if (res.status === 409) throw new AppError("VALIDATION", "지금은 할 수 없다 (" + (code ?? "conflict") + ")");
+    throw new AppError("SERVICE_UNAVAILABLE", "전화 브리지가 거절했다 (HTTP " + res.status + (code === undefined ? "" : " " + code) + ")");
+  }
+}

@@ -1,6 +1,8 @@
 import type { ConfirmCard } from "@yongi/shared";
 import { z } from "zod";
 import type { Clock } from "../../../common/clock";
+import type { CallsService } from "../../calls/calls.service";
+import type { CardsService } from "../../cards/cards.service";
 import type { ErrandActionsService } from "../../errand-actions/errand-actions.service";
 import type { ConnectorsService } from "../../connectors/connectors.service";
 import type { ErrandsService } from "../../errands/errands.service";
@@ -38,6 +40,8 @@ export type ToolDeps = {
   connectors: ConnectorsService;
   errands: ErrandsService;
   errandActions: ErrandActionsService;
+  calls: CallsService;
+  cards: CardsService;
   users: UsersService;
   clock: Clock;
   limits: LimitsSource;

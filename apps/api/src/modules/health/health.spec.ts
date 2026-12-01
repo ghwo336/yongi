@@ -29,6 +29,8 @@ describe("health (통합, 의존을 하나씩 죽여 본다)", () => {
         },
       });
       b.overrideProvider(JobsService).useValue({
+        // 모듈이 시작할 때 작업을 등록한다 (calls)
+        register: () => undefined,
         backlog: async () => {
           if (deps.queue === "down") throw new Error("queue down");
           return 3;

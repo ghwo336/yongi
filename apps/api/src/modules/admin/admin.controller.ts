@@ -1,0 +1,26 @@
+import { Controller, Inject } from "@nestjs/common";
+import { API_ROUTES } from "@yongi/shared";
+import type { AdminNumber } from "@yongi/shared";
+import { Api, RouteBody, RouteParams } from "../../common/api.decorator";
+import { AdminService } from "./admin.service";
+
+/** 운영자 경로 (운영자 키 가드는 `@Api`가 route.auth로 붙인다). 번호는 끝 4자리만 돌려준다. */
+@Controller()
+export class AdminController {
+  constructor(@Inject(AdminService) private readonly admin: AdminService) {}
+
+  @Api(API_ROUTES.adminNumbersList)
+  async list(): Promise<{ numbers: AdminNumber[] }> {
+    return { numbers: await this.admin.listNumbers() };
+  }
+
+  @Api(API_ROUTES.adminNumbersCreate)
+  async create(@RouteBody(API_ROUTES.adminNumbersCreate) body: { label: string; e164: string; purpose: AdminNumber["purpose"]; placeRef?: string }): Promise<{ number: AdminNumber }> {
+    return { number: await this.admin.addNumber(body) };
+  }
+
+  @Api(API_ROUTES.adminNumbersPatch)
+  async patch(@RouteParams(API_ROUTES.adminNumbersPatch) params: { id: string }, @RouteBody(API_ROUTES.adminNumbersPatch) body: { active?: boolean; label?: string; placeRef?: string | null }): Promise<{ number: AdminNumber }> {
+    return { number: await this.admin.patchNumber(params.id, body) };
+  }
+}

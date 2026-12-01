@@ -13,7 +13,9 @@ import type { StepEvent } from "./detail-steps";
 import { buildLiveCard, buildRating, buildResult, refundedText } from "./live-card";
 import type { LiveMode } from "./live-card";
 import type { BlockedContext } from "./blocked-card";
-import { KIND_ICON, StoredQuoteSchema } from "./errand-record";
+import { callConfirmCard, callOutsideHoursCard } from "./call-cards";
+import { KIND_ICON, StoredCallSchema, StoredQuoteSchema } from "./errand-record";
+import type { StoredCall } from "./errand-record";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
 
 const CANCEL_NOUN: Record<string, string> = { order: "주문", reservation: "예약", subscription_charge: "결제", train: "예매" };
@@ -66,6 +68,49 @@ export class CardsService {
     return sha256Hex(canonical);
   }
 
+  /** 전화 심부름의 저장된 계획 (없으면 undefined). */
+  callOf(errand: ErrandRecord): StoredCall | undefined {
+    const parsed = StoredCallSchema.safeParse(errand.quote);
+    return parsed.success ? parsed.data.call : undefined;
+  }
+
+  /**
+   * 전화 확인 카드의 내용 해시 (확인 토큰이 묶는다): 받는 곳, 물어볼 것, 보이는 번호에 (미뤄 걸 때) 다시 걸 시각을 더한다 (CallBlocked 메모).
+   * 같은 입력은 늘 같은 해시다. consent.consume이 지금 서버가 다시 계산해 맞춰 본다.
+   */
+  callPayloadHash(errand: ErrandRecord, startAtMs?: number): string {
+    const call = this.callOf(errand);
+    if (call === undefined) throw new AppError("INTERNAL", "전화 심부름에 계획이 없다 (카드를 만들 수 없다)");
+    return sha256Hex(
+      JSON.stringify({
+        action: "call",
+        errandId: errand.id,
+        numberId: call.numberId,
+        placeRef: call.placeRef,
+        label: call.label,
+        numberDisplay: call.numberDisplay,
+        mode: call.mode,
+        purpose: call.purpose,
+        questions: call.questions.map((q) => [q.id, q.text]),
+        caller: "company",
+        startAtMs: startAtMs ?? null,
+      }),
+    );
+  }
+
+  /** 걸기 전 확인 카드와 확인 토큰. `startAtMs`가 있으면 시간대 밖이라 그 시각에 거는 카드 (`nowMs`는 오늘인지 내일인지 글을 위한 지금). */
+  async callConfirm(errand: ErrandRecord, options: { startAtMs?: number; nowMs?: number } = {}): Promise<ConfirmCard> {
+    const call = this.callOf(errand);
+    if (call === undefined) throw new AppError("INTERNAL", "전화 심부름에 계획이 없다 (카드를 만들 수 없다)");
+    const { token, expiresAtMs } = await this.consent.issue({
+      userId: errand.userId,
+      errandId: errand.id,
+      action: "call",
+      payloadHash: this.callPayloadHash(errand, options.startAtMs),
+    });
+    return options.startAtMs === undefined ? callConfirmCard(errand, call, token, expiresAtMs) : callOutsideHoursCard(errand, call, options.startAtMs, options.nowMs ?? this.clock.nowMs(), token, expiresAtMs);
+  }
+
   /**
    * 확인 카드와 확인 토큰 (카드 안 토큰은 consent.issue가 발급한 것). 서버 멈춤이면 카드를 만들지 않는 것은 errand-actions 몫이다.
    * `withinPermission`: 호출한 쪽이 한도 안(dry run 통과)임을 확인했을 때만 방패 문장을 붙인다 (체인이 실제로 막는 경우에만 방패, CLAUDE.md 11).
@@ -114,8 +159,9 @@ export class CardsService {
   /** 심부름 한 건의 화면 모양 (내역 행, 상세). `detail`은 상세에서만 (단계별 글은 심부름 종류 명세와 함께 단계 2). */
   view(errand: ErrandRecord, options: { detail?: boolean; events?: readonly StepEvent[] } = {}): ErrandView {
     const quote = StoredQuoteSchema.safeParse(errand.quote);
-    const title = quote.success ? quote.data.title : "심부름";
-    const sub = quote.success ? (quote.data.sub ?? "") : "";
+    const call = this.callOf(errand);
+    const title = quote.success ? quote.data.title : call !== undefined ? withParticle(call.label, "과/와") + " 통화" : "심부름";
+    const sub = quote.success ? (quote.data.sub ?? "") : call !== undefined ? call.numberDisplay : "";
     const icon = KIND_ICON[errand.kind];
     const view: ErrandView = {
       id: errand.id,

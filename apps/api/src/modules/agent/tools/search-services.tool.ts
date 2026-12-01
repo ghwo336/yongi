@@ -46,6 +46,8 @@ export function candidateView(c: Candidate): Record<string, unknown> {
       ? {}
       : { train: { dep: wrapData({ source: c.serviceId, text: c.train.depStation }) + " " + kstText(c.train.depAtMs), arr: wrapData({ source: c.serviceId, text: c.train.arrStation }) + " " + kstText(c.train.arrAtMs), type: wrapData({ source: c.serviceId, text: c.train.trainType }) } }),
     ...(c.confirmBy === undefined ? {} : { confirmBy: c.confirmBy }),
+    // 전화할 장소 id (draft_call의 target). 번호가 아니다
+    ...(c.placeRef === undefined ? {} : { placeRef: wrapData({ source: c.serviceId, text: c.placeRef }) }),
     fields,
   };
 }

@@ -1,0 +1,17 @@
+/**
+ * 전화 상한 (consent.md "전화": 통화 최대 3분(가게), 15분(고객센터, 대기 제외), 대기 최대 40분, 하루 최대 20통, 같은 번호 다시 걸기 간격 2분).
+ * 설정 키가 아직 없어 상수로 둔다 (위키는 "서버 설정값"이라 했다, 보고 대상).
+ * 위키에 없는 값(고른 값): 가게 통화의 대기 상한 60초, 번호 누르기 횟수 상한 10.
+ */
+export const CALL_LIMITS = {
+  dailyCap: 20,
+  sameNumberGapMs: 2 * 60_000,
+  shop: { maxDurationSec: 180, maxHoldSec: 60 },
+  support: { maxDurationSec: 15 * 60, maxHoldSec: 40 * 60 },
+  maxDigits: 10,
+} as const;
+
+/** 미뤄 건 전화의 시각 작업 이름 (errand-actions의 `calls.scheduled`와 겹치지 않게 calls 모듈이 따로 등록한다). */
+export const JOB_CALL_START_SCHEDULED = "calls.start_scheduled";
+
+export type CallBlockCode = "CALL_NUMBER_NOT_ALLOWED" | "CALL_OUTSIDE_HOURS" | "CALL_DAILY_CAP" | "CALL_COOLDOWN";

@@ -1,4 +1,4 @@
-import type { ChatEvent } from "@yongi/shared";
+import type { CallEvent, ChatEvent } from "@yongi/shared";
 
 /**
  * 모듈 사이 사건 (structure.md "사건"). 거꾸로 알려야 할 때 서비스 주입 대신 이것을 쓴다.
@@ -9,6 +9,10 @@ export const EVENTS = {
   errandChanged: "errand.changed",
   /** 사용자에게 가는 대화 사건 (chat이 저장하고 스트림에 보낸다). errand-actions처럼 chat을 import할 수 없는 모듈이 쓴다. */
   chatPublish: "chat.publish",
+  /** 사용자가 직접 한 말을 그 사용자의 대화에 저장한다 (통화 중 끼어들기). chat이 받는다. */
+  chatUserMessage: "chat.userMessage",
+  /** 브리지가 보낸 통화 사건 하나를 저장한 뒤 알린다 (받는 쪽이 있으면 쓴다). */
+  callEvent: "call.event",
   walletFunded: "wallet.funded",
   permsChanged: "perms.changed",
   chainLimitChanged: "chain.limitChanged",
@@ -17,6 +21,12 @@ export const EVENTS = {
 
 /** 대화 사건 하나를 그 사용자의 대화에 싣는다 (chat이 받아 저장하고 스트림에 보낸다). */
 export type ChatPublishEvent = { userId: string; event: ChatEvent };
+
+/** 통화 중 끼어들기 같은, 사용자 말 저장 요청. */
+export type ChatUserMessageEvent = { userId: string; message: { type: "user"; text: string; clientMessageId?: string; via?: "interject" } };
+
+/** `call.event`: 저장한 통화 사건 하나 (callRef의 심부름과 사용자 포함). */
+export type CallEventNotice = { callRef: string; errandId: string; userId: string; event: CallEvent };
 
 /** 잔액을 읽었더니 잔액 부족으로 막힌 심부름이 풀릴 만큼 찼다 (wallet.md). 같은 일로 두 번 나가도 받는 쪽이 상태로 걸러 한 번만 이어간다. */
 export type WalletFundedEvent = { userId: string; balance: bigint };
