@@ -10,14 +10,16 @@
   - 검색이 주는 것: `<placeId>` 또는 날짜를 준 검색이면 `<placeId>@YYYY-MM-DD`.
   - 견적이 묶은 것: `Quote.offerRef` = `r:<placeId>:<startAtMs>:<partySize>`. 고른 시간과 인원이 `quoteHash`에 묶이고, `hold`와 `place`는 이것에서 선택을 읽는다.
 - 목 스위치 (`ctx.mock.switches('reservation-mock')`):
-  - `enabled` false: search, getOffer, quote, hold, place가 `UNAVAILABLE`. 상태 조회와 취소는 계속 돈다.
+  - `enabled` false: search, getOffer, quote, hold가 `UNAVAILABLE`. 상태 조회, 취소, 이미 결제된 예약의 place는 계속 돈다.
   - `soldOutRate` 0~1: 장소와 시각별 결정적 추첨. 걸리면 후보 `available: false`, 견적과 hold는 `SOLD_OUT`.
   - `rejectRate` 0~1: `errandRef`로 정한 결정적 추첨. 걸리면 확인 지연이 지난 시점에 `outcome: 'rejected'`. 거절된 예약은 기한과 상관없이 환불.
   - `confirmDelaySec`: 가게 확인 지연 (기본 30초, 위키가 정하지 않은 값).
-  - `priceChanged` true: 다음 견적의 보증금이 10% 오른다 (0원은 그대로). 해시가 바뀐다.
+  - `priceChanged` true: 다음 견적의 보증금이 10% 오르고 원 아래는 버린다. 서버가 확인 직전에 다시 견적을 내 금액을 비교한다. 해시도 따라 바뀐다.
 - 동작 요약
   - 시간이 없는 후보는 `available: false`와 "가능한 시간 19:30" 글 (다른 시간 제안의 재료).
-  - `hold`: 10분. 같은 errandRef와 견적이면 같은 보류를 돌려준다. 만료된 뒤엔 새 보류. 전화 확인 가게는 `UNAVAILABLE` (call-shop 심부름으로).
-  - `place`: 결제 증거가 견적과 맞아야 한다. 멱등. 단계: held(확인 지연까지) then confirmed_by_shop then upcoming(방문 전) then visited + done (방문 확인은 1차에 없어 자동).
-  - `cancel`: 결제 전 보류는 환불 없이 놓는다. 접수 뒤에는 방문 24시간 전까지(위키가 정하지 않은 목 기본값, `RESERVATION_REFUND_BEFORE_START_MS`)이거나 가게 거절이면 `refundable: true`와 `ctx.mock.refund`. 기한 뒤 취소는 되지만 `refundable: false`. 보증금 0원은 환불할 것이 없어 `refundable: false`. 방문 뒤는 `already_done`.
-- (확인) 계약은 `docs/wiki/tech/connectors/services/reservation-mock.md`, `product/errands/reservation.md`. (추론) 보증금 0원 견적이 ErrandRouter.pay로 갈 수 있는지는 확인 필요 (컨트랙트 담당).
+  - `hold`: 10분. 같은 errandRef와 견적이면 같은 보류를 돌려준다. 만료된 뒤엔 새 보류. 보류를 놓은 뒤(cancel, 상태 released)에도 같은 errandRef로 새 보류를 받는다. `confirmBy: 'call'` 가게는 호출 잘못으로 `UNAVAILABLE`을 던진다: 서버가 `Candidate.confirmBy`로 먼저 갈라 call-shop 심부름으로 가야 한다.
+  - `place`: 결제 증거가 견적과 맞아야 한다. 멱등. 단계: held(확인 지연까지) then confirmed_by_shop then upcoming(방문 전) then visited + done (방문 확인은 1차에 없어 자동). `place`는 `enabled`를 보지 않는다 (결제는 이미 판정됐고 스위치는 새 요청부터 적용된다, mock-services.md). 같은 `errandRef`의 place가 다른 `quoteHash`로 오면 `PRICE_CHANGED`로 알린다. 보류가 먼저 만료(released)된 뒤 결제가 도착해도 접수하고, 그 뒤 취소는 환불한다.
+  - `cancel`: 결제 전 보류는 환불 없이 놓는다. 접수 뒤에는 방문 24시간 전까지(위키가 정하지 않은 목 기본값, `RESERVATION_REFUND_BEFORE_START_MS`)이거나 가게 거절이면 `refundable: true`와 `ctx.mock.refund`. 기한 뒤 취소는 되지만 `refundable: false`. 보증금 0원은 환불할 것이 없어 `refundable: false`. 방문 시각 뒤는 `already_done`.
+- (확인) 계약은 `docs/wiki/tech/connectors/services/reservation-mock.md`, `product/errands/reservation.md`.
+- 보증금 0원: ErrandRouter는 0원 `pay`를 `BadAmount`로 되돌린다. 호재 님 결정(Q-69) 전까지 0원 견적(논현 고기상회)은 `UNAVAILABLE`로 거절한다. interface.md의 연결 오류 이름(`NOT_FOUND`, `SOLD_OUT`, `PRICE_CHANGED` 등) 중 맞는 것이 없어 가장 가까운 `UNAVAILABLE`을 썼다. 후보로는 보인다 (`priceAokrw: 0`).
+- 취소 정책: 방문 24시간 전까지 환불은 위키가 정하지 않은 목 기본값이다. 견적(`quote.cancelPolicy`)이 시간별로 주고, `getOffer`의 `cancelPolicy`는 시간이 하나뿐인 장소만 싣는다. 견적에 offerRef 날짜가 있으면 고른 시각이 그 날이어야 한다.

@@ -1,4 +1,4 @@
-import { MockSwitchesSchema, onchainServiceId } from "@yongi/shared";
+import { AOKRW_PER_WON, MockSwitchesSchema, onchainServiceId } from "@yongi/shared";
 import type { z } from "zod";
 import type { MockServiceId, MockSwitches, ServiceId } from "@yongi/shared";
 import { ConnectorError } from "./errors";
@@ -59,7 +59,17 @@ export function applyLimit(items: Candidate[], limit: number | undefined): Candi
   return items.slice(0, limit ?? 3);
 }
 
-/** 가격 바뀜 스위치: 단가에 10%를 더한다 (원 아래 버림). 목 데모 값이다. */
+/** 가격 바뀜 스위치: 단가에 10%를 더하고 원 아래는 버린다 (표시와 결제가 같은 원 단위). 목 데모 값이다. */
 export function bumpedUnit(unitAokrw: bigint): bigint {
-  return unitAokrw + unitAokrw / 10n;
+  return ((unitAokrw + unitAokrw / 10n) / AOKRW_PER_WON) * AOKRW_PER_WON;
+}
+
+/** 외부(포트, 저장소)에서 온 어떤 실패도 ConnectorError로 바꾼다 (errors.md: 연결은 ConnectorError만 던진다). */
+export async function asConnectorError<T>(fn: () => Promise<T>, message: string): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof ConnectorError) throw e;
+    throw new ConnectorError("UNAVAILABLE", message);
+  }
 }

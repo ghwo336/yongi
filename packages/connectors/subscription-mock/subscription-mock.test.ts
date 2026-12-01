@@ -87,3 +87,22 @@ describe("subscription-mock 회차 접수", () => {
     expect(mock.states.size).toBe(0);
   });
 });
+
+describe("subscription-mock 꺼짐 뒤 접수, 구독 id (M1, minor 5)", () => {
+  it("견적 뒤 스위치를 꺼도 place는 된다", async () => {
+    const { mock, ctx } = setup();
+    const q = await subscriptionMock.quote("americano", round(1), ctx);
+    mock.setSwitches("subscription-mock", { enabled: false });
+    expect((await subscriptionMock.place("e1", q, makePaid("e1", q), ctx)).outcome).toBe("done");
+    const other = await subscriptionMock.quote("americano", round(2), { ...ctx, mock: (() => { const m = createMemoryMockPort(); return m; })() });
+    await expect(subscriptionMock.place("e1", other, makePaid("e1", other), ctx)).rejects.toMatchObject({ code: "PRICE_CHANGED" });
+  });
+  it("줄 이름에는 구독 id가 없고 offerRef에 묶인다", async () => {
+    const { ctx } = setup();
+    const q = await subscriptionMock.quote("americano", round(1), ctx);
+    expect(q.lines[0]?.label).toBe("아메리카노 1회차");
+    expect(q.offerRef).toBe("americano@sub-1");
+    const q2 = await subscriptionMock.quote("americano", { ...round(1), subscriptionId: "sub-2" }, ctx);
+    expect(q2.quoteHash).not.toBe(q.quoteHash);
+  });
+});

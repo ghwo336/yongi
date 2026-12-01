@@ -173,3 +173,22 @@ describe("order-mock 취소", () => {
     expect((await orderMock.cancel!("e1", ctx)).cancelled).toBe(true);
   });
 });
+
+describe("order-mock 꺼짐 뒤 접수 (M1)", () => {
+  it("견적 뒤 스위치를 꺼도 place는 되고, 다른 quoteHash 반복은 PRICE_CHANGED", async () => {
+    const { mock, ctx } = setup();
+    const q = await orderMock.quote("gimbap", params, ctx);
+    mock.setSwitches("order-mock", { enabled: false });
+    const placed = await orderMock.place("e1", q, makePaid("e1", q), ctx);
+    expect(placed.substep).toBe("accepted");
+    mock.setSwitches("order-mock", { enabled: true });
+    const other = await orderMock.quote("gimbap", { ...params, qty: 3 }, ctx);
+    await expect(orderMock.place("e1", other, makePaid("e1", other), ctx)).rejects.toMatchObject({ code: "PRICE_CHANGED" });
+  });
+  it("저장소가 실패하면 ConnectorError만 던진다", async () => {
+    const { mock, ctx } = setup();
+    const q = await orderMock.quote("gimbap", params, ctx);
+    mock.state.put = () => Promise.reject(new Error("db down"));
+    await expect(orderMock.place("e1", q, makePaid("e1", q), ctx)).rejects.toBeInstanceOf(ConnectorError);
+  });
+});

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { formatWon, onchainServiceId } from "@yongi/shared";
 import type { MockServiceId } from "@yongi/shared";
 import { ConnectorError } from "../core/errors";
-import { applyLimit, bumpedUnit, ext, guard, hashHex, includesText, loadState, loadSwitches, requireMock } from "../core/helpers";
+import { applyLimit, asConnectorError, bumpedUnit, ext, guard, hashHex, includesText, loadState, loadSwitches, requireMock } from "../core/helpers";
 import { assertPaidMatchesQuote, buildQuote, makeLine } from "../core/quote-hash";
 import type {
   Candidate, ConnectorCtx, Offer, PayableConnector, Placement, Quote, QuoteParams, SearchableConnector, SearchInput,
@@ -74,23 +74,30 @@ export const subscriptionMock: SearchableConnector & PayableConnector = {
     const unit = sw.priceChanged ? bumpedUnit(product.unitAokrw) : product.unitAokrw;
     return buildQuote({
       serviceId: ID,
-      offerRef,
-      lines: [makeLine(product.name + " " + String(parsed.data.round) + "회차 (" + parsed.data.subscriptionId + ")", 1, unit)],
+      // 구독 id는 화면에 나가는 줄 이름이 아니라 offerRef에 묶는다 (해시가 덮는다)
+      offerRef: offerRef + "@" + parsed.data.subscriptionId,
+      lines: [makeLine(product.name + " " + String(parsed.data.round) + "회차", 1, unit)],
       expiresAtMs: ctx.now.getTime() + SUBSCRIPTION_QUOTE_TTL_MS,
     });
   },
 
   async place(errandRef, quote, paid, ctx): Promise<Placement> {
-    await loadSwitches(ctx, ID);
+    // 결제는 이미 판정됐다. enabled는 새 요청에만 걸리므로 place는 꺼짐을 보지 않는다 (mock-services.md)
+    guard(ctx);
+    const existing = await asConnectorError(() => loadState(ctx, ID, errandRef, RoundStateSchema), "목 상태를 읽지 못했다");
+    if (existing) {
+      if (existing.quoteHash !== quote.quoteHash) {
+        throw new ConnectorError("PRICE_CHANGED", "같은 errandRef에 다른 quoteHash로 place가 왔다");
+      }
+      return { externalRef: existing.externalRef, outcome: "done" };
+    }
     assertPaidMatchesQuote(ID, errandRef, quote, paid);
-    const existing = await loadState(ctx, ID, errandRef, RoundStateSchema);
-    if (existing) return { externalRef: existing.externalRef, outcome: "done" };
     const state = {
       quoteHash: quote.quoteHash,
       externalRef: "SM-" + hashHex(ID + ":" + errandRef, 8).toUpperCase(),
       placedAtMs: ctx.now.getTime(),
     };
-    await requireMock(ctx).state.put(ID, errandRef, state);
+    await asConnectorError(() => requireMock(ctx).state.put(ID, errandRef, state), "목 상태를 쓰지 못했다");
     // 구독 회차는 외부 진행이 없다: 결제 확인에서 바로 done (interface.md ExternalStatus)
     return { externalRef: state.externalRef, outcome: "done" };
   },

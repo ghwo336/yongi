@@ -4,7 +4,7 @@ import { formatWon, onchainServiceId } from "@yongi/shared";
 import type { MockServiceId } from "@yongi/shared";
 import { ConnectorError } from "../core/errors";
 import {
-  applyLimit, bumpedUnit, ext, guard, hashHex, includesText, loadState, loadSwitches, peekSwitches, requireMock, roll,
+  applyLimit, asConnectorError, bumpedUnit, ext, guard, hashHex, includesText, loadState, loadSwitches, peekSwitches, requireMock, roll,
 } from "../core/helpers";
 import { assertPaidMatchesQuote, buildQuote, makeLine } from "../core/quote-hash";
 import type {
@@ -134,23 +134,28 @@ export const orderMock: SearchableConnector & PayableConnector = {
   },
 
   async place(errandRef, quote, paid, ctx): Promise<Placement> {
-    const sw = await loadSwitches(ctx, ID);
-    assertPaidMatchesQuote(ID, errandRef, quote, paid);
-    const existing = await loadState(ctx, ID, errandRef, OrderStateSchema);
+    // 결제는 이미 판정됐다. enabled 스위치는 새 요청에만 걸리므로 place는 꺼짐을 보지 않는다 (mock-services.md)
+    guard(ctx);
+    const existing = await asConnectorError(() => loadState(ctx, ID, errandRef, OrderStateSchema), "목 상태를 읽지 못했다");
     if (existing) {
-      // 같은 errandRef로 다시 와도 새 주문을 만들지 않고 첫 결과를 돌려준다 (멱등)
+      // 같은 errandRef로 다시 와도 새 주문을 만들지 않고 첫 결과를 돌려준다 (멱등). 다른 견적이면 알린다
+      if (existing.quoteHash !== quote.quoteHash) {
+        throw new ConnectorError("PRICE_CHANGED", "같은 errandRef에 다른 quoteHash로 place가 왔다");
+      }
       return { externalRef: existing.externalRef, ...progress(existing, ctx.now.getTime()) };
     }
-    const stepMs = (sw.stepSec ?? ORDER_DEFAULT_STEP_SEC) * 1000;
+    assertPaidMatchesQuote(ID, errandRef, quote, paid);
+    const sw = await peekSwitches(ctx, ID).catch(() => null);
+    const stepMs = (sw?.stepSec ?? ORDER_DEFAULT_STEP_SEC) * 1000;
     const state: OrderState = {
       placedAtMs: ctx.now.getTime(),
       stepMs,
-      rejected: roll("reject:" + ID + ":" + errandRef) < sw.rejectRate,
+      rejected: roll("reject:" + ID + ":" + errandRef) < (sw?.rejectRate ?? 0),
       quoteHash: quote.quoteHash,
       externalRef: "OM-" + hashHex(ID + ":" + errandRef, 8).toUpperCase(),
       cancelled: false,
     };
-    await requireMock(ctx).state.put(ID, errandRef, state);
+    await asConnectorError(() => requireMock(ctx).state.put(ID, errandRef, state), "목 상태를 쓰지 못했다");
     return { externalRef: state.externalRef, ...progress(state, state.placedAtMs) };
   },
 
@@ -166,8 +171,9 @@ export const orderMock: SearchableConnector & PayableConnector = {
     if (status.outcome !== "rejected" && nowMs - state.placedAtMs > ORDER_CANCEL_WINDOW_MS) {
       return { cancelled: false, reason: "too_late" };
     }
-    await requireMock(ctx).refund(ID, errandRef);
-    await requireMock(ctx).state.put(ID, errandRef, { ...state, cancelled: true });
+    // 취소 상태를 먼저 확인했으므로(위 state.cancelled) 다시 불러도 환불은 두 번 나가지 않는다
+    await asConnectorError(() => requireMock(ctx).refund(ID, errandRef), "환불을 보내지 못했다");
+    await asConnectorError(() => requireMock(ctx).state.put(ID, errandRef, { ...state, cancelled: true }), "목 상태를 쓰지 못했다");
     return { cancelled: true, refundable: true };
   },
 

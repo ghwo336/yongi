@@ -1,10 +1,10 @@
 // transport-mock: KTX 예매 목 (SERVICE.md). 열차는 transport-timetable에서 ctx.lookup으로 받고, 좌석과 가격은 목이다. 진짜 표가 아니다.
 import { z } from "zod";
-import { formatKstHm } from "../core/kst";
+import { formatKstHm, kstStartMs } from "../core/kst";
 import { onchainServiceId } from "@yongi/shared";
 import type { MockServiceId } from "@yongi/shared";
 import { ConnectorError } from "../core/errors";
-import { bumpedUnit, ext, guard, hashHex, loadState, loadSwitches, peekSwitches, requireMock, roll } from "../core/helpers";
+import { asConnectorError, bumpedUnit, ext, guard, hashHex, loadState, loadSwitches, peekSwitches, requireMock, roll } from "../core/helpers";
 import { assertPaidMatchesQuote, buildQuote, makeLine } from "../core/quote-hash";
 import type {
   CancelResult, ConnectorCtx, ExternalStatus, Offer, PayableConnector, Placement, Quote, QuoteParams,
@@ -38,10 +38,20 @@ type TicketState = z.infer<typeof TicketStateSchema>;
 function quoteRef(offerRef: string, p: { seatClass: string; seatCount: number; together: boolean }): string {
   return "m:" + offerRef + "|" + p.seatClass + "|" + String(p.seatCount) + "|" + (p.together ? "1" : "0");
 }
-function timetableRefOf(ref: string): string {
-  const m = /^m:(.+)\|[^|]+\|\d+\|[01]$/.exec(ref);
-  if (!m) throw new ConnectorError("NOT_FOUND", "교통 견적의 offerRef가 아니다");
-  return m[1] ?? "";
+/**
+ * 견적이 묶은 값에서 출발 시각, 좌석 조건, 열차 글을 읽는다 (offerRef와 줄 이름은 quoteHash가 덮는다).
+ * 읽지 못해도 던지지 않는다: 돈이 나간 뒤라 취소할 수 있는 상태를 남겨야 한다. 이때 출발 시각은 아주 먼 미래로 두어 취소(환불)가 열려 있게 한다.
+ */
+function parseBoundQuote(quote: Quote): { depAtMs: number; seatCount: number; together: boolean; trainText: string } {
+  const m = /^m:t:[^:]+:[^:]+:(\d{4}-\d{2}-\d{2}):(\d{2})(\d{2})\|[^|]+\|(\d+)\|([01])$/.exec(quote.offerRef);
+  const depAtMs = m ? kstStartMs(m[1], (m[2] ?? "") + ":" + (m[3] ?? "")) : undefined;
+  const firstLine = quote.lines[0]?.label;
+  return {
+    depAtMs: depAtMs ?? Number.MAX_SAFE_INTEGER,
+    seatCount: Math.max(1, Math.min(TRANSPORT_MAX_SEATS, m ? Number(m[4]) : 1)),
+    together: m?.[5] === "1",
+    trainText: firstLine ?? "열차",
+  };
 }
 
 async function lookupTrain(ctx: ConnectorCtx, offerRef: string): Promise<Offer & { train: NonNullable<Offer["train"]> }> {
@@ -108,28 +118,33 @@ export const transportMock: PayableConnector = {
   },
 
   async place(errandRef, quote, paid, ctx): Promise<Placement> {
-    await loadSwitches(ctx, ID);
-    assertPaidMatchesQuote(ID, errandRef, quote, paid);
-    const existing = await loadState(ctx, ID, errandRef, TicketStateSchema);
+    // 결제는 이미 판정됐다. enabled는 새 요청에만 걸리므로 place는 꺼짐을 보지 않는다 (mock-services.md).
+    // 견적이 묶은 것(출발 시각, 열차 글, 좌석 조건)만 쓰고 시간표를 다시 찾지 않는다.
+    guard(ctx);
     const info = (s: TicketState): Placement["info"] => [
       { label: "열차", value: ext(ID, s.trainText) },
       { label: "좌석", value: ext(ID, s.seatsText) },
     ];
-    if (existing) return { externalRef: existing.externalRef, ...progress(existing, ctx.now.getTime()), info: info(existing) };
-    const parsedRef = /^m:(.+)\|([^|]+)\|(\d+)\|([01])$/.exec(quote.offerRef);
-    if (!parsedRef) throw new ConnectorError("NOT_FOUND", "교통 견적의 offerRef가 아니다");
-    const offer = await lookupTrain(ctx, timetableRefOf(quote.offerRef));
-    const t = offer.train;
+    const existing = await asConnectorError(() => loadState(ctx, ID, errandRef, TicketStateSchema), "목 상태를 읽지 못했다");
+    if (existing) {
+      if (existing.quoteHash !== quote.quoteHash) {
+        throw new ConnectorError("PRICE_CHANGED", "같은 errandRef에 다른 quoteHash로 place가 왔다");
+      }
+      return { externalRef: existing.externalRef, ...progress(existing, ctx.now.getTime()), info: info(existing) };
+    }
+    assertPaidMatchesQuote(ID, errandRef, quote, paid);
+    // 여기부터는 돈이 나간 뒤다: 무엇이 어긋나도 취소(환불)할 수 있는 상태를 반드시 남긴다
+    const bound = parseBoundQuote(quote);
     const state: TicketState = {
       quoteHash: quote.quoteHash,
       externalRef: "TM-" + hashHex(ID + ":" + errandRef, 8).toUpperCase(),
       placedAtMs: ctx.now.getTime(),
-      depAtMs: t.depAtMs,
-      seatsText: mockSeats(errandRef, Number(parsedRef[3]), parsedRef[4] === "1"),
-      trainText: t.depStation + " " + formatKstHm(t.depAtMs) + " 출발, " + t.arrStation + " " + formatKstHm(t.arrAtMs) + " 도착 " + t.trainType,
+      depAtMs: bound.depAtMs,
+      seatsText: mockSeats(errandRef, bound.seatCount, bound.together),
+      trainText: bound.trainText,
       cancelled: false,
     };
-    await requireMock(ctx).state.put(ID, errandRef, state);
+    await asConnectorError(() => requireMock(ctx).state.put(ID, errandRef, state), "목 상태를 쓰지 못했다");
     return { externalRef: state.externalRef, ...progress(state, state.placedAtMs), info: info(state) };
   },
 
@@ -139,8 +154,9 @@ export const transportMock: PayableConnector = {
     if (!state) throw new ConnectorError("NOT_FOUND", "없는 예매");
     if (state.cancelled) return { cancelled: true, refundable: true };
     if (ctx.now.getTime() >= state.depAtMs) return { cancelled: false, reason: "already_done" };
-    await requireMock(ctx).refund(ID, errandRef);
-    await requireMock(ctx).state.put(ID, errandRef, { ...state, cancelled: true });
+    // 취소 상태를 먼저 확인했으므로(위 state.cancelled) 다시 불러도 환불은 두 번 나가지 않는다
+    await asConnectorError(() => requireMock(ctx).refund(ID, errandRef), "환불을 보내지 못했다");
+    await asConnectorError(() => requireMock(ctx).state.put(ID, errandRef, { ...state, cancelled: true }), "목 상태를 쓰지 못했다");
     return { cancelled: true, refundable: true };
   },
 

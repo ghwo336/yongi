@@ -165,18 +165,76 @@ describe("reservation-mock 취소", () => {
     expect(await reservationMock.cancel!("e1", late)).toEqual({ cancelled: true, refundable: false });
     expect(mock.refunds).toHaveLength(0);
   });
-  it("보증금 없는 예약은 환불할 것이 없다", async () => {
+  it("보증금 0원 견적은 거절한다 (Q-69, ErrandRouter BadAmount)", async () => {
     const s = setup();
     const start = kstStartMs("2026-12-11", "19:30") ?? 0;
-    const q = await reservationMock.quote("nonhyeon-gogi", params(start), s.ctx);
-    expect(q.amountAokrw).toBe(0n);
-    await reservationMock.place("e1", q, makePaid("e1", q), s.ctx);
-    expect(await reservationMock.cancel!("e1", s.ctx)).toEqual({ cancelled: true, refundable: false });
-    expect(s.mock.refunds).toHaveLength(0);
+    await expect(reservationMock.quote("nonhyeon-gogi", params(start), s.ctx)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    const offer = await reservationMock.getOffer("nonhyeon-gogi@2026-12-11", s.ctx);
+    expect(offer.fields["cancelPolicy"]).toEqual({ source: "reservation-mock", text: "보증금이 없어요" });
   });
   it("방문 뒤는 already_done, 없는 예약은 NOT_FOUND", async () => {
     const { ctx } = await placed({ confirmDelaySec: 1 });
     expect(await reservationMock.cancel!("e1", at(ctx, FRIDAY_7PM - ctx.now.getTime() + 1))).toEqual({ cancelled: false, reason: "already_done" });
     await expect(reservationMock.cancel!("nope", ctx)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("reservation-mock 보류 만료와 경주 (M2)", () => {
+  it("hold.expire의 cancel 뒤 같은 errandRef로 새 보류, 두 번 cancel도 안전", async () => {
+    const { mock, ctx } = setup();
+    const q = await reservationMock.quote("gangnam-hwaro", params(), ctx);
+    const h1 = await reservationMock.hold!("e1", q, ctx);
+    expect(await reservationMock.cancel!("e1", at(ctx, RESERVATION_HOLD_MS))).toEqual({ cancelled: true, refundable: false });
+    expect(await reservationMock.cancel!("e1", at(ctx, RESERVATION_HOLD_MS + 1))).toEqual({ cancelled: true, refundable: false });
+    expect(await reservationMock.status!("e1", ctx)).toEqual({});
+    const h2 = await reservationMock.hold!("e1", q, at(ctx, RESERVATION_HOLD_MS + 2));
+    expect(h2.holdRef).not.toBe(h1.holdRef);
+    expect(mock.refunds).toHaveLength(0);
+  });
+  it("보류를 놓은 뒤 결제가 도착하면 접수하고, 그 뒤 취소는 환불한다", async () => {
+    const { mock, ctx } = setup();
+    const q = await reservationMock.quote("gangnam-hwaro", params(), ctx);
+    await reservationMock.hold!("e1", q, ctx);
+    await reservationMock.cancel!("e1", at(ctx, RESERVATION_HOLD_MS));
+    const placed = await reservationMock.place("e1", q, makePaid("e1", q), at(ctx, RESERVATION_HOLD_MS + 5));
+    expect(placed.substep).toBe("held");
+    expect(await reservationMock.cancel!("e1", at(ctx, RESERVATION_HOLD_MS + 10))).toEqual({ cancelled: true, refundable: true });
+    expect(mock.refunds).toHaveLength(1);
+  });
+  it("결제된 뒤 접수된 예약에 hold는 안 된다", async () => {
+    const { ctx } = setup();
+    const q = await reservationMock.quote("gangnam-hwaro", params(), ctx);
+    await reservationMock.place("e1", q, makePaid("e1", q), ctx);
+    const q2 = await reservationMock.quote("gangnam-hwaro", params(FRIDAY_7PM, 3), ctx);
+    await expect(reservationMock.hold!("e1", q2, ctx)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("reservation-mock 꺼짐 뒤 접수 (M1), 세부 (minor 10)", () => {
+  it("견적 뒤 스위치를 꺼도 place는 된다, 다른 quoteHash 반복은 PRICE_CHANGED", async () => {
+    const { mock, ctx } = setup();
+    const q = await reservationMock.quote("gangnam-hwaro", params(), ctx);
+    mock.setSwitches("reservation-mock", { enabled: false });
+    const placed = await reservationMock.place("e1", q, makePaid("e1", q), ctx);
+    expect(placed.externalRef).toMatch(/^RM-/);
+    expect((await reservationMock.place("e1", q, makePaid("e1", q), ctx)).externalRef).toBe(placed.externalRef);
+    const other = await reservationMock.quote("gangnam-hwaro", params(FRIDAY_7PM, 3), { ...ctx, mock: createMemoryMockPort() });
+    await expect(reservationMock.place("e1", other, makePaid("e1", other), ctx)).rejects.toMatchObject({ code: "PRICE_CHANGED" });
+  });
+  it("offerRef의 날짜와 다른 날 시각은 NOT_FOUND", async () => {
+    const { ctx } = setup();
+    await expect(reservationMock.quote("gangnam-hwaro@2026-12-12", params(), ctx)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await reservationMock.quote("gangnam-hwaro@2026-12-11", params(), ctx)).amountAokrw).toBe(won(20000n));
+  });
+  it("전화 확인 가게 hold는 호출 잘못이라는 글", async () => {
+    const { ctx } = setup();
+    const call = await reservationMock.quote("test-call-shop", params(), ctx);
+    await expect(reservationMock.hold!("e1", call, ctx)).rejects.toThrow(/잘못된 호출/);
+  });
+  it("방문 시각 뒤 취소는 already_done (확인 지연 중이어도)", async () => {
+    const { ctx } = setup({ confirmDelaySec: 100000000 });
+    const q = await reservationMock.quote("gangnam-hwaro", params(), ctx);
+    await reservationMock.place("e1", q, makePaid("e1", q), ctx);
+    expect(await reservationMock.cancel!("e1", at(ctx, FRIDAY_7PM - ctx.now.getTime()))).toEqual({ cancelled: false, reason: "already_done" });
   });
 });

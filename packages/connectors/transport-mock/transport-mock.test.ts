@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { onchainServiceId, wonToAokrw } from "@yongi/shared";
+import { ConnectorError } from "../core/errors";
 import { kstStartMs } from "../core/kst";
+import { buildQuote } from "../core/quote-hash";
 import { at, createMemoryMockPort, makeCtx, makePaid } from "../core/testing";
 import type { MemoryMockPort } from "../core/testing";
 import { transportTimetable } from "../transport-timetable";
@@ -109,5 +111,40 @@ describe("transport-mock 예매와 취소", () => {
     expect(await transportMock.cancel!("e1", at(ctx, SAT_8 - ctx.now.getTime()))).toEqual({ cancelled: false, reason: "already_done" });
     expect(mock.refunds).toHaveLength(0);
     await expect(transportMock.cancel!("nope", ctx)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("transport-mock 접수는 견적이 묶은 것만 쓴다 (M1)", () => {
+  it("견적 뒤 스위치를 꺼도, lookup이 없어도 place는 된다 (시간표를 다시 찾지 않는다)", async () => {
+    const { mock, ctx } = setup();
+    const q = await transportMock.quote(TRAIN_REF, params(), ctx);
+    mock.setSwitches("transport-mock", { enabled: false });
+    const { lookup: _omit, ...noLookup } = ctx;
+    const placed = await transportMock.place("e1", q, makePaid("e1", q), noLookup);
+    expect(placed).toMatchObject({ substep: "ticketed", nextStepAtMs: SAT_8 });
+    expect(placed.info?.[0]?.value.text).toContain("서울 08:00 출발, 부산 10:40 도착");
+  });
+  it("다른 quoteHash로 같은 errandRef place가 오면 PRICE_CHANGED", async () => {
+    const { ctx } = setup();
+    const q = await transportMock.quote(TRAIN_REF, params(), ctx);
+    await transportMock.place("e1", q, makePaid("e1", q), ctx);
+    const other = await transportMock.quote(TRAIN_REF, params({ seatCount: 1 }), ctx);
+    await expect(transportMock.place("e1", other, makePaid("e1", other), ctx)).rejects.toMatchObject({ code: "PRICE_CHANGED" });
+  });
+  it("돈이 나간 뒤 offerRef를 못 읽어도 상태를 남겨 취소(환불)된다", async () => {
+    const { mock, ctx } = setup();
+    const q = await transportMock.quote(TRAIN_REF, params(), ctx);
+    // 서버가 다른 모양의 offerRef를 가진 견적을 넘긴 경우: 해시는 맞지만 형식을 못 읽는다
+    const odd = buildQuote({ serviceId: "transport-mock", offerRef: "m:???", lines: q.lines, expiresAtMs: q.expiresAtMs });
+    const placed = await transportMock.place("e1", odd, makePaid("e1", odd), ctx);
+    expect(placed.externalRef).toMatch(/^TM-/);
+    expect(await transportMock.cancel!("e1", ctx)).toEqual({ cancelled: true, refundable: true });
+    expect(mock.refunds).toHaveLength(1);
+  });
+  it("저장소가 실패하면 ConnectorError만 던진다", async () => {
+    const { mock, ctx } = setup();
+    const q = await transportMock.quote(TRAIN_REF, params(), ctx);
+    mock.state.put = () => Promise.reject(new Error("db down"));
+    await expect(transportMock.place("e1", q, makePaid("e1", q), ctx)).rejects.toBeInstanceOf(ConnectorError);
   });
 });

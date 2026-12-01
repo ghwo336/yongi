@@ -69,3 +69,29 @@ describe("roll", () => {
     expect(roll("a")).not.toBe(roll("b"));
   });
 });
+
+describe("normalizeJson 추가 규칙", () => {
+  it("Date, Map, 클래스 인스턴스는 거절", () => {
+    expect(() => normalizeJson({ a: new Date(0) })).toThrow(TypeError);
+    expect(() => normalizeJson(new Map())).toThrow(TypeError);
+    expect(() => normalizeJson({ a: new (class X {})() })).toThrow(TypeError);
+  });
+  it("글은 NFC로: 조합형과 분해형이 같은 글", () => {
+    expect(normalizeJson("한")).toBe(normalizeJson("한"));
+  });
+});
+
+describe("bumpedUnit과 시험 포트", () => {
+  it("10% 올리고 원 아래는 버린다", async () => {
+    const { bumpedUnit } = await import("./helpers");
+    expect(bumpedUnit(wonToAokrw(4500n))).toBe(wonToAokrw(4950n));
+    expect(bumpedUnit(wonToAokrw(3333n))).toBe(wonToAokrw(3666n));
+    expect(bumpedUnit(wonToAokrw(5n))).toBe(wonToAokrw(5n));
+  });
+  it("메모리 포트: 같은 errandRef 두 번째 환불은 거절", async () => {
+    const { createMemoryMockPort } = await import("./testing");
+    const port = createMemoryMockPort();
+    await port.refund("order-mock", "e1");
+    await expect(port.refund("order-mock", "e1")).rejects.toThrow();
+  });
+});

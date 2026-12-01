@@ -5,17 +5,25 @@ import type { Hex32, ServiceId } from "@yongi/shared";
 import { ConnectorError } from "./errors";
 import type { Quote, QuoteLine } from "./types";
 
+/**
+ * 정규화 규칙: 글은 NFC로 맞추고, 객체 키는 UTF-16 코드 단위 순으로 정렬하고(기본 비교), bigint는 10진 문자열,
+ * 숫자는 안전한 정수만, 공백 없음. 일반 객체, 배열, 원시값만 받는다 (Date, Map, 클래스 인스턴스는 거절).
+ */
 export function normalizeJson(value: unknown): string {
   if (typeof value === "bigint") return JSON.stringify(value.toString(10));
-  if (typeof value === "string" || typeof value === "boolean" || value === null) return JSON.stringify(value);
+  if (typeof value === "string") return JSON.stringify(value.normalize("NFC"));
+  if (typeof value === "boolean" || value === null) return JSON.stringify(value);
   if (typeof value === "number") {
     if (!Number.isSafeInteger(value)) throw new RangeError("정규화 JSON의 숫자는 안전한 정수여야 한다 (금액은 bigint)");
     return String(value);
   }
   if (Array.isArray(value)) return "[" + value.map((v) => normalizeJson(v)).join(",") + "]";
   if (typeof value === "object") {
+    const proto: unknown = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) throw new TypeError("정규화 JSON은 일반 객체만 받는다");
     const entries = Object.entries(value as Record<string, unknown>)
       .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => [k.normalize("NFC"), v] as const)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     return "{" + entries.map(([k, v]) => JSON.stringify(k) + ":" + normalizeJson(v)).join(",") + "}";
   }
