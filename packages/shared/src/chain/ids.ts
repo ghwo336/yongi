@@ -1,12 +1,9 @@
-import { keccak_256 } from "@noble/hashes/sha3.js";
-import { utf8ToBytes } from "@noble/hashes/utils.js";
 import type { Hex32 } from "../hex";
-
-const bytesToHex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+import { keccak256Hex, utf8Bytes } from "./keccak";
 
 /** 서비스 id의 체인 값: `keccak256(UTF-8 문자열)` (chain.md, errand-router.md). 예: `order-mock`. */
 export function onchainServiceId(serviceId: string): Hex32 {
-  return ("0x" + bytesToHex(keccak_256(utf8ToBytes(serviceId)))) as Hex32;
+  return ("0x" + keccak256Hex(utf8Bytes(serviceId))) as Hex32;
 }
 
 const UUID_HEX = /^[0-9a-f]{32}$/;
