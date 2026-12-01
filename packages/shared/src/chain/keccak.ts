@@ -51,17 +51,12 @@ function permute(state: bigint[]): void {
   }
 }
 
-/** UTF-8 바이트로 (TextEncoder 없이). */
+// TextEncoder는 Node와 React Native(Hermes)에 있다. 이 패키지의 lib에는 DOM 타입이 없어 필요한 모양만 적는다.
+declare const TextEncoder: new () => { encode(text: string): Uint8Array };
+
+/** UTF-8 바이트 (TextEncoder). */
 export function utf8Bytes(text: string): number[] {
-  const out: number[] = [];
-  for (const ch of text) {
-    const cp = ch.codePointAt(0) ?? 0;
-    if (cp < 0x80) out.push(cp);
-    else if (cp < 0x800) out.push(0xc0 | (cp >> 6), 0x80 | (cp & 63));
-    else if (cp < 0x10000) out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
-    else out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
-  }
-  return out;
+  return Array.from(new TextEncoder().encode(text));
 }
 
 export function keccak256Hex(bytes: readonly number[]): string {
