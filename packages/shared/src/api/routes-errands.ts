@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CallStatus } from "../domain/status";
+import { CallStatus, ServiceId } from "../domain/status";
 import { AppErrorCode } from "../errors/codes";
 import { ChatEventSchema, ChatHistoryItemSchema, StoredChatEventSchema } from "../events/chat";
 import { AokrwStringSchema } from "../money";
@@ -71,7 +71,8 @@ export const AnswerBodySchema = z.union([
   z.object({ text: z.string().min(1) }),
 ]);
 
-const ServiceParamsSchema = z.object({ serviceId: z.string().min(1) });
+/** ServiceId 열거형만 받는다: global, pause 같은 고정 경로 이름이 :serviceId에 걸리지 않게 한다. */
+const ServiceParamsSchema = z.object({ serviceId: ServiceId });
 const CallRefParamsSchema = z.object({ callRef: z.string().min(1) });
 const errandOut = json(z.object({ errand: ErrandViewSchema }));
 

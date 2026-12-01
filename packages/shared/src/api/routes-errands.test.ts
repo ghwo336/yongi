@@ -76,6 +76,14 @@ describe("대화와 심부름 요청", () => {
     const history = { messages: [{ eventId: "1", atMs: 1, event: { type: "user" as const, text: "안녕" } }], nextCursor: "c" };
     expect(roundTrip(ERRAND_ROUTES.chatHistory.response.schema, history)).toEqual(history);
   });
+  it("권한 경로의 serviceId는 ServiceId 열거형만 (global, pause 불가)", () => {
+    const params = ERRAND_ROUTES.permsGet.params;
+    expect(params.safeParse({ serviceId: "order-mock" }).success).toBe(true);
+    expect(params.safeParse({ serviceId: "global" }).success).toBe(false);
+    expect(params.safeParse({ serviceId: "pause" }).success).toBe(false);
+    expect(ERRAND_ROUTES.permsPrepare.params.safeParse({ serviceId: "pause" }).success).toBe(false);
+    expect(ERRAND_ROUTES.permsComplete.params.safeParse({ serviceId: "global" }).success).toBe(false);
+  });
   it("chat/stream은 저장되는 사건만 싣는다 (token, done 없음)", () => {
     const stream = ERRAND_ROUTES.chatStream.response.sse;
     expect(stream.safeParse({ type: "say", messageId: "m", text: "안녕" }).success).toBe(true);
