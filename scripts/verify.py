@@ -6,7 +6,8 @@
   --rules-only  규칙만 보고 린트, 타입, 테스트는 건너뛴다
 
 지금 있는 규칙: R0 R1 R4 R5 R8 R10, E1(예시 env 파일 5개), T1(변경한 소스에 시험이 같이 있나),
-그리고 L0(lint, typecheck), T0(test). 루트 package.json에 lint, typecheck, test가 없으면 실패한다.
+그리고 L0(lint, typecheck), T0(test, contracts/가 있으면 contracts:test), A0(ABI 최신).
+루트 package.json에 lint, typecheck, test가 없으면 실패한다.
 T1 예외: 환경 변수 VERIFY_ALLOW_T1="<사유>" (사유를 출력에 남긴다).
 나머지(R2, R3, R9, D0, C12)는 대상 폴더가 생기는 커밋에서 더한다.
 예외 표식: 그 줄이나 윗줄에 `verify-allow: <규칙> <사유>` (사유 필수). R0은 예외를 받지 않는다.
@@ -33,7 +34,7 @@ SKIP_NAMES = {"pnpm-lock.yaml", "package-lock.json"}
 SKIP_DIR_PARTS = {"node_modules", ".git", ".expo"}
 # 알려진 위치의 빌드 산출물만 건너뛴다 (src/modules/cache 같은 소스 폴더는 본다)
 SKIP_PATH_PATTERNS = (
-    re.compile(r"^contracts/(out|cache|broadcast)/"),
+    re.compile(r"^contracts/(out|cache|broadcast|lib)/"),
     re.compile(r"^(apps|packages)/[^/]+/(dist|build|out|\.expo)/"),
     re.compile(r"^(dist|build)/"),
 )
@@ -433,6 +434,21 @@ def run_gates(root: Path) -> List[Violation]:
             if name in scripts:
                 found.extend(run_step(root, rule, name))
     found.extend(missing_scripts(scripts))
+    found.extend(run_contract_gates(root))
+    return found
+
+
+# ---------------------------------------------------------------- 컨트랙트 게이트 (T0 contracts)
+def run_contract_gates(root: Path) -> List[Violation]:
+    """contracts/가 있으면 forge test (T0), ABI 생성물이 최신인지 (A0). 다른 레인이 건드리지 않는 자리."""
+    if not (root / "contracts" / "foundry.toml").is_file():
+        return []
+    scripts = package_scripts(root)
+    found: List[Violation] = []
+    if "contracts:test" in scripts:
+        found.extend(run_step(root, "T0", "contracts:test"))
+    if "contracts:abi:check" in scripts:
+        found.extend(run_step(root, "A0", "contracts:abi:check"))
     return found
 
 

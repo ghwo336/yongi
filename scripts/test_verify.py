@@ -350,5 +350,31 @@ class R8Test(unittest.TestCase):
         self.assertEqual(verify.rule_r8(root), [])
 
 
+class ContractGateTest(unittest.TestCase):
+    def test_skipped_without_contracts_dir(self) -> None:
+        root = make_repo({"package.json": '{"scripts": {"contracts:test": "exit 1"}}\n'})
+        self.assertEqual(verify.run_contract_gates(root), [])
+
+    def test_failing_forge_test_is_reported(self) -> None:
+        root = make_repo(
+            {
+                "package.json": '{"scripts": {"contracts:test": "exit 1"}}\n',
+                "contracts/foundry.toml": "[profile.default]\n",
+            }
+        )
+        found = verify.run_contract_gates(root)
+        self.assertEqual([v[0] for v in found], ["T0"])
+
+    def test_passing_gates_and_abi_check(self) -> None:
+        root = make_repo(
+            {
+                "package.json": '{"scripts": {"contracts:test": "exit 0", "contracts:abi:check": "exit 1"}}\n',
+                "contracts/foundry.toml": "[profile.default]\n",
+            }
+        )
+        found = verify.run_contract_gates(root)
+        self.assertEqual([v[0] for v in found], ["A0"])
+
+
 if __name__ == "__main__":
     unittest.main()
