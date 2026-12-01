@@ -260,21 +260,23 @@ contract ErrandRouter is Initializable, Ownable2StepUpgradeable, UUPSUpgradeable
     }
 
     // ------------------------------------------------------------ 읽기
-    /// 앱 표시용 (서버가 읽는다). usedInWindow 는 이번 창 사용량, resetAt 은 창이 끝나는 시각
-    /// (periodLimit 이 0이면 다시 채워지지 않으므로 0).
+    /// 앱 표시용 (서버가 읽는다). active 는 운영자의 서비스 상태, used 는 이번 창 사용량,
+    /// resetAt 은 창이 끝나는 시각 (periodLimit 이 0이면 다시 채워지지 않으므로 0).
     function serviceStatus(address wallet, bytes32 serviceId)
         external
         view
         returns (
+            bool active,
             bool enabled,
             uint128 perTxCap,
             uint128 periodLimit,
             uint64 windowSec,
             uint64 expiresAt,
-            uint128 usedInWindow,
+            uint128 used,
             uint64 resetAt
         )
     {
+        active = services[serviceId].active;
         UserService memory us = userServices[wallet][serviceId];
         enabled = us.enabled;
         perTxCap = us.perTxCap;
@@ -284,7 +286,7 @@ contract ErrandRouter is Initializable, Ownable2StepUpgradeable, UUPSUpgradeable
         if (us.periodLimit > 0) {
             uint64 start = _windowStart(us.windowSec);
             Usage memory u = usage[wallet][serviceId];
-            usedInWindow = u.windowStart == start ? u.used : 0;
+            used = u.windowStart == start ? u.used : 0;
             resetAt = start + us.windowSec;
         }
     }

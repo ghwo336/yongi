@@ -34,4 +34,18 @@ describe("errandRouterAbi", () => {
     );
     expect(unknown).toEqual([]);
   });
+
+  it("serviceStatus 출력 순서가 위키(errand-router.md, chain.md)와 같다", () => {
+    const fn = errandRouterAbi.find((item) => item.type === "function" && item.name === "serviceStatus");
+    expect(fn?.type === "function" ? fn.outputs.map((o) => o.name) : []).toEqual([
+      "active",
+      "enabled",
+      "perTxCap",
+      "periodLimit",
+      "windowSec",
+      "expiresAt",
+      "used",
+      "resetAt",
+    ]);
+  });
 });

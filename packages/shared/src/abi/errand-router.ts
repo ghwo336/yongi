@@ -306,6 +306,11 @@ export const errandRouterAbi = [
     ],
     "outputs": [
       {
+        "name": "active",
+        "type": "bool",
+        "internalType": "bool"
+      },
+      {
         "name": "enabled",
         "type": "bool",
         "internalType": "bool"
@@ -331,7 +336,7 @@ export const errandRouterAbi = [
         "internalType": "uint64"
       },
       {
-        "name": "usedInWindow",
+        "name": "used",
         "type": "uint128",
         "internalType": "uint128"
       },

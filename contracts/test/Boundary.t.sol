@@ -49,7 +49,7 @@ contract BoundaryTest is RouterBase {
         _grant(MAX, MAX);
         (bool ok,) = _tryPay(MAX, REF);
         assertTrue(ok);
-        (,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
+        (,,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
         assertEq(used, MAX);
         assertEq(address(router).balance, 0);
     }
@@ -172,7 +172,7 @@ contract BoundaryTest is RouterBase {
         assertEq(address(router).balance, 0);
         (,,,,, uint8 status,) = router.payments(keccak256("reenter"));
         assertEq(status, 0);
-        (,,,,, uint128 used,) = router.serviceStatus(user, sid);
+        (,,,,,, uint128 used,) = router.serviceStatus(user, sid);
         assertEq(used, 5 ether);
     }
 

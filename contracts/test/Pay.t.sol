@@ -42,7 +42,7 @@ contract PayTest is RouterBase {
         assertEq(paidAt, block.timestamp);
         assertEq(status, 1);
         assertEq(q, QUOTE);
-        (,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
+        (,,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
         assertEq(used, 10 ether);
     }
 
@@ -171,7 +171,7 @@ contract PayTest is RouterBase {
         );
         _pay(user, 5 ether, keccak256("b"));
         _pay(user, 4 ether, keccak256("c")); // 합계가 딱 한도
-        (,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
+        (,,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
         assertEq(used, 10 ether);
     }
 
@@ -231,8 +231,8 @@ contract PayTest is RouterBase {
         _grant(user2, SERVICE, 0, 10 ether, DAY, 0);
         _pay(user, 7 ether, keccak256("a"));
         _pay(user2, 7 ether, keccak256("b"));
-        (,,,,, uint128 u1,) = router.serviceStatus(user, SERVICE);
-        (,,,,, uint128 u2,) = router.serviceStatus(user2, SERVICE);
+        (,,,,,, uint128 u1,) = router.serviceStatus(user, SERVICE);
+        (,,,,,, uint128 u2,) = router.serviceStatus(user2, SERVICE);
         assertEq(u1, 7 ether);
         assertEq(u2, 7 ether);
     }
@@ -241,7 +241,7 @@ contract PayTest is RouterBase {
     function test_windowSecChange_resetsUsage() public {
         _pay(user, 900 ether, keccak256("a"));
         _grant(user, SERVICE, 0, 1000 ether, 7 * DAY, 0);
-        (,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
+        (,,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
         assertEq(used, 0);
         _pay(user, 1000 ether, keccak256("b"));
     }
@@ -250,7 +250,7 @@ contract PayTest is RouterBase {
     function test_sameWindow_keepsUsage() public {
         _pay(user, 900 ether, keccak256("a"));
         _grant(user, SERVICE, 0, 1000 ether, DAY, 0);
-        (,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
+        (,,,,,, uint128 used,) = router.serviceStatus(user, SERVICE);
         assertEq(used, 900 ether);
     }
 }
