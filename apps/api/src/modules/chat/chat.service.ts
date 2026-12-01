@@ -6,6 +6,8 @@ import { AppError, ChatEventSchema, ChatHistoryItemSchema, UserMessageSchema } f
 import { EVENTS } from "../../common/events";
 import type { AccountDeletedEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
+import { APP_CONFIG } from "../../config/config";
+import type { AppConfig } from "../../config/config";
 import { AgentService } from "../agent/agent.service";
 import { CardsService } from "../cards/cards.service";
 import { ChatStreamHub } from "./chat-stream.hub";
@@ -16,8 +18,9 @@ import type { ChatRow } from "./chat.repository";
 export const HISTORY_PAGE_SIZE = 50;
 /** `since`로 메울 때 한 번에 주는 상한. */
 export const HISTORY_SINCE_LIMIT = 500;
-/** 모델에 넘기는 최근 대화 수 (agent-runtime.md 기본 20턴). */
-export const HISTORY_FOR_MODEL = 20;
+/** 모델에 넘길 대화를 찾을 때 한 번에 읽는 행 수와 읽는 최대 횟수 (카드 같은 건너뛰는 행이 많아도 끝난다). */
+const HISTORY_PAGE = 50;
+const HISTORY_MAX_PAGES = 6;
 /** 한 말의 글자 수 상한 (모델 비용 보호). */
 export const MAX_USER_TEXT = 2000;
 /** 용이 답을 저장한 행의 client_message_id = 이 접두사 + 사용자 말의 clientMessageId. 같은 말에 답이 둘 저장되지 않는다 (멱등). */
@@ -37,21 +40,25 @@ function toItem(row: ChatRow): ChatHistoryItem {
 export type ReplyFrame = { event: ChatEvent; eventId?: string };
 
 /**
- * 대화 메시지 저장, 기록, 스트림 (chat.md). 1a 뼈대: 기록과 연결 유지(스트림)는 실제로 있고, 사용자 말 받기(POST /chat/messages)와
- * 사건(errand.changed, call.event, suggestion.created)을 글로 바꿔 저장하는 일은 agent, cards가 채워진 뒤다.
+ * 대화 메시지 저장, 기록, 스트림, 사용자 말에 답하기 (chat.md). 사용자 말 받기(POST /chat/messages)와 기록, 연결 유지(스트림)는 실제로 있다.
+ * 사건(errand.changed, call.event, suggestion.created)을 글로 바꿔 저장하는 일은 cards가 채워진 뒤다.
  * 저장하는 사건은 모두 eventId(= chat_messages.id)를 가진다. token, done은 저장하지 않는다.
  */
 @Injectable()
 export class ChatService {
-  /** 같은 (사용자, clientMessageId)로 동시에 온 요청이 모델을 두 번 부르지 않게 한다 (이 프로세스 안). */
-  private readonly inFlight = new Map<string, Promise<void>>();
+  /**
+   * 사용자마다 지금 답하는 말 하나 (이 프로세스 안). 같은 clientMessageId가 또 오면 끝나기를 기다려 그 결과를 다시 주고(모델은 한 번),
+   * 다른 말이 오면 바쁘다고 거절한다 (비용 보호: 사용자당 동시 답 1개).
+   */
+  private readonly inFlight = new Map<string, { clientMessageId: string; done: Promise<void> }>();
 
   constructor(
     @Inject(ChatRepository) private readonly repo: ChatRepository,
     @Inject(ChatStreamHub) private readonly hub: ChatStreamHub,
-    // 아직 쓰지 않는 의존 (모듈 표: agent, cards)
-    @Inject(AgentService) protected readonly agent: AgentService,
+    @Inject(AgentService) private readonly agent: AgentService,
+    // 아직 쓰지 않는 의존 (모듈 표: cards)
     @Inject(CardsService) protected readonly cards: CardsService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   /**
@@ -103,7 +110,12 @@ export class ChatService {
     const event = ChatEventSchema.parse(rawEvent);
     if (event.type === "token" || event.type === "done") throw new AppError("INTERNAL", event.type + " 사건은 저장하지 않는다");
     const row = await this.repo.insert({ id, userId, role: "yongi", contentJson: event, clientMessageId });
-    if (row === undefined) throw new AppError("INTERNAL", "대화 사건을 저장하지 못했다");
+    if (row === undefined) {
+      // 같은 키의 답이 먼저 저장됐다 (멱등): 던지지 않고 먼저 저장된 것을 돌려준다 (이미 나간 사건이라 다시 퍼뜨리지 않는다)
+      const existing = clientMessageId === null ? undefined : await this.repo.findByClientId(userId, clientMessageId);
+      if (existing !== undefined) return { eventId: existing.id, event: ChatEventSchema.parse(existing.contentJson) };
+      throw new AppError("INTERNAL", "대화 사건을 저장하지 못했다");
+    }
     const item: StreamItem = { eventId: row.id, event };
     this.hub.publish(userId, item);
     return item;
@@ -117,23 +129,32 @@ export class ChatService {
    */
   async *reply(userId: string, body: { text: string; clientMessageId: string }): AsyncGenerator<ReplyFrame> {
     if (body.text.length > MAX_USER_TEXT) throw new AppError("VALIDATION", "말이 너무 길다 (" + MAX_USER_TEXT + "자까지)", { field: "text" });
-    const saved = await this.saveUserMessage(userId, { type: "user", text: body.text, clientMessageId: body.clientMessageId });
+    // 용이 답을 저장하는 키와 겹치지 못하게 한다
+    if (body.clientMessageId.startsWith(REPLY_KEY_PREFIX)) throw new AppError("VALIDATION", "clientMessageId를 이렇게 시작할 수 없다", { field: "clientMessageId" });
     const replyKey = REPLY_KEY_PREFIX + body.clientMessageId;
 
-    const stored = await this.repo.findByClientId(userId, replyKey);
-    if (stored !== undefined) return yield* this.replayFrames(stored);
-
-    const flightKey = userId + ":" + body.clientMessageId;
-    const pending = this.inFlight.get(flightKey);
-    if (pending !== undefined) {
-      await pending;
+    const running = this.inFlight.get(userId);
+    if (running !== undefined) {
+      if (running.clientMessageId !== body.clientMessageId) throw new AppError("SERVICE_UNAVAILABLE", "아직 앞의 말에 답하는 중이다");
+      // 같은 말이 또 왔다: 끝나기를 기다려 그 결과를 다시 준다 (모델은 한 번)
+      await running.done;
       const after = await this.repo.findByClientId(userId, replyKey);
       if (after === undefined) throw new AppError("SERVICE_UNAVAILABLE", "답을 만들지 못했다");
       return yield* this.replayFrames(after);
     }
     let release!: () => void;
-    this.inFlight.set(flightKey, new Promise<void>((resolve) => (release = resolve)));
+    this.inFlight.set(userId, { clientMessageId: body.clientMessageId, done: new Promise<void>((resolve) => (release = resolve)) });
     try {
+      const saved = await this.saveUserMessage(userId, { type: "user", text: body.text, clientMessageId: body.clientMessageId });
+      if (!saved.created) {
+        // 같은 키로 다른 글이 왔다 (api.md 멱등: 첫 결과가 기준이다). 첫 말과 다르면 거절한다
+        const first = await this.repo.findByClientId(userId, body.clientMessageId);
+        if ((first?.contentJson as { text?: unknown } | undefined)?.text !== body.text) throw new AppError("VALIDATION", "같은 clientMessageId에 다른 글을 보낼 수 없다", { field: "clientMessageId" });
+      }
+      // 슬롯을 잡은 뒤에 다시 본다 (앞서 끝난 요청이 방금 저장했을 수 있다)
+      const stored = await this.repo.findByClientId(userId, replyKey);
+      if (stored !== undefined) return yield* this.replayFrames(stored);
+
       const history = await this.historyForModel(userId, saved.eventId);
       let text = "";
       for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: body.text }, history)) {
@@ -144,9 +165,9 @@ export class ChatService {
       const messageId = uuidv7();
       const item = await this.publishWithId(userId, messageId, { type: "say", messageId, text }, replyKey);
       yield { event: item.event, eventId: item.eventId };
-      yield { event: { type: "done", messageId } };
+      yield { event: { type: "done", messageId: item.eventId } };
     } finally {
-      this.inFlight.delete(flightKey);
+      this.inFlight.delete(userId);
       release();
     }
   }
@@ -156,17 +177,27 @@ export class ChatService {
     yield { event: { type: "done", messageId: row.id } };
   }
 
-  /** 이 말 앞의 최근 대화 (사용자 말과 용이 say만, 오래된 순서). 카드와 심부름 사건은 아직 모델에 주지 않는다. */
+  /**
+   * 이 말 앞의 최근 대화: 사용자 말과 용이 say를 LLM_HISTORY_TURNS개까지 (카드와 심부름 사건 행은 세지 않고 건너뛴다), 오래된 순서.
+   * 카드와 심부름 사건은 아직 모델에 주지 않는다.
+   */
   private async historyForModel(userId: string, beforeEventId: string): Promise<LlmMessage[]> {
-    const rows = await this.repo.latest(userId, beforeEventId, HISTORY_FOR_MODEL);
-    const out: LlmMessage[] = [];
-    for (const row of rows.reverse()) {
-      const content = row.contentJson as { type?: string; text?: unknown };
-      if (typeof content.text !== "string") continue;
-      if (row.role === "user" && content.type === "user") out.push({ role: "user", content: content.text });
-      else if (row.role === "yongi" && content.type === "say") out.push({ role: "assistant", content: content.text });
+    const turns: LlmMessage[] = [];
+    let cursor = beforeEventId;
+    for (let page = 0; page < HISTORY_MAX_PAGES && turns.length < this.config.llm.historyTurns; page += 1) {
+      const rows = await this.repo.latest(userId, cursor, HISTORY_PAGE);
+      for (const row of rows) {
+        const content = row.contentJson as { type?: string; text?: unknown };
+        if (typeof content.text !== "string") continue;
+        if (row.role === "user" && content.type === "user") turns.push({ role: "user", content: content.text });
+        else if (row.role === "yongi" && content.type === "say") turns.push({ role: "assistant", content: content.text });
+        if (turns.length >= this.config.llm.historyTurns) break;
+      }
+      const last = rows.at(-1);
+      if (rows.length < HISTORY_PAGE || last === undefined) break;
+      cursor = last.id;
     }
-    return out;
+    return turns.reverse();
   }
 
   /** 끊긴 연결이 `Last-Event-ID`로 이어받을 때 그 뒤의 저장된 사건 (사용자 말은 제외, 용이 쪽 사건만). */

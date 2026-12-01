@@ -12,7 +12,7 @@ import { AppError } from "@yongi/shared";
 import { LLM_PROVIDER } from "../agent/llm/llm-provider";
 import type { LlmChunk, LlmProvider, LlmRequest } from "../agent/llm/llm-provider";
 import { ChatModule } from "./chat.module";
-import { HISTORY_FOR_MODEL, MAX_USER_TEXT } from "./chat.service";
+import { ChatService, MAX_USER_TEXT } from "./chat.service";
 
 // verify-allow: R10 시험용 가짜 주소 (체인 값 아님)
 const WALLET = "0x00000000000000000000000000000000000000c3" as Address;
@@ -22,8 +22,11 @@ const PHONE = "+821012345678";
 class ScriptedLlm implements LlmProvider {
   readonly requests: LlmRequest[] = [];
   next: { pieces: string[] } | { error: AppError } = { pieces: ["안녕", "하세용"] };
+  /** 있으면 답을 시작하기 전에 이것이 풀리기를 기다린다 (동시에 온 요청을 시험하려고). */
+  gate: Promise<void> | undefined;
   async *stream(request: LlmRequest): AsyncIterable<LlmChunk> {
     this.requests.push(request);
+    await this.gate;
     if ("error" in this.next) throw this.next.error;
     for (const text of this.next.pieces) yield { type: "text", text };
     yield { type: "done" };
@@ -49,6 +52,14 @@ async function post(app: TestApp, token: string | undefined, body: unknown): Pro
       return { ...(id === undefined ? {} : { id }), event: ChatEventSchema.parse(JSON.parse(data)) };
     });
   return { status: res.status, frames, json: null, type };
+}
+
+async function waitUntil(check: () => boolean, ms = 3000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("조건을 기다리다 시간이 지났다");
+    await new Promise((r) => setTimeout(r, 10));
+  }
 }
 
 describe("POST /chat/messages (실제 Postgres, 가짜 모델)", () => {
@@ -122,13 +133,65 @@ describe("POST /chat/messages (실제 Postgres, 가짜 모델)", () => {
     expect((await t.pool.query("select 1 from chat_messages where user_id = $1 and role = 'yongi' and content_json->>'text' = '처음 답'", [me])).rowCount).toBe(1);
   });
 
-  it("동시에 같은 clientMessageId가 두 번 와도 모델은 한 번", async () => {
+  it("답하는 중에 같은 clientMessageId가 또 오면 기다렸다 같은 결과, 다른 말이 오면 거절 (모델은 한 번)", async () => {
     llm.next = { pieces: ["하나"] };
     const calls = llm.requests.length;
+    let open!: () => void;
+    llm.gate = new Promise<void>((resolve) => (open = resolve));
     const clientMessageId = cid();
-    const [a, b] = await Promise.all([post(app, "tok", { text: "동시", clientMessageId }), post(app, "tok", { text: "동시", clientMessageId })]);
+    const first = post(app, "tok", { text: "동시", clientMessageId });
+    await waitUntil(() => llm.requests.length === calls + 1); // 첫 요청이 모델 앞에서 멈춰 있다 (슬롯을 쥐고 있다)
+    const second = post(app, "tok", { text: "동시", clientMessageId });
+    const other = await post(app, "tok", { text: "다른 말", clientMessageId: cid() });
+    expect(other.status).toBe(409);
+    expect(ErrorResponseSchema.parse(other.json).error.code).toBe("SERVICE_UNAVAILABLE");
+    expect((await t.pool.query("select 1 from chat_messages where user_id = $1 and content_json->>'text' = '다른 말'", [me])).rowCount).toBe(0); // 저장도 안 했다
+    open();
+    llm.gate = undefined;
+    const [a, b] = await Promise.all([first, second]);
     expect(llm.requests.length).toBe(calls + 1);
-    expect(a.frames.find((f) => f.event.type === "say")?.id).toBe(b.frames.find((f) => f.event.type === "say")?.id);
+    expect(b.frames.map((f) => f.event.type)).toEqual(["say", "done"]);
+    expect(a.frames.find((f) => f.event.type === "say")?.id).toBe(b.frames[0]?.id);
+    // 끝난 뒤에는 다른 말을 다시 받는다
+    expect((await post(app, "tok", { text: "이제 괜찮아", clientMessageId: cid() })).status).toBe(200);
+  });
+
+  it("같은 clientMessageId에 다른 글은 거절 (첫 말이 기준), yongi-reply: 로 시작하는 키도 거절", async () => {
+    const clientMessageId = cid();
+    llm.next = { pieces: ["ok"] };
+    expect((await post(app, "tok", { text: "원래 글", clientMessageId })).status).toBe(200);
+    const calls = llm.requests.length;
+    const changed = await post(app, "tok", { text: "바뀐 글", clientMessageId });
+    expect(changed.status).toBe(400);
+    expect(ErrorResponseSchema.parse(changed.json).error).toMatchObject({ code: "VALIDATION", field: "clientMessageId" });
+    const reserved = await post(app, "tok", { text: "글", clientMessageId: "yongi-reply:x" });
+    expect(reserved.status).toBe(400);
+    expect(llm.requests.length).toBe(calls);
+  });
+
+  it("답 저장 키가 겹치면 던지지 않고 먼저 저장된 답을 돌려준다", async () => {
+    const chat = app.app.get(ChatService) as unknown as { publishWithId(u: string, id: string, e: ChatEvent, key: string): Promise<{ eventId: string; event: ChatEvent }> };
+    const a = await chat.publishWithId(me, "00000000-0000-7000-8000-000000000001", { type: "say", messageId: "m1", text: "먼저" }, "yongi-reply:dupkey");
+    const b = await chat.publishWithId(me, "00000000-0000-7000-8000-000000000002", { type: "say", messageId: "m2", text: "나중" }, "yongi-reply:dupkey");
+    expect(b).toEqual(a);
+  });
+
+  it("모델에 가는 대화는 LLM_HISTORY_TURNS개까지, 사용자 말과 용이 말만 센다 (카드, 심부름 사건 제외)", async () => {
+    const u = await insertUser(t.db, { yongiName: "이력" });
+    const chat = app.app.get(ChatService);
+    for (let i = 0; i < 12; i += 1) {
+      await chat.saveUserMessage(u, { type: "user", text: "u" + i, clientMessageId: "h" + i });
+      await chat.publish(u, { type: "say", messageId: "s" + i, text: "a" + i });
+      await chat.publish(u, { type: "result", errandId: "e", text: "영수증 " + i, receipt: true });
+    }
+    const svc = chat as unknown as { historyForModel(u: string, before: string): Promise<{ role: string; content: string }[]> };
+    const before = (await chat.saveUserMessage(u, { type: "user", text: "지금", clientMessageId: "now" })).eventId;
+    const turns = await svc.historyForModel(u, before);
+    // 12쌍 = 24턴 중 최근 20턴 (사이사이 result 행 12개는 세지 않는다), 오래된 순서
+    expect(turns).toHaveLength(20);
+    expect(turns[0]).toEqual({ role: "user", content: "u2" });
+    expect(turns.at(-1)).toEqual({ role: "assistant", content: "a11" });
+    expect(turns.some((m) => m.content.startsWith("영수증"))).toBe(false);
   });
 
   it("저장한 say는 연결된 /chat/stream으로도 나간다", async () => {
@@ -158,7 +221,7 @@ describe("POST /chat/messages (실제 Postgres, 가짜 모델)", () => {
     for (const secret of [WALLET, WALLET.toLowerCase(), PHONE, "1012345678", "김실명", "시험 사용자", me]) expect(all, secret).not.toContain(secret);
     expect(req.messages.at(-1)).toEqual({ role: "user", content: "이어서 말해 줘" });
     expect(req.messages.length).toBeGreaterThan(2);
-    expect(req.messages.length).toBeLessThanOrEqual(HISTORY_FOR_MODEL + 1);
+    expect(req.messages.length).toBeLessThanOrEqual(20 + 1);
     expect(req.messages.some((m) => m.role === "assistant")).toBe(true);
   });
 
