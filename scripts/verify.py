@@ -448,6 +448,24 @@ def rule_ui1(root: Path) -> List[Violation]:
     return found
 
 
+def rule_ui2(root: Path) -> List[Violation]:
+    """packages/ui/src/tokens.ts가 design/tokens.json에서 생성한 것과 같은가 (gen_tokens.py --check와 같은 비교)."""
+    source = root / "design" / "tokens.json"
+    target = root / "packages" / "ui" / "src" / "tokens.ts"
+    if not source.is_file() or not target.is_file():
+        return []
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("gen_tokens", Path(__file__).resolve().parent / "gen_tokens.py")
+    assert spec is not None and spec.loader is not None
+    gen_tokens = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen_tokens)
+    expected = gen_tokens.render(json.loads(source.read_text(encoding="utf-8")))
+    if target.read_text(encoding="utf-8") != expected:
+        return [("UI2", "packages/ui/src/tokens.ts", 0, "tokens.json과 다르다. pnpm ui:tokens 를 돌린다")]
+    return []
+
+
 RULES: Dict[str, Callable[[Path], List[Violation]]] = {
     "E1": rule_e1,
     "T1": rule_t1,
@@ -458,6 +476,7 @@ RULES: Dict[str, Callable[[Path], List[Violation]]] = {
     "R8": rule_r8,
     "R10": rule_r10,
     "UI1": rule_ui1,
+    "UI2": rule_ui2,
 }
 
 
