@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Text } from "react-native";
 import { MessageList } from "./MessageList";
+import { LIST_BOTTOM_PAD, LIST_TOP_PAD } from "./MessageList.styles";
 
 type Item = { id: string; text: string };
 const items: Item[] = [
@@ -19,6 +20,15 @@ describe("MessageList", () => {
   test("비어 있어도 뜬다", async () => {
     await render(<MessageList items={[]} keyOf={(item: Item) => item.id} renderItem={(item: Item) => <Text>{item.text}</Text>} />);
     expect(screen.getByTestId("message-list")).toBeTruthy();
+  });
+
+  test("보드 여백: 화면 아래 170(입력창, 메뉴바 자리), 위 14, 짧으면 화면 위에 붙는다", async () => {
+    await render(<MessageList items={items} keyOf={(item) => item.id} renderItem={(item) => <Text>{item.text}</Text>} />);
+    const style = screen.getByTestId("message-list").props.contentContainerStyle;
+    // inverted라 paddingTop이 화면 아래, flex-end가 화면 위
+    expect(style).toMatchObject({ paddingTop: LIST_BOTTOM_PAD, paddingBottom: LIST_TOP_PAD, flexGrow: 1, justifyContent: "flex-end" });
+    expect(LIST_BOTTOM_PAD).toBe(170);
+    expect(LIST_TOP_PAD).toBe(14);
   });
 
   test("아래부터 쌓인다 (inverted)", async () => {
