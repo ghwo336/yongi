@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AppError } from "../errors/app-error";
 
 /** 1 OKRW = 1원 = 10^18 aokrw (docs/wiki/maroo/facts.md). 금액은 언제나 bigint, JSON에서는 10진 정수 문자열. */
 export const AOKRW_PER_WON = 10n ** 18n;
@@ -9,9 +10,10 @@ export const UINT256_MAX = 2n ** 256n - 1n;
 const UINT256_MAX_DIGITS = UINT256_MAX.toString(10).length;
 const DECIMAL_INTEGER = /^(0|[1-9][0-9]*)$/;
 
-export class MoneyParseError extends Error {
+/** 금액 파싱 실패. 입력이 잘못된 것이라 VALIDATION (errors.md). */
+export class MoneyParseError extends AppError {
   constructor(message: string) {
-    super(message);
+    super("VALIDATION", message);
     this.name = "MoneyParseError";
   }
 }

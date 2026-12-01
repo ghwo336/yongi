@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { AppError } from "../errors/app-error";
 import {
   AOKRW_PER_WON,
   AokrwStringSchema,
+  MoneyParseError,
   UINT256_MAX,
   aokrwToString,
   aokrwToWon,
@@ -34,6 +36,17 @@ describe("aokrw bigint 왕복", () => {
     const json = JSON.stringify({ amount: aokrwToString(10n ** 24n + 7n) });
     const back = JSON.parse(json) as { amount: string };
     expect(parseAokrw(back.amount)).toBe(10n ** 24n + 7n);
+  });
+
+  it("MoneyParseError는 AppError이고 코드는 VALIDATION", () => {
+    try {
+      parseAokrw("1.5");
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toBeInstanceOf(MoneyParseError);
+      expect(e).toBeInstanceOf(AppError);
+      expect((e as AppError).code).toBe("VALIDATION");
+    }
   });
 
   it("부동소수점이 끼면 정밀도를 잃는 크기에서도 정확하다", () => {
