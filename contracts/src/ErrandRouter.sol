@@ -155,6 +155,100 @@ contract ErrandRouter is Initializable, OwnableUpgradeable, UUPSUpgradeable, Ree
         emit Paused(msg.sender, value);
     }
 
+    // ------------------------------------------------------------ 사용자 지갑: 결제
+    /// 검사를 순서대로 하고(체크), 기록하고(효과), 마지막에 payee로 보낸다(상호작용). 전송이 실패하면 전체를 되돌린다.
+    /// quoteHash 는 해석하지 않고 그대로 기록한다.
+    function pay(bytes32 serviceId, bytes32 errandRef, bytes32 quoteHash) external payable nonReentrant {
+        // 1
+        if (paused[msg.sender]) revert WalletPaused();
+        // 2
+        if (!enrolled[msg.sender]) revert NotEnrolled();
+        // 3 (payee 가 비어 있는 칸은 등록된 서비스가 아니다)
+        address servicePayee = services[serviceId].payee;
+        if (!services[serviceId].active || servicePayee == address(0)) revert ServiceInactive(serviceId);
+        // 4
+        UserService storage us = userServices[msg.sender][serviceId];
+        if (!us.enabled) revert ServiceDisabled(serviceId);
+        // 5
+        uint64 expiresAt = us.expiresAt;
+        if (expiresAt != 0 && block.timestamp >= expiresAt) revert ServiceExpired(serviceId, expiresAt);
+        // 6 (uint128 경계 포함)
+        if (msg.value == 0 || msg.value > type(uint128).max) revert BadAmount();
+        uint128 amount = uint128(msg.value);
+        // 7
+        uint128 perTxCap = us.perTxCap;
+        if (perTxCap != 0 && amount > perTxCap) revert ExceededServicePerTx(perTxCap, amount);
+        // 8
+        Usage storage u = usage[msg.sender][serviceId];
+        uint128 newUsed = _checkPeriod(us, u, amount);
+        // 9
+        if (payments[errandRef].status != STATUS_NONE) revert ErrandExists(errandRef);
+
+        // 10 효과
+        u.windowStart = _windowStart(us.windowSec);
+        u.used = newUsed;
+        payments[errandRef] = Payment({
+            payer: msg.sender,
+            serviceId: serviceId,
+            payee: servicePayee,
+            amount: amount,
+            paidAt: uint64(block.timestamp),
+            status: STATUS_PAID,
+            quoteHash: quoteHash
+        });
+        emit ErrandPaid(errandRef, msg.sender, serviceId, servicePayee, amount, quoteHash);
+
+        // 11 상호작용 (payee 는 컨트랙트여도 된다, EOA 검사 없음)
+        _send(servicePayee, amount);
+    }
+
+    /// 기간 한도 검사. 통과하면 이 결제까지 더한 사용량을 돌려준다.
+    function _checkPeriod(UserService storage us, Usage storage u, uint128 amount) internal view returns (uint128) {
+        uint128 periodLimit = us.periodLimit;
+        // 기본 닫힘: 한도를 안 정했으면 창을 계산하지 않는다 (resetAt 0 = 다시 채워지지 않음)
+        if (periodLimit == 0) revert ExceededServicePeriodLimit(0, amount, 0);
+        uint64 windowSec = us.windowSec; // periodLimit > 0 이면 setServiceLimit 이 windowSec > 0 을 보장
+        uint64 start = _windowStart(windowSec);
+        uint256 used = u.windowStart == start ? u.used : 0;
+        uint256 wouldBeUsed = used + amount;
+        if (wouldBeUsed > periodLimit) {
+            revert ExceededServicePeriodLimit(periodLimit, wouldBeUsed, uint256(start) + windowSec);
+        }
+        return uint128(wouldBeUsed);
+    }
+
+    // ------------------------------------------------------------ 결제의 payee: 환불
+    /// 그 결제의 payee 만, 같은 금액으로, Paid 인 것만. 돈은 payer 에게만 간다.
+    /// payee 가 컨트랙트여도 된다 (msg.sender == payee 만 본다).
+    function refund(bytes32 errandRef) external payable nonReentrant {
+        Payment storage p = payments[errandRef];
+        if (p.status != STATUS_PAID) revert NotPaid();
+        if (msg.sender != p.payee) revert NotPayee();
+        uint128 amount = p.amount;
+        if (msg.value != amount) revert BadAmount();
+
+        p.status = STATUS_REFUNDED;
+        address payer = p.payer;
+
+        // 결제와 같은 창이면 사용량을 그만큼 돌려준다
+        UserService storage us = userServices[payer][p.serviceId];
+        uint64 windowSec = us.windowSec;
+        if (windowSec != 0) {
+            Usage storage u = usage[payer][p.serviceId];
+            if (u.windowStart == uint64((uint256(p.paidAt) / windowSec) * windowSec)) {
+                u.used = u.used > amount ? u.used - amount : 0;
+            }
+        }
+        emit ErrandRefunded(errandRef, payer, amount);
+
+        _send(payer, amount);
+    }
+
+    function _send(address to, uint256 amount) internal {
+        (bool ok,) = to.call{value: amount}("");
+        if (!ok) revert TransferFailed();
+    }
+
     // ------------------------------------------------------------ 읽기
     /// 앱 표시용 (서버가 읽는다). usedInWindow 는 이번 창 사용량, resetAt 은 창이 끝나는 시각
     /// (periodLimit 이 0이면 다시 채워지지 않으므로 0).
