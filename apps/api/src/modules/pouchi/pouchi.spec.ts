@@ -33,6 +33,7 @@ describe("PouchiPort 계약 (mock 구현)", () => {
       port,
       clock,
       loginValue: (name) => MOCK_LOGIN_PREFIX + name,
+      oneTimeLogin: false,
       emptyLoginValue: MOCK_LOGIN_PREFIX,
       approve: (id, hash) => port.approve(id, hash),
       reject: (id) => port.reject(id),
@@ -52,7 +53,7 @@ describe("POUCHI_ADAPTER 고르기", () => {
     tenantId: "tenant-x",
     appKey: "fake-app-key-for-tests",
     apiUrl: "https://pouchi.invalid",
-    appId: "app.example.test",
+    appId: "app.example.test, other.example.test",
     appOrigin: "https://app.example.test",
   };
 
