@@ -587,6 +587,16 @@ class D0Test(unittest.TestCase):
         )
         self.assertEqual(sorted(v[1] for v in verify.rule_d0(root)), ["apps/app/app/a.tsx", "apps/app/app/b.tsx"])
 
+    def test_every_design_line_is_checked_when_a_route_owns_several_boards(self) -> None:
+        root = make_repo(
+            {
+                self.BOARD: "<html></html>\n",
+                "apps/app/app/ok.tsx": "// design: Start.dc.html 2026-11-30b\n// design: Start.dc.html 2026-11-30b\n",
+                "apps/app/app/bad.tsx": "// design: Start.dc.html 2026-11-30b\n// design: Nope.dc.html 2026-11-30b\n",
+            }
+        )
+        self.assertEqual([v[1] for v in verify.rule_d0(root)], ["apps/app/app/bad.tsx"])
+
     def test_other_folders_are_not_checked(self) -> None:
         root = make_repo({"apps/app/features/x.tsx": "export default 1;\n", "apps/api/src/a.ts": "export default 1;\n"})
         self.assertEqual(verify.rule_d0(root), [])

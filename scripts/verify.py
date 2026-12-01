@@ -498,19 +498,17 @@ def rule_d0(root: Path) -> List[Violation]:
         if text is None:
             continue
         head = text.splitlines()[:D0_HEAD_LINES]
-        match = None
-        for line in head:
-            match = D0_COMMENT.match(line)
-            if match:
-                break
-        if match is None:
+        # 한 라우트가 보드 여럿을 맡을 수 있다 (예: Pick과 PickGate). 머리의 `// design:` 줄을 모두 본다.
+        matches = [m for m in (D0_COMMENT.match(line) for line in head) if m]
+        if not matches:
             found.append(("D0", rel, 0, "머리 주석 `// design: <Board>.dc.html <날짜>`가 없다 (_layout.tsx만 예외)"))
             continue
-        board = match.group(1)
-        if not board.endswith(".dc.html"):
-            found.append(("D0", rel, 1, "시안 보드 이름은 `.dc.html` 파일이다: " + board))
-        elif not d0_board_exists(root, board, match.group(2)):
-            found.append(("D0", rel, 1, "시안 보드 파일이 없다: " + board + (" " + match.group(2) if match.group(2) else "")))
+        for match in matches:
+            board = match.group(1)
+            if not board.endswith(".dc.html"):
+                found.append(("D0", rel, 1, "시안 보드 이름은 `.dc.html` 파일이다: " + board))
+            elif not d0_board_exists(root, board, match.group(2)):
+                found.append(("D0", rel, 1, "시안 보드 파일이 없다: " + board + (" " + match.group(2) if match.group(2) else "")))
     return found
 
 
