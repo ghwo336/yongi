@@ -1,0 +1,8 @@
+import { Module } from "@nestjs/common";
+import { ChainModule } from "../chain/chain.module";
+import { JobsModule } from "../jobs/jobs.module";
+import { MocksService } from "./mocks.service";
+
+/** 목 서비스: 스위치, 진행 상태, 목 가게 환불 서명 (테스트넷 전용). 의존: chain, jobs. */
+@Module({ imports: [ChainModule, JobsModule], providers: [MocksService], exports: [MocksService] })
+export class MocksModule {}
