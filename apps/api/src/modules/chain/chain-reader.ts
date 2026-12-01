@@ -84,6 +84,11 @@ export class ChainReader {
     return this.settings.config.contracts.identityRegistry;
   }
 
+  /** 파우치 4337 EntryPoint 주소 (shared config). UserOperationEvent를 낸 컨트랙트를 가려내는 데 쓴다. */
+  entryPointAddress(): Address {
+    return this.settings.config.contracts.entryPoint;
+  }
+
   /** ErrandRouter 로그를 읽기 시작할 블록 (배포 블록). 0부터 훑지 않는다: 설정에 없으면 설정 없음 오류. */
   routerFromBlock(): bigint {
     const block = this.settings.routerFromBlock;
