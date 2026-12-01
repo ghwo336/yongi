@@ -1,0 +1,142 @@
+import { describe, expect, it } from "vitest";
+import { ConfirmCardSchema, CardActionSchema, ReceiptSchema, SignStepSchema } from "./card";
+import type { CardAction, ConfirmCard } from "./card";
+import { DealViewSchema, MarketTermsSchema, PeerCandidateSchema } from "./market";
+
+function roundTrip<T>(schema: { parse(v: unknown): T }, value: T): T {
+  return schema.parse(JSON.parse(JSON.stringify(value)));
+}
+
+describe("CardAction 왕복 (do 종류마다 하나)", () => {
+  const samples: CardAction[] = [
+    { do: "confirm" },
+    { do: "decline" },
+    { do: "focus" },
+    { do: "send", text: "다시 찾아줘" },
+    { do: "open", to: "grant/[serviceId]", id: "order-mock" },
+    { do: "accept" },
+    { do: "dismiss" },
+    { do: "hangup" },
+    { do: "handoff" },
+    { do: "dial", number: "02-123-4567" },
+    { do: "answer", optionId: "yes" },
+    { do: "connect", serviceId: "google-calendar" },
+    { do: "pick", optionId: "o1", text: "11시 걸로" },
+    { do: "rate", face: 3 },
+    { do: "market", op: "rate", dealId: "d1", stars: 5 },
+    { do: "resume" },
+    { do: "unpause" },
+    { do: "cancel" },
+  ];
+  for (const sample of samples) {
+    it(sample.do, () => expect(roundTrip(CardActionSchema, sample)).toEqual(sample));
+  }
+  it("열여덟 종류를 다 덮었다", () => expect(new Set(samples.map((s) => s.do)).size).toBe(18));
+  it("모르는 동작, 목적지, 별점은 거절", () => {
+    expect(CardActionSchema.safeParse({ do: "transfer" }).success).toBe(false);
+    expect(CardActionSchema.safeParse({ do: "open", to: "settings" }).success).toBe(false);
+    expect(CardActionSchema.safeParse({ do: "rate", face: 4 }).success).toBe(false);
+    expect(CardActionSchema.safeParse({ do: "market", op: "rate", stars: 6 }).success).toBe(false);
+  });
+});
+
+describe("ConfirmCard", () => {
+  const card: ConfirmCard = {
+    errandId: "e1",
+    action: "pay",
+    variant: "pay",
+    say: "이대로 주문할까요?",
+    offer: { title: "김밥", sub: "2줄", price: "9,000원", icon: "order" },
+    lines: [{ label: "합계", value: "9,000원", tone: "strong", divider: true }],
+    notes: [{ icon: "shield", text: "한도 안이에요", chain: true }],
+    primary: { label: "주문할래", action: { do: "confirm" } },
+    secondary: { label: "그만둘래", action: { do: "decline" } },
+    order: "primary-first",
+    consentToken: "tok",
+    expiresAtMs: 1_700_000_000_000,
+  };
+
+  it("왕복", () => expect(roundTrip(ConfirmCardSchema, card)).toEqual(card));
+
+  it("고르는 카드: primary 없이 options + secondary", () => {
+    const pick: ConfirmCard = {
+      errandId: "e2",
+      action: "none",
+      variant: "suggest",
+      say: "어느 걸로 할까요?",
+      lines: [],
+      notes: [],
+      options: [{ id: "a", title: "11:00", button: { label: "이걸로", action: { do: "pick", optionId: "a", text: "11:00" } } }],
+      secondary: { label: "다음에", action: { do: "dismiss" } },
+    };
+    expect(roundTrip(ConfirmCardSchema, pick)).toEqual(pick);
+  });
+
+  it("action이 none인 카드에 확인 토큰이 있으면 거절", () => {
+    expect(ConfirmCardSchema.safeParse({ ...card, action: "none" }).success).toBe(false);
+  });
+
+  it("모르는 아이콘 이름은 거절", () => {
+    expect(ConfirmCardSchema.safeParse({ ...card, offer: { title: "x", icon: "sparkle" } }).success).toBe(false);
+  });
+});
+
+describe("서명 단계와 영수증", () => {
+  it("SignStep, Receipt 왕복", () => {
+    const step = {
+      sign: { mode: "request" as const, requestId: "r", title: "결제", expiresAtMs: 1 },
+      summary: [{ label: "금액", value: "9,000원" }],
+    };
+    expect(roundTrip(SignStepSchema, step)).toEqual(step);
+    const receipt = {
+      kind: "pay" as const,
+      amount: "9,000원",
+      title: "김밥",
+      proofs: ["마루 체인에 기록됨"],
+      fromText: "내 지갑 0x9c2e…41ab",
+      toText: "가게",
+      atText: "12월 7일 오후 3:05",
+      txHashShort: "0xab12…cd34",
+      explorerUrl: "https://example.test/tx/0x1",
+    };
+    expect(roundTrip(ReceiptSchema, receipt)).toEqual(receipt);
+  });
+});
+
+describe("중고 타입", () => {
+  it("상대에게 보이는 것은 용이 이름, 종, 평판뿐 (실명, 번호, 주소 칸이 없다)", () => {
+    const peer = { userId: "u2", yongiName: "별똥", species: "star" as const, reputation: { deals: 0, stars: null, noShows: 0, verified: true } };
+    const parsed = PeerCandidateSchema.parse({ ...peer, realName: "홍길동", phone: "010", wallet: "0x1" });
+    expect(Object.keys(parsed).sort()).toEqual(["reputation", "species", "userId", "yongiName"]);
+  });
+
+  it("DealView 왕복", () => {
+    const deal = {
+      id: "d1",
+      role: "buyer" as const,
+      status: "proposed" as const,
+      listing: {
+        id: "l1", errandId: "e1", title: "자전거", body: "상태 좋음", photos: [{ id: "p1", url: "https://x.test/p1", w: 800, h: 600 }],
+        priceShown: "50,000원", area: "성수동", slots: ["토 오후"], status: "matched" as const,
+      },
+      peer: { yongiName: "별똥", species: "star" as const, reputation: { deals: 3, stars: 4.5, noShows: 0, verified: true } },
+      price: "45,000원",
+      meetAt: 1_700_000_000_000,
+      place: "성수역 1번 출구",
+      lines: [{ from: "mine" as const, text: "40,000원 어때요?", at: 1 }],
+    };
+    expect(roundTrip(DealViewSchema, deal)).toEqual(deal);
+  });
+
+  it("MarketTerms는 bigint 금액 (10^24 이상)", () => {
+    const terms = MarketTermsSchema.parse({
+      errandRef: "0x" + "11".repeat(32),
+      seller: "0x" + "22".repeat(20),
+      amountAokrw: 10n ** 24n + 1n,
+      shipBy: 1_700_000_000,
+      listingHash: "0x" + "33".repeat(32),
+    });
+    expect(terms.amountAokrw).toBe(10n ** 24n + 1n);
+    expect(MarketTermsSchema.safeParse({ ...terms, amountAokrw: 1 }).success).toBe(false);
+  });
+});

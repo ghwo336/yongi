@@ -1,0 +1,147 @@
+import { z } from "zod";
+import { FactLineSchema } from "../domain/fact-line";
+import { ICON_NAMES } from "../domain/icons";
+import { SignInstructionSchema } from "../events/sign";
+import { MarketCardPartSchema } from "./market";
+
+export const IconNameSchema = z.enum(ICON_NAMES);
+
+export const CardNoteSchema = z.object({
+  /** lock = 나만 보는 값 (중고 한계 가격). */
+  icon: z.enum(["shield", "info", "phone", "bell", "lock"]),
+  text: z.string(),
+  /** true만 방패 (체인이 실제로 막는 것에만, CLAUDE.md 11). */
+  chain: z.boolean(),
+});
+export type CardNote = z.infer<typeof CardNoteSchema>;
+
+/** 카드가 여는 앱 안 목적지. 이 밖의 값은 앱이 무시한다. */
+export const AppRouteSchema = z.enum([
+  "verify-identity",
+  "me/topup",
+  "errands/[id]",
+  "grant/[serviceId]",
+  "perms/[serviceId]",
+  "market/dispute/[id]",
+  "me/market",
+]);
+export type AppRoute = z.infer<typeof AppRouteSchema>;
+
+/** 카드 버튼이 하는 일. 서버가 정하고, 앱은 그대로 실행한다. */
+export const CardActionSchema = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("confirm") }),
+  z.object({ do: z.literal("decline") }),
+  z.object({ do: z.literal("focus") }),
+  z.object({ do: z.literal("send"), text: z.string() }),
+  z.object({ do: z.literal("open"), to: AppRouteSchema, id: z.string().optional() }),
+  z.object({ do: z.literal("accept") }),
+  z.object({ do: z.literal("dismiss") }),
+  z.object({ do: z.literal("hangup") }),
+  z.object({ do: z.literal("handoff") }),
+  z.object({ do: z.literal("dial"), number: z.string() }),
+  z.object({ do: z.literal("answer"), optionId: z.string() }),
+  z.object({ do: z.literal("connect"), serviceId: z.string() }),
+  z.object({ do: z.literal("pick"), optionId: z.string(), text: z.string() }),
+  z.object({ do: z.literal("rate"), face: z.union([z.literal(1), z.literal(2), z.literal(3)]) }),
+  z.object({
+    do: z.literal("market"),
+    op: z.enum(["photos", "handed", "received", "not_received", "withdraw", "rate"]),
+    dealId: z.string().optional(),
+    listingId: z.string().optional(),
+    wantId: z.string().optional(),
+    stars: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(),
+  }),
+  z.object({ do: z.literal("resume") }),
+  z.object({ do: z.literal("unpause") }),
+  z.object({ do: z.literal("cancel") }),
+]);
+export type CardAction = z.infer<typeof CardActionSchema>;
+
+export const CardButtonSchema = z.object({ label: z.string(), action: CardActionSchema });
+export type CardButton = z.infer<typeof CardButtonSchema>;
+
+export const TrainSchema = z.object({
+  dep: z.object({ time: z.string(), station: z.string() }),
+  arr: z.object({ time: z.string(), station: z.string() }),
+  trainType: z.string(),
+});
+export type Train = z.infer<typeof TrainSchema>;
+
+/**
+ * 확인 카드. 서버가 문장과 금액을 다 써서 보낸다 (앱은 계산하지 않는다).
+ * 앱은 variant로 모양을 고르지 않는다 (토큰이 있으면 ConsentCard, 없으면 InfoCard).
+ */
+export const ConfirmCardSchema = z
+  .object({
+    errandId: z.string().min(1),
+    /** peer: 용이끼리 심부름의 돈 없는 확인 (서명 없음). 돈이 나가는 쪽은 pay. */
+    action: z.enum(["pay", "call", "cancel", "limit", "peer", "none"]),
+    variant: z.enum(["pay", "call", "limit", "blocked", "result", "suggest"]),
+    title: z.string().optional(),
+    say: z.string(),
+    offer: z
+      .object({
+        title: z.string(),
+        sub: z.string().optional(),
+        price: z.string().optional(),
+        note: z.string().optional(),
+        icon: IconNameSchema,
+      })
+      .optional(),
+    train: TrainSchema.optional(),
+    lines: z.array(FactLineSchema),
+    shareable: z.array(z.object({ key: z.string(), label: z.string(), on: z.boolean() })).optional(),
+    notes: z.array(CardNoteSchema),
+    primary: CardButtonSchema.optional(),
+    secondary: CardButtonSchema.optional(),
+    order: z.enum(["primary-first", "secondary-first"]).optional(),
+    options: z
+      .array(
+        z.object({
+          id: z.string(),
+          icon: IconNameSchema.optional(),
+          title: z.string().optional(),
+          sub: z.string().optional(),
+          strong: z.string().optional(),
+          train: TrainSchema.optional(),
+          button: CardButtonSchema,
+        }),
+      )
+      .optional(),
+    mockNote: z.string().optional(),
+    market: MarketCardPartSchema.optional(),
+    /** action이 none이 아닐 때만. */
+    consentToken: z.string().min(1).optional(),
+    expiresAtMs: z.number().int().nonnegative().optional(),
+  })
+  .refine((c) => c.action !== "none" || (c.consentToken === undefined && c.expiresAtMs === undefined), {
+    message: "action이 none인 카드에는 확인 토큰이 없다",
+    path: ["consentToken"],
+  });
+export type ConfirmCard = z.infer<typeof ConfirmCardSchema>;
+
+/** 서명 창 뒤 화면(PouchiSign)의 요약 줄과 함께 가는 서명 지시. */
+export const SignStepSchema = z.object({ sign: SignInstructionSchema, summary: z.array(FactLineSchema) });
+export type SignStep = z.infer<typeof SignStepSchema>;
+
+/** 모든 complete 경로의 body는 `{ result: SignResult }`. 해시는 증거가 아니라 찾는 길일 뿐이다 (payment-flow.md). */
+export const SignResultSchema = z.object({
+  resultHandle: z.string().optional(),
+  txHash: z.string().optional(),
+});
+export type SignResult = z.infer<typeof SignResultSchema>;
+export const SignResultBodySchema = z.object({ result: SignResultSchema });
+
+/** "내 지갑 0x9c2e…41ab"처럼 다 만든 글. 표시 글은 서버가 만든다. */
+export const ReceiptSchema = z.object({
+  kind: z.enum(["pay", "refund"]),
+  amount: z.string(),
+  title: z.string(),
+  proofs: z.array(z.string()),
+  fromText: z.string(),
+  toText: z.string(),
+  atText: z.string(),
+  txHashShort: z.string(),
+  explorerUrl: z.string(),
+});
+export type Receipt = z.infer<typeof ReceiptSchema>;
