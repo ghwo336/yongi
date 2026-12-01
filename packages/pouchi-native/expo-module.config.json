@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["YongiPouchiModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.yongipouchi.YongiPouchiModule"]
+  }
+}

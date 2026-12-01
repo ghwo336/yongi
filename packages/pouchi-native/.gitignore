@@ -1,0 +1,2 @@
+# iOS 파우치 SDK(xcframework)는 scripts/fetch-ios-sdk.mjs가 받아 둔다. 커밋하지 않는다 (재배포 허락이 글로 없다)
+ios/Frameworks/

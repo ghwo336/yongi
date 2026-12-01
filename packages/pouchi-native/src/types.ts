@@ -19,7 +19,17 @@ export type PouchiNative = {
   logout(): Promise<void>;
 };
 
-export type PouchiErrorCode = "NOT_CONFIGURED" | "NOT_IMPLEMENTED" | "BUSY" | "LOGIN_CANCELLED";
+export type PouchiErrorCode =
+  | "NOT_CONFIGURED"
+  | "NOT_IMPLEMENTED"
+  | "BUSY"
+  | "LOGIN_CANCELLED"
+  /** 이 빌드에 네이티브 모듈이 없다 (Expo Go, 모듈을 넣기 전 개발 빌드). 개발 빌드를 다시 만든다. */
+  | "NATIVE_MODULE_MISSING"
+  /** 네이티브 모듈은 있는데 파우치 SDK 파일이 없다 (iOS: `pnpm --filter @yongi/pouchi-native fetch:ios-sdk` 뒤 prebuild). */
+  | "SDK_NOT_INSTALLED"
+  /** 파우치 SDK나 네이티브 쪽이 오류를 냈다 (창을 열 수 없음, 복귀 주소 거절, 만료 등). message에 네이티브 코드가 있다. */
+  | "NATIVE_FAILED";
 
 /** 문자열 throw 대신 코드를 가진 오류 (code-style.md). */
 export class PouchiError extends Error {

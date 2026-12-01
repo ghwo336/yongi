@@ -7,6 +7,6 @@
     "orientation": "portrait",
     "platforms": ["ios", "android"],
     "userInterfaceStyle": "light",
-    "plugins": ["expo-router", "expo-secure-store", "expo-font", "expo-notifications"]
+    "plugins": ["expo-router", "expo-secure-store", "expo-font", "expo-notifications", "@yongi/pouchi-native"]
   }
 }

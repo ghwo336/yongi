@@ -73,6 +73,18 @@ const shape = {
     /** apps/api/pouchi.env.example (.env.pouchi). POUCHI_ADAPTER=beta8일 때만 필수. */
     POUCHI_TENANT_ID: blank,
     POUCHI_APP_KEY: blank,
+    /** 파우치 API 주소 (리다이렉트 없는 최종 https 주소, 경로 없음). POUCHI_ADAPTER=beta8일 때만 필수. */
+    POUCHI_API_URL: blank,
+    /** 콘솔에 등록한 앱 ID (iOS 번들 ID, Android 패키지 이름). POUCHI_ADAPTER=beta8일 때만 필수. */
+    POUCHI_APP_ID: blank,
+    /** 서명 요청에 붙는 앱 출처 (복귀 URL과 같은 https 출처). POUCHI_ADAPTER=beta8일 때만 필수. */
+    POUCHI_APP_ORIGIN: blank,
+    /** [선택] 서명 카드에 보이는 앱 이름. 비면 "용이". */
+    POUCHI_APP_NAME: blank,
+    /** [선택] 브리지 결과 발급자. 비면 POUCHI_API_URL의 출처. */
+    POUCHI_BRIDGE_ISSUER: blank,
+    /** [선택] 파우치 환경 이름. 비면 sandbox. 키가 다른 환경이면 서버 클라이언트가 연결을 거부한다. */
+    POUCHI_ENVIRONMENT: blank,
     WORKER: z.preprocess(
       (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
       z.enum(["1"], { error: "비우거나 1만 허용" }).optional(),
@@ -99,6 +111,9 @@ export const EnvSchema = z
     if (env.POUCHI_ADAPTER === "beta8") {
       need("POUCHI_TENANT_ID", "POUCHI_ADAPTER=beta8일 때");
       need("POUCHI_APP_KEY", "POUCHI_ADAPTER=beta8일 때");
+      need("POUCHI_API_URL", "POUCHI_ADAPTER=beta8일 때");
+      need("POUCHI_APP_ID", "POUCHI_ADAPTER=beta8일 때");
+      need("POUCHI_APP_ORIGIN", "POUCHI_ADAPTER=beta8일 때");
     }
   });
 
