@@ -57,6 +57,16 @@ describe("aokrw bigint 왕복", () => {
     expect(AokrwStringSchema.safeParse(5).success).toBe(false);
   });
 
+  it("uint256 최댓값을 넘으면 거절 (스키마, 파서, 직렬화)", () => {
+    const over = (UINT256_MAX + 1n).toString();
+    expect(AokrwStringSchema.safeParse(UINT256_MAX.toString()).success).toBe(true);
+    expect(AokrwStringSchema.safeParse(over).success).toBe(false);
+    expect(AokrwStringSchema.safeParse("9".repeat(100)).success).toBe(false);
+    expect(parseAokrw(UINT256_MAX.toString())).toBe(UINT256_MAX);
+    expect(() => parseAokrw(over)).toThrow();
+    expect(() => aokrwToString(UINT256_MAX + 1n)).toThrow();
+  });
+
   it("원과 aokrw 변환: 원 아래는 버린다", () => {
     expect(wonToAokrw(9_000n)).toBe(9_000n * 10n ** 18n);
     expect(aokrwToWon(wonToAokrw(9_000n) + (AOKRW_PER_WON - 1n))).toBe(9_000n);
