@@ -33,14 +33,18 @@ export class UsersService {
    * 파우치 로그인 결과의 지갑으로 사용자를 찾고, 없으면 만든다 (같은 지갑 주소 = 같은 사용자). auth가 부른다.
    * 주소는 소문자로 맞춰 저장한다.
    */
-  async create(input: { displayName: string; walletId: string; walletAddress: Address; tenantId: string }): Promise<{ userId: string; created: boolean; walletAddress: Address }> {
+  async create(input: { displayName: string; walletId: string; walletAddress: Address; tenantId: string; appId?: string }): Promise<{ userId: string; created: boolean; walletAddress: Address }> {
     const walletAddress = input.walletAddress.toLowerCase() as Address;
     const existing = await this.repo.findAccountByWallet(walletAddress);
-    if (existing !== undefined) return { userId: existing.userId, created: false, walletAddress };
+    if (existing !== undefined) {
+      // 로그인한 앱이 바뀌었거나 옛 행에 앱 ID가 없으면 맞춘다 (서명 요청에 이 앱 ID를 넘긴다)
+      if (input.appId !== undefined && existing.appId !== input.appId) await this.repo.setAppId(existing.userId, input.appId);
+      return { userId: existing.userId, created: false, walletAddress };
+    }
     const userId = uuidv7();
     const made = await this.repo.insertWithAccount(
       { id: userId, displayName: input.displayName },
-      { userId, walletId: input.walletId, walletAddress, tenantId: input.tenantId },
+      { userId, walletId: input.walletId, walletAddress, tenantId: input.tenantId, ...(input.appId === undefined ? {} : { appId: input.appId }) },
     );
     if (made) return { userId, created: true, walletAddress };
     // 동시에 같은 지갑이 가입했다: 먼저 만든 쪽이 이긴다
@@ -89,6 +93,13 @@ export class UsersService {
   /** 체인 로그의 지갑 주소로 사용자를 찾는다 (인덱서가 알린 한도, 멈춤 바뀜을 사용자에게 잇는다). 우리 사용자가 아니면 null. */
   async userIdOfWallet(address: string): Promise<string | null> {
     return (await this.repo.findAccountByWalletAnyCase(address))?.userId ?? null;
+  }
+
+  /** 파우치 앱 ID (로그인한 앱). 로그인 때 저장한다. 없으면 undefined (목 파우치, 옛 행). */
+  async pouchiAppIdOf(userId: string): Promise<string | undefined> {
+    const account = await this.repo.findAccount(userId);
+    if (account === undefined) throw new AppError("NOT_FOUND", "지갑이 없다");
+    return account.appId ?? undefined;
   }
 
   /** 파우치 지갑 id (서명 요청을 받을 지갑, `pouchi_accounts.walletId`). 실제 파우치는 서명 요청에 이것이 필수다. */

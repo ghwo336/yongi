@@ -22,5 +22,7 @@ export const pouchiAccounts = pgTable("pouchi_accounts", {
   /** 같은 지갑 주소 = 같은 사용자 (유니크). */
   walletAddress: text("wallet_address").notNull().unique(),
   tenantId: text("tenant_id").notNull(),
+  /** 로그인한 앱(플랫폼)의 파우치 앱 ID. 서명 요청에 같이 넘긴다 (로그인 때 갱신, 옛 행은 비어 있다). */
+  appId: text("app_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

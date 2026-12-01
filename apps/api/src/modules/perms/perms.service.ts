@@ -241,7 +241,8 @@ export class PermsService {
   }
 
   private async sign(userId: string, call: { to: Address; value: bigint; data: `0x${string}` }, title: string, summary: SignStep["summary"]): Promise<SignStep> {
-    return this.payment.buildSign(call, { idempotencyKey: "perms:" + uuidv7(), title, summary, walletId: await this.users.pouchiWalletIdOf(userId) });
+    const appId = await this.users.pouchiAppIdOf(userId);
+    return this.payment.buildSign(call, { idempotencyKey: "perms:" + uuidv7(), title, summary, walletId: await this.users.pouchiWalletIdOf(userId), ...(appId === undefined ? {} : { appId }) });
   }
 }
 

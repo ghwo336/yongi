@@ -44,6 +44,7 @@ export class AuthService implements SessionVerifier {
       walletId: account.walletId,
       walletAddress: account.walletAddress,
       tenantId: account.tenantId,
+      ...(account.appId === undefined ? {} : { appId: account.appId }),
     });
     await this.agents.init(userId, walletAddress);
     const token = randomToken(32);

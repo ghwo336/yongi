@@ -319,7 +319,12 @@ describe("ErrandsService 읽기 (실제 Postgres)", () => {
   it("getDetail: 영수증과 취소 가능 여부 (결제된 waiting_external만)", async () => {
     const receipt = { kind: "pay", amount: "9,500원", title: "t", proofs: ["a"], fromText: "f", toText: "to", atText: "at", txHashShort: "0x12…ab", explorerUrl: "https://x/tx/0x1" };
     const refund = { ...receipt, kind: "refund", amount: "+9,500원" };
-    const paid = await insertErrand(t.db, me, { status: "waiting_external", receiptJson: { pay: receipt, refund } });
+    // 결제 확인 직후(세부 단계가 비어 있음)는 접수를 기다리는 중이라 취소할 수 없다. 접수 결과(accepted)가 나온 뒤에만 취소한다
+    const justPaid = await insertErrand(t.db, me, { status: "waiting_external", receiptJson: { pay: receipt } });
+    expect((await svc.getDetail(me, justPaid)).cancellable).toBe(false);
+    const placing = await insertErrand(t.db, me, { status: "waiting_external", substep: "placing", receiptJson: { pay: receipt } });
+    expect((await svc.getDetail(me, placing)).cancellable).toBe(false);
+    const paid = await insertErrand(t.db, me, { status: "waiting_external", substep: "accepted", receiptJson: { pay: receipt, refund } });
     const detail = await svc.getDetail(me, paid);
     expect(detail.receipt?.kind).toBe("pay");
     expect(detail.refundReceipt?.kind).toBe("refund");

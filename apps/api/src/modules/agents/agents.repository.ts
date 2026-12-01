@@ -17,8 +17,13 @@ export class AgentsRepository {
 
   /** 파우치 지갑 id (서명 요청을 받을 지갑). 없으면 undefined. */
   async pouchiWalletId(userId: string): Promise<string | undefined> {
-    const [row] = await this.db.select({ walletId: pouchiAccounts.walletId }).from(pouchiAccounts).where(eq(pouchiAccounts.userId, userId));
-    return row?.walletId;
+    return (await this.pouchiTarget(userId))?.walletId;
+  }
+
+  /** 서명 요청을 받을 지갑 id와 로그인한 앱 ID. */
+  async pouchiTarget(userId: string): Promise<{ walletId: string; appId?: string } | undefined> {
+    const [row] = await this.db.select({ walletId: pouchiAccounts.walletId, appId: pouchiAccounts.appId }).from(pouchiAccounts).where(eq(pouchiAccounts.userId, userId));
+    return row === undefined ? undefined : { walletId: row.walletId, ...(row.appId === null ? {} : { appId: row.appId }) };
   }
 
   /** 행이 없을 때만 만든다 (처음 로그인). */

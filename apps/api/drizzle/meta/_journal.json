@@ -71,6 +71,13 @@
       "when": 1796121015428,
       "tag": "0009_calls",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796121255000,
+      "tag": "0010_pouchi_app_id_sign_requests",
+      "breakpoints": true
     }
   ]
 }

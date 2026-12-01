@@ -253,7 +253,7 @@ describe("PaymentService", () => {
         { label: "금액", value: "9,000원", tone: "strong", divider: true },
       ]);
       const [req] = pouchi.list();
-      expect(req).toMatchObject({ to: ROUTER, value: 9_000n * WON, idempotencyKey: ref });
+      expect(req).toMatchObject({ to: ROUTER, value: 9_000n * WON, idempotencyKey: expect.stringMatching(new RegExp("^" + ref + ":[0-9a-f]{8}$")) });
       expect(decodeFunctionData({ abi: ERRAND_ROUTER_ABI, data: req?.data as Hex }).functionName).toBe("pay");
     });
 

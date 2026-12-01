@@ -206,7 +206,7 @@ describe("ErrandActionsService (실제 Postgres, 체인은 가짜 전송, 파우
       expect(now).toMatchObject({ status: "running", substep: "signing" });
       expect(now.signRequestId).toBe(step.sign.mode === "request" ? step.sign.requestId : "");
       const req = await pouchi.getSigningRequest(now.signRequestId ?? "");
-      expect(req.idempotencyKey).toBe(errandRefToBytes32(errand.id));
+      expect(req.idempotencyKey).toMatch(new RegExp("^" + errandRefToBytes32(errand.id) + ":[0-9a-f]{8}$"));
       expect(published.some((e) => e.type === "live_card" && e.live.state === "paying" && e.live.title === "점심 들고 오는 중")).toBe(true);
     });
 
@@ -225,7 +225,7 @@ describe("ErrandActionsService (실제 Postgres, 체인은 가짜 전송, 파우
       expect(sign(a)).not.toBeNull();
       if (sign(b) !== null) expect(sign(b)).toEqual(sign(a));
       const req = await pouchi.getSigningRequest((await errands.get(userId, errand.id)).signRequestId ?? "");
-      expect(req.idempotencyKey).toBe(errandRefToBytes32(errand.id));
+      expect(req.idempotencyKey).toMatch(new RegExp("^" + errandRefToBytes32(errand.id) + ":[0-9a-f]{8}$"));
     });
 
     it("남의 심부름은 NOT_FOUND, 다른 심부름의 토큰은 CONSENT_INVALID", async () => {

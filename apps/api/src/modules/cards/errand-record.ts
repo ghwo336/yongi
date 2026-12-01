@@ -67,6 +67,12 @@ export type ErrandRecord = {
   createdAtMs: number;
   /** 파우치 서명 요청 id (길 NA). confirm이 남기고 complete의 판정이 이 요청을 본다. */
   signRequestId?: string | null;
+  /** 이 심부름에 만든 서명 요청 id 모두. */
+  signRequestIds?: string[];
+  /** 마지막으로 낸 확인 카드 (같은 토큰 다시 누름의 첫 결과). */
+  lastCard?: unknown;
+  /** 마지막으로 바뀐 시각 (접수 중에서 멈췄는지 보려고). */
+  updatedAtMs?: number;
 };
 
 export const KIND_ICON: Record<ErrandKind, IconName> = {

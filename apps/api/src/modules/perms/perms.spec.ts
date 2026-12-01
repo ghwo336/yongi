@@ -42,6 +42,7 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
   const usersStub = {
     walletOf: async () => WALLET,
     pouchiWalletIdOf: async () => "wallet-1",
+    pouchiAppIdOf: async (): Promise<string | undefined> => "app-1",
     isServerPaused: async () => serverPaused,
     setServerPaused,
     userIdOfWallet: async (): Promise<string | null> => "u",

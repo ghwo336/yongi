@@ -57,6 +57,9 @@ export function toRecord(row: ErrandRow): ErrandRecord {
     errorCode: row.errorCode,
     createdAtMs: row.createdAt.getTime(),
     signRequestId: row.signRequestId,
+    signRequestIds: Array.isArray(row.signRequestIds) ? (row.signRequestIds as string[]) : [],
+    lastCard: row.lastCardJson,
+    updatedAtMs: row.updatedAt.getTime(),
   };
 }
 
@@ -101,10 +104,25 @@ export class ErrandsService {
     const event = ErrandEventSchema.parse(rawEvent);
     const outcome = await this.repo.withLockedErrand(errandId, async (row, tx) => {
       if (row === undefined) throw new AppError("NOT_FOUND", "심부름이 없다");
-      if (event.txHash !== undefined && event.logIndex !== undefined && (await this.repo.eventExists(tx, event.txHash, event.logIndex))) {
-        return { row, changed: null as ErrandChangedEvent | null, applied: false };
-      }
       const from = row.status as ErrandStatus;
+      const prior = event.txHash !== undefined && event.logIndex !== undefined ? await this.repo.findChainEvent(tx, event.txHash, event.logIndex) : undefined;
+      if (prior !== undefined) {
+        // 같은 로그는 한 번만 적용된다. 예외: 표 밖 상태라 기록만 해 둔 사건은 심부름이 받을 수 있는 상태가 되면 그때 이동을 적용한다
+        // (아니면 돈이 나간 심부름이 그 뒤로 영영 결제된 줄 모르고 서명 중에 남는다)
+        const recordedOnly = prior.errandId === errandId && prior.type === event.type && (prior.payloadJson as { recordedOnly?: boolean } | null)?.recordedOnly === true;
+        const later = recordedOnly ? resolveTransition(from, { kind: row.kind as ErrandKind, substep: row.substep, event }) : null;
+        if (later === null) return { row, changed: null as ErrandChangedEvent | null, applied: false };
+        const leaves = later.to !== "blocked" && later.to !== "failed";
+        const updated = await this.repo.promoteRecorded(tx, errandId, prior.id, {
+          status: later.to,
+          substep: later.substep,
+          errorCode: leaves ? null : (event.code ?? null),
+          ...(event.type === "paid" && event.txHash !== undefined ? { txHash: event.txHash } : {}),
+          from,
+          payload: { ...(event.payload ?? {}), ...(event.substep === undefined ? {} : { substep: event.substep }) },
+        });
+        return { row: updated, applied: true, changed: { errandId, userId: row.userId, from, to: later.to, eventType: event.type, substep: later.substep } as ErrandChangedEvent | null };
+      }
       const resolved = resolveTransition(from, { kind: row.kind as ErrandKind, substep: row.substep, event });
       const eventRow = {
         id: uuidv7(),
@@ -123,7 +141,7 @@ export class ErrandsService {
         }
         // 체인이 원본이다: 상태는 두고 기록하고 운영 알림
         this.logger.error("운영 알림: 표 밖 상태에 온 체인 사건 " + event.type + " (상태 " + from + ", 심부름 " + errandId + ")");
-        await this.repo.recordOnly(tx, { ...eventRow, toStatus: from });
+        await this.repo.recordOnly(tx, { ...eventRow, payloadJson: { ...eventRow.payloadJson, recordedOnly: true }, toStatus: from });
         return { row, changed: null as ErrandChangedEvent | null, applied: true };
       }
       const leavesTrouble = resolved.to !== "blocked" && resolved.to !== "failed";
@@ -164,6 +182,16 @@ export class ErrandsService {
   /** 서명 요청 id를 남긴다 (confirm). */
   async setSignRequest(errandId: string, requestId: string): Promise<void> {
     await this.repo.setSignRequest(errandId, requestId);
+  }
+
+  /** 마지막으로 낸 확인 카드를 남긴다 (같은 토큰 다시 누름이 첫 결과를 같은 카드로 돌려준다). */
+  async setLastCard(errandId: string, card: unknown): Promise<void> {
+    await this.repo.setLastCard(errandId, card);
+  }
+
+  /** 멈춘 접수(placing)를 이어받을 자리를 잡는다: `staleBefore`보다 오래 안 바뀐 것만, 한 쪽만. */
+  async reclaimPlacement(errandId: string, staleBefore: Date): Promise<boolean> {
+    return this.repo.reclaimPlacing(errandId, staleBefore);
   }
 
   /** 견적을 새로 적는다 (가격이 바뀌었을 때). 금액 칸도 같이. */
@@ -210,7 +238,8 @@ export class ErrandsService {
       ...(parsed.pay === undefined ? {} : { receipt: parsed.pay }),
       ...(parsed.refund === undefined ? {} : { refundReceipt: parsed.refund }),
       // 접수 중(placing)에는 취소하지 않는다: 접수와 취소가 엇갈려 가게에는 주문이 있는데 취소만 된 상태가 생기지 않게 한다
-      cancellable: row.status === "waiting_external" && row.substep !== "cancel_requested" && row.substep !== "placing" && parsed.pay !== undefined,
+      // 세부 단계가 비어 있으면(결제 확인 직후, 접수 자리를 잡기 전) 접수 중으로 본다: 접수 결과가 나온 뒤에만 취소한다
+      cancellable: row.status === "waiting_external" && row.substep !== null && row.substep !== "cancel_requested" && row.substep !== "placing" && parsed.pay !== undefined,
     };
   }
 
