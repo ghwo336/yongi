@@ -43,9 +43,12 @@ const TABLE: Row[] = [
   { event: "info_asked", from: "planning", to: "needs_info" },
   { event: "info_answered", from: "needs_info", to: "planning" },
   ...(["draft", "planning", "awaiting_confirm", "blocked", "failed"] as const).map((from): Row => ({ event: "card_issued", from, to: "awaiting_confirm" })),
-  { event: "card_issued", from: "waiting_external", to: "awaiting_confirm", kind: "sell" },
+  { event: "card_issued", from: "waiting_external", to: "awaiting_confirm", kind: "sell", substep: "matched" },
+  { event: "card_issued", from: "waiting_external", to: "awaiting_confirm", kind: "buy", substep: "matched" },
   { event: "consent_used", from: "awaiting_confirm", to: "running" },
   { event: "consent_used", from: "failed", to: "running" },
+  ...(["reservation", "subscription_charge", "train", "buy"] as const).map((kind): Row => ({ event: "consent_used", from: "failed", to: "running", kind })),
+  { event: "consent_used", from: "awaiting_confirm", to: "running", kind: "call_shop" },
   { event: "call_scheduled", from: "awaiting_confirm", to: "waiting_external", kind: "call_shop", after: "call_scheduled" },
   { event: "call_started", from: "waiting_external", to: "running", kind: "call_shop", substep: "call_scheduled" },
   { event: "blocked", from: "awaiting_confirm", to: "blocked", send: CODE },
@@ -151,6 +154,25 @@ describe("ErrandsService 이동표 (실제 Postgres)", () => {
     }
     expect(bad).toEqual([]);
     expect(logs).toHaveBeenCalled();
+    logs.mockRestore();
+  });
+
+  it("실패한 카드를 다시 누르는 길(failed -> running)은 결제만: 전화, 판매자(sell) 심부름은 예외", async () => {
+    const logs = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    for (const kind of ["call_shop", "call_refund", "sell"] as const) {
+      const id = await seed("failed", kind);
+      await expect(svc.applyEvent(id, evt("consent_used")), kind).rejects.toMatchObject({ code: "INTERNAL" });
+      expect(await stateOf(id)).toBe("failed");
+    }
+    logs.mockRestore();
+  });
+
+  it("waiting_external에서 카드를 새로 내는 것은 중고 성사 카드(세부 단계 matched)만", async () => {
+    const logs = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    for (const [kind, substep] of [["sell", null], ["sell", "listed"], ["buy", "wanting"], ["order", "matched"], ["order", null]] as const) {
+      const id = await seed("waiting_external", kind, substep);
+      await expect(svc.applyEvent(id, evt("card_issued")), kind + "/" + String(substep)).rejects.toMatchObject({ code: "INTERNAL" });
+    }
     logs.mockRestore();
   });
 

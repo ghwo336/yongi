@@ -18,6 +18,8 @@ export type TransitionRule = {
 };
 
 const MARKET_KINDS: readonly ErrandKind[] = ["sell", "buy"];
+/** 돈이 나가는 종류 (결제 심부름). 실패한 카드를 다시 누르는 길(failed -> running)은 결제만이다. */
+const PAYMENT_KINDS: readonly ErrandKind[] = ["order", "reservation", "subscription_charge", "train", "buy"];
 const CALL_KINDS: readonly ErrandKind[] = ["call_shop", "call_refund"];
 const isMarket = ({ kind }: { kind: ErrandKind }): boolean => MARKET_KINDS.includes(kind);
 const isCall = ({ kind }: { kind: ErrandKind }): boolean => CALL_KINDS.includes(kind);
@@ -33,11 +35,16 @@ export const TRANSITIONS: Readonly<Record<ErrandEventType, TransitionRule | null
   info_answered: { from: ["needs_info"], to: "planning" },
   card_issued: {
     from: ["draft", "planning", "awaiting_confirm", "blocked", "failed", "waiting_external"],
-    // waiting_external에서는 중고 성사 카드(matched)만
-    when: (c) => c.from !== "waiting_external" || isMarket(c),
+    // waiting_external에서는 중고 성사 카드(세부 단계 matched)만
+    when: (c) => c.from !== "waiting_external" || (isMarket(c) && c.substep === "matched"),
     to: "awaiting_confirm",
   },
-  consent_used: { from: ["awaiting_confirm", "failed"], to: "running" },
+  consent_used: {
+    from: ["awaiting_confirm", "failed"],
+    // failed에서 같은 카드를 다시 누르는 길은 결제만 (전화는 실패하면 새 심부름)
+    when: (c) => c.from === "awaiting_confirm" || PAYMENT_KINDS.includes(c.kind),
+    to: "running",
+  },
   call_scheduled: { from: ["awaiting_confirm"], when: isCall, to: "waiting_external", substep: () => CALL_SCHEDULED },
   call_started: { from: ["waiting_external"], when: (c) => isCall(c) && c.substep === CALL_SCHEDULED, to: "running" },
   blocked: {
