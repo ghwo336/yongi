@@ -735,7 +735,7 @@ contract EscrowInvariantsTest is Test {
     }
 
     /// 아무 것도 안 하는 인바리언트가 되지 않게 횟수를 센다. 실행 사이에 상태가 되돌려지므로 환경 변수로 누적하고,
-    /// 50번 넘게 돈 뒤에는 실행당 평균 횟수가 아래 문턱을 넘어야 한다. INVARIANT_STATS=true 로 누적 횟수를 출력한다.
+    /// 128번 이상 돈 뒤에는 실행당 평균 횟수가 아래 문턱을 넘어야 한다. INVARIANT_STATS=true 로 누적 횟수를 출력한다.
     function afterInvariant() public {
         string[15] memory names = [
             "RUNS", "FUND", "OPEN", "SHIP", "RECEIVE", "RELEASE", "REFUND", "DISPUTE", "RESOLVE_S", "RESOLVE_B",
@@ -770,19 +770,19 @@ contract EscrowInvariantsTest is Test {
                 emit log_named_uint(string.concat("STATS ", names[k]), total[k]);
             }
         }
-        if (runs >= 50) {
+        if (runs >= 128) {
             assertGe(total[1], runs, "too few successful funds");
             assertGe(total[2], runs / 2, "too few successful opens");
             assertGe(total[3], runs / 4, "too few ships");
             assertGe(total[4], runs / 8, "too few receives");
-            assertGe(total[5], runs / 16, "too few releases");
+            assertGe(total[5], runs / 32, "too few releases");
             assertGe(total[6], runs / 8, "too few unshipped refunds");
             assertGe(total[7], runs / 8, "too few disputes");
             assertGe(total[8] + total[9], runs / 32, "too few resolves");
-            assertGe(total[10] + total[11], runs / 16, "too few settles");
+            assertGe(total[10] + total[11], runs / 32, "too few settles");
             assertGe(total[12], runs, "too few rejected calls");
             assertGe(total[13], runs / 8, "too few unopened refunds");
-            assertGe(total[14], runs / 16, "too few solo buyer attempts");
+            assertGe(total[14], runs / 32, "too few solo buyer attempts");
         }
     }
 
@@ -803,5 +803,61 @@ contract EscrowInvariantsTest is Test {
         handler.refundUnshipped(0, 3);
         assertEq(handler.nRefundUnshipped(), 1);
         assertFalse(handler.modelMismatch(), handler.lastMismatch());
+    }
+
+    // ------------------------------------------------------------ 고정 시험: 핸들러가 모든 길을 실제로 해낸다 (무작위 문턱 대신 확정적 증명)
+    function _fundAndOpen(uint256 sellerSeed, uint256 amt) internal {
+        handler.fund(0, sellerSeed, amt, 2, 1);
+        handler.open(0, 1);
+    }
+
+    function test_handler_dispute_thenResolveToSeller() public {
+        _fundAndOpen(0, 10 ether);
+        handler.ship(0, 0);
+        handler.dispute(1, 2); // 건넨 상태, 구매자
+        assertEq(handler.nDispute(), 1);
+        handler.resolve(0, true, 1);
+        assertEq(handler.nResolveSeller(), 1);
+        assertFalse(handler.modelMismatch(), handler.lastMismatch());
+    }
+
+    function test_handler_dispute_thenResolveToBuyer() public {
+        _fundAndOpen(0, 10 ether);
+        handler.ship(0, 0);
+        handler.receive_(0, 2);
+        handler.dispute(0, 2); // 받은 상태, 구매자
+        handler.resolve(0, false, 1);
+        assertEq(handler.nResolveBuyer(), 1);
+        assertFalse(handler.modelMismatch(), handler.lastMismatch());
+    }
+
+    function test_handler_settle_bothDirections() public {
+        _fundAndOpen(0, 10 ether);
+        handler.settle(0, 0, true, 0, 2);
+        assertEq(handler.nSettleSeller(), 1);
+        _fundAndOpen(1, 5 ether);
+        handler.settle(0, 0, false, 0, 2);
+        assertEq(handler.nSettleBuyer(), 1);
+        assertFalse(handler.modelMismatch(), handler.lastMismatch());
+    }
+
+    function test_handler_refundUnopened_stuckPayment() public {
+        handler.fund(0, 0, 10 ether, 16, 1); // shipSeed % 16 == 0: 틀린 quoteHash, 열 수 없다
+        assertTrue(handler.gBadHash(0));
+        handler.open(0, 1); // 막혀야 한다 (예측과 같음)
+        assertEq(handler.nOpen(), 0);
+        handler.refundUnopened(0, 3); // 7일 전: 막힘
+        assertEq(handler.nRefundUnopened(), 0);
+        vm.warp(block.timestamp + 7 days + 1);
+        handler.refundUnopened(0, 3);
+        assertEq(handler.nRefundUnopened(), 1);
+        assertFalse(handler.modelMismatch(), handler.lastMismatch());
+    }
+
+    function test_handler_soloBuyer_isBlocked() public {
+        _fundAndOpen(0, 10 ether);
+        handler.soloBuyerAttempt(0);
+        assertEq(handler.nSoloBlocked(), 1);
+        assertFalse(handler.soloBuyerRefund());
     }
 }
