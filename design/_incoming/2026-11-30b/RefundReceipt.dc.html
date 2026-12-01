@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>환불 영수증</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1E2320}
+button{font-family:inherit;cursor:pointer}
+
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #FFFFFF; font-family: 'IBM Plex Sans KR', sans-serif; color: #1E2320; display: flex; flex-direction: column; position: relative; overflow: hidden">
+<header style="padding: 52px 8px 0; display: flex; align-items: center; gap: 4px; min-height: 44px"><a href="Detail.dc.html" aria-label="뒤로" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1E2320" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5 8 12l7 7"></path></svg></a><span style="font-size: 17px; font-weight: 600">영수증</span></header><div style="flex-grow: 1; padding: 16px 20px 0; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0 4px">
+<span style="width: 52px; height: 52px; border-radius: 26px; background: #FBE6EE; display: flex; align-items: center; justify-content: center"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#B03A64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"></path></svg></span>
+<span style="font-size: 14px; color: #5D6660">마루 체인이 확인한 환불</span>
+<span style="font-size: 30px; font-weight: 700; letter-spacing: -0.5px; color: #1E7A4C">+20,000원</span>
+<span style="font-size: 14px">강남 화로 보증금 돌려받음</span></div>
+<div style="background: #F2F3F5; border-radius: 20px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px"><div style="display: flex; align-items: center; gap: 10px; font-size: 14px"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="flex-shrink: 0"><circle cx="8" cy="8" r="8" fill="#B03A64"></circle><path d="M4.6 8.2 7 10.5l4.4-4.6" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>보낸 곳: 예약 서비스</div><div style="display: flex; align-items: center; gap: 10px; font-size: 14px"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="flex-shrink: 0"><circle cx="8" cy="8" r="8" fill="#B03A64"></circle><path d="M4.6 8.2 7 10.5l4.4-4.6" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>받은 곳: 내 지갑</div><div style="display: flex; align-items: center; gap: 10px; font-size: 14px"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="flex-shrink: 0"><circle cx="8" cy="8" r="8" fill="#B03A64"></circle><path d="M4.6 8.2 7 10.5l4.4-4.6" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>결제했던 기록과 같은 심부름</div></div>
+<div style="display: flex; flex-direction: column; gap: 10px; padding: 0 4px"><div style="display: flex; justify-content: space-between; gap: 12px; font-size: 14px; line-height: 20px"><span style="color: #5D6660; flex-shrink: 0">보낸 곳</span><span style="font-weight: 400; color: #1E2320; text-align: right">예약 서비스 0x3f1a…9c20</span></div><div style="display: flex; justify-content: space-between; gap: 12px; font-size: 14px; line-height: 20px"><span style="color: #5D6660; flex-shrink: 0">받은 곳</span><span style="font-weight: 400; color: #1E2320; text-align: right">내 지갑 0x9c2e…41ab</span></div><div style="display: flex; justify-content: space-between; gap: 12px; font-size: 14px; line-height: 20px"><span style="color: #5D6660; flex-shrink: 0">시간</span><span style="font-weight: 400; color: #1E2320; text-align: right">12월 2일 오전 11:05</span></div><div style="display: flex; justify-content: space-between; gap: 12px; font-size: 14px; line-height: 20px"><span style="color: #5D6660; flex-shrink: 0">기록 번호</span><span style="font-weight: 400; color: #1E2320; text-align: right">0x2c9e…7f31</span></div></div>
+</div>
+<div style="padding: 12px 20px 40px"><a href="#" style="text-decoration: none; height: 52px; border-radius: 26px; background: #1E2320; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600">마루 탐색기에서 보기</a></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

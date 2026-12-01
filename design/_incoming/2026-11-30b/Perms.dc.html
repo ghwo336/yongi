@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>내 권한</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1E2320}
+button{font-family:inherit;cursor:pointer}
+
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #FFFFFF; font-family: 'IBM Plex Sans KR', sans-serif; color: #1E2320; display: flex; flex-direction: column; position: relative; overflow: hidden">
+<header style="padding: 62px 20px 0; display: flex; align-items: flex-end; justify-content: space-between"><h1 style="margin: 0; font-size: 26px; line-height: 34px; font-weight: 700; letter-spacing: -0.4px">내 권한</h1><button style="height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid #E6E8EB; background: #FFFFFF; font-size: 13px; font-weight: 600">모두 멈추기</button></header>
+<p style="margin: 6px 20px 0; font-size: 14px; color: #5D6660">서비스마다 꽃용이가 쓸 수 있는 돈이에요.</p>
+<div style="flex-grow: 1; padding: 18px 20px 110px; display: flex; flex-direction: column; gap: 10px; overflow: hidden">
+<div style="background: #F2F3F5; border-radius: 20px; padding: 14px 14px 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 12px"><span style="width: 40px; height: 40px; border-radius: 12px; background: #FFFFFF; display: flex; align-items: center; justify-content: center; flex-shrink: 0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1E2320" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14" rx="2.5"></rect><path d="M8 3.5v4M16 3.5v4M4 10h16"></path></svg></span>
+<span style="flex-grow: 1; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 15px; font-weight: 600">예약 서비스</span><span style="font-size: 12px; color: #5D6660">12월 7일까지</span></span><button role="switch" aria-checked="true" aria-label="예약 서비스 권한" style="width: 52px; height: 32px; border-radius: 16px; border: 0; padding: 3px; background: #B03A64; display: flex; justify-content: flex-end; flex-shrink: 0"><span style="width: 26px; height: 26px; border-radius: 13px; background: #FFFFFF; box-shadow: 0 1px 3px rgba(0,0,0,.2)"></span></button></div>
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 0 2px">
+<div style="display: flex; justify-content: space-between; font-size: 13px"><span>20,000원 씀</span><span style="color: #5D6660">150,000원까지</span></div>
+<div style="height: 6px; border-radius: 3px; background: #DCDFE3"><div style="width: 13%; height: 6px; border-radius: 3px; background: #B03A64"></div></div>
+<span style="font-size: 12px; color: #5D6660">한 번에 5만 원까지</span>
+</div></div>
+<div style="background: #F2F3F5; border-radius: 20px; padding: 14px 14px 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 12px"><span style="width: 40px; height: 40px; border-radius: 12px; background: #FFFFFF; display: flex; align-items: center; justify-content: center; flex-shrink: 0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1E2320" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1 12H6z"></path><path d="M9 8V6.5a3 3 0 0 1 6 0V8"></path></svg></span>
+<span style="flex-grow: 1; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 15px; font-weight: 600">주문 서비스</span><span style="font-size: 12px; color: #5D6660">12월 5일까지</span></span><button role="switch" aria-checked="true" aria-label="주문 서비스 권한" style="width: 52px; height: 32px; border-radius: 16px; border: 0; padding: 3px; background: #B03A64; display: flex; justify-content: flex-end; flex-shrink: 0"><span style="width: 26px; height: 26px; border-radius: 13px; background: #FFFFFF; box-shadow: 0 1px 3px rgba(0,0,0,.2)"></span></button></div>
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 0 2px">
+<div style="display: flex; justify-content: space-between; font-size: 13px"><span>9,500원 씀</span><span style="color: #5D6660">100,000원까지</span></div>
+<div style="height: 6px; border-radius: 3px; background: #DCDFE3"><div style="width: 10%; height: 6px; border-radius: 3px; background: #B03A64"></div></div>
+<span style="font-size: 12px; color: #5D6660">한 번에 3만 원까지</span>
+</div></div>
+<div style="background: #F2F3F5; border-radius: 20px; padding: 14px 14px 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 12px"><span style="width: 40px; height: 40px; border-radius: 12px; background: #FFFFFF; display: flex; align-items: center; justify-content: center; flex-shrink: 0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1E2320" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z"></path><path d="M16 10.5h1.5a2.5 2.5 0 0 1 0 5H16"></path><path d="M9 3.5v2.5M12 3.5v2.5"></path></svg></span>
+<span style="flex-grow: 1; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 15px; font-weight: 600">커피 구독</span><span style="font-size: 12px; color: #5D6660">매주 월요일</span></span><button role="switch" aria-checked="true" aria-label="커피 구독 권한" style="width: 52px; height: 32px; border-radius: 16px; border: 0; padding: 3px; background: #B03A64; display: flex; justify-content: flex-end; flex-shrink: 0"><span style="width: 26px; height: 26px; border-radius: 13px; background: #FFFFFF; box-shadow: 0 1px 3px rgba(0,0,0,.2)"></span></button></div>
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 0 2px">
+<div style="display: flex; justify-content: space-between; font-size: 13px"><span>4,500원 씀</span><span style="color: #5D6660">4,500원까지</span></div>
+<div style="height: 6px; border-radius: 3px; background: #DCDFE3"><div style="width: 100%; height: 6px; border-radius: 3px; background: #B03A64"></div></div>
+<span style="font-size: 12px; color: #5D6660">다음 결제 12월 7일</span>
+</div></div>
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 0; font-size: 13px; color: #5D6660"><span>쇼핑 서비스, 11월 28일에 끝남</span><a href="#" style="color: #1E2320; font-weight: 600; min-height: 32px; display: flex; align-items: center">다시 받기</a></div>
+<p style="margin: 0; padding: 0 4px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: #5D6660"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5D6660" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"></path></svg>끄거나 바꾸면 파우치에서 한 번 승인해요. 끝나는 날이 지나면 저절로 멈춰요.</p>
+</div>
+<nav aria-label="메뉴" style="position: absolute; left: 0; right: 0; bottom: 26px; display: flex; justify-content: center">
+<div style="display: flex; gap: 6px; padding: 4px; border-radius: 26px; background: #FFFFFF; border: 1px solid #E6E8EB; box-shadow: 0 4px 16px rgba(30,35,32,.08)"><a href="Main.dc.html" aria-label="대화" style="width: 48px; height: 44px; border-radius: 22px; background: transparent; display: flex; align-items: center; justify-content: center"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#5D6660" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 3.5V17A2.5 2.5 0 0 1 4 14.5z"></path></svg></a><a href="Errands.dc.html" aria-label="심부름 내역" style="width: 48px; height: 44px; border-radius: 22px; background: transparent; display: flex; align-items: center; justify-content: center"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#5D6660" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7c0-2 1.8-3 4-3s4 1 4 3"></path><path d="M5.5 9.5C5.5 8 6.7 7 8 7h8c1.3 0 2.5 1 2.5 2.5L20 18a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 18z"></path></svg></a><a href="Perms.dc.html" aria-label="내 권한" aria-current="page" style="width: 48px; height: 44px; border-radius: 22px; background: #1E2320; display: flex; align-items: center; justify-content: center"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"></path></svg></a><a href="Me.dc.html" aria-label="나" style="width: 48px; height: 44px; border-radius: 22px; background: transparent; display: flex; align-items: center; justify-content: center"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#5D6660" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"></circle><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"></path></svg></a></div>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

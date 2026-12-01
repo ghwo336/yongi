@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>권한 고치기</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1E2320}
+button{font-family:inherit;cursor:pointer}
+
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #FFFFFF; font-family: 'IBM Plex Sans KR', sans-serif; color: #1E2320; display: flex; flex-direction: column; position: relative; overflow: hidden">
+<header style="padding: 52px 8px 0; display: flex; align-items: center; gap: 4px; min-height: 44px"><a href="Perms.dc.html" aria-label="뒤로" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1E2320" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5 8 12l7 7"></path></svg></a><span style="font-size: 17px; font-weight: 600"></span></header><div style="flex-grow: 1; padding: 8px 20px 0; display: flex; flex-direction: column; gap: 18px">
+<div style="display: flex; align-items: center; gap: 12px"><span style="width: 44px; height: 44px; border-radius: 12px; background: #F2F3F5; display: flex; align-items: center; justify-content: center; flex-shrink: 0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1E2320" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14" rx="2.5"></rect><path d="M8 3.5v4M16 3.5v4M4 10h16"></path></svg></span><h1 style="margin: 0; font-size: 22px; font-weight: 700">예약 서비스</h1></div>
+<label style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 13px; font-weight: 600; color: #5D6660">한 번에 쓸 돈</span><input type="text" value="50,000원" style="height: 52px; border-radius: 16px; border: 1px solid #E6E8EB; background: #F2F3F5; padding: 0 16px; font-family: inherit; font-size: 17px; font-weight: 600; color: #1E2320; outline: none"></label><label style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 13px; font-weight: 600; color: #5D6660">합쳐서 쓸 돈</span><input type="text" value="150,000원" style="height: 52px; border-radius: 16px; border: 1px solid #E6E8EB; background: #F2F3F5; padding: 0 16px; font-family: inherit; font-size: 17px; font-weight: 600; color: #1E2320; outline: none"><span style="font-size: 12px; color: #5D6660">지금까지 20,000원 씀</span></label><div style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 13px; font-weight: 600; color: #5D6660">합쳐서 세는 기간</span><div style="display: flex; gap: 8px" role="radiogroup" aria-label="합쳐서 세는 기간"><span style="flex: 1 1 0; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; background: #FFFFFF; border: 1px solid #E6E8EB; color: #1E2320">하루</span><span style="flex: 1 1 0; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; background: #1E2320; color: #FFFFFF">7일</span><span style="flex: 1 1 0; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; background: #FFFFFF; border: 1px solid #E6E8EB; color: #1E2320">30일</span></div></div><label style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 13px; font-weight: 600; color: #5D6660">끝나는 날</span><input type="text" value="12월 7일까지" style="height: 52px; border-radius: 16px; border: 1px solid #E6E8EB; background: #F2F3F5; padding: 0 16px; font-family: inherit; font-size: 17px; font-weight: 600; color: #1E2320; outline: none"></label>
+<p style="margin: 0; display: flex; gap: 8px; font-size: 13px; line-height: 19px; color: #5D6660"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5D6660" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"></path></svg><span>저장하면 파우치에서 한 번 승인해요. 올리든 내리든 같아요.</span></p>
+</div>
+<div style="padding: 12px 20px 40px; display: flex; flex-direction: column; gap: 4px"><a href="Perms.dc.html" style="text-decoration: none; height: 52px; border-radius: 26px; background: #1E2320; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600">저장</a><a href="#" style="text-decoration: none; height: 44px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #B42318">이 권한 끄기</a></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

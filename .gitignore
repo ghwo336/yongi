@@ -1,0 +1,24 @@
+# 위키와 결정 문서는 git 밖에서 따로 관리한다. 절대 지우지 않는다 (CLAUDE.md 절대 규칙 -1)
+docs/
+/docs
+
+node_modules/
+.expo/
+dist/
+build/
+*.log
+.DS_Store
+
+# 비밀: 절대 커밋하지 않는다 (docs/wiki/ops/secrets.md)
+.env
+.env.*
+!.env.example
+!**/.env*.example
+**/.env.call
+**/.env.pouchi
+**/.env.escrow
+seed/.keys/
+*.p8
+*.pem
+google-services.json
+GoogleService-Info.plist
