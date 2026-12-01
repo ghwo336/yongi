@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AppError } from "../errors/app-error";
 import { AOKRW_PER_WON } from "../money";
 import {
   CALL_HOURS_KST,
@@ -67,6 +68,15 @@ describe("배포 파일", () => {
     const d = parseDeployment(raw, { chainId: TESTNET.chainId, profile: "testnet" });
     expect(d.contracts.errandRouter).toBe(ADDR);
     expect(() => parseDeployment(raw, { chainId: 1, profile: "testnet" })).toThrow();
+    for (const bad of [() => parseDeployment(raw, { chainId: 1, profile: "testnet" }), () => parseDeployment({ ...raw, chainId: "x" }, { chainId: 1, profile: "testnet" })]) {
+      try {
+        bad();
+        expect.unreachable();
+      } catch (e) {
+        expect(e).toBeInstanceOf(AppError);
+        expect((e as AppError).code).toBe("INTERNAL");
+      }
+    }
     expect(() => parseDeployment({ ...raw, contracts: { errandRouter: "0x12" } }, { chainId: TESTNET.chainId, profile: "testnet" })).toThrow();
   });
 

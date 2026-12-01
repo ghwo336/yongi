@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AppError } from "../../errors/app-error";
 import { AddressSchema, Hex32Schema } from "../../hex";
 
 /**
@@ -24,9 +25,14 @@ export function deploymentFileName(chainId: number, profile: string): string {
 
 /** 파일 내용을 읽고, 파일 이름이 가리키는 체인과 프로필이 안쪽 값과 같은지 본다. */
 export function parseDeployment(raw: unknown, expected: { chainId: number; profile: string }): Deployment {
-  const parsed = DeploymentSchema.parse(raw);
+  // 배포 파일은 사람이 만든 설정이라 잘못되면 서버 쪽 문제다 (INTERNAL, 사용자 입력 아님).
+  const result = DeploymentSchema.safeParse(raw);
+  if (!result.success) {
+    throw new AppError("INTERNAL", "배포 파일 모양이 맞지 않는다", { cause: result.error });
+  }
+  const parsed = result.data;
   if (parsed.chainId !== expected.chainId || parsed.profile !== expected.profile) {
-    throw new Error("배포 파일의 chainId 또는 profile이 파일 이름과 다르다");
+    throw new AppError("INTERNAL", "배포 파일의 chainId 또는 profile이 파일 이름과 다르다");
   }
   return parsed;
 }
