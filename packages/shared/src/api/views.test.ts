@@ -95,7 +95,7 @@ describe("화면 모양 왕복", () => {
   it("지갑, 알림, 서비스, 연결, 깨우기", () => {
     const wallet = {
       balance: "12000000000000000000000", balanceText: "12,000원", address: "0x" + "ab".repeat(20) as `0x${string}`, addressShort: "0xabab…abab",
-      recent: [{ title: "김밥", at: "어제", amount: "9,000원", direction: "out" as const, txHash: "0x" + "cd".repeat(32) }],
+      recent: [{ title: "김밥", at: "어제", amount: "9,000원", direction: "out" as const, txHash: ("0x" + "cd".repeat(32)) as `0x${string}` }],
       faucet: { amountText: "10,000원", afterText: "22,000원" },
     };
     expect(roundTrip(WalletViewSchema, wallet)).toEqual(wallet);

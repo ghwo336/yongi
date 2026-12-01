@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { FactLineSchema } from "../domain/fact-line";
 import { ErrandKind, ErrandStatus, Species, WakeStepId } from "../domain/status";
-import { AddressSchema } from "../hex";
+import { AddressSchema, Hex32Schema } from "../hex";
 import { AokrwStringSchema } from "../money";
 import { CardButtonSchema, ConfirmCardSchema, IconNameSchema, SignStepSchema, TrainSchema } from "./card";
 import { PeerLineSchema } from "./market";
@@ -148,7 +148,7 @@ export const WalletTxSchema = z.object({
   at: z.string(),
   amount: z.string(),
   direction: z.enum(["in", "out"]),
-  txHash: z.string().optional(),
+  txHash: Hex32Schema.optional(),
 });
 export type WalletTx = z.infer<typeof WalletTxSchema>;
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Species, WakeStepId } from "../domain/status";
+import { Hex32Schema } from "../hex";
 import { SignResultBodySchema, SignStepSchema } from "./card";
 import { E164Schema } from "./internal";
 import { IdParamsSchema, json, noContent } from "./route";
@@ -77,7 +78,7 @@ export const ACCOUNT_ROUTES = {
   },
   walletGet: { server: "api", method: "GET", path: "/wallet", auth: "session", response: json(WalletViewSchema) },
   /** 테스트넷만. 금액은 서버 설정. 마루 faucet이 사용자 주소로 바로 보낸다 (서버는 돈을 거치지 않는다). */
-  walletFaucet: { server: "api", method: "POST", path: "/wallet/faucet", auth: "session", response: json(z.object({ txHash: z.string().min(1) })) },
+  walletFaucet: { server: "api", method: "POST", path: "/wallet/faucet", auth: "session", response: json(z.object({ txHash: Hex32Schema })) },
   servicesList: { server: "api", method: "GET", path: "/services", auth: "session", response: json(z.object({ services: z.array(ServiceViewSchema) })) },
   connectionsList: { server: "api", method: "GET", path: "/connections", auth: "session", response: json(z.object({ connections: z.array(ConnectionViewSchema) })) },
   connectionsGoogleExchange: {

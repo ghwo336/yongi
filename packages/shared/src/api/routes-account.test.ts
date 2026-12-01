@@ -44,10 +44,17 @@ describe("계정 경로 요청과 응답", () => {
   });
 
   it("complete 본문은 { result: SignResult }", () => {
-    const body = { result: { resultHandle: "h", txHash: "0x1" } };
+    const body = { result: { resultHandle: "h", txHash: ("0x" + "ab".repeat(32)) as `0x${string}` } };
     expect(roundTrip(ACCOUNT_ROUTES.agentWakeComplete.body, body)).toEqual(body);
     expect(roundTrip(ACCOUNT_ROUTES.meDelete.body, body)).toEqual(body);
     expect(ACCOUNT_ROUTES.agentWakeComplete.body.safeParse({ txHash: "0x1" }).success).toBe(false);
+    expect(ACCOUNT_ROUTES.agentWakeComplete.body.safeParse({ result: { txHash: "0x1" } }).success).toBe(false);
+  });
+
+  it("faucet 응답과 지갑 내역의 txHash는 32바이트 해시", () => {
+    const faucet = ACCOUNT_ROUTES.walletFaucet.response.schema;
+    expect(faucet.safeParse({ txHash: "0x" + "cd".repeat(32) }).success).toBe(true);
+    expect(faucet.safeParse({ txHash: "0xabc" }).success).toBe(false);
   });
 
   it("푸시 토큰 플랫폼, 알림 설정 일부 수정", () => {

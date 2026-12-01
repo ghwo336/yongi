@@ -2,6 +2,7 @@ import { z } from "zod";
 import { FactLineSchema } from "../domain/fact-line";
 import { ICON_NAMES } from "../domain/icons";
 import { SignInstructionSchema } from "../events/sign";
+import { Hex32Schema } from "../hex";
 import { MarketCardPartSchema } from "./market";
 
 export const IconNameSchema = z.enum(ICON_NAMES);
@@ -127,7 +128,7 @@ export type SignStep = z.infer<typeof SignStepSchema>;
 /** 모든 complete 경로의 body는 `{ result: SignResult }`. 해시는 증거가 아니라 찾는 길일 뿐이다 (payment-flow.md). */
 export const SignResultSchema = z.object({
   resultHandle: z.string().optional(),
-  txHash: z.string().optional(),
+  txHash: Hex32Schema.optional(),
 });
 export type SignResult = z.infer<typeof SignResultSchema>;
 export const SignResultBodySchema = z.object({ result: SignResultSchema });
