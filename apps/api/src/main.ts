@@ -6,7 +6,7 @@ import { AppModule } from "./app.module";
 import { ConfigError, loadConfig } from "./config/config";
 
 /** 서버가 듣는 포트. 앞단(caddy)이 /api를 여기로 넘긴다 (docs infra). 환경 변수 이름을 더하지 않으려 상수로 둔다. */
-const API_PORT = 3000;
+const API_PORT = 3001;
 
 async function bootstrap(): Promise<void> {
   // 설정이 틀리면 어느 변수인지 말하고 뜨지 않는다 (loadConfig가 던진다)
