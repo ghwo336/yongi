@@ -20,6 +20,10 @@ export const ErrandEventSchema = z
     logIndex: z.number().int().nonnegative().optional(),
     payload: z.record(z.string(), z.unknown()).optional(),
   })
+  .refine((e) => e.source !== "chain" || (e.txHash !== undefined && e.logIndex !== undefined), {
+    message: "체인 사건은 txHash와 logIndex를 가져야 한다 (같은 (txHash, logIndex)는 한 번만 적용)",
+    path: ["txHash"],
+  })
   .refine((e) => (e.type !== "blocked" && e.type !== "failed") || e.code !== undefined, {
     message: "blocked, failed 사건은 code(AppErrorCode)를 가져야 한다",
     path: ["code"],

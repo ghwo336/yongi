@@ -66,6 +66,14 @@ describe("ErrandEvent 왕복 (사건 종류마다 하나)", () => {
     expect(roundTrip(ErrandEventSchema, sample)).toEqual(sample);
   });
 
+  it("체인 사건은 txHash, logIndex 둘 다 필수", () => {
+    expect(ErrandEventSchema.safeParse({ type: "paid", source: "chain" }).success).toBe(false);
+    expect(ErrandEventSchema.safeParse({ type: "paid", source: "chain", txHash: HASH }).success).toBe(false);
+    expect(ErrandEventSchema.safeParse({ type: "paid", source: "chain", logIndex: 0 }).success).toBe(false);
+    expect(ErrandEventSchema.safeParse({ type: "paid", source: "chain", txHash: HASH, logIndex: 0 }).success).toBe(true);
+    expect(ErrandEventSchema.safeParse({ type: "paid", source: "server" }).success).toBe(true);
+  });
+
   it("blocked, failed는 code가 필수", () => {
     expect(ErrandEventSchema.safeParse({ type: "blocked", source: "server" }).success).toBe(false);
     expect(ErrandEventSchema.safeParse({ type: "failed", source: "bridge" }).success).toBe(false);
