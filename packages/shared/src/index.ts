@@ -1,3 +1,4 @@
+export * from "./chain";
 export * from "./config";
 export * from "./domain";
 export * from "./errors";
