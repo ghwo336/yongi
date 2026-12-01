@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import { AOKRW_PER_WON } from "../money";
+import {
+  CALL_HOURS_KST,
+  DEFAULT_PER_TX_LIMIT_AOKRW,
+  DEFAULT_SERVICE_PERIOD_LIMIT_AOKRW,
+  DEFAULT_SERVICE_WINDOW_SEC,
+  TESTNET,
+  deploymentFileName,
+  explorer,
+  explorerFor,
+  findDeployment,
+  getChainConfig,
+  parseDeployment,
+} from "./index";
+
+const HASH = "0x" + "ab".repeat(32);
+const ADDR = "0x" + "cd".repeat(20);
+
+describe("체인 설정", () => {
+  it("테스트넷 값은 facts.md와 같다", () => {
+    const c = getChainConfig("testnet");
+    expect(c).toBe(TESTNET);
+    expect(c.chainId).toBe(450815);
+    expect(c.rpcUrl).toBe("https://rpc-testnet.maroo.io");
+    expect(c.explorerBaseUrl).toBe("https://explorer-testnet.maroo.io");
+    expect(c.contracts.identityRegistry).toBe("0x8004000000000000000000000000000000000001");
+    expect(c.contracts.pclPrecompile).toBe("0x1000000000000000000000000000000000000005");
+  });
+
+  it("ERC-8004 평판, 검증 레지스트리 자리는 비어 있다 (Y-16 8)", () => {
+    expect(TESTNET.contracts.reputationRegistry).toBeNull();
+    expect(TESTNET.contracts.validationRegistry).toBeNull();
+  });
+
+  it("탐색기 주소 틀", () => {
+    expect(explorer.tx(HASH)).toBe("https://explorer-testnet.maroo.io/tx/" + HASH);
+    expect(explorer.address(ADDR)).toBe("https://explorer-testnet.maroo.io/address/" + ADDR);
+  });
+
+  it("끝 슬래시가 있어도 겹치지 않고, 모양이 틀리면 던진다", () => {
+    const e = explorerFor({ ...TESTNET, explorerBaseUrl: "https://x.example/" });
+    expect(e.tx(HASH)).toBe("https://x.example/tx/" + HASH);
+    expect(() => e.tx("0x1234")).toThrow();
+    expect(() => e.address("not-an-address")).toThrow();
+  });
+});
+
+describe("기본값", () => {
+  it("wallet-and-limits.md 기본값표", () => {
+    expect(DEFAULT_PER_TX_LIMIT_AOKRW).toBe(50_000n * AOKRW_PER_WON);
+    expect(DEFAULT_SERVICE_WINDOW_SEC).toBe(7 * 24 * 60 * 60);
+    expect(DEFAULT_SERVICE_PERIOD_LIMIT_AOKRW["order-mock"]).toBe(100_000n * AOKRW_PER_WON);
+    expect(DEFAULT_SERVICE_PERIOD_LIMIT_AOKRW["reservation-mock"]).toBe(150_000n * AOKRW_PER_WON);
+    expect(DEFAULT_SERVICE_PERIOD_LIMIT_AOKRW["transport-mock"]).toBe(200_000n * AOKRW_PER_WON);
+    expect(CALL_HOURS_KST).toEqual({ startHour: 9, endHour: 21 });
+  });
+});
+
+describe("배포 파일", () => {
+  it("파일 이름 규칙", () => {
+    expect(deploymentFileName(TESTNET.chainId, "testnet")).toBe("450815.testnet.json");
+  });
+
+  it("읽기: 맞는 파일은 통과, 이름과 안쪽 값이 다르면 던진다", () => {
+    const raw = { chainId: TESTNET.chainId, profile: "testnet", contracts: { errandRouter: ADDR }, policyHash: HASH };
+    const d = parseDeployment(raw, { chainId: TESTNET.chainId, profile: "testnet" });
+    expect(d.contracts.errandRouter).toBe(ADDR);
+    expect(() => parseDeployment(raw, { chainId: 1, profile: "testnet" })).toThrow();
+    expect(() => parseDeployment({ ...raw, contracts: { errandRouter: "0x12" } }, { chainId: TESTNET.chainId, profile: "testnet" })).toThrow();
+  });
+
+  it("1a에는 배포가 없다", () => {
+    expect(findDeployment(TESTNET.chainId, "testnet")).toBeUndefined();
+  });
+});
