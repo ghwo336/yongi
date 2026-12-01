@@ -8,12 +8,13 @@ import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
 import { EVENTS } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
+import { JOB_CHAIN_LOG } from "../../common/job-names";
 import type { ChatPublishEvent, PermsChangedEvent, WalletFundedEvent } from "../../common/events";
 import { CallsService } from "../calls/calls.service";
 import { CardsService } from "../cards/cards.service";
 import { StoredQuoteSchema } from "../cards/errand-record";
 import type { ErrandRecord, StoredQuote } from "../cards/errand-record";
-import { SHOP_REJECTED_TEXT } from "../cards/live-card";
+import { REFUND_LATE_TEXT, SHOP_REJECTED_RESERVATION_TEXT, SHOP_REJECTED_TEXT } from "../cards/live-card";
 import { ConnectorsService } from "../connectors/connectors.service";
 import { ConsentService } from "../consent/consent.service";
 import { ErrandsService } from "../errands/errands.service";
@@ -30,16 +31,31 @@ const PAYMENT_KINDS: readonly ErrandKind[] = ["order", "reservation", "subscript
 /** 사용자가 카드에서 그만둘 수 있는 상태 (이동표 `declined`). */
 const DECLINABLE = ["draft", "needs_info", "planning", "awaiting_confirm", "blocked", "failed"] as const;
 
-export const JOB_CHAIN_LOG = "errand.chain_log";
 export const JOB_STATUS_POLL = "errand.status_poll";
 export const JOB_REFUND_WATCH = "errand.refund_watch";
+/** 서명 요청 기한이 지난 뒤(또는 승인 뒤 체인에 안 보일 때) 판정을 한 번 더 한다: 서명 중으로 영원히 남지 않게. */
+export const JOB_SIGN_WATCH = "errand.sign_watch";
+/** 접수 중(placing)에서 멈춘 심부름을 이어서 접수한다 (접수는 같은 errandRef로 다시 불러도 연결이 첫 결과를 준다). */
+export const JOB_PLACE_RECOVER = "errand.place_recover";
+const SIGN_WATCH_EVERY_MS = 30_000;
+const SIGN_WATCH_MAX = 20;
+const PLACE_RECOVER_AFTER_MS = 60_000;
+const CHAIN_LOG_RECHECK_EVERY_MS = 30_000;
+const CHAIN_LOG_RECHECK_MAX = 10;
 /** 환불 확인을 이 간격으로 다시 본다. 인덱서가 로그를 읽으면 같은 판정이 한 번 더 일어나므로 이 횟수 뒤에는 인덱서에 맡긴다. */
 const REFUND_WATCH_EVERY_MS = 10_000;
 const REFUND_WATCH_MAX = 30;
 
-type ChainLogPayload = { errandId: string; kind: "paid" | "refunded" };
+type ChainLogPayload = { errandId: string; kind: "paid" | "refunded"; attempt?: number };
 type StatusPollPayload = { errandId: string };
-type RefundWatchPayload = { errandId: string; attempt: number; reason: "user" | "shop_rejected" | "place_failed" };
+type RefundReason = "user" | "shop_rejected" | "place_failed";
+/** `requested`: 연결이 환불 요청을 받았나. 못 받았으면 확인할 때마다 요청을 다시 한다 (환불 요청이지 결제가 아니다). */
+type RefundWatchPayload = { errandId: string; attempt: number; reason: RefundReason; requested?: boolean };
+type SignWatchPayload = { errandId: string; attempt: number };
+type PlaceRecoverPayload = { errandId: string };
+
+/** 가격이 바뀌었을 때 말 (errors.md QUOTE_CHANGED, order.md 예외 표). */
+const PRICE_CHANGED_TEXT = "가격이 바뀌었어용";
 
 export type DraftInput = {
   userId: string;
@@ -74,9 +90,11 @@ export class ErrandActionsService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    this.jobs.register<ChainLogPayload>(JOB_CHAIN_LOG, async (p) => void (await this.onChainLog(p.errandId, p.kind)));
+    this.jobs.register<ChainLogPayload>(JOB_CHAIN_LOG, async (p) => void (await this.onChainLog(p.errandId, p.kind, p.attempt ?? 0)));
     this.jobs.register<StatusPollPayload>(JOB_STATUS_POLL, async (p) => void (await this.pollStatus(p.errandId)));
-    this.jobs.register<RefundWatchPayload>(JOB_REFUND_WATCH, async (p) => void (await this.watchRefund(p.errandId, p.attempt, p.reason)));
+    this.jobs.register<RefundWatchPayload>(JOB_REFUND_WATCH, async (p) => void (await this.watchRefund(p.errandId, p.attempt, p.reason, p.requested ?? true)));
+    this.jobs.register<SignWatchPayload>(JOB_SIGN_WATCH, async (p) => void (await this.watchSigning(p.errandId, p.attempt)));
+    this.jobs.register<PlaceRecoverPayload>(JOB_PLACE_RECOVER, async (p) => void (await this.recoverPlacing(p.errandId)));
   }
 
   // ---------------------------------------------------------------- 초안
@@ -102,19 +120,23 @@ export class ErrandActionsService implements OnModuleInit {
 
   /**
    * `POST /errands/:id/confirm`. 순서: 확인 토큰 -> 견적 다시 확인 -> 잔액, dry run (한 번에 서명 지시 전) -> 서명 지시.
-   * 같은 토큰으로 다시 누르면 첫 결과(서명 지시)를 다시 준다. 한도 0인 서비스는 `grant`, 막히면 막힘 카드를 함께 준다.
+   * 같은 토큰으로 다시 누르면 첫 결과를 다시 준다 (서명 지시, 막힘, 한도 정하기). 한도 0인 서비스는 `grant`, 막히면 막힘 카드를 함께 준다.
+   *
+   * 토큰은 검사에서 먼저 "사용됨"으로 만든다 (payment-flow.md는 사전 검사 통과 뒤라고 쓴다). 이유: 두 번 동시에 누를 때 둘 다 검사를 통과해 서명 요청 둘이 열리지 않게
+   * 한 번에 한 쪽만 이기게 하는 것은 토큰 행 잠금 하나뿐이다. 대신 사전 검사에서 막히거나 서버가 실패해도 토큰은 쓰였으므로, 같은 토큰으로 다시 누르면 검사를 처음부터 다시 한다
+   * (`replayConfirm`: 쓴 토큰이 검사를 건너뛰는 길은 없다). 막힘은 `resume`으로, 만료는 새 카드로 새 토큰을 받는다.
    */
   async confirm(userId: string, errandId: string, body: { consentToken: string }): Promise<ConfirmResponse> {
     const errand = await this.errands.get(userId, errandId);
     const quote = this.payableQuote(errand);
     if (await this.users.isServerPaused(userId)) throw new AppError("SERVICE_UNAVAILABLE", "서버 멈춤이라 결제를 시작하지 않는다");
-    if (errand.status !== "awaiting_confirm" && errand.status !== "running" && errand.status !== "failed") throw new AppError("CONSENT_INVALID", "지금은 확인할 수 없는 상태다");
+    if (errand.status !== "awaiting_confirm" && errand.status !== "running" && errand.status !== "failed" && errand.status !== "blocked") throw new AppError("CONSENT_INVALID", "지금은 확인할 수 없는 상태다");
 
     try {
       await this.consent.consume(body.consentToken, { userId, errandId, payloadHash: this.cards.payloadHash(errand, "pay"), action: "pay" });
     } catch (e) {
       if (e instanceof AppError && e.code === "CONSENT_USED") return this.replayConfirm(errand, quote);
-      if (e instanceof AppError && e.code === "CONSENT_EXPIRED" && errand.status === "awaiting_confirm") return this.freshCard(errand, quote, null);
+      if (e instanceof AppError && e.code === "CONSENT_EXPIRED" && errand.status === "awaiting_confirm") return this.freshCard(errand, quote, null, "expired");
       throw e;
     }
     // 토큰이 이번에 쓰였다. 상태가 awaiting_confirm이 아니면 쓰이지 않은 토큰이 아직 살아 있던 이상한 경우다.
@@ -123,7 +145,7 @@ export class ErrandActionsService implements OnModuleInit {
     try {
       return await this.confirmPay(errand, quote);
     } catch (e) {
-      if (e instanceof AppError && e.code.startsWith("POUCHI_")) throw e;
+      if (e instanceof AppError && (e.code.startsWith("POUCHI_") || e.code === "SERVICE_UNAVAILABLE")) throw e;
       // 토큰은 이미 쓰였다. 서버 쪽 일시 실패면 새 카드를 내서 사람이 다시 누를 수 있게 한다 (자동 재시도는 없다).
       this.logger.error("confirm 도중 실패 (심부름 " + errand.id + "): " + (e instanceof Error ? e.message : String(e)));
       const current = await this.mustGet(errand.id);
@@ -132,54 +154,120 @@ export class ErrandActionsService implements OnModuleInit {
     }
   }
 
+  /**
+   * 견적 다시 확인, 잔액, dry run, 서명 지시 (확인 토큰 검사는 이미 끝났다). 심부름은 `awaiting_confirm`이거나, 서명을 취소한 뒤 같은 카드를 다시 누른 `failed`다.
+   */
   private async confirmPay(errand: ErrandRecord, stored: StoredQuote): Promise<ConfirmResponse> {
     const calls = this.connectorCalls();
     const serviceId = errand.serviceId ?? "";
-    // 2. 견적 다시 확인
+    // 2. 견적 다시 확인: 금액과 줄이 같으면 카드의 견적과 해시를 그대로 쓴다 (사용자가 서명할 해시는 카드의 것이다).
+    //    연결의 견적 해시에는 만료 시각이 들어 있어 다시 불러올 때마다 달라진다: 해시로 견주면 늘 새 카드가 된다.
     let fresh: PortQuote;
     try {
-      fresh = await calls.quote(errand.userId, serviceId, stored.offerRef ?? "", stored.quoteParams ?? {});
+      fresh = await calls.quote(errand.userId, serviceId, stored.searchOfferRef ?? stored.offerRef ?? "", stored.quoteParams ?? {});
     } catch (e) {
-      return this.blocked(errand, codeOf(e));
+      return this.quoteFailed(errand, stored, e);
     }
-    if (fresh.amountAokrw !== BigInt(stored.amountAokrw) || fresh.quoteHash.toLowerCase() !== stored.quoteHash.toLowerCase()) {
-      return this.freshCard(errand, stored, fresh);
-    }
+    if (!sameOffer(fresh, stored)) return this.freshCard(errand, stored, fresh, "price");
     // 3, 4. 잔액, dry run
     const wallet = await this.users.walletOf(errand.userId);
     const pay = this.payInput(errand, stored, wallet);
     const pre = await this.payment.preflight(pay);
     if (!pre.ok) {
       if (pre.needsGrant === true) return { next: "grant", serviceId };
+      // 체인에 이 심부름의 결제가 이미 있다: 막힘이 아니라 판정으로 넘어간다 (errors.md CHAIN_DUPLICATE_ERRAND)
+      if (pre.code === "CHAIN_DUPLICATE_ERRAND") return this.settleExisting(errand, stored, wallet);
       return this.blocked(errand, pre.code, pre.blockedContext);
     }
-    // 서명 지시: 토큰은 이미 쓰였다. 심부름은 running.signing
-    await this.errands.applyEvent(errand.id, { type: "consent_used", source: "user", substep: "signing" });
-    return { next: "sign", step: await this.signStep(errand, stored, pay) };
+    // 서명 지시: 심부름은 running.signing
+    await this.toRunning(errand);
+    return { next: "sign", step: await this.signStep(errand, stored, pay, wallet) };
   }
 
-  /** 같은 토큰으로 다시 누름: 첫 결과를 준다. */
+  /** 견적 다시 확인이 오류일 때 (errors.md 연결 오류, _index.md 이동표): 가격 바뀜은 새 카드, 매진과 없어짐은 막힘, 연결 실패는 `failed`(사람이 다시 누른다). */
+  private async quoteFailed(errand: ErrandRecord, stored: StoredQuote, e: unknown): Promise<ConfirmResponse> {
+    const code = codeOf(e);
+    if (code === "QUOTE_CHANGED") return this.freshCard(errand, stored, null, "price");
+    if (code === "OFFER_SOLD_OUT" || code === "OFFER_NOT_FOUND" || code === "CONNECTION_EXPIRED") return this.blocked(errand, code);
+    await this.toRunning(errand);
+    await this.errands.applyEvent(errand.id, { type: "failed", source: "server", code });
+    throw e instanceof AppError ? e : new AppError(code, "견적을 다시 확인하지 못했다");
+  }
+
+  /** 체인에 이미 결제가 있는 심부름의 확인 (dry run이 ErrandExists로 되돌려진 경우): 같은 판정으로 상태를 맞춘다. 새 서명도 새 결제도 만들지 않는다. */
+  private async settleExisting(errand: ErrandRecord, stored: StoredQuote, wallet: Address): Promise<ConfirmResponse> {
+    await this.toRunning(errand);
+    const current = await this.mustGet(errand.id);
+    const judged = await this.payment.judge({ ...this.payInput(current, stored, wallet), ...(current.signRequestId == null ? {} : { requestId: current.signRequestId }) });
+    await this.applyJudgement(current, stored, wallet, judged, false);
+    return { next: "done" };
+  }
+
+  /**
+   * 같은 토큰으로 다시 누름: 첫 결과를 다시 만든다. 쓴 토큰이 검사를 건너뛰지는 않는다: 상태에 따라 판정(체인 읽기)이나 견적, 잔액, dry run을 처음부터 다시 한다.
+   * - `awaiting_confirm`: 카드가 아직 안 풀렸다 (한도 정하기를 받았거나, 새 카드로 바뀌었다). 검사를 다시 한다 (카드가 바뀌었으면 새 카드).
+   * - `running`: 판정을 먼저 본다 (그 사이 결제됐을 수 있다). 아직 모르면 같은 서명 요청을 주고, 요청이 거절, 기한 지남으로 죽었으면 새 요청을 만든다 (사람이 다시 누른 때만).
+   * - `failed`: 판정, 그다음 검사를 다시 하고 같은 키로 서명 지시.
+   * - `blocked`: 막힘이 아직이면 같은 막힘 카드를, 풀렸으면 새 확인 카드를 준다.
+   */
   private async replayConfirm(errand: ErrandRecord, stored: StoredQuote): Promise<ConfirmResponse> {
-    if (errand.status === "awaiting_confirm") return this.freshCard(errand, stored, null);
-    if (errand.status !== "running" && errand.status !== "failed") return { next: "done" };
-    if (errand.status === "failed") await this.errands.applyEvent(errand.id, { type: "consent_used", source: "user", substep: "signing" });
-    const wallet = await this.users.walletOf(errand.userId);
-    return { next: "sign", step: await this.signStep(errand, stored, this.payInput(errand, stored, wallet)) };
+    switch (errand.status) {
+      case "awaiting_confirm":
+        // 쓴 토큰이 있는데 확인 기다림: 살아 있는 새 토큰이 있으면 카드가 이미 바뀐 것이라 새 카드를 다시 낸다
+        if (await this.consent.hasLive(errand.id, "pay")) return this.freshCard(errand, stored, null, "expired");
+        return this.confirmPay(errand, stored);
+      case "running":
+      case "failed": {
+        const wallet = await this.users.walletOf(errand.userId);
+        const judged = await this.payment.judge({ ...this.payInput(errand, stored, wallet), ...(errand.signRequestId == null ? {} : { requestId: errand.signRequestId }) });
+        if (judged.outcome !== "unknown") await this.applyJudgement(errand, stored, wallet, judged, false);
+        const now = await this.mustGet(errand.id);
+        if (now.status === "waiting_external" || now.status === "done" || now.status === "blocked" || now.status === "cancelled") return this.replayAfterSettled(now, stored);
+        if (now.status === "failed") return this.confirmPay(now, stored);
+        // 아직 모른다 (running): 같은 서명 요청, 죽은 요청이면 새 요청
+        return { next: "sign", step: await this.signStep(now, stored, this.payInput(now, stored, wallet), wallet) };
+      }
+      case "blocked":
+        return this.replayAfterSettled(errand, stored);
+      default:
+        return { next: "done" };
+    }
   }
 
-  /** 서명 요청을 만들고(같은 errandRef는 같은 요청) 요청 id를 심부름에 남기고, 진행 카드를 대화에 싣는다. 서명 요청을 못 만들면 실패 사건. */
-  private async signStep(errand: ErrandRecord, stored: StoredQuote, pay: PayInput): Promise<SignStep> {
+  /** 판정이 끝나 상태가 옮겨진 뒤 같은 토큰의 응답. 막힘은 같은 막힘 카드(이제 풀렸으면 새 확인 카드), 나머지는 돈 없는 완료. */
+  private async replayAfterSettled(errand: ErrandRecord, stored: StoredQuote): Promise<ConfirmResponse> {
+    if (errand.status !== "blocked") return { next: "done" };
+    const wallet = await this.users.walletOf(errand.userId);
+    const pre = await this.payment.preflight(this.payInput(errand, stored, wallet));
+    if (pre.ok) return this.freshCard(errand, stored, null, "expired");
+    if (pre.needsGrant === true) return { next: "grant", serviceId: errand.serviceId ?? "" };
+    const card = await this.cards.blocked(errand, pre.code, pre.blockedContext);
+    return { next: "blocked", code: pre.code, ...(errand.serviceId === null ? {} : { serviceId: errand.serviceId }), card };
+  }
+
+  /** 서명 요청을 만들고(같은 errandRef는 같은 요청, 죽은 요청은 새 요청) 요청 id를 심부름에 남기고, 진행 카드를 대화에 싣는다. 서명 요청을 못 만들면 실패 사건. */
+  private async signStep(errand: ErrandRecord, stored: StoredQuote, pay: PayInput, wallet: Address): Promise<SignStep> {
     let step: SignStep;
     try {
-      step = await this.payment.buildPaySign({ ...pay, title: stored.what ?? stored.title, payeeLabel: stored.payeeLabel ?? stored.serviceName, what: stored.what ?? stored.title });
+      step = await this.payment.buildPaySign({ ...pay, title: stored.what ?? stored.title, payeeLabel: stored.payeeLabel ?? stored.serviceName, what: stored.what ?? stored.title, walletId: await this.users.pouchiWalletIdOf(errand.userId) });
     } catch (e) {
       // 서명 요청을 못 만들었다: 지갑 창은 열리지 않는다. 실패로 두고(자동 재시도 없음) 같은 카드를 사람이 다시 누르게 한다
-      await this.errands.applyEvent(errand.id, { type: "failed", source: "server", code: codeOf(e) });
+      if ((await this.mustGet(errand.id)).status === "running") await this.errands.applyEvent(errand.id, { type: "failed", source: "server", code: codeOf(e) });
       throw e;
     }
-    if (step.sign.mode === "request") await this.errands.setSignRequest(errand.id, step.sign.requestId);
-    await this.publish(errand.userId, { type: "live_card", live: this.cards.live(await this.mustGet(errand.id), "paying") });
+    if (step.sign.mode === "request") {
+      await this.errands.setSignRequest(errand.id, step.sign.requestId);
+      // 기한이 지나도록 아무도 승인하지 않으면 판정이 실패로 옮긴다 (이 작업이 없으면 앱이 사라진 심부름이 서명 중으로 남는다)
+      await this.jobs.enqueue(JOB_SIGN_WATCH, errand.id + ":" + step.sign.expiresAtMs, { errandId: errand.id, attempt: 0 } satisfies SignWatchPayload, new Date(step.sign.expiresAtMs + 1_000));
+    }
+    const perTx = errand.kind === "reservation" ? await this.payment.perTxLimit(wallet, errand.serviceId ?? "") : 0n;
+    await this.publish(errand.userId, { type: "live_card", live: this.cards.live(await this.mustGet(errand.id), "paying", null, perTx > 0n ? { perTxLimitAokrw: perTx } : {}) });
     return step;
+  }
+
+  /** 서명 지시로 넘어가는 사건 (`consent_used`): 확인 기다림, 또는 실패한 카드를 다시 누름. 이미 running이면 그대로. */
+  private async toRunning(errand: ErrandRecord): Promise<void> {
+    if (errand.status === "awaiting_confirm" || errand.status === "failed") await this.errands.applyEvent(errand.id, { type: "consent_used", source: "user", substep: "signing" });
   }
 
   // ---------------------------------------------------------------- 서명 결과 (판정)
@@ -218,6 +306,12 @@ export class ErrandActionsService implements OnModuleInit {
       await this.afterPaid(await this.mustGet(errand.id), stored, wallet, judged, applied.applied);
     } else if (judged.outcome === "failed") {
       if (errand.status === "running") await this.errands.applyEvent(errand.id, { type: "failed", source: "server", code: judged.code });
+    } else if (judged.outcome === "reverted") {
+      // 서명은 됐는데 지갑의 호출이 되돌려졌다: 돈은 안 나갔다. 이동표: 서명 뒤 체인 되돌림은 blocked (이유 카드)
+      if (errand.status === "running") {
+        this.logger.warn("서명 뒤 체인이 되돌렸다 (심부름 " + errand.id + "): " + judged.code);
+        await this.blocked(errand, judged.code, judged.blockedContext);
+      }
     } else if (reported && errand.status === "running" && errand.substep !== "submitted") {
       await this.errands.applyEvent(errand.id, { type: "progressed", source: "server", substep: "submitted" });
     }
@@ -235,6 +329,13 @@ export class ErrandActionsService implements OnModuleInit {
       return;
     }
     if (errand.status !== "waiting_external" || !(await this.errands.claimPlacement(errand.id))) return;
+    // 접수 도중 프로세스가 죽어도 심부름이 접수 중으로 영원히 남지 않게 이어받는 작업을 건다
+    await this.jobs.enqueue(JOB_PLACE_RECOVER, errand.id, { errandId: errand.id } satisfies PlaceRecoverPayload, new Date(this.clock.nowMs() + PLACE_RECOVER_AFTER_MS));
+    await this.placeAfterPayment(errand, stored, wallet, judged);
+  }
+
+  /** 연결에 접수하고 결과에 따라 진행한다. 실패하면 환불 길. 같은 errandRef로 다시 불러도 연결이 첫 결과를 준다. */
+  private async placeAfterPayment(errand: ErrandRecord, stored: StoredQuote, wallet: Address, judged: Extract<Judgement, { outcome: "confirmed" }>): Promise<void> {
     let placement;
     try {
       placement = await this.connectorCalls().place(errand.userId, errand.serviceId ?? "", errand.id, this.portQuote(stored), {
@@ -247,12 +348,44 @@ export class ErrandActionsService implements OnModuleInit {
         paidAtMs: judged.paidAtMs,
       });
     } catch (e) {
-      this.logger.error("운영 알림: 결제 뒤 접수에 실패해 환불로 간다 (심부름 " + errand.id + "): " + codeOf(e));
+      this.alert("결제 뒤 접수에 실패해 환불로 간다 (심부름 " + errand.id + "): " + codeOf(e));
       await this.startRefund(await this.mustGet(errand.id), "place_failed");
       return;
     }
     await this.errands.applyEvent(errand.id, { type: "progressed", source: "server", substep: placement.substep ?? "placed", payload: { externalRef: placement.externalRef } });
     await this.afterStatus(await this.mustGet(errand.id), placement);
+  }
+
+  /** `errand.place_recover` 작업: 접수 중에서 멈춘 심부름을 이어서 접수한다 (판정을 다시 읽어 증거를 만든다). */
+  async recoverPlacing(errandId: string): Promise<void> {
+    const errand = await this.errands.find(errandId);
+    if (errand === null || errand.status !== "waiting_external" || errand.substep !== "placing") return;
+    const stored = this.payableQuote(errand);
+    const wallet = await this.users.walletOf(errand.userId);
+    const judged = await this.payment.judge({ ...this.payInput(errand, stored, wallet), ...(errand.signRequestId == null ? {} : { requestId: errand.signRequestId }) });
+    if (judged.outcome !== "confirmed") {
+      this.alert("접수 중에서 멈춘 심부름의 결제를 다시 확인하지 못했다 (심부름 " + errand.id + "): 사람이 본다");
+      return;
+    }
+    await this.placeAfterPayment(errand, stored, wallet, judged);
+  }
+
+  /** `errand.sign_watch` 작업: 서명 요청 기한이 지난 뒤 판정. 거절, 기한 지남은 실패로, 되돌림은 막힘으로 옮기고, 아직 모르면 잠시 뒤 다시 본다 (읽기만). */
+  async watchSigning(errandId: string, attempt: number): Promise<void> {
+    const errand = await this.errands.find(errandId);
+    if (errand === null || errand.status !== "running") return;
+    const stored = this.payableQuote(errand);
+    const wallet = await this.users.walletOf(errand.userId);
+    const judged = await this.payment.judge({ ...this.payInput(errand, stored, wallet), ...(errand.signRequestId == null ? {} : { requestId: errand.signRequestId }) });
+    if (judged.outcome === "unknown") {
+      if (attempt < SIGN_WATCH_MAX) {
+        await this.jobs.enqueue(JOB_SIGN_WATCH, errand.id + ":w" + (attempt + 1), { errandId: errand.id, attempt: attempt + 1 } satisfies SignWatchPayload, new Date(this.clock.nowMs() + SIGN_WATCH_EVERY_MS));
+      } else {
+        this.alert("서명 뒤 결제가 체인에서 확인되지 않는다 (심부름 " + errand.id + "): 사람이 본다");
+      }
+      return;
+    }
+    await this.applyJudgement(errand, stored, wallet, judged, false);
   }
 
   /** 접수나 진행 확인 결과로: 진행 카드, 끝, 거절 환불, 다음 확인 시각. */
@@ -321,57 +454,124 @@ export class ErrandActionsService implements OnModuleInit {
 
   /**
    * 인덱서가 본 `ErrandPaid`, `ErrandRefunded`를 같은 판정으로 처리한다 (앱이 complete를 못 불렀을 때). 판정 없이 로그만 믿지 않는다:
-   * 남이 같은 errandRef로 다른 금액을 냈을 수 있어서 카드 값과 맞는지 payment.judge가 본다.
+   * 남이 같은 errandRef로 다른 금액을 냈을 수 있어서 카드 값과 맞는지 payment.judge가 본다. 서명 요청이 있으면 파우치가 승인한 해시와도 맞춰 본다.
+   * 심부름이 결제를 받을 수 있는 상태(`running`, `failed`)가 아니어도 버리지 않는다: 체인이 원본이라 기록하고 운영 알림을 남긴다 (이동표 예외).
    */
-  async onChainLog(errandId: string, kind: "paid" | "refunded"): Promise<void> {
+  async onChainLog(errandId: string, kind: "paid" | "refunded", attempt = 0): Promise<void> {
     const errand = await this.errands.find(errandId);
     if (errand === null) {
       this.logger.warn("체인 로그에 해당하는 심부름이 없다 (" + errandId + ")");
       return;
     }
+    if (!PAYMENT_KINDS.includes(errand.kind)) return; // 중고 구매 결제는 market이 맡는다
     if (kind === "refunded") {
-      await this.watchRefund(errandId, REFUND_WATCH_MAX, "user");
+      await this.settleRefund(errand, ((await this.errands.lastPayload(errand.id, "cancel_requested"))?.["reason"] as RefundReason | undefined) ?? "user");
       return;
     }
-    if (errand.status !== "running" && errand.status !== "failed") return;
     const stored = this.payableQuote(errand);
     const wallet = await this.users.walletOf(errand.userId);
-    const judged = await this.payment.judge(this.payInput(errand, stored, wallet));
-    await this.applyJudgement(errand, stored, wallet, judged, false);
+    const judged = await this.payment.judge({ ...this.payInput(errand, stored, wallet), ...(errand.signRequestId == null ? {} : { requestId: errand.signRequestId }) });
+    if (judged.outcome === "unknown") {
+      // 풀리지 않았다 (파우치 응답이 늦거나 영수증이 아직 없음): 이 로그는 인덱서가 다시 주지 않으므로 잠시 뒤 다시 본다 (읽기만)
+      if (attempt < CHAIN_LOG_RECHECK_MAX) {
+        await this.jobs.enqueue(JOB_CHAIN_LOG, errand.id + ":paid:recheck:" + (attempt + 1), { errandId: errand.id, kind, attempt: attempt + 1 } satisfies ChainLogPayload, new Date(this.clock.nowMs() + CHAIN_LOG_RECHECK_EVERY_MS));
+      }
+      return;
+    }
+    if (errand.status === "running" || errand.status === "failed") {
+      await this.applyJudgement(errand, stored, wallet, judged, false);
+      return;
+    }
+    if (judged.outcome !== "confirmed") return;
+    // 결제를 받을 수 없는 상태의 심부름에 결제가 닿았다: 상태는 두고 기록한다 (errands가 운영 알림을 남긴다)
+    const applied = await this.errands.applyEvent(errand.id, {
+      type: "paid",
+      source: "chain",
+      txHash: judged.txHash,
+      logIndex: judged.logIndex,
+      payload: { paidAtMs: judged.paidAtMs, blockNumber: judged.blockNumber.toString() },
+    });
+    if (!applied.applied) return;
+    if (errand.status === "cancelled") {
+      // 그만둔 심부름에 돈이 나갔다 (그만두기 전에 연 서명 창이 뒤늦게 승인됨 등): 환불한다
+      this.alert("그만둔 심부름에 결제가 닿았다 (심부름 " + errand.id + "): 환불을 요청한다");
+      await this.saveReceipt(errand, stored, wallet, judged);
+      await this.requestRefund(errand);
+    } else {
+      this.alert("결제를 받을 수 없는 상태(" + errand.status + ")의 심부름에 결제가 닿았다 (심부름 " + errand.id + "): 사람이 본다");
+    }
   }
 
   // ---------------------------------------------------------------- 환불
 
   /**
    * 환불 길 (stop-and-refund.md): 연결에 취소를 알리고(목 연결이 서비스 정산 키로 환불한다, 서버 지갑이 아니다) 환불 확인을 기다린다.
-   * 환불 판정은 `ErrandRefunded` 로그다. 환불할 수 없으면 운영 알림만 남기고 `cancel_requested`에 둔다 (돈이 나갔으니 사람이 본다).
+   * 환불 판정은 `ErrandRefunded` 로그다. 환불을 못 요청하면 운영 알림을 남기고 `cancel_requested`에 둔다 (돈이 나갔으니 사람이 본다):
+   * 환불 확인 작업이 요청을 다시 한다.
    */
-  private async startRefund(errand: ErrandRecord, reason: RefundWatchPayload["reason"]): Promise<void> {
+  private async startRefund(errand: ErrandRecord, reason: RefundReason): Promise<void> {
     await this.errands.applyEvent(errand.id, { type: "cancel_requested", source: "server", payload: { refundable: true, reason } });
-    try {
-      const result = await this.connectorCalls().cancel(errand.userId, errand.serviceId ?? "", errand.id);
-      if (!result.cancelled || !result.refundable) this.logger.error("운영 알림: 환불해야 하는 결제인데 연결이 환불을 받지 않는다 (심부름 " + errand.id + ")");
-    } catch (e) {
-      this.logger.error("운영 알림: 환불 요청에 실패했다 (심부름 " + errand.id + "): " + codeOf(e));
+    if (reason === "shop_rejected" && errand.kind === "reservation") {
+      await this.publish(errand.userId, { type: "say", messageId: uuidv7(), text: SHOP_REJECTED_RESERVATION_TEXT, errandId: errand.id });
     }
-    await this.jobs.enqueue(JOB_REFUND_WATCH, errand.id + ":0", { errandId: errand.id, attempt: 0, reason } satisfies RefundWatchPayload, new Date(this.clock.nowMs() + REFUND_WATCH_EVERY_MS));
+    const requested = await this.requestRefund(errand);
+    await this.jobs.enqueue(JOB_REFUND_WATCH, errand.id + ":0", { errandId: errand.id, attempt: 0, reason, requested } satisfies RefundWatchPayload, new Date(this.clock.nowMs() + REFUND_WATCH_EVERY_MS));
   }
 
-  /** 환불 확인: 영수증 판정이 확정이면 `refunded` 사건, 환불 영수증, 말. 아직이면 같은 일을 잠시 뒤 다시 본다 (읽기만, 돈을 보내지 않는다). */
-  async watchRefund(errandId: string, attempt: number, reason: RefundWatchPayload["reason"]): Promise<void> {
+  /**
+   * 연결에 환불을 요청한다. 연결에 접수 상태가 없으면(접수가 실패한 결제, 결제 뒤 그만둔 심부름) 연결의 취소는 "없는 주문"이라 하지 못한다:
+   * 그때는 접수 없이 환불하는 길(`refundUnplaced`)로 한다. 그래도 못 하면 운영 알림 (환불 확인 작업이 다시 요청한다). 환불이 요청됐으면 true.
+   */
+  private async requestRefund(errand: ErrandRecord): Promise<boolean> {
+    const calls = this.connectorCalls();
+    const serviceId = errand.serviceId ?? "";
+    try {
+      const result = await calls.cancel(errand.userId, serviceId, errand.id);
+      if (result.cancelled && result.refundable) return true;
+      this.alert("환불해야 하는 결제인데 연결이 환불을 받지 않는다 (심부름 " + errand.id + ")");
+      return false;
+    } catch (e) {
+      if (codeOf(e) === "OFFER_NOT_FOUND") {
+        try {
+          await calls.refundUnplaced(serviceId, errand.id);
+          return true;
+        } catch (e2) {
+          this.alert("접수 없는 결제의 환불 요청에 실패했다 (심부름 " + errand.id + "): " + codeOf(e2));
+          return false;
+        }
+      }
+      this.alert("환불 요청에 실패했다 (심부름 " + errand.id + "): " + codeOf(e));
+      return false;
+    }
+  }
+
+  /** 환불 확인 작업: 영수증 판정이 확정이면 `refunded` 사건과 환불 영수증. 아직이면 같은 일을 잠시 뒤 다시 본다 (읽기와 환불 요청만, 결제는 없다). */
+  async watchRefund(errandId: string, attempt: number, reason: RefundReason, requested = true): Promise<void> {
     const errand = await this.errands.find(errandId);
     if (errand === null || errand.status !== "waiting_external" || errand.substep !== "cancel_requested") return;
+    const asked = requested ? true : await this.requestRefund(errand);
+    if (await this.settleRefund(errand, reason)) return;
+    if (attempt < REFUND_WATCH_MAX) {
+      await this.jobs.enqueue(JOB_REFUND_WATCH, errand.id + ":" + (attempt + 1), { errandId: errand.id, attempt: attempt + 1, reason, requested: asked } satisfies RefundWatchPayload, new Date(this.clock.nowMs() + REFUND_WATCH_EVERY_MS));
+    } else {
+      // 환불 영수증이 안 온다: 상태는 cancel_requested에 둔다 (인덱서가 환불 로그를 읽으면 그때 판정한다). 사람이 처리한다
+      this.alert("환불 확인이 오래 걸린다 (심부름 " + errand.id + "): 사람이 처리한다");
+      if (errand.kind === "reservation") await this.publish(errand.userId, { type: "say", messageId: uuidv7(), text: REFUND_LATE_TEXT, errandId: errand.id });
+    }
+  }
+
+  /**
+   * 환불 판정과 적용 (환불 확인 작업과 인덱서가 같이 쓴다). 판정이 확정이면 `refunded` 사건(같은 로그는 한 번), 환불 영수증, 대화로 알림. 확정이면 true.
+   * `cancel_requested`가 아닌 심부름의 환불 로그도 버리지 않는다: 이동표 밖이면 errands가 기록하고 운영 알림을 남긴다 (영수증은 남긴다).
+   * 말은 문서에 글이 있는 경우만 한다 (가게가 거절한 주문, order.md). 나머지는 상태 사건(`errand`)만 보내 화면이 다시 읽게 한다.
+   */
+  private async settleRefund(errand: ErrandRecord, reason: RefundReason): Promise<boolean> {
     const stored = this.payableQuote(errand);
     const wallet = await this.users.walletOf(errand.userId);
     const judged = await this.payment.judgeRefund(errandRefToBytes32(errand.id), wallet);
-    if (judged.outcome !== "confirmed") {
-      if (attempt < REFUND_WATCH_MAX) {
-        await this.jobs.enqueue(JOB_REFUND_WATCH, errand.id + ":" + (attempt + 1), { errandId: errand.id, attempt: attempt + 1, reason } satisfies RefundWatchPayload, new Date(this.clock.nowMs() + REFUND_WATCH_EVERY_MS));
-      }
-      return;
-    }
+    if (judged.outcome !== "confirmed") return false;
     const applied = await this.errands.applyEvent(errand.id, { type: "refunded", source: "chain", txHash: judged.txHash, logIndex: judged.logIndex, payload: { atMs: judged.atMs } });
-    if (!applied.applied) return;
+    if (!applied.applied) return true;
     // 환불 영수증의 "보낸 곳"은 체인의 결제 기록에서 읽는다 (결제 영수증에는 짧은 글만 남아 있다)
     const payee = await this.payment.payeeOf(errandRefToBytes32(errand.id));
     await this.errands.saveReceipt(
@@ -386,23 +586,47 @@ export class ErrandActionsService implements OnModuleInit {
         payee,
         txHash: judged.txHash,
         atMs: judged.atMs,
-        proofs: [],
+        proofs: this.payment.refundProofsOf(judged, stored.serviceName),
       }),
     );
-    await this.publish(errand.userId, { type: "result", errandId: errand.id, text: reason === "shop_rejected" ? SHOP_REJECTED_TEXT : this.cards.refundedSay(errand), receipt: true });
+    if (applied.errand.status !== "cancelled" || errand.status !== "waiting_external") return true;
+    if (reason === "shop_rejected" && errand.kind === "order") {
+      await this.publish(errand.userId, { type: "result", errandId: errand.id, text: SHOP_REJECTED_TEXT, receipt: true });
+    } else {
+      await this.publish(errand.userId, { type: "errand", errand: this.cards.view(await this.mustGet(errand.id)) });
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------- 그만두기, 취소
 
-  /** `POST /errands/:id/decline`: 돈이 나가기 전 심부름을 그만둔다. */
+  /**
+   * `POST /errands/:id/decline`: 돈이 나가기 전 심부름을 그만둔다. 서명 창이 열려 있을 수 있는 심부름은 그만둘 수 없다:
+   * 그만뒀는데 사용자가 승인하면 돈이 나가기 때문이다 (파우치에는 요청을 거두는 호출이 없다). 체인에 결제가 이미 있어도 그만둘 수 없다 (판정이 먼저).
+   */
   async decline(userId: string, errandId: string): Promise<{ errand: ErrandView }> {
     const errand = await this.errands.get(userId, errandId);
     if (!(DECLINABLE as readonly string[]).includes(errand.status)) throw new AppError("VALIDATION", "지금은 그만둘 수 없다 (" + errand.status + ")");
+    await this.assertNothingInFlight(errand);
     await this.errands.applyEvent(errandId, { type: "declined", source: "user" });
     return { errand: this.cards.view(await this.mustGet(errandId)) };
   }
 
-  /** `POST /errands/:id/cancel/prepare`: 취소 시트의 확인 카드와 취소용 토큰. 결제된 뒤 환불을 기다리기 전에만. */
+  private async assertNothingInFlight(errand: ErrandRecord): Promise<void> {
+    if (!PAYMENT_KINDS.includes(errand.kind)) return;
+    if (errand.signRequestId != null) {
+      let status;
+      try {
+        status = await this.payment.signingStatus(errand.signRequestId);
+      } catch {
+        throw new AppError("POUCHI_BUSY", "서명 요청의 상태를 확인하지 못해 지금은 그만둘 수 없다");
+      }
+      if (status === "pending" || status === "approved") throw new AppError("POUCHI_BUSY", "서명 창이 아직 열려 있어 지금은 그만둘 수 없다");
+    }
+    if ((await this.payment.paymentStatus(errandRefToBytes32(errand.id))) !== "none") throw new AppError("VALIDATION", "결제가 이미 나가서 그만둘 수 없다. 확인하는 중이다");
+  }
+
+  /** `POST /errands/:id/cancel/prepare`: 취소 시트의 확인 카드와 취소용 토큰. 결제된 뒤 환불을 기다리기 전에만 (접수 중에는 안 된다). */
   async cancelPrepare(userId: string, errandId: string): Promise<{ card: ConfirmCard }> {
     const detail = await this.errands.getDetail(userId, errandId);
     if (!detail.cancellable) throw new AppError("VALIDATION", "지금은 취소할 수 없다");
@@ -419,60 +643,96 @@ export class ErrandActionsService implements OnModuleInit {
     if (!result.cancelled) throw new AppError("VALIDATION", result.reason === "too_late" ? "취소할 수 있는 시간이 지났다" : "이미 끝난 심부름이라 취소할 수 없다");
     await this.errands.applyEvent(errandId, { type: "cancel_requested", source: "user", payload: { refundable: result.refundable, reason: "user" } });
     if (result.refundable) {
-      await this.jobs.enqueue(JOB_REFUND_WATCH, errandId + ":0", { errandId, attempt: 0, reason: "user" } satisfies RefundWatchPayload, new Date(this.clock.nowMs() + REFUND_WATCH_EVERY_MS));
+      await this.jobs.enqueue(JOB_REFUND_WATCH, errandId + ":0", { errandId, attempt: 0, reason: "user", requested: true } satisfies RefundWatchPayload, new Date(this.clock.nowMs() + REFUND_WATCH_EVERY_MS));
     }
     return { errand: this.cards.view(await this.mustGet(errandId)) };
   }
 
-  /** `POST /errands/:id/resume`: 막힌 심부름의 새 확인 카드 (한도를 고치거나 지갑을 채우고 돌아왔을 때). */
+  /** `POST /errands/:id/resume`: 막힌 심부름의 새 확인 카드 (한도를 고치거나 지갑을 채우고 돌아왔을 때). 서버 멈춤이면 카드를 만들지 않는다. */
   async resume(userId: string, errandId: string): Promise<{ next: "new_card"; card: ConfirmCard }> {
     const errand = await this.errands.get(userId, errandId);
     if (errand.status !== "blocked") throw new AppError("VALIDATION", "막힌 심부름이 아니다");
+    if (await this.users.isServerPaused(userId)) throw new AppError("SERVICE_UNAVAILABLE", "서버 멈춤이라 카드를 만들지 않는다");
     return { next: "new_card", card: await this.issueCard(errandId) };
   }
 
   // ---------------------------------------------------------------- 받는 사건
 
-  /** 한도를 올리거나 서비스를 켠 뒤: 그 서비스에서 기다리던 심부름마다 새 확인 카드를 보낸다. */
+  /**
+   * 한도를 올리거나 서비스를 켠 뒤(체인에서 바뀐 것이 확인됐을 때): 그 서비스에서 기다리던 심부름마다 새 확인 카드를 보낸다.
+   * 막힌 심부름은 늘, 확인 기다림은 카드의 토큰이 쓰였거나 지났을 때만 (한도 정하기 응답을 받은 카드). 같은 일로 사건이 두 번 와도 카드는 한 번이다.
+   * 체인 멈춤이 풀렸으면(`paused: false`) 멈춤으로 막힌 심부름에 새 카드.
+   */
   @OnEvent(EVENTS.permsChanged)
   async onPermsChanged(event: PermsChangedEvent): Promise<void> {
-    if (event.serviceId === undefined) return;
-    for (const errand of await this.errands.listWaitingOnService(event.userId, event.serviceId)) {
-      if (!PAYMENT_KINDS.includes(errand.kind)) continue;
-      await this.reissue(errand.id);
+    if (event.serviceId !== undefined) {
+      for (const errand of await this.errands.listWaitingOnService(event.userId, event.serviceId)) {
+        if (!PAYMENT_KINDS.includes(errand.kind)) continue;
+        if (errand.status === "awaiting_confirm" && (await this.consent.hasLive(errand.id, "pay"))) continue;
+        await this.reissue(errand.id);
+      }
+    }
+    if (event.paused === false) {
+      for (const errand of await this.errands.listBlocked(event.userId, "CHAIN_PAUSED")) await this.reissue(errand.id);
     }
   }
 
-  /** 지갑을 채운 뒤: 잔액 부족으로 막힌 심부름 중 이제 낼 수 있는 것에 새 확인 카드 (한 번만: 이미 카드가 있으면 상태가 달라 건너뛴다). */
+  /**
+   * 지갑을 채운 뒤: 잔액 부족으로 막힌 심부름 중 이제 낼 수 있는 것에 새 확인 카드 (한 번만: 이미 카드가 있으면 상태가 달라 건너뛴다).
+   * 낼 수 있는지는 막힌 금액을 합쳐서 본다 (오래된 것부터 잔액에서 빼 간다): 둘 다 한 번씩은 낼 수 있어도 합이 잔액보다 크면 하나만 새 카드를 받는다.
+   */
   @OnEvent(EVENTS.walletFunded)
   async onWalletFunded(event: WalletFundedEvent): Promise<void> {
-    for (const errand of await this.errands.listBlocked(event.userId, "CHAIN_INSUFFICIENT_FUNDS")) {
-      if (errand.amountAokrw === null || errand.amountAokrw > event.balance) continue;
-      await this.reissue(errand.id, "채웠어용! 이어서 다녀올까용?");
+    let remaining = event.balance;
+    for (const errand of [...(await this.errands.listBlocked(event.userId, "CHAIN_INSUFFICIENT_FUNDS"))].reverse()) {
+      if (errand.amountAokrw === null || errand.amountAokrw > remaining) continue;
+      if (!(await this.reissue(errand.id, "채웠어용! 이어서 다녀올까용?"))) continue;
+      remaining -= errand.amountAokrw;
     }
   }
 
   // ---------------------------------------------------------------- 도우미
 
-  private async blocked(errand: ErrandRecord, code: AppErrorCode, context: Parameters<CardsService["blocked"]>[2] = {}): Promise<ConfirmResponse> {
-    await this.errands.applyEvent(errand.id, { type: "blocked", source: "server", code });
-    const card = await this.cards.blocked(await this.mustGet(errand.id), code, context);
-    return { next: "blocked", code, ...(errand.serviceId === null ? {} : { serviceId: errand.serviceId }), card };
+  /** 운영 알림 (지금은 로그, 키와 값은 찍지 않는다). */
+  private alert(message: string): void {
+    this.logger.error("운영 알림: " + message);
   }
 
-  /** 새 확인 카드 (만료, 가격 바뀜). 새 견적이 있으면 심부름의 견적을 먼저 바꾼다. */
-  private async freshCard(errand: ErrandRecord, stored: StoredQuote, fresh: PortQuote | null): Promise<ConfirmResponse> {
+  /**
+   * 막힘: `blocked` 사건, 막힘 카드. 카드는 응답으로 주고 대화 기록에도 싣는다 (앱이 다시 열려도 지금 카드가 보이게).
+   * 서명을 취소한 뒤 다시 누른 `failed` 심부름은 이동표대로 먼저 `running`을 거친다.
+   */
+  private async blocked(errand: ErrandRecord, code: AppErrorCode, context: Parameters<CardsService["blocked"]>[2] = {}): Promise<ConfirmResponse & { next: "blocked" }> {
+    await this.toRunning(errand);
+    await this.errands.applyEvent(errand.id, { type: "blocked", source: "server", code });
+    const card = await this.cards.blocked(await this.mustGet(errand.id), code, context);
+    const serviceId = errand.serviceId === null ? {} : { serviceId: errand.serviceId };
+    await this.publish(errand.userId, { type: "blocked", errandId: errand.id, ...serviceId, code, card });
+    return { next: "blocked", code, ...serviceId, card };
+  }
+
+  /**
+   * 새 확인 카드 (만료, 가격 바뀜). 새 견적이 있으면 심부름의 견적을 먼저 바꾼다. 카드는 응답으로 주고 대화 기록에도 싣는다.
+   * 가격이 바뀐 것은 "가격이 바뀌었어용"을 먼저 말한다 (errors.md QUOTE_CHANGED).
+   */
+  private async freshCard(errand: ErrandRecord, stored: StoredQuote, fresh: PortQuote | null, why: "price" | "expired"): Promise<ConfirmResponse> {
     if (fresh !== null) {
       const next: StoredQuote = {
         ...stored,
         amountAokrw: fresh.amountAokrw.toString(),
+        // 견적이 묶은 offerRef가 새로 정해진다 (접수와 해시는 이것). 다시 견적할 때 쓰는 검색의 ref는 그대로 둔다
+        offerRef: fresh.offerRef,
+        searchOfferRef: stored.searchOfferRef ?? stored.offerRef,
         quoteHash: fresh.quoteHash,
         expiresAtMs: fresh.expiresAtMs,
         lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(), amountAokrw: l.amountAokrw.toString() })),
       };
       await this.errands.replaceQuote(errand.id, next, fresh.amountAokrw);
     }
-    return { next: "new_card", card: await this.issueCard(errand.id) };
+    const card = await this.issueCard(errand.id);
+    if (why === "price") await this.publish(errand.userId, { type: "say", messageId: uuidv7(), text: PRICE_CHANGED_TEXT, errandId: errand.id });
+    await this.publish(errand.userId, { type: "confirm_card", card });
+    return { next: "new_card", card };
   }
 
   /** 카드를 새로 내고 상태를 awaiting_confirm으로 (이전 카드의 토큰은 새 토큰이 대신한다). */
@@ -481,12 +741,14 @@ export class ErrandActionsService implements OnModuleInit {
     return this.cards.confirm(await this.mustGet(errandId), "pay");
   }
 
-  /** 새 카드를 만들어 대화로 보낸다 (사용자 요청 없이 생긴 새 카드: 한도 올린 뒤, 지갑 채운 뒤). */
-  private async reissue(errandId: string, say?: string): Promise<void> {
+  /** 새 카드를 만들어 대화로 보낸다 (사용자 요청 없이 생긴 새 카드: 한도 올린 뒤, 지갑 채운 뒤). 서버 멈춤이면 카드를 만들지 않는다. 낸 카드가 있으면 true. */
+  private async reissue(errandId: string, say?: string): Promise<boolean> {
     const errand = await this.mustGet(errandId);
+    if (await this.users.isServerPaused(errand.userId)) return false;
     const card = await this.issueCard(errandId);
     if (say !== undefined) await this.publish(errand.userId, { type: "say", messageId: uuidv7(), text: say, errandId });
     await this.publish(errand.userId, { type: "confirm_card", card });
+    return true;
   }
 
   private async publish(userId: string, event: ChatEvent): Promise<void> {
@@ -522,7 +784,8 @@ export class ErrandActionsService implements OnModuleInit {
     if (c.quote === undefined || c.place === undefined || c.status === undefined || c.cancel === undefined) {
       throw new AppError("SERVICE_UNAVAILABLE", "연결 모듈에 quote, place, status, cancel 호출이 아직 없다");
     }
-    return { quote: c.quote.bind(c), place: c.place.bind(c), status: c.status.bind(c), cancel: c.cancel.bind(c) };
+    const refundUnplaced = c.refundUnplaced?.bind(c) ?? ((): Promise<void> => Promise.reject(new AppError("SERVICE_UNAVAILABLE", "접수 없는 결제를 환불하는 호출이 없다")));
+    return { quote: c.quote.bind(c), place: c.place.bind(c), status: c.status.bind(c), cancel: c.cancel.bind(c), refundUnplaced };
   }
 
   private async mustGet(errandId: string): Promise<ErrandRecord> {
@@ -530,6 +793,16 @@ export class ErrandActionsService implements OnModuleInit {
     if (errand === null) throw new AppError("NOT_FOUND", "심부름이 없다");
     return errand;
   }
+}
+
+/** 견적 다시 확인: 금액과 줄이 같으면 같은 견적이다 (해시는 만료 시각이 들어 있어 견주지 않는다). */
+function sameOffer(fresh: PortQuote, stored: StoredQuote): boolean {
+  if (fresh.amountAokrw !== BigInt(stored.amountAokrw)) return false;
+  if (fresh.lines.length !== stored.lines.length) return false;
+  return fresh.lines.every((l, i) => {
+    const s = stored.lines[i];
+    return s !== undefined && l.label === s.label && l.qty === s.qty && l.unitAokrw === BigInt(s.unitAokrw) && l.amountAokrw === BigInt(s.amountAokrw);
+  });
 }
 
 function codeOf(e: unknown): AppErrorCode {

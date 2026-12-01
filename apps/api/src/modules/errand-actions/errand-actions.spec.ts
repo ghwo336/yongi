@@ -92,6 +92,7 @@ function fakeChain() {
     router: {
       serviceStatus: async () => f.status,
       payment: async (ref: Hex) => f.payments.get(ref) ?? none,
+      txLogs: async (tx: Hex) => f.logs.filter((l) => l.txHash === tx),
       logs: async (range: { errandRef?: Hex; names?: readonly string[] }) => f.logs.filter((l) => l.args["errandRef"] === range.errandRef && (range.names === undefined || range.names.includes(l.name))),
     },
   } as unknown as ChainReader;
@@ -115,7 +116,7 @@ describe("ErrandActionsService (실제 Postgres, 체인은 가짜 전송, 파우
   let currentQuote: PortQuote;
   const connectors = { quote: vi.fn(), place: vi.fn(), status: vi.fn(), cancel: vi.fn() };
   const jobs = { register: vi.fn(), enqueue: vi.fn(async () => true) };
-  const users = { walletOf: async () => WALLET, isServerPaused: async () => false, get: async () => ({ yongiName: "꽃용이" }) };
+  const users = { walletOf: async () => WALLET, pouchiWalletIdOf: async () => "wallet-1", isServerPaused: async () => false, get: async () => ({ yongiName: "꽃용이" }) };
 
   beforeAll(async () => {
     vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
@@ -459,8 +460,9 @@ describe("ErrandActionsService (실제 Postgres, 체인은 가짜 전송, 파우
     });
 
     it("체인 로그 작업: 앱이 complete를 못 불러도 같은 판정, 같은 로그 두 번이면 한 번 (접수도 한 번)", async () => {
-      const { errand } = await signed();
-      chainPaid(errand.id);
+      const { errand, requestId } = await signed();
+      // 인덱서 경로도 파우치가 승인한 해시와 맞춰 본다
+      pouchi.approve(requestId, chainPaid(errand.id));
       await svc.onChainLog(errand.id, "paid");
       await svc.onChainLog(errand.id, "paid");
       expect((await errands.eventsOf(errand.id)).filter((e) => e.type === "paid")).toHaveLength(1);
@@ -622,6 +624,7 @@ describe("ErrandActionsService (실제 Postgres, 체인은 가짜 전송, 파우
       const fundUser = await insertUser(t.db);
       const { errand, card } = await svc.draft({ userId: fundUser, kind: "order", serviceId: SERVICE, quote: QUOTE });
       await svc.confirm(fundUser, errand.id, { consentToken: card.consentToken ?? "" });
+      published.length = 0; // 막힘 카드(대화 기록용)는 센 대상이 아니다
       await svc.onWalletFunded({ userId: fundUser, balance: 5_000n * WON });
       expect(published).toEqual([]);
       await svc.onWalletFunded({ userId: fundUser, balance: 12_000n * WON });

@@ -41,4 +41,6 @@ export interface ConnectorCalls {
   place(userId: string, serviceId: string, errandRef: string, quote: PortQuote, paid: PortPaidProof): Promise<PortPlacement>;
   status(userId: string, serviceId: string, errandRef: string): Promise<PortStatus>;
   cancel(userId: string, serviceId: string, errandRef: string): Promise<PortCancel>;
+  /** 접수 상태가 없는 결제의 환불 (접수 실패, 결제 뒤 그만둠). 목 서비스만, 실제 서비스는 SERVICE_UNAVAILABLE. */
+  refundUnplaced(serviceId: string, errandRef: string): Promise<void>;
 }

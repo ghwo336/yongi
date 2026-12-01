@@ -1,5 +1,5 @@
 import type { ChatEvent, ConfirmCard, LiveCardView } from "@yongi/shared";
-import { formatWon, withParticle } from "@yongi/shared";
+import { formatWon, formatWonShort, withParticle } from "@yongi/shared";
 import { KIND_ICON } from "./errand-record";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
 
@@ -24,14 +24,29 @@ function liveTitle(kind: ErrandRecord["kind"], quote: StoredQuote, mode: LiveMod
   return quote.title;
 }
 
-export function buildLiveCard(errand: ErrandRecord, quote: StoredQuote, mode: LiveMode, substep: string | null, nowMs: number): LiveCardView {
+/**
+ * 가게 이름 ("강남 화로"). 서명 창의 받는 곳 글("강남 화로 (예약 서비스)")에서 서비스 이름 꼬리를 뗀다. 가게 이름이 없으면 서비스 이름.
+ * 예약 진행 카드의 부제는 가게 이름이다 (Main 보드: "강남 화로, 20,000원").
+ */
+export function shopNameOf(quote: StoredQuote): string {
+  const label = quote.payeeLabel;
+  if (label === undefined) return quote.serviceName;
+  const tail = " (" + quote.serviceName + ")";
+  const name = label.endsWith(tail) ? label.slice(0, -tail.length) : label;
+  return name.trim() === "" ? quote.serviceName : name;
+}
+
+/** 진행 카드에 더 쓰는 읽은 값. `perTxLimitAokrw`: 체인에서 읽은 한 번에 쓸 돈 (없으면 그 확인 줄을 만들지 않는다: 확인하지 않은 것을 확인했다고 하지 않는다). */
+export type LiveExtras = { perTxLimitAokrw?: bigint };
+
+export function buildLiveCard(errand: ErrandRecord, quote: StoredQuote, mode: LiveMode, substep: string | null, nowMs: number, extras: LiveExtras = {}): LiveCardView {
   const amount = formatWon(BigInt(quote.amountAokrw));
   const base: LiveCardView = {
     errandId: errand.id,
     state: mode,
     icon: KIND_ICON[errand.kind],
     title: liveTitle(errand.kind, quote, mode),
-    sub: quote.serviceName + ", " + amount,
+    sub: (errand.kind === "reservation" ? shopNameOf(quote) : quote.serviceName) + ", " + amount,
   };
   if (mode === "done") return { ...base, doneText: "다녀옴" };
   const live: LiveCardView = { ...base, startedAtMs: nowMs };
@@ -39,8 +54,11 @@ export function buildLiveCard(errand: ErrandRecord, quote: StoredQuote, mode: Li
     const now = substep === null ? 0 : (ORDER_NOW[substep] ?? 0);
     return { ...live, checks: ORDER_LINES.map((text, i) => ({ state: i < now ? ("pass" as const) : i === now ? ("wait" as const) : ("todo" as const), text })) };
   }
-  if (mode === "waiting" && errand.kind === "reservation") {
-    return { ...live, checks: [{ state: "pass", text: "내 지갑: " + quote.serviceName + "에 준 권한 안이에요" }, { state: "wait", text: "가게: 자리 확인하는 중" }] };
+  if (errand.kind === "reservation") {
+    // Main 보드: 내 지갑(권한 안), 마루 체인(한 번에 쓸 돈 안), 가게(자리 확인). 가운데 줄은 체인에서 읽은 한도가 있을 때만
+    const wallet = { state: "pass" as const, text: "내 지갑: " + quote.serviceName + "에 준 권한 안이에요" };
+    const chain = extras.perTxLimitAokrw === undefined || extras.perTxLimitAokrw === 0n ? [] : [{ state: "pass" as const, text: "마루 체인: 한 번에 쓸 돈 " + formatWonShort(extras.perTxLimitAokrw) + " 안이에요" }];
+    return { ...live, checks: [wallet, ...chain, { state: "wait", text: "가게: 자리 확인하는 중" }] };
   }
   return live;
 }
@@ -51,10 +69,14 @@ export function buildResult(errand: ErrandRecord, quote: StoredQuote, hasReceipt
   return { type: "result", errandId: errand.id, text, receipt: hasReceipt };
 }
 
-/** 가게가 거절한 주문의 환불 뒤 말 (order.md 예외 표). */
+/** 가게가 거절한 주문의 환불 뒤 말 (order.md 예외 표, 보드가 아니라 문서의 글). */
 export const SHOP_REJECTED_TEXT = "가게가 못 받는대용. 돈은 돌려받았어용";
+/** 가게가 거절한 예약의 말 (reservation.md 예외 표). 환불을 요청한 때 한다: 문서의 글이 "돌려받는 중"이다. */
+export const SHOP_REJECTED_RESERVATION_TEXT = "가게가 못 받는대용. 보증금은 돌려받는 중이에용";
+/** 환불 영수증이 안 오는 채로 오래 지났을 때의 말 (reservation.md 예외 표). */
+export const REFUND_LATE_TEXT = "환불 확인이 늦어지고 있어용";
 
-/** 취소 환불이 지갑에 닿은 뒤 말 (push-more.md 본문 글 틀). */
+/** 푸시 알림 본문 글 틀 (push-more.md). 대화 말풍선에는 쓰지 않는다 (대화 보드에 이 글이 없다). */
 export function refundedText(quote: StoredQuote): string {
   return quote.title + " " + withParticle(formatWon(BigInt(quote.amountAokrw)), "이/가") + " 지갑으로 돌아왔어용.";
 }
