@@ -1,0 +1,74 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react-native";
+import { createMockPouchi } from "@yongi/pouchi-native";
+import type { MockPouchi } from "@yongi/pouchi-native";
+import type { ReactElement } from "react";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { createSessionStore } from "../lib/session";
+import type { SecureStorage, SessionStore } from "../lib/session";
+import { createQueryClient, ServicesProvider } from "../lib/services";
+import type { AppServices } from "../lib/services";
+import type { SseTransport } from "../lib/sse";
+import type { PushAdapter } from "../lib/push";
+import type { IdentityAdapter } from "../lib/identity";
+import { createMockApi } from "./mock-api";
+import type { MockApi, MockHandler } from "./mock-api";
+
+const FAKE_CHAIN = 7;
+
+export function memoryStorage(initial: Record<string, string> = {}): SecureStorage {
+  const data = { ...initial };
+  return {
+    getItemAsync: async (key) => data[key] ?? null,
+    setItemAsync: async (key, value) => {
+      data[key] = value;
+    },
+    deleteItemAsync: async (key) => {
+      delete data[key];
+    },
+  };
+}
+
+export type TestApp = {
+  mockApi: MockApi;
+  session: SessionStore;
+  pouchi: MockPouchi;
+  services: AppServices;
+  push: jest.Mocked<PushAdapter>;
+  identity: jest.Mocked<IdentityAdapter>;
+};
+
+/** 목 서비스 묶음. 시험마다 필요한 것만 덮어쓴다. */
+export function createTestApp(overrides: { handlers?: Record<string, MockHandler>; sse?: SseTransport } = {}): TestApp {
+  const mockApi = createMockApi(overrides.handlers ?? {});
+  const session = createSessionStore(memoryStorage());
+  const pouchi = createMockPouchi();
+  pouchi.configure({ apiUrl: "x", tenantId: "t", returnUrl: "r", chainId: FAKE_CHAIN });
+  const push: jest.Mocked<PushAdapter> = { hasAsked: jest.fn(async () => false), requestPermission: jest.fn(async () => ({ granted: true, token: "push-token", platform: "ios" as const })) };
+  const identity: jest.Mocked<IdentityAdapter> = { open: jest.fn(async (_url: string): Promise<Record<string, string> | null> => ({ code: "ok" })) };
+  const services: AppServices = {
+    api: mockApi.client,
+    session,
+    sse: overrides.sse ?? (() => new Promise<void>(() => undefined)),
+    pouchi,
+    push,
+    identity,
+  };
+  return { mockApi, session, pouchi, services, push, identity };
+}
+
+/** 컨테이너를 서비스, 쿼리 캐시와 함께 그린다. */
+export async function renderWithApp(ui: ReactElement, app: TestApp, seed: { me?: unknown } = {}) {
+  const queryClient = createQueryClient();
+  // 캐시는 그리기 전에 채운다 (그린 뒤에 채우면 관찰자에게 늦게 닿아 시험이 흔들린다)
+  if (seed.me !== undefined) queryClient.setQueryData(["me"], seed.me);
+  queryClient.setDefaultOptions({ ...queryClient.getDefaultOptions(), queries: { ...queryClient.getDefaultOptions().queries, retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } });
+  const result = await render(
+    <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } }}>
+      <ServicesProvider services={app.services}>
+        <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>
+      </ServicesProvider>
+    </SafeAreaProvider>,
+  );
+  return { ...result, queryClient };
+}
