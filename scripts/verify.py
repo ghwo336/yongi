@@ -6,10 +6,10 @@
   --rules-only  규칙만 보고 린트, 타입, 테스트는 건너뛴다
 
 지금 있는 규칙: R0 R1 R4 R5 R8 R10, E1(예시 env 파일 5개), T1(변경한 소스에 시험이 같이 있나),
-UI1(ui 부품의 색 코드, 글), 그리고 L0(lint, typecheck), T0(test, contracts/가 있으면 contracts:test), A0(ABI 최신).
+UI1(ui 부품의 색 코드, 글), D0(라우트 파일의 시안 주석), 그리고 L0(lint, typecheck), T0(test, contracts/가 있으면 contracts:test), A0(ABI 최신).
 루트 package.json에 lint, typecheck, test가 없으면 실패한다.
 T1 예외: 환경 변수 VERIFY_ALLOW_T1="<사유>" (사유를 출력에 남긴다).
-나머지(R2, R3, R9, D0, C12)는 대상 폴더가 생기는 커밋에서 더한다.
+나머지(C12)는 대상 폴더가 생기는 커밋에서 더한다.
 예외 표식: 그 줄이나 윗줄에 `verify-allow: <규칙> <사유>` (사유 필수). R0은 예외를 받지 않는다.
 Python 3.9에서 돈다.
 """
@@ -466,6 +466,54 @@ def rule_ui2(root: Path) -> List[Violation]:
     return []
 
 
+# ======================================================== D0 (레인 앱: 라우트 파일의 시안 주석)
+# docs/wiki/design/process.md 5절: apps/app/app/** 라우트 파일마다 머리 주석 `// design: <Board>.dc.html <날짜>`가 있고
+# 그 보드 파일이 design/_incoming/<날짜>/ 또는 design/screens/에 있어야 한다. `_layout.tsx`는 보드가 없는 틀 파일이라 예외.
+# 경로를 적은 모양 `// design: design/_incoming/<날짜>/<Board>.dc.html`도 받는다.
+D0_ROUTE_PREFIX = "apps/app/app/"
+D0_ROUTE_EXT = (".ts", ".tsx")
+D0_HEAD_LINES = 5
+D0_COMMENT = re.compile(r"^\s*//\s*design:\s*(\S+)(?:\s+(\S+))?\s*$")
+
+
+def d0_board_exists(root: Path, board: str, date: Optional[str]) -> bool:
+    if board.startswith("design/"):
+        return (root / board).is_file()
+    candidates = [root / "design" / "screens" / board]
+    if date:
+        candidates.insert(0, root / "design" / "_incoming" / date / board)
+    return any(c.is_file() for c in candidates)
+
+
+def rule_d0(root: Path) -> List[Violation]:
+    """라우트 파일의 `// design:` 머리 주석과 시안 파일 존재. `_layout.tsx`는 예외."""
+    found: List[Violation] = []
+    for rel in candidate_files(root):
+        if not rel.startswith(D0_ROUTE_PREFIX) or not rel.endswith(D0_ROUTE_EXT) or skipped(rel):
+            continue
+        name = rel.rsplit("/", 1)[-1]
+        if name == "_layout.tsx" or name.endswith((".test.ts", ".test.tsx")):
+            continue
+        text = read_text(root, rel)
+        if text is None:
+            continue
+        head = text.splitlines()[:D0_HEAD_LINES]
+        match = None
+        for line in head:
+            match = D0_COMMENT.match(line)
+            if match:
+                break
+        if match is None:
+            found.append(("D0", rel, 0, "머리 주석 `// design: <Board>.dc.html <날짜>`가 없다 (_layout.tsx만 예외)"))
+            continue
+        board = match.group(1)
+        if not board.endswith(".dc.html"):
+            found.append(("D0", rel, 1, "시안 보드 이름은 `.dc.html` 파일이다: " + board))
+        elif not d0_board_exists(root, board, match.group(2)):
+            found.append(("D0", rel, 1, "시안 보드 파일이 없다: " + board + (" " + match.group(2) if match.group(2) else "")))
+    return found
+
+
 RULES: Dict[str, Callable[[Path], List[Violation]]] = {
     "E1": rule_e1,
     "T1": rule_t1,
@@ -477,6 +525,7 @@ RULES: Dict[str, Callable[[Path], List[Violation]]] = {
     "R10": rule_r10,
     "UI1": rule_ui1,
     "UI2": rule_ui2,
+    "D0": rule_d0,
 }
 
 

@@ -537,5 +537,64 @@ class R9Test(unittest.TestCase):
         self.assertEqual(verify.rule_r2(repo) + verify.rule_r3(repo) + verify.rule_r9(repo), [])
 
 
+# ======================================================== D0 시험 (레인 앱)
+class D0Test(unittest.TestCase):
+    BOARD = "design/_incoming/2026-11-30b/Start.dc.html"
+
+    def test_route_with_comment_and_board_passes(self) -> None:
+        root = make_repo(
+            {
+                self.BOARD: "<html></html>\n",
+                "apps/app/app/(auth)/start.tsx": "// design: Start.dc.html 2026-11-30b\nexport default function S() { return null; }\n",
+            }
+        )
+        self.assertEqual(verify.rule_d0(root), [])
+
+    def test_path_form_comment_passes(self) -> None:
+        root = make_repo(
+            {
+                self.BOARD: "<html></html>\n",
+                "apps/app/app/start.tsx": "// design: design/_incoming/2026-11-30b/Start.dc.html\nexport default 1;\n",
+            }
+        )
+        self.assertEqual(verify.rule_d0(root), [])
+
+    def test_missing_comment_fails_and_layout_is_exempt(self) -> None:
+        root = make_repo(
+            {
+                "apps/app/app/_layout.tsx": "export default function L() { return null; }\n",
+                "apps/app/app/(tabs)/_layout.tsx": "export default function L() { return null; }\n",
+                "apps/app/app/(auth)/login.tsx": "export default function S() { return null; }\n",
+            }
+        )
+        self.assertEqual([v[1] for v in verify.rule_d0(root)], ["apps/app/app/(auth)/login.tsx"])
+
+    def test_missing_board_file_fails(self) -> None:
+        root = make_repo(
+            {"apps/app/app/(auth)/start.tsx": "// design: Start.dc.html 2026-11-30b\nexport default 1;\n"}
+        )
+        found = verify.rule_d0(root)
+        self.assertEqual(len(found), 1)
+        self.assertIn("시안 보드 파일이 없다", found[0][3])
+
+    def test_comment_must_be_in_the_head_and_name_a_board(self) -> None:
+        root = make_repo(
+            {
+                self.BOARD: "<html></html>\n",
+                "apps/app/app/a.tsx": "\n\n\n\n\n\n// design: Start.dc.html 2026-11-30b\n",
+                "apps/app/app/b.tsx": "// design: Start.tsx 2026-11-30b\n",
+            }
+        )
+        self.assertEqual(sorted(v[1] for v in verify.rule_d0(root)), ["apps/app/app/a.tsx", "apps/app/app/b.tsx"])
+
+    def test_other_folders_are_not_checked(self) -> None:
+        root = make_repo({"apps/app/features/x.tsx": "export default 1;\n", "apps/api/src/a.ts": "export default 1;\n"})
+        self.assertEqual(verify.rule_d0(root), [])
+
+    def test_repo_routes_pass(self) -> None:
+        repo = Path(verify.__file__).resolve().parent.parent
+        self.assertEqual(verify.rule_d0(repo), [])
+
+
 if __name__ == "__main__":
     unittest.main()
