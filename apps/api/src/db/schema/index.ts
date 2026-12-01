@@ -1,0 +1,2 @@
+// 테이블 정의 (data-model.md). 모듈이 자기 테이블을 더할 때 여기서 내보낸다.
+export * from "./users";

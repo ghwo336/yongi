@@ -1,4 +1,4 @@
-import { EnvSchema } from "./env";
+import { DatabaseEnvSchema, EnvSchema } from "./env";
 
 /** 서버가 읽는 설정. process.env는 이 파일(과 main.ts)만 읽는다. */
 export type AppConfig = {
@@ -45,4 +45,11 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     expoAccessToken: e.EXPO_ACCESS_TOKEN,
     worker: e.WORKER === "1",
   };
+}
+
+/** `pnpm db:migrate`처럼 DATABASE_URL 하나만 필요한 명령용. 비면 이름을 말한다. */
+export function loadDatabaseUrl(env: Record<string, string | undefined>): string {
+  const parsed = DatabaseEnvSchema.safeParse(env);
+  if (!parsed.success) throw new ConfigError(["DATABASE_URL"], "환경 변수 오류\nDATABASE_URL: 필수 값이 비어 있다");
+  return parsed.data.DATABASE_URL;
 }

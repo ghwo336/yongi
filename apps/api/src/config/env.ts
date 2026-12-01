@@ -70,3 +70,6 @@ export const EnvSchema = z
   });
 
 export type Env = z.infer<typeof EnvSchema>;
+
+/** 마이그레이션 명령은 DATABASE_URL만 본다. */
+export const DatabaseEnvSchema = z.object({ DATABASE_URL: shape.DATABASE_URL });

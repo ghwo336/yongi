@@ -13,7 +13,9 @@
     "lint": "eslint .",
     "typecheck": "pnpm -r --if-present run typecheck",
     "check:dash": "python3 -I scripts/verify.py --only R1",
-    "check:wiki": "python3 -I scripts/verify.py --only R8"
+    "check:wiki": "python3 -I scripts/verify.py --only R8",
+    "dev:api": "pnpm --filter @yongi/api dev",
+    "db:migrate": "pnpm --filter @yongi/api db:migrate"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
