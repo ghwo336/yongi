@@ -2,6 +2,7 @@
 실행: pnpm test (python3 -I -m unittest discover -s scripts -p 'test_*.py')"""
 from __future__ import annotations
 
+import re
 import subprocess
 import tempfile
 import unittest
@@ -201,6 +202,106 @@ class R8Test(unittest.TestCase):
     def test_skipped_without_wiki(self) -> None:
         root = make_repo({"a.txt": "x\n"})
         self.assertEqual(verify.rule_r8(root), [])
+
+
+# ---------------------------------------------------------------- 서버 규칙 (api 레인: R2, R3, R9)
+class R2Test(unittest.TestCase):
+    def test_server_wallet_key_and_send_functions_fail(self) -> None:
+        root = make_repo(
+            {
+                "apps/api/src/a.ts": "const acct = privateKeyToAccount(k);\n",
+                "apps/api/src/b.ts": "await client.sendTransaction({ to, value });\n",
+                "apps/api/src/c.ts": "const operatorPrivateKey = cfg.key;\n",
+                "apps/api/src/d.ts": "const w = createWalletClient({ account });\n",
+                "apps/api/src/e.ts": "await wallet.signMessage('x');\n",
+            }
+        )
+        self.assertEqual(sorted(v[1] for v in verify.rule_r2(root)), ["apps/api/src/" + n + ".ts" for n in "abcde"])
+
+    def test_reads_tests_and_other_folders_pass(self) -> None:
+        root = make_repo(
+            {
+                "apps/api/src/read.ts": "const b = await client.getBalance({ address });\n",
+                "apps/api/src/x.spec.ts": "privateKeyToAccount(k);\n",
+                "packages/other/y.ts": "privateKeyToAccount(k);\n",
+            }
+        )
+        self.assertEqual(verify.rule_r2(root), [])
+
+    def test_allow_marker_with_reason_passes(self) -> None:
+        ok = make_repo({"apps/api/src/m.ts": "// verify-allow: R2 중고 에스크로 운영자 키 (Y-17)\nconst k = privateKeyToAccount(op);\n"})
+        self.assertEqual(verify.rule_r2(ok), [])
+        no_reason = make_repo({"apps/api/src/m.ts": "// verify-allow: R2\nconst k = privateKeyToAccount(op);\n"})
+        self.assertEqual(len(verify.rule_r2(no_reason)), 1)
+
+
+class R3Test(unittest.TestCase):
+    def test_tool_outside_allowlist_fails(self) -> None:
+        root = make_repo({"apps/api/src/modules/agent/tools/x.ts": "export const t = { name: 'make_coffee', description: '' };\n"})
+        found = verify.rule_r3(root)
+        self.assertEqual(len(found), 1)
+        self.assertIn("make_coffee", found[0][3])
+
+    def test_allowed_names_pass(self) -> None:
+        root = make_repo({"apps/api/src/modules/agent/tools/x.ts": "export const t = { name: 'draft_errand' };\nconst u = { name: \"get_limits\" };\n"})
+        self.assertEqual(verify.rule_r3(root), [])
+
+    def test_money_moving_tool_fails(self) -> None:
+        root = make_repo({"apps/api/src/modules/agent/tools/x.ts": "const t = { name: 'send_payment' };\nconst u = { name: 'transfer_funds' };\n"})
+        self.assertEqual(len(verify.rule_r3(root)), 2)
+
+    def test_tool_names_file_checks_every_string(self) -> None:
+        bad = make_repo({"apps/api/src/modules/agent/tools/tool-names.ts": "export const N = ['get_context', 'dial_phone'];\n"})
+        self.assertEqual(len(verify.rule_r3(bad)), 1)
+        good = make_repo({"apps/api/src/modules/agent/tools/tool-names.ts": "export const N = ['get_context', 'ask_user'];\n"})
+        self.assertEqual(verify.rule_r3(good), [])
+
+    def test_other_folders_and_tests_are_ignored(self) -> None:
+        root = make_repo(
+            {
+                "apps/api/src/modules/agent/agent.service.ts": "const t = { name: 'make_coffee' };\n",
+                "apps/api/src/modules/agent/tools/x.spec.ts": "const t = { name: 'make_coffee' };\n",
+            }
+        )
+        self.assertEqual(verify.rule_r3(root), [])
+
+    def test_allowlist_matches_the_repo_constant(self) -> None:
+        """verify.py의 허용 목록과 코드 상수(tool-names.ts)가 같다."""
+        repo = Path(verify.__file__).resolve().parent.parent
+        text = (repo / "apps/api/src/modules/agent/tools/tool-names.ts").read_text(encoding="utf-8")
+        names = set(re.findall(r'^\s*"([a-z_]+)",$', text, re.M))
+        self.assertEqual(names, verify.R3_ALLOWED_TOOLS)
+
+
+class R9Test(unittest.TestCase):
+    def test_retry_in_payment_call_paths_fails(self) -> None:
+        root = make_repo(
+            {
+                "apps/api/src/modules/payment/a.ts": "const r = await withRetry(() => pay());\n",
+                "apps/api/src/modules/errand-actions/b.ts": "jobs.register('x', h, { retryLimit: 3 });\n",
+                "apps/api/src/modules/calls/c.ts": "const delay = exponentialBackoff(n);\n",
+            }
+        )
+        self.assertEqual(sorted(v[1] for v in verify.rule_r9(root)), [
+            "apps/api/src/modules/calls/c.ts",
+            "apps/api/src/modules/errand-actions/b.ts",
+            "apps/api/src/modules/payment/a.ts",
+        ])
+
+    def test_other_modules_tests_and_marked_lines_pass(self) -> None:
+        root = make_repo(
+            {
+                "apps/api/src/modules/jobs/jobs.service.ts": "const retryLimit = 5;\n",
+                "apps/api/src/modules/payment/a.spec.ts": "it('retry', () => {});\n",
+                "apps/api/src/modules/payment/b.ts": "// verify-allow: R9 응답을 못 받았을 때 같은 키로 한 번 다시 묻기\nconst retryAsk = once();\n",
+            }
+        )
+        self.assertEqual(verify.rule_r9(root), [])
+
+    def test_repo_api_tree_is_clean(self) -> None:
+        """이 저장소의 apps/api 소스는 세 규칙을 지킨다."""
+        repo = Path(verify.__file__).resolve().parent.parent
+        self.assertEqual(verify.rule_r2(repo) + verify.rule_r3(repo) + verify.rule_r9(repo), [])
 
 
 if __name__ == "__main__":
