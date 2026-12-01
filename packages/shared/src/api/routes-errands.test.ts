@@ -76,6 +76,13 @@ describe("대화와 심부름 요청", () => {
     const history = { messages: [{ eventId: "1", atMs: 1, event: { type: "user" as const, text: "안녕" } }], nextCursor: "c" };
     expect(roundTrip(ERRAND_ROUTES.chatHistory.response.schema, history)).toEqual(history);
   });
+  it("chat/stream은 저장되는 사건만 싣는다 (token, done 없음)", () => {
+    const stream = ERRAND_ROUTES.chatStream.response.sse;
+    expect(stream.safeParse({ type: "say", messageId: "m", text: "안녕" }).success).toBe(true);
+    expect(stream.safeParse({ type: "token", text: "a" }).success).toBe(false);
+    expect(stream.safeParse({ type: "done", messageId: "m" }).success).toBe(false);
+    expect(ERRAND_ROUTES.chatMessages.response.sse.safeParse({ type: "token", text: "a" }).success).toBe(true);
+  });
   it("상세 응답", () => {
     const res = { errand, cancellable: true, call: { transcript: [{ side: "other" as const, text: "네" }] } };
     expect(roundTrip(ERRAND_ROUTES.errandsGet.response.schema, res)).toEqual(res);

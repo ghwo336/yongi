@@ -54,6 +54,19 @@ export const ChatEventSchema = z.discriminatedUnion("type", [
 ]);
 export type ChatEvent = z.infer<typeof ChatEventSchema>;
 
+/** 저장하는 사건만 (token, done 뺀 것). GET /chat/stream은 이것만 싣는다 (api.md). token, done은 POST /chat/messages 응답에만 온다. */
+export const StoredChatEventSchema = z.discriminatedUnion("type", [
+  errandEvent,
+  confirmCardEvent,
+  liveCardEvent,
+  suggestionEvent,
+  blockedEvent,
+  resultEvent,
+  sayEvent,
+  ratingEvent,
+]);
+export type StoredChatEvent = z.infer<typeof StoredChatEventSchema>;
+
 /** 내 말풍선. 앱이 먼저 그린 말풍선과 clientMessageId로 맞춘다. */
 export const UserMessageSchema = z.object({
   type: z.literal("user"),

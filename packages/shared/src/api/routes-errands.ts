@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CallStatus } from "../domain/status";
 import { AppErrorCode } from "../errors/codes";
-import { ChatEventSchema, ChatHistoryItemSchema } from "../events/chat";
+import { ChatEventSchema, ChatHistoryItemSchema, StoredChatEventSchema } from "../events/chat";
 import { AokrwStringSchema } from "../money";
 import { ConfirmCardSchema, ReceiptSchema, SignResultBodySchema, SignStepSchema } from "./card";
 import { IdParamsSchema, json, noContent, sse } from "./route";
@@ -91,7 +91,7 @@ export const ERRAND_ROUTES = {
     body: ChatMessageBodySchema, response: sse(ChatEventSchema),
   },
   /** 앱이 켜져 있는 동안 한 줄. 프레임의 id: 줄 = eventId. Last-Event-ID 헤더로 이어 받는다. */
-  chatStream: { server: "api", method: "GET", path: "/chat/stream", auth: "session", response: sse(ChatEventSchema) },
+  chatStream: { server: "api", method: "GET", path: "/chat/stream", auth: "session", response: sse(StoredChatEventSchema) },
   chatHistory: {
     server: "api", method: "GET", path: "/chat/history", auth: "session",
     query: ChatHistoryQuerySchema,
