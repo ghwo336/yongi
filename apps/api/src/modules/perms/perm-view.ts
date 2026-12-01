@@ -32,7 +32,8 @@ function ratio(used: bigint, limit: bigint): number {
 export function toServicePerm(service: { id: ServiceId; name: string; icon: IconName }, s: PermStatus, globalPerTx: bigint, opts: { paused: boolean; nowMs: number }): ServicePerm {
   const perTx = s.perTxCap > 0n && (globalPerTx === 0n || s.perTxCap < globalPerTx) ? s.perTxCap : globalPerTx;
   const ended = isEnded(s, opts.nowMs);
-  const until = s.expiresAtMs > 0 ? formatKstDate(s.expiresAtMs) + "까지" : "끝나는 날 없음";
+  // 끝나는 날이 없을 때의 글은 시안에 없다: 지어내지 않고 비운다 (디자인 요청 대상)
+  const until = s.expiresAtMs > 0 ? formatKstDate(s.expiresAtMs) + "까지" : "";
   return {
     serviceId: service.id,
     name: service.name,
@@ -45,7 +46,7 @@ export function toServicePerm(service: { id: ServiceId; name: string; icon: Icon
     used: s.used.toString(),
     resetAtMs: s.resetAtMs,
     text: {
-      until: opts.paused ? until + ", 멈춤" : until,
+      until: opts.paused ? (until === "" ? "멈춤" : until + ", 멈춤") : until,
       used: formatWon(s.used) + " 씀",
       limit: formatWon(s.periodLimit) + "까지",
       perTx: formatWon(perTx) + "까지",

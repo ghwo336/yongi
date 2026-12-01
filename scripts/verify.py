@@ -546,7 +546,8 @@ def api_source_files(root: Path) -> List[str]:
 
 R2_PATTERNS = [
     (re.compile(r"\b(?:privateKeyToAccount|generatePrivateKey|mnemonicToAccount|createWalletClient)\b"), "서버가 지갑 키, 지갑 클라이언트를 만든다"),
-    (re.compile(r"\b(?:sendTransaction|sendRawTransaction|signTransaction|signTypedData|signMessage|writeContract|signAuthorization|sendUserOperation|toAccount)\b"), "서버가 서명하거나 거래를 보낸다"),
+    (re.compile(r"\b(?:sendTransaction|sendRawTransaction|signTransaction|signTypedData|signMessage|writeContract|signAuthorization|sendUserOperation|signUserOperation|toAccount)\b|\beth_sendRawTransaction\b"), "서버가 서명하거나 거래를 보낸다"),
+    (re.compile(r"""(?:from\s+|import\s*\(?\s*|require\s*\(\s*)["']viem/accounts["']"""), "viem/accounts는 서명 키를 다루는 곳이다 (서버는 읽기만, 허용은 그 줄에 verify-allow: R2 사유)"),
     (re.compile(r"\bnew\s+Wallet\s*\(|\bWallet\.createRandom\b|\bfromMnemonic\b"), "ethers 지갑을 만든다"),
     (re.compile(r"[A-Za-z_]*[Pp]rivate_?[Kk]ey[A-Za-z_]*"), "개인 키 이름 (서버는 사용자 지갑 키도 대리 송금 키도 갖지 않는다)"),
 ]

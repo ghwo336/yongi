@@ -39,6 +39,13 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
   const clock = { nowMs: () => NOW };
   const setServerPaused = vi.fn(async (_u: string, v: boolean) => void (serverPaused = v));
   const agents = { buildGlobalLimitCalls: vi.fn() };
+  const usersStub = {
+    walletOf: async () => WALLET,
+    pouchiWalletIdOf: async () => "wallet-1",
+    isServerPaused: async () => serverPaused,
+    setServerPaused,
+    userIdOfWallet: async (): Promise<string | null> => "u",
+  };
 
   beforeEach(() => {
     status = {};
@@ -56,7 +63,7 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
       router: { serviceStatus: async (_w: Address, id: string) => status[id] ?? unset, paused: async () => paused },
       identity: { agentIds: async () => limits.map((_, i) => BigInt(i + 1)), transferLimit: async (id: bigint) => limits[Number(id) - 1] ?? null },
     } as unknown as ChainReader;
-    const users = { walletOf: async () => WALLET, isServerPaused: async () => serverPaused, setServerPaused } as unknown as UsersService;
+    const users = usersStub as unknown as UsersService;
     svc = new PermsService(new PaymentService(chain, pouchi), chain, users, {} as CallsService, agents as unknown as AgentsService, {} as SubscriptionsService, events, clock);
   });
 
@@ -104,11 +111,12 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
     const res = await svc.prepare("u", "reservation-mock", { enabled: true, perTxCap: (40_000n * WON).toString(), periodLimit: (150_000n * WON).toString(), windowSec: 604_800, expiresAtMs: Date.UTC(2026, 11, 7) });
     if (res.next !== "sign") throw new Error("서명이 아니다");
     expect(res.step.sign.mode).toBe("request");
+    // 서명 창 제목은 서비스 이름, 줄 이름은 PermEdit 보드의 칸 이름 (시안 없는 글을 지어 쓰지 않는다)
+    expect(res.step.sign).toMatchObject({ title: "예약 서비스" });
     expect(res.step.summary).toEqual([
-      { label: "서비스", value: "예약 서비스", tone: "strong" },
-      { label: "한 번에", value: "40,000원까지" },
-      { label: "합쳐서", value: "150,000원까지" },
-      { label: "기간", value: "12월 7일까지" },
+      { label: "한 번에 쓸 돈", value: "40,000원까지" },
+      { label: "합쳐서 쓸 돈", value: "150,000원까지" },
+      { label: "끝나는 날", value: "12월 7일까지" },
     ]);
     const [sent] = pouchi.list();
     expect(sent?.to).toBe(ROUTER);
@@ -137,6 +145,31 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
     const { perm } = await svc.complete("u", "reservation-mock");
     expect(perm.enabled).toBe(true);
     expect(changed).toEqual([{ userId: "u", serviceId: "reservation-mock" }]);
+  });
+
+  it("complete: 체인 값이 서명 전과 같으면(서명 취소, 거래 전) perms.changed를 내지 않는다. 바뀌었으면 한 번 낸다", async () => {
+    status["reservation-mock"] = { ...unset, enabled: true, perTxCap: 50_000n * WON, periodLimit: 150_000n * WON, windowSec: 604_800, expiresAtMs: NOW + 7 * DAY };
+    await svc.prepare("u", "reservation-mock", { periodLimit: (200_000n * WON).toString() });
+    await svc.complete("u", "reservation-mock");
+    expect(changed).toEqual([]);
+    status["reservation-mock"] = { ...(status["reservation-mock"] as RouterServiceStatus), periodLimit: 200_000n * WON };
+    await svc.complete("u", "reservation-mock");
+    expect(changed).toEqual([{ userId: "u", serviceId: "reservation-mock" }]);
+  });
+
+  it("인덱서가 알린 체인 한도 바뀜, 멈춤 풀림은 사용자와 서비스를 찾아 perms.changed로 이어진다 (우리 사용자가 아니면 건너뜀)", async () => {
+    const lookup = vi.spyOn(usersStub, "userIdOfWallet");
+    lookup.mockResolvedValueOnce("u").mockResolvedValueOnce(null).mockResolvedValueOnce("u").mockResolvedValueOnce("u");
+    await svc.onChainLimitChanged({ wallet: WALLET, serviceId: onchainServiceId("order-mock") });
+    await svc.onChainLimitChanged({ wallet: WALLET, serviceId: onchainServiceId("order-mock") });
+    await svc.onChainPausedChanged({ wallet: WALLET, paused: false });
+    await svc.onChainPausedChanged({ wallet: WALLET, paused: true });
+    expect(changed).toEqual([{ userId: "u", serviceId: "order-mock" }, { userId: "u", paused: false }]);
+  });
+
+  it("끝나는 날이 없는 서비스는 글을 지어내지 않고 비운다", async () => {
+    status["order-mock"] = { ...unset, enabled: true, perTxCap: 0n, periodLimit: 100_000n * WON, windowSec: 604_800, expiresAtMs: 0 };
+    expect((await svc.get("u", "order-mock")).text.until).toBe("");
   });
 
   it("모두 멈추기: 서버 멈춤을 즉시 켜고 setPaused(true) 서명을 청한다. 서명을 취소해도 서버 멈춤은 남는다", async () => {
