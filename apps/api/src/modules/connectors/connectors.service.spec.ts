@@ -1,3 +1,4 @@
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { makePaid } from "@yongi/connectors/testing";
 import type { Candidate, Quote } from "@yongi/connectors";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -19,7 +20,7 @@ const NOW = Date.UTC(2026, 11, 5, 3, 0, 0);
 describe("ConnectorsService (실제 Postgres에 목 상태를 둔다)", () => {
   let t: TestDb;
   const clock = { ms: NOW, nowMs(): number { return this.ms; } } as Clock & { ms: number };
-  const mocksOf = (): MocksService => new MocksService({} as ChainReader, {} as JobsService, new MocksRepository(t.db), testConfig(), noRefund);
+  const mocksOf = (): MocksService => new MocksService({} as ChainReader, {} as JobsService, new MocksRepository(t.db), testConfig(), noRefund, new EventEmitter2());
   const serviceOf = (mocks: MocksService = mocksOf()): ConnectorsService => new ConnectorsService(mocks, {} as NotificationsService, {} as JobsService, clock);
   let svc: ConnectorsService;
   const USER = "u1";

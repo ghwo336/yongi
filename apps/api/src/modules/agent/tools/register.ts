@@ -2,7 +2,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { OnModuleInit } from "@nestjs/common";
 import { CLOCK } from "../../../common/clock";
 import type { Clock } from "../../../common/clock";
-import { CardsService } from "../../cards/cards.service";
+import { ErrandActionsService } from "../../errand-actions/errand-actions.service";
 import { ConnectorsService } from "../../connectors/connectors.service";
 import { ErrandsService } from "../../errands/errands.service";
 import { UsersService } from "../../users/users.service";
@@ -22,13 +22,13 @@ export class AgentToolsRegistrar implements OnModuleInit {
     @Inject(AgentToolRegistry) private readonly registry: AgentToolRegistry,
     @Inject(ConnectorsService) private readonly connectors: ConnectorsService,
     @Inject(ErrandsService) private readonly errands: ErrandsService,
-    @Inject(CardsService) private readonly cards: CardsService,
+    @Inject(ErrandActionsService) private readonly errandActions: ErrandActionsService,
     @Inject(UsersService) private readonly users: UsersService,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(LIMITS_SOURCE) private readonly limits: LimitsSource,
   ) {}
 
   onModuleInit(): void {
-    for (const tool of buildAgentTools({ connectors: this.connectors, errands: this.errands, cards: this.cards, users: this.users, clock: this.clock, limits: this.limits })) this.registry.register(tool);
+    for (const tool of buildAgentTools({ connectors: this.connectors, errands: this.errands, errandActions: this.errandActions, users: this.users, clock: this.clock, limits: this.limits })) this.registry.register(tool);
   }
 }

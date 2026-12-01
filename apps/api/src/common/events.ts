@@ -1,3 +1,5 @@
+import type { ChatEvent } from "@yongi/shared";
+
 /**
  * 모듈 사이 사건 (structure.md "사건"). 거꾸로 알려야 할 때 서비스 주입 대신 이것을 쓴다.
  * 사건은 같은 프로세스 안에서만 돈다. 사건 이름은 여기 한 곳에서만 정한다.
@@ -5,7 +7,26 @@
 export const EVENTS = {
   accountDeleted: "account.deleted",
   errandChanged: "errand.changed",
+  /** 사용자에게 가는 대화 사건 (chat이 저장하고 스트림에 보낸다). errand-actions처럼 chat을 import할 수 없는 모듈이 쓴다. */
+  chatPublish: "chat.publish",
+  walletFunded: "wallet.funded",
+  permsChanged: "perms.changed",
+  chainLimitChanged: "chain.limitChanged",
+  chainPausedChanged: "chain.pausedChanged",
 } as const;
+
+/** 대화 사건 하나를 그 사용자의 대화에 싣는다 (chat이 받아 저장하고 스트림에 보낸다). */
+export type ChatPublishEvent = { userId: string; event: ChatEvent };
+
+/** 잔액을 읽었더니 잔액 부족으로 막힌 심부름이 풀릴 만큼 찼다 (wallet.md). 같은 일로 두 번 나가도 받는 쪽이 상태로 걸러 한 번만 이어간다. */
+export type WalletFundedEvent = { userId: string; balance: bigint };
+
+/** 사용자 한도나 멈춤이 서명 뒤 체인에서 바뀐 것이 확인됐다 (perms.md). 기다리던 심부름이 있으면 errand-actions가 새 확인 카드를 낸다. */
+export type PermsChangedEvent = { userId: string; serviceId?: string };
+
+/** 인덱서가 읽은 체인 한도, 멈춤 바뀜. */
+export type ChainLimitChangedEvent = { wallet: string; serviceId: string };
+export type ChainPausedChangedEvent = { wallet: string; paused: boolean };
 
 /** `account.purge` 작업이 낸다. 받는 모듈은 자기 테이블의 그 사용자 행만 지운다 (data-model.md). */
 export type AccountDeletedEvent = { userId: string };

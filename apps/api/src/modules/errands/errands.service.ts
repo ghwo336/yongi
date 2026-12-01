@@ -33,7 +33,14 @@ export type CreateErrandInput = {
   source?: "server" | "job" | "user";
 };
 
-export type ErrandDetail = { errand: ErrandRecord; receipt?: Receipt; refundReceipt?: Receipt; cancellable: boolean };
+export type ErrandDetail = {
+  errand: ErrandRecord;
+  receipt?: Receipt;
+  refundReceipt?: Receipt;
+  cancellable: boolean;
+  /** 사건 기록 (상세 화면 단계 글의 재료), 오래된 것부터. */
+  events: Array<{ type: string; substep: string | null; atMs: number }>;
+};
 
 const ReceiptsSchema = z.object({ pay: ReceiptSchema.optional(), refund: ReceiptSchema.optional() });
 
@@ -49,6 +56,7 @@ export function toRecord(row: ErrandRow): ErrandRecord {
     quote: row.quoteJson,
     errorCode: row.errorCode,
     createdAtMs: row.createdAt.getTime(),
+    signRequestId: row.signRequestId,
   };
 }
 
@@ -141,6 +149,49 @@ export class ErrandsService {
     return toRecord(await this.mustOwn(userId, errandId));
   }
 
+  /** 사용자 없이 찾는다 (작업과 인덱서용. 사용자 요청은 `get`을 쓴다). 없으면 null. */
+  async find(errandId: string): Promise<ErrandRecord | null> {
+    if (!UUID.test(errandId)) return null;
+    const row = await this.repo.find(errandId);
+    return row === undefined ? null : toRecord(row);
+  }
+
+  /** 결제, 환불 영수증 글을 심부름에 남긴다 (판정이 확인한 것에서 만든 글). 같은 종류는 덮어쓴다. */
+  async saveReceipt(errandId: string, kind: "pay" | "refund", receipt: Receipt): Promise<void> {
+    await this.repo.mergeReceipt(errandId, kind, receipt);
+  }
+
+  /** 서명 요청 id를 남긴다 (confirm). */
+  async setSignRequest(errandId: string, requestId: string): Promise<void> {
+    await this.repo.setSignRequest(errandId, requestId);
+  }
+
+  /** 견적을 새로 적는다 (가격이 바뀌었을 때). 금액 칸도 같이. */
+  async replaceQuote(errandId: string, quote: unknown, amountAokrw: bigint): Promise<ErrandRecord> {
+    const row = await this.repo.replaceQuote(errandId, quote, amountAokrw);
+    if (row === undefined) throw new AppError("NOT_FOUND", "심부름이 없다");
+    return toRecord(row);
+  }
+
+  /**
+   * 결제 뒤 "가게에 접수"를 한 번만 하려고 세부 단계 자리를 잡는다 (waiting_external에 세부 단계가 아직 없을 때만, 한 번에 한 쪽이 이긴다).
+   * 이긴 쪽만 true. 지고 나면 다른 쪽이 이미 접수 중이거나 끝냈다.
+   */
+  async claimPlacement(errandId: string): Promise<boolean> {
+    return this.repo.claimSubstep(errandId, "placing");
+  }
+
+  /** 서비스 하나에 걸려 있는 심부름 (한도를 올린 뒤 새 확인 카드를 낼 대상). */
+  async listWaitingOnService(userId: string, serviceId: string): Promise<ErrandRecord[]> {
+    return (await this.repo.waitingOnService(userId, serviceId)).map(toRecord);
+  }
+
+  /** 사건 기록 (상세 화면의 단계 글 재료), 오래된 것부터. */
+  async eventsOf(errandId: string): Promise<Array<{ type: string; substep: string | null; atMs: number; toStatus: string | null }>> {
+    const rows = await this.repo.eventsOf(errandId);
+    return rows.map((r) => ({ type: r.type, substep: ((r.payloadJson as { substep?: string } | null)?.substep) ?? null, atMs: r.createdAt.getTime(), toStatus: r.toStatus }));
+  }
+
   /** 상세: 영수증(결제, 환불)과 취소 가능 여부. 취소는 결제된 뒤 환불 기다리기 전의 `waiting_external`에서만. */
   async getDetail(userId: string, errandId: string): Promise<ErrandDetail> {
     const row = await this.mustOwn(userId, errandId);
@@ -148,6 +199,7 @@ export class ErrandsService {
     const parsed = receipts.success ? receipts.data : {};
     return {
       errand: toRecord(row),
+      events: await this.eventsOf(errandId),
       ...(parsed.pay === undefined ? {} : { receipt: parsed.pay }),
       ...(parsed.refund === undefined ? {} : { refundReceipt: parsed.refund }),
       cancellable: row.status === "waiting_external" && row.substep !== "cancel_requested" && parsed.pay !== undefined,

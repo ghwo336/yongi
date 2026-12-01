@@ -1,6 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { ErrandStatus } from "@yongi/shared";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { errandEvents, errands } from "../../db/schema";
@@ -102,6 +102,43 @@ export class ErrandsRepository {
       .orderBy(desc(errandEvents.id))
       .limit(limit);
     return rows;
+  }
+
+  /** 영수증 칸(`pay`, `refund`)에 글을 합쳐 넣는다 (한 행 잠금 안에서). */
+  async mergeReceipt(errandId: string, kind: "pay" | "refund", receipt: unknown): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const [row] = await tx.select().from(errands).where(eq(errands.id, errandId)).for("update");
+      if (row === undefined) return;
+      const current = (row.receiptJson ?? {}) as Record<string, unknown>;
+      await tx.update(errands).set({ receiptJson: { ...current, [kind]: receipt }, updatedAt: new Date() }).where(eq(errands.id, errandId));
+    });
+  }
+
+  async setSignRequest(errandId: string, requestId: string): Promise<void> {
+    await this.db.update(errands).set({ signRequestId: requestId, updatedAt: new Date() }).where(eq(errands.id, errandId));
+  }
+
+  async replaceQuote(errandId: string, quote: unknown, amount: bigint): Promise<ErrandRow | undefined> {
+    const [row] = await this.db.update(errands).set({ quoteJson: quote, amount, updatedAt: new Date() }).where(eq(errands.id, errandId)).returning();
+    return row;
+  }
+
+  /** 세부 단계가 비어 있는 waiting_external 한 행을 `to`로 (원자적). 잡았으면 true. */
+  async claimSubstep(errandId: string, to: string): Promise<boolean> {
+    const rows = await this.db
+      .update(errands)
+      .set({ substep: to, updatedAt: new Date() })
+      .where(and(eq(errands.id, errandId), eq(errands.status, "waiting_external"), isNull(errands.substep)))
+      .returning({ id: errands.id });
+    return rows.length > 0;
+  }
+
+  async waitingOnService(userId: string, serviceId: string): Promise<ErrandRow[]> {
+    return this.db
+      .select()
+      .from(errands)
+      .where(and(eq(errands.userId, userId), eq(errands.serviceId, serviceId), inArray(errands.status, ["awaiting_confirm", "blocked"])))
+      .orderBy(desc(errands.id));
   }
 
   async eventsOf(errandId: string): Promise<ErrandEventRow[]> {

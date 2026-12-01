@@ -41,7 +41,7 @@ function toQuoteParams(kind: ErrandKind, p: Params): { ok: true; params: QuotePa
 /**
  * 결제 심부름의 견적과 확인 카드 (★). 심부름 행과 견적과 금액은 서버가 만든다: 금액은 연결의 `quote`가 정하고 모델은 고른 것(후보, 수량, 옵션)만 넘긴다.
  * 카드의 확인 토큰은 cards가 consent로 발급하고 모델에는 가지 않는다. 결제는 사용자가 카드 버튼을 누른 뒤 서버가 토큰을 검사하고서만 일어난다 (이 도구는 돈을 옮기지 않는다).
- * 이 도구가 하지 않는 것 (errand-actions `draft`가 생기면 그쪽으로): 서버 멈춤 말고 한도 안인지 미리 보기. 그래서 카드에 방패 문장("권한 안이에요")은 붙이지 않는다.
+ * 심부름 행과 카드는 errand-actions `draft`가 만든다.
  */
 export function draftErrandTool(deps: ToolDeps) {
   return defineTool({
@@ -77,12 +77,14 @@ export function draftErrandTool(deps: ToolDeps) {
         amountAokrw: quote.amountAokrw.toString(10),
         quoteHash: quote.quoteHash,
         offerRef: args.offerRef,
+        // 결제 직전 견적 다시 확인용 (errand-actions confirm): 연결이 받은 입력 그대로
+        quoteParams: asked.params,
+        payeeLabel: offer.title.text.slice(0, 60) + " (" + serviceName + ")",
         expiresAtMs: quote.expiresAtMs,
         lines: quote.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(10), amountAokrw: l.amountAokrw.toString(10) })),
       };
-      const created = await deps.errands.create({ userId: ctx.userId, kind: args.kind, serviceId: payable.id, amountAokrw: quote.amountAokrw, quote: stored, source: "server" });
-      const card = await deps.cards.confirm(created, "pay");
-      await deps.errands.applyEvent(created.id, { type: "card_issued", source: "server" });
+      // 심부름 만들기와 확인 카드는 errand-actions의 초안이 한다 (서버 멈춤 확인, 상태 이동, 확인 토큰 발급)
+      const { errand: created, card } = await deps.errandActions.draft({ userId: ctx.userId, kind: args.kind, serviceId: payable.id, quote: stored });
       return {
         result: {
           ok: true,

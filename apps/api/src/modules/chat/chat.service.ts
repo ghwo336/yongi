@@ -4,7 +4,7 @@ import type { ChatEvent, ChatHistoryItem, UserMessage } from "@yongi/shared";
 import type { LlmMessage } from "../agent/llm/llm-provider";
 import { AppError, ChatEventSchema, ChatHistoryItemSchema, UserMessageSchema } from "@yongi/shared";
 import { EVENTS } from "../../common/events";
-import type { AccountDeletedEvent } from "../../common/events";
+import type { AccountDeletedEvent, ChatPublishEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
@@ -215,6 +215,12 @@ export class ChatService {
       items.push({ eventId: row.id, event: ChatEventSchema.parse(row.contentJson) });
     }
     return items;
+  }
+
+  /** 다른 모듈(errand-actions 등)이 낸 대화 사건을 저장하고 스트림에 보낸다 (그 모듈은 chat을 import할 수 없다). */
+  @OnEvent(EVENTS.chatPublish)
+  async onChatPublish(event: ChatPublishEvent): Promise<void> {
+    await this.publish(event.userId, event.event);
   }
 
   @OnEvent(EVENTS.accountDeleted)

@@ -1,3 +1,4 @@
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { MockServiceId } from "@yongi/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb } from "../../../test/db";
@@ -15,6 +16,7 @@ describe("MocksService (MockPort, Postgres)", () => {
   const ROUTER = "0x" + "11".repeat(20);
   const SHOP = "0x" + "22".repeat(20);
   const KEY = "0x" + "33".repeat(32);
+  const events = new EventEmitter2();
   const sent: { key: string; router: string; ref: string; amount: bigint }[] = [];
   const sender: MockRefundSender = {
     addressOf: () => SHOP as never,
@@ -22,7 +24,7 @@ describe("MocksService (MockPort, Postgres)", () => {
   };
   let payment: { status: "none" | "paid" | "refunded"; payee: string; amount: bigint } = { status: "paid", payee: SHOP, amount: 7n };
   const chain = { router: { payment: async () => payment }, routerAddress: () => ROUTER } as unknown as ChainReader;
-  const make = (config = testConfig(), c: ChainReader = {} as ChainReader): MocksService => new MocksService(c, {} as JobsService, new MocksRepository(t.db), config, sender);
+  const make = (config = testConfig(), c: ChainReader = {} as ChainReader): MocksService => new MocksService(c, {} as JobsService, new MocksRepository(t.db), config, sender, events);
 
   beforeAll(async () => {
     t = await createTestDb();
@@ -30,6 +32,13 @@ describe("MocksService (MockPort, Postgres)", () => {
   });
   afterAll(async () => {
     await t.drop();
+  });
+
+  it("progressed: mock.progressed 사건에 심부름 id만 싣는다", async () => {
+    const got: unknown[] = [];
+    events.on("mock.progressed", (e: unknown) => got.push(e));
+    await mocks.progressed("e-1");
+    expect(got).toEqual([{ errandId: "e-1" }]);
   });
 
   it("스위치 행이 없으면 기본값 (켜짐, 거절과 매진 없음)", async () => {

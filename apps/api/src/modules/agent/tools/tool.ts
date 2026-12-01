@@ -1,7 +1,7 @@
 import type { ConfirmCard } from "@yongi/shared";
 import type { z } from "zod";
 import type { Clock } from "../../../common/clock";
-import type { CardsService } from "../../cards/cards.service";
+import type { ErrandActionsService } from "../../errand-actions/errand-actions.service";
 import type { ConnectorsService } from "../../connectors/connectors.service";
 import type { ErrandsService } from "../../errands/errands.service";
 import type { UsersService } from "../../users/users.service";
@@ -37,7 +37,7 @@ export function defineTool<S extends z.ZodType>(tool: AgentTool<S>): AgentTool {
 export type ToolDeps = {
   connectors: ConnectorsService;
   errands: ErrandsService;
-  cards: CardsService;
+  errandActions: ErrandActionsService;
   users: UsersService;
   clock: Clock;
   limits: LimitsSource;

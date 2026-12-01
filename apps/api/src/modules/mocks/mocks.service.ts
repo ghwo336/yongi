@@ -1,4 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { MockPort } from "@yongi/connectors";
 import { AppError, errandRefToBytes32, getChainConfig, MockSwitchesSchema } from "@yongi/shared";
 import type { Hex } from "viem";
@@ -28,7 +29,13 @@ export class MocksService implements MockPort {
     @Inject(MocksRepository) private readonly repo: MocksRepository,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(MOCK_REFUND_SENDER) private readonly sender: MockRefundSender,
+    @Inject(EventEmitter2) private readonly events: EventEmitter2,
   ) {}
+
+  /** 목 진행이 한 단계 넘어갔다고 알린다 (errand-actions가 `mock.progressed`를 받아 연결의 status를 다시 읽는다). 값은 심부름 id뿐이다. */
+  async progressed(errandId: string): Promise<void> {
+    await this.events.emitAsync("mock.progressed", { errandId });
+  }
 
   /** 저장된 스위치 (없거나 저장소 값이 모양에 안 맞으면 기본값: 저장소 값도 믿지 않는다). */
   async switches(serviceId: MockServiceId): Promise<MockSwitches> {
@@ -52,7 +59,7 @@ export class MocksService implements MockPort {
    * 목 가게 환불 (mock-services.md): 그 결제의 payee인 목 가게 EOA가 ErrandRouter `refund(errandRef)`를 같은 금액으로 보낸다.
    * 돈은 컨트랙트가 원래 결제한 지갑으로만 보낸다 (이 코드는 받는 곳을 정하지 않는다). 키가 없으면 설정 없음 오류로 거절하고, 테스트넷이 아니면 거절한다.
    * 같은 errandRef를 다시 불러도 한 번만 보낸다: 체인이 이미 환불됨이면 보내지 않고 끝낸다.
-   * 아직 없는 것: 거래 영수증 확인과 `mock.progressed` 사건 (결제 레인, 환불 확인은 indexer가 `ErrandRefunded` 로그로).
+   * 환불 확인은 indexer가 `ErrandRefunded` 로그로 한다.
    */
   async refund(serviceId: MockServiceId, errandRef: string): Promise<void> {
     if (getChainConfig().profile !== "testnet") throw new AppError("INTERNAL", "목 가게 환불은 테스트넷에서만 한다");

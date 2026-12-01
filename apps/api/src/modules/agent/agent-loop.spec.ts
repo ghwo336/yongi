@@ -10,6 +10,7 @@ import { insertUser } from "../../../test/fixtures";
 import { ConnectorsService } from "../connectors/connectors.service";
 import { ConsentRepository } from "../consent/consent.repository";
 import { ConsentService } from "../consent/consent.service";
+import { ErrandActionsService } from "../errand-actions/errand-actions.service";
 import { CardsService } from "../cards/cards.service";
 import { ErrandsRepository } from "../errands/errands.repository";
 import { ErrandsService } from "../errands/errands.service";
@@ -64,11 +65,12 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
   let errands: ErrandsService;
   let connectors: ConnectorsService;
   let cards: CardsService;
+  let errandActions: ErrandActionsService;
   let registry: AgentToolRegistry;
   let clockOffset = 0;
   const clock = { nowMs: (): number => Date.now() + clockOffset };
   const user = { yongiName: "꽃순이", species: "flower", serverPaused: false };
-  const users = { get: async (): Promise<typeof user> => user };
+  const users = { get: async (): Promise<typeof user> => user, isServerPaused: async (): Promise<boolean> => user.serverPaused };
 
   function service(llm: LlmProvider, reg: AgentToolRegistry = registry): AgentService {
     return new AgentService(connectors, errands, forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), cards, clock, reg, llm);
@@ -76,7 +78,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
 
   function freshRegistry(extra: AgentTool[] = []): AgentToolRegistry {
     const reg = new AgentToolRegistry();
-    for (const tool of buildAgentTools({ connectors, errands, cards, users: users as never, clock, limits: unknownLimits })) reg.register(tool);
+    for (const tool of buildAgentTools({ connectors, errands, errandActions, users: users as never, clock, limits: unknownLimits })) reg.register(tool);
     for (const tool of extra) reg.register(tool);
     return reg;
   }
@@ -87,10 +89,13 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
     t = await createTestDb();
     userId = await insertUser(t.db, { yongiName: "꽃순이", species: "flower" });
     const jobs = new JobsService(testConfig({ databaseUrl: t.url }));
-    const mocks = new MocksService({} as ChainReader, jobs, new MocksRepository(t.db), testConfig(), noRefund);
+    const mocks = new MocksService({} as ChainReader, jobs, new MocksRepository(t.db), testConfig(), noRefund, new EventEmitter2());
     connectors = new ConnectorsService(mocks, {} as NotificationsService, jobs, clock);
     errands = new ErrandsService(new ErrandsRepository(t.db), new EventEmitter2());
-    cards = new CardsService(new ConsentService(new ConsentRepository(t.db), testConfig(), clock, jobs), users as never, clock);
+    const consent = new ConsentService(new ConsentRepository(t.db), testConfig(), clock, jobs);
+    cards = new CardsService(consent, users as never, clock);
+    // 초안(심부름과 확인 카드)은 실제 errand-actions. 결제, 전화, 알림, 중고는 이 시험이 닿지 않는 자리라 빈 값이다
+    errandActions = new ErrandActionsService(errands, cards, consent, {} as never, {} as never, connectors, users as never, {} as never, jobs, {} as never, new EventEmitter2(), clock);
     registry = freshRegistry();
   });
   afterAll(async () => {
