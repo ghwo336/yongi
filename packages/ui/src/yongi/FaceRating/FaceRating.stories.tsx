@@ -7,9 +7,9 @@ const meta = {
   args: {
     species: "flower",
     items: [
-      { face: 1, label: "좋아" },
+      { face: 3, label: "좋아" },
       { face: 2, label: "그저 그래" },
-      { face: 3, label: "별로" },
+      { face: 1, label: "별로" },
     ],
     onPick: () => {},
   },
