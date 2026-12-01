@@ -5,6 +5,7 @@ import { common } from "../../../copy/common";
 import { notify } from "../../../copy/Notify";
 import { useServices } from "../../../lib/services";
 import { useMe } from "../../me/hooks/use-me";
+import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
 import { usePushToken } from "../hooks/use-push-token";
 import { OnboardingFrame } from "../layout/OnboardingFrame";
@@ -39,6 +40,9 @@ export function NotifyContainer() {
     if (busy) return;
     await goNext({ notificationsAsked: true });
   };
+
+  // 뒤로 버튼이 없다. 안드로이드 뒤로, iOS 쓸기는 "나중에" (navigation.md)
+  useBackAction(() => void later());
 
   return (
     <OnboardingFrame

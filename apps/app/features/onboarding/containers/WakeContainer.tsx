@@ -1,25 +1,25 @@
 import { BlockButton, IconPointList, TextButton, YongiAvatar } from "@yongi/ui";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
-import { BackHandler, StyleSheet, View } from "react-native";
+import { useState } from "react";
+import { StyleSheet, View } from "react-native";
 import { common } from "../../../copy/common";
 import { wake } from "../../../copy/Wake";
 import { waking } from "../../../copy/Waking";
 import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
 import { useMe, useUpdateMe } from "../../me/hooks/use-me";
+import { useBackAction } from "../hooks/use-back-action";
+import { leaveOnboarding } from "../leave-onboarding";
 import { useWakeComplete, useWakePrepare } from "../hooks/use-wake";
 import { OnboardingFrame } from "../layout/OnboardingFrame";
 import { ScreenDesc, ScreenTitle } from "../layout/ScreenText";
 import { StatusLine } from "../layout/StatusLine";
 
-/** 단계가 여럿이어도 끝없이 돌지 않게 하는 상한 (register, transferLimit, enroll 셋 + 여유 하나) */
-const MAX_ROUNDS = 4;
-
 /**
  * Wake, Waking: 용이 깨우기 (wake.md, waking.md). prepare → 파우치 서명 창 → complete를 이어 하고, 응답의 agent로 단계 표시가 바뀐다.
  * `busy`가 참이면 Waking 모양이다 (버튼 자리에 상태 글, 단계마다 끝남, 지금, 아직).
- * 서명 취소, 실패, complete 실패는 Wake 모양으로 돌아온다. 자동으로 다시 하지 않는다 (CLAUDE.md 9): 사람이 다시 눌러야 한다.
+ * 한 번 누르면 prepare 한 번, 파우치 창 한 번, complete 한 번이다. 서버가 아직 단계가 남았다고 하면 Wake 모양으로 돌아와 다음 누름을 기다린다.
+ * 서명 취소, 실패, complete 실패도 Wake 모양으로 돌아온다. 자동으로 다시 하지 않는다 (CLAUDE.md 9): 사람이 다시 눌러야 한다.
  * `sign` 모달과 서명 스토어를 쓰지 않는다 (이 화면이 기다림을 보인다).
  */
 export function WakeContainer() {
@@ -31,23 +31,18 @@ export function WakeContainer() {
   const complete = useWakeComplete();
   const [busy, setBusy] = useState(false);
 
-  const goHome = (): void => router.replace("/");
+  const goHome = (): void => leaveOnboarding(router);
 
   const wakeNow = async (): Promise<void> => {
     if (busy) return;
     setBusy(true);
     try {
-      for (let round = 0; round < MAX_ROUNDS; round += 1) {
-        const step = await prepare.mutateAsync(undefined);
-        if (step.sign.mode !== "request") return; // 호출 묶음 서명은 길 NB (1b 이후)
-        const outcome = await pouchi.openSignRequest({ requestId: step.sign.requestId, title: step.sign.title });
-        if (outcome.status !== "approved") return;
-        const { agent } = await complete.mutateAsync(outcome.resultHandle ? { resultHandle: outcome.resultHandle } : {});
-        if (agent.awake) {
-          goHome();
-          return;
-        }
-      }
+      const step = await prepare.mutateAsync(undefined);
+      if (step.sign.mode !== "request") return; // 호출 묶음 서명은 길 NB (1b 이후)
+      const outcome = await pouchi.openSignRequest({ requestId: step.sign.requestId, title: step.sign.title });
+      if (outcome.status !== "approved") return;
+      const { agent } = await complete.mutateAsync(outcome.resultHandle ? { resultHandle: outcome.resultHandle } : {});
+      if (agent.awake) goHome();
     } catch {
       // 서명 실패, complete 실패: Wake 모양으로 돌아온다 (끝난 단계는 agent.wakeSteps대로)
     } finally {
@@ -65,12 +60,9 @@ export function WakeContainer() {
     }
   };
 
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (!busy) void defer();
-      return true; // 판정 중에는 막고, 아니면 "나중에"와 같다
-    });
-    return () => subscription.remove();
+  // 안드로이드 뒤로, iOS 쓸기는 "나중에". 판정 중(Waking)에는 막는다 (navigation.md)
+  useBackAction(() => {
+    if (!busy) void defer();
   });
 
   const user = me.data?.user;
