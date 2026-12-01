@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.28;
+
+import {Ownable2Step, Ownable} from "@openzeppelin/contracts/access/Ownable2Step.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
+import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
+import {IErrandRouter} from "./interfaces/IErrandRouter.sol";
+
+/// 중고 거래 돈을 묶었다가 규칙대로 풀거나 돌려준다 (docs/wiki/tech/contracts/escrow.md).
+/// 돈이 나가는 곳은 둘뿐이다: 판매자 지갑(seller), 또는 ErrandRouter.refund 를 거쳐 원래 구매자 지갑.
+/// 운영자와 판정자는 방향만 고른다. 받는 주소와 금액은 정할 수 없다.
+/// 업그레이드하지 않는다 (돈을 쥐는 컨트랙트라 코드를 바꿀 열쇠를 두지 않는다).
+contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
+    // ------------------------------------------------------------ 타입
+    struct Deal {
+        address seller;
+        uint128 amount; // ErrandRouter 결제 기록의 금액과 같다
+        uint64 shipBy; // 이때까지 판매자 "건넸어"
+        uint64 receivedAt; // 0 = 아직
+        uint8 status;
+    }
+
+    /// 거래 조건. keccak256(abi.encode(terms)) 가 ErrandRouter.pay 의 quoteHash 다.
+    struct MarketTerms {
+        bytes32 errandRef;
+        address seller;
+        uint128 amount;
+        uint64 shipBy;
+        bytes32 listingHash;
+    }
+
+    uint8 public constant STATUS_NONE = 0;
+    uint8 public constant STATUS_FUNDED = 1;
+    uint8 public constant STATUS_SHIPPED = 2;
+    uint8 public constant STATUS_RECEIVED = 3;
+    uint8 public constant STATUS_DISPUTED = 4;
+    uint8 public constant STATUS_RELEASED = 5;
+    uint8 public constant STATUS_REFUNDED = 6;
+
+    uint8 internal constant ROUTER_STATUS_PAID = 1;
+
+    /// 받은 시각(Received)이나 건넨 기한(Shipped)부터 이 시간 안에만 이의를 걸 수 있고, 받은 시각부터 이 시간이 지나야 풀린다.
+    uint64 public constant DISPUTE_WINDOW = 3 days;
+
+    bytes32 public constant SETTLE_TYPEHASH = keccak256("Settle(bytes32 errandRef,bool toSeller)");
+
+    // ------------------------------------------------------------ 상태
+    IErrandRouter public immutable router;
+    address public operator; // 서버 운영자 키: 건넸어, 받았어, 이의 (방향만)
+    address public resolver; // 판정자: resolve (방향만)
+    mapping(bytes32 => Deal) public deals; // key = errandRef
+
+    // ------------------------------------------------------------ 이벤트
+    event DealOpened(bytes32 indexed errandRef, address indexed buyer, address indexed seller, uint128 amount, uint64 shipBy, bytes32 listingHash);
+    event Shipped(bytes32 indexed errandRef, address indexed by);
+    event Received(bytes32 indexed errandRef, address indexed by, uint64 receivedAt);
+    event Released(bytes32 indexed errandRef, address indexed seller, uint128 amount);
+    event Disputed(bytes32 indexed errandRef, address indexed by);
+    event Resolved(bytes32 indexed errandRef, address indexed by, bool toSeller);
+    event Refunded(bytes32 indexed errandRef, address indexed buyer, uint128 amount);
+    event OperatorSet(address indexed operator);
+    event ResolverSet(address indexed resolver);
+
+    // ------------------------------------------------------------ 오류 (위키 escrow.md 의 일곱, 그 밖에 만들지 않는다)
+    error BadTerms();
+    error NotFunded();
+    error WrongState();
+    error TooEarly();
+    error TooLate();
+    error NotResolver();
+    error TransferFailed();
+
+    constructor(address initialOwner, address router_, address operator_, address resolver_)
+        Ownable(initialOwner)
+        EIP712("MarketEscrow", "1")
+    {
+        if (router_ == address(0) || operator_ == address(0) || resolver_ == address(0)) revert BadTerms();
+        router = IErrandRouter(router_);
+        operator = operator_;
+        resolver = resolver_;
+        emit OperatorSet(operator_);
+        emit ResolverSet(resolver_);
+    }
+
+    /// 돈은 Router 가 결제할 때만 들어온다. 다른 곳에서 보낸 돈은 받지 않는다 (나갈 길이 없으므로).
+    receive() external payable {
+        if (msg.sender != address(router)) revert NotFunded();
+    }
+
+    // ------------------------------------------------------------ 열기
+    /// 검사 순서: 1 이미 열렸나(WrongState), 2 Router 결제 기록이 Paid 이고 payee 가 이 컨트랙트이고 금액이 같나(NotFunded),
+    /// 3 조건 해시가 quoteHash 와 같고 판매자가 쓸 수 있는 주소인가(BadTerms). 그다음 기록한다.
+    function open(MarketTerms calldata terms) external nonReentrant {
+        bytes32 ref = terms.errandRef;
+        // 1
+        if (deals[ref].status != STATUS_NONE) revert WrongState();
+        // 2
+        (address buyer,, address payee, uint128 amount,, uint8 status, bytes32 quoteHash) = router.payments(ref);
+        if (status != ROUTER_STATUS_PAID || payee != address(this) || amount != terms.amount) revert NotFunded();
+        // 3 (판매자가 0 이거나 이 컨트랙트면 풀 때 돈이 사라지거나 갇힌다)
+        if (keccak256(abi.encode(terms)) != quoteHash) revert BadTerms();
+        if (terms.seller == address(0) || terms.seller == address(this)) revert BadTerms();
+
+        // 효과
+        deals[ref] = Deal({seller: terms.seller, amount: amount, shipBy: terms.shipBy, receivedAt: 0, status: STATUS_FUNDED});
+        emit DealOpened(ref, buyer, terms.seller, amount, terms.shipBy, terms.listingHash);
+    }
+
+    // ------------------------------------------------------------ 건넸어 / 받았어
+    /// 검사 순서: 1 Funded 인가(WrongState), 2 판매자 또는 운영자인가(NotResolver), 3 shipBy 이내인가(TooLate).
+    /// shipBy 가 지나면 누구나 환불시킬 수 있으므로, 그 뒤에 "건넸어"로 환불을 피할 수 없다.
+    function markShipped(bytes32 errandRef) external {
+        Deal storage d = deals[errandRef];
+        if (d.status != STATUS_FUNDED) revert WrongState();
+        if (msg.sender != d.seller && msg.sender != operator) revert NotResolver();
+        if (block.timestamp > d.shipBy) revert TooLate();
+        d.status = STATUS_SHIPPED;
+        emit Shipped(errandRef, msg.sender);
+    }
+
+    /// 검사 순서: 1 Shipped 인가(WrongState), 2 구매자 또는 운영자인가(NotResolver).
+    function markReceived(bytes32 errandRef) external {
+        Deal storage d = deals[errandRef];
+        if (d.status != STATUS_SHIPPED) revert WrongState();
+        if (msg.sender != _buyer(errandRef) && msg.sender != operator) revert NotResolver();
+        d.status = STATUS_RECEIVED;
+        d.receivedAt = uint64(block.timestamp);
+        emit Received(errandRef, msg.sender, uint64(block.timestamp));
+    }
+
+    // ------------------------------------------------------------ 풀기, 돌려주기
+    /// 검사 순서: 1 Received 인가(WrongState), 2 받은 시각 + 3일이 지났나(TooEarly). 효과 뒤 판매자에게 보낸다(TransferFailed).
+    /// 구매자가 "받았어"를 눌러도 3일은 기다린다 (이의 기간을 줄이지 않는 쪽).
+    function release(bytes32 errandRef) external nonReentrant {
+        Deal storage d = deals[errandRef];
+        if (d.status != STATUS_RECEIVED) revert WrongState();
+        if (block.timestamp < uint256(d.receivedAt) + DISPUTE_WINDOW) revert TooEarly();
+        _payoutSeller(errandRef, d);
+    }
+
+    /// 검사 순서: 1 Funded 인가(WrongState), 2 shipBy 가 지났나(TooEarly). 효과 뒤 Router.refund 로 구매자에게 (TransferFailed).
+    function refundUnshipped(bytes32 errandRef) external nonReentrant {
+        Deal storage d = deals[errandRef];
+        if (d.status != STATUS_FUNDED) revert WrongState();
+        if (block.timestamp <= d.shipBy) revert TooEarly();
+        _refundBuyer(errandRef, d);
+    }
+
+    // ------------------------------------------------------------ 이의, 판정, 합의
+    /// 검사 순서: 1 Shipped 나 Received 인가(WrongState), 2 구매자 또는 운영자인가(NotResolver),
+    /// 3 기한 안인가(TooLate). Received 는 받은 시각부터 3일 안, Shipped 는 shipBy 부터 3일 안 (건넸어는 shipBy 안에만 되므로 건넨 뒤 최대 3일).
+    function dispute(bytes32 errandRef) external {
+        Deal storage d = deals[errandRef];
+        uint8 s = d.status;
+        if (s != STATUS_SHIPPED && s != STATUS_RECEIVED) revert WrongState();
+        if (msg.sender != _buyer(errandRef) && msg.sender != operator) revert NotResolver();
+        uint256 until = s == STATUS_RECEIVED ? uint256(d.receivedAt) + DISPUTE_WINDOW : uint256(d.shipBy) + DISPUTE_WINDOW;
+        if (block.timestamp >= until) revert TooLate();
+        d.status = STATUS_DISPUTED;
+        emit Disputed(errandRef, msg.sender);
+    }
+
+    /// 검사 순서: 1 판정자인가(NotResolver), 2 Disputed 인가(WrongState). 방향만 고른다: 판매자에게 또는 구매자에게 (나누기 없음).
+    function resolve(bytes32 errandRef, bool toSeller) external nonReentrant {
+        if (msg.sender != resolver) revert NotResolver();
+        Deal storage d = deals[errandRef];
+        if (d.status != STATUS_DISPUTED) revert WrongState();
+        emit Resolved(errandRef, msg.sender, toSeller);
+        if (toSeller) _payoutSeller(errandRef, d);
+        else _refundBuyer(errandRef, d);
+    }
+
+    /// 두 사람이 EIP-712 로 서명한 합의대로 (구매자와 판매자 지갑은 스마트 지갑일 수 있어 ERC-1271 도 받는다).
+    /// 검사 순서: 1 끝나지 않은 거래인가(WrongState: Funded, Shipped, Received, Disputed), 2 구매자 서명(NotResolver), 3 판매자 서명(NotResolver).
+    /// 한 번 끝나면 상태가 바뀌어 같은 서명을 다시 쓸 수 없다.
+    function settleByBoth(bytes32 errandRef, bool toSeller, bytes calldata sigBuyer, bytes calldata sigSeller)
+        external
+        nonReentrant
+    {
+        Deal storage d = deals[errandRef];
+        uint8 s = d.status;
+        if (s < STATUS_FUNDED || s > STATUS_DISPUTED) revert WrongState();
+        bytes32 digest = _hashTypedDataV4(keccak256(abi.encode(SETTLE_TYPEHASH, errandRef, toSeller)));
+        if (!SignatureChecker.isValidSignatureNow(_buyer(errandRef), digest, sigBuyer)) revert NotResolver();
+        if (!SignatureChecker.isValidSignatureNow(d.seller, digest, sigSeller)) revert NotResolver();
+        if (toSeller) _payoutSeller(errandRef, d);
+        else _refundBuyer(errandRef, d);
+    }
+
+    // ------------------------------------------------------------ 안쪽: 돈이 나가는 두 길
+    /// 효과(상태 기록, 이벤트) 다음에 판매자에게 보낸다. 전송이 실패하면 전체를 되돌린다.
+    function _payoutSeller(bytes32 errandRef, Deal storage d) internal {
+        d.status = STATUS_RELEASED;
+        address seller = d.seller;
+        uint128 amount = d.amount;
+        emit Released(errandRef, seller, amount);
+        (bool ok,) = seller.call{value: amount}("");
+        if (!ok) revert TransferFailed();
+    }
+
+    /// 효과 다음에 Router.refund 를 부른다. Router 가 원래 payer 로 보내고 사용량도 되돌린다.
+    function _refundBuyer(bytes32 errandRef, Deal storage d) internal {
+        d.status = STATUS_REFUNDED;
+        uint128 amount = d.amount;
+        address buyer = _buyer(errandRef);
+        emit Refunded(errandRef, buyer, amount);
+        try router.refund{value: amount}(errandRef) {}
+        catch {
+            revert TransferFailed();
+        }
+    }
+
+    function _buyer(bytes32 errandRef) internal view returns (address buyer) {
+        (buyer,,,,,,) = router.payments(errandRef);
+    }
+
+    // ------------------------------------------------------------ 읽기
+    function hashTerms(MarketTerms calldata terms) external pure returns (bytes32) {
+        return keccak256(abi.encode(terms));
+    }
+
+    function settleDigest(bytes32 errandRef, bool toSeller) external view returns (bytes32) {
+        return _hashTypedDataV4(keccak256(abi.encode(SETTLE_TYPEHASH, errandRef, toSeller)));
+    }
+
+    // ------------------------------------------------------------ 소유자: 열쇠 갈아 끼우기 (돈에 닿지 못한다)
+    function setOperator(address operator_) external onlyOwner {
+        if (operator_ == address(0)) revert BadTerms();
+        operator = operator_;
+        emit OperatorSet(operator_);
+    }
+
+    function setResolver(address resolver_) external onlyOwner {
+        if (resolver_ == address(0)) revert BadTerms();
+        resolver = resolver_;
+        emit ResolverSet(resolver_);
+    }
+
+    /// 소유권을 버리면 열쇠를 갈 수 없다. 막는다. 넘기기는 두 단계.
+    function renounceOwnership() public view override onlyOwner {
+        revert OwnableInvalidOwner(address(0));
+    }
+}
