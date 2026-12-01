@@ -25,6 +25,10 @@ const HISTORY_MAX_PAGES = 6;
 export const MAX_USER_TEXT = 2000;
 /** 용이 답을 저장한 행의 client_message_id = 이 접두사 + 사용자 말의 clientMessageId. 같은 말에 답이 둘 저장되지 않는다 (멱등). */
 const REPLY_KEY_PREFIX = "yongi-reply:";
+/** 이 말의 차례에서 나간 카드를 저장한 행의 client_message_id = 이 접두사 + 사용자 말의 clientMessageId + ":" + 차례 번호. 같은 말이 다시 오면 차례를 다시 돌리지 않고 이 카드를 다시 보낸다 (심부름이 둘 생기지 않게). */
+const CARD_KEY_PREFIX = "yongi-card:";
+/** 한 말에 카드는 최대 이만큼 (agent 카드 도구 상한). */
+const MAX_CARDS_PER_TURN = 2;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function mustBeEventId(value: string, field: string): string {
@@ -130,7 +134,7 @@ export class ChatService {
   async *reply(userId: string, body: { text: string; clientMessageId: string }): AsyncGenerator<ReplyFrame> {
     if (body.text.length > MAX_USER_TEXT) throw new AppError("VALIDATION", "말이 너무 길다 (" + MAX_USER_TEXT + "자까지)", { field: "text" });
     // 용이 답을 저장하는 키와 겹치지 못하게 한다
-    if (body.clientMessageId.startsWith(REPLY_KEY_PREFIX)) throw new AppError("VALIDATION", "clientMessageId를 이렇게 시작할 수 없다", { field: "clientMessageId" });
+    if (body.clientMessageId.startsWith(REPLY_KEY_PREFIX) || body.clientMessageId.startsWith(CARD_KEY_PREFIX)) throw new AppError("VALIDATION", "clientMessageId를 이렇게 시작할 수 없다", { field: "clientMessageId" });
     const replyKey = REPLY_KEY_PREFIX + body.clientMessageId;
 
     const running = this.inFlight.get(userId);
@@ -155,12 +159,25 @@ export class ChatService {
       const stored = await this.repo.findByClientId(userId, replyKey);
       if (stored !== undefined) return yield* this.replayFrames(stored);
 
+      // 이 말의 차례에서 카드가 이미 나갔는데 답(say)이 없다: 차례를 다시 돌리면 심부름과 카드가 또 생긴다. 저장된 카드와 그 카드의 용이 말로 답을 마무리한다
+      const earlier = await this.cardsOfMessage(userId, body.clientMessageId);
+      if (earlier.length > 0) {
+        for (const row of earlier) yield { event: ChatEventSchema.parse(row.contentJson), eventId: row.id };
+        const lastCard = ChatEventSchema.parse(earlier[earlier.length - 1]?.contentJson);
+        const messageId = uuidv7();
+        const say = await this.publishWithId(userId, messageId, { type: "say", messageId, text: lastCard.type === "confirm_card" ? lastCard.card.say : "카드를 보냈어용" }, replyKey);
+        yield { event: say.event, eventId: say.eventId };
+        yield { event: { type: "done", messageId: say.eventId } };
+        return;
+      }
+
       const history = await this.historyForModel(userId, saved.eventId);
+      let cardCount = 0;
       let text = "";
       for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: body.text }, history)) {
         if (turnEvent.type === "card") {
           // 서버가 만든 확인 카드: 저장하고(기록과 이어받기) 이 응답과 연결된 스트림에 보낸다
-          const card = await this.publish(userId, { type: "confirm_card", card: turnEvent.card });
+          const card = await this.publishWithId(userId, uuidv7(), { type: "confirm_card", card: turnEvent.card }, CARD_KEY_PREFIX + body.clientMessageId + ":" + cardCount++);
           yield { event: card.event, eventId: card.eventId };
           continue;
         }
@@ -176,6 +193,15 @@ export class ChatService {
       this.inFlight.delete(userId);
       release();
     }
+  }
+
+  private async cardsOfMessage(userId: string, clientMessageId: string): Promise<ChatRow[]> {
+    const rows: ChatRow[] = [];
+    for (let n = 0; n < MAX_CARDS_PER_TURN; n += 1) {
+      const row = await this.repo.findByClientId(userId, CARD_KEY_PREFIX + clientMessageId + ":" + n);
+      if (row !== undefined) rows.push(row);
+    }
+    return rows;
   }
 
   private *replayFrames(row: ChatRow): Generator<ReplyFrame> {

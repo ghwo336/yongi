@@ -2,9 +2,8 @@ import type { QuoteParams } from "@yongi/connectors";
 import { AppError, formatWon, ServiceId } from "@yongi/shared";
 import type { ErrandKind } from "@yongi/shared";
 import { z } from "zod";
-import { PAY_CARD_COOLDOWN_MS } from "../limits";
 import type { StoredQuote } from "../../cards/errand-record";
-import { defineTool } from "./tool";
+import { defineTool, refString, unwrapData, wrapData } from "./tool";
 import type { ToolDeps } from "./tool";
 import { serviceNameOf } from "./service-names";
 
@@ -18,7 +17,7 @@ const NOT_COUNTED = new Set(["cancelled", "failed", "blocked"]);
  */
 const ParamsSchema = z.object({
   qty: z.number().int().min(1).max(20).optional().describe("주문 수량"),
-  optionIds: z.array(z.string().max(80)).max(10).optional().describe("주문 옵션 id (get_offer의 options[].id)"),
+  optionIds: z.array(z.preprocess(unwrapData, z.string().max(80))).max(10).optional().describe("주문 옵션 id (get_offer의 options[].id)"),
   startAtMs: z.number().int().positive().optional().describe("예약 시각 (get_offer의 options[].startAtMs 그대로)"),
   partySize: z.number().int().min(1).max(20).optional().describe("예약 인원"),
   seatClass: z.string().max(20).optional().describe("열차 좌석 등급"),
@@ -48,7 +47,7 @@ export function draftErrandTool(deps: ToolDeps) {
     name: "draft_errand",
     description:
       "정해진 후보로 결제 심부름 확인 카드를 띄운다. 금액은 서버가 계산하니 말하지 않고 넣지도 않는다. 사용자가 카드를 누르기 전에는 아무것도 나가지 않는다. serviceId와 offerRef는 검색 결과 그대로, params에는 사용자가 고른 것만.",
-    input: z.object({ kind: z.enum(DRAFT_KINDS), serviceId: ServiceId, offerRef: z.string().min(1).max(200), params: ParamsSchema.optional() }),
+    input: z.object({ kind: z.enum(DRAFT_KINDS), serviceId: ServiceId, offerRef: refString, params: ParamsSchema.optional() }),
     emitsCard: true,
     async run(args, ctx) {
       if ((await deps.users.get(ctx.userId)).serverPaused) {
@@ -60,13 +59,17 @@ export function draftErrandTool(deps: ToolDeps) {
       const payable = deps.connectors.payableFor(args.kind, args.serviceId);
       // 같은 서비스 결제 카드 연속 생성 쿨다운 (agent-runtime.md "인젝션 방어")
       const { errands: recent } = await deps.errands.list(ctx.userId, { tab: "all", limit: 5 });
-      if (recent.some((e) => e.serviceId === payable.id && !NOT_COUNTED.has(e.status) && ctx.nowMs - e.createdAtMs < PAY_CARD_COOLDOWN_MS)) {
+      if (recent.some((e) => e.serviceId === payable.id && !NOT_COUNTED.has(e.status) && ctx.nowMs - e.createdAtMs < deps.cardCooldownMs)) {
         return { result: { error: "COOLDOWN", message: "방금 같은 서비스의 카드를 띄웠다. 잠시 뒤에 다시 한다. 사용자에게는 그 카드를 확인해 달라고 말한다" } };
       }
 
       // 견적: 후보의 자세한 내용(가격 확인, 자리)과 견적 모두 서버가 연결에서 받는다
       const offer = await deps.connectors.getOffer(ctx.userId, args.serviceId, args.offerRef);
       if (!offer.available) throw new AppError("OFFER_SOLD_OUT", "자리나 재고가 없다");
+      // 전화로 확인해야 하는 곳은 결제 카드를 만들지 않는다 (interface.md: confirmBy 'call'이면 hold 대신 전화 심부름). 전화 도구는 아직 없다
+      if (offer.confirmBy === "call") {
+        return { result: { error: "CALL_REQUIRED", message: "이곳은 전화로 확인해야 해서 결제 카드를 만들 수 없다. 사용자에게 알리고, 전화는 아직 못 한다고 말한다" } };
+      }
       const quote = await deps.connectors.quote(ctx.userId, payable.id, args.offerRef, asked.params);
 
       const serviceName = serviceNameOf(payable.id);
@@ -76,7 +79,9 @@ export function draftErrandTool(deps: ToolDeps) {
         serviceName,
         amountAokrw: quote.amountAokrw.toString(10),
         quoteHash: quote.quoteHash,
-        offerRef: args.offerRef,
+        // offerRef는 연결의 견적이 준 값, searchOfferRef는 검색 결과의 후보 id (둘이 다를 수 있다)
+        offerRef: quote.offerRef,
+        searchOfferRef: args.offerRef,
         // 결제 직전 견적 다시 확인용 (errand-actions confirm): 연결이 받은 입력 그대로
         quoteParams: asked.params,
         payeeLabel: offer.title.text.slice(0, 60) + " (" + serviceName + ")",
@@ -91,7 +96,8 @@ export function draftErrandTool(deps: ToolDeps) {
           errandId: created.id,
           status: "awaiting_confirm",
           total: formatWon(quote.amountAokrw),
-          lines: card.lines,
+          // 줄 이름은 연결이 준 글이다: 감싸서 준다
+          lines: card.lines.map((l) => ({ ...l, label: wrapData({ source: payable.id, text: l.label }) })),
           message: "확인 카드를 띄웠다. 사용자가 카드를 누르기 전에는 아무것도 나가지 않는다. 금액은 위 total 그대로만 말하고, 카드가 떴다고 한 줄로 알린다.",
         },
         card,

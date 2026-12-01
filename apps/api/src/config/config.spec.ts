@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ConfigError, loadConfig } from "./config";
+import { assertMockKeysAllowed, ConfigError, loadConfig } from "./config";
 import { ENV_NAMES } from "./env";
 
 const GOOD = {
@@ -173,5 +173,11 @@ describe("예시 파일과 스키마", () => {
     } catch (error) {
       expect(String(error)).not.toContain("0x12");
     }
+  });
+
+  it("목 가게 키는 테스트넷에서만: 메인넷 프로필에서 키가 있으면 뜨지 않고, 없거나 테스트넷이면 통과", () => {
+    expect(() => assertMockKeysAllowed(true, "mainnet")).toThrow(/MOCK_SHOP_KEYS/);
+    expect(() => assertMockKeysAllowed(false, "mainnet")).not.toThrow();
+    expect(() => assertMockKeysAllowed(true, "testnet")).not.toThrow();
   });
 });

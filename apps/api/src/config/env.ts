@@ -58,6 +58,10 @@ const shape = {
     ),
     /** [선택] 목 가게 정산 EOA 키 (테스트넷 전용, 우리 테스트 가게 키, 사용자 키 아님). JSON {"order-mock":"0x...", ...}. 비면 목 환불은 설정 없음 오류로 거절한다 (mock-services.md). */
     MOCK_SHOP_KEYS: blank,
+    /** [선택] 같은 서비스의 결제 카드를 이 초 안에 또 만들지 않는다. 비면 30. */
+    AGENT_CARD_COOLDOWN_SEC: positiveInt("AGENT_CARD_COOLDOWN_SEC", 30, 3600),
+    /** [선택] 한 메시지에 부를 수 있는 도구 수. 비면 10. */
+    AGENT_MAX_TOOL_CALLS: positiveInt("AGENT_MAX_TOOL_CALLS", 10, 30),
     BRIDGE_SHARED_SECRET: blank,
     GOOGLE_OAUTH_CLIENT_SECRET: blank,
     GOOGLE_OAUTH_CLIENT_ID: blank,

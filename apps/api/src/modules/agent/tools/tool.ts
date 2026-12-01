@@ -1,5 +1,5 @@
 import type { ConfirmCard } from "@yongi/shared";
-import type { z } from "zod";
+import { z } from "zod";
 import type { Clock } from "../../../common/clock";
 import type { ErrandActionsService } from "../../errand-actions/errand-actions.service";
 import type { ConnectorsService } from "../../connectors/connectors.service";
@@ -41,6 +41,8 @@ export type ToolDeps = {
   users: UsersService;
   clock: Clock;
   limits: LimitsSource;
+  /** 같은 서비스 결제 카드를 이 밀리초 안에 또 만들지 않는다 (설정 AGENT_CARD_COOLDOWN_SEC). */
+  cardCooldownMs: number;
 };
 
 /**
@@ -54,6 +56,19 @@ export interface LimitsSource {
 
 /** 외부 글 길이 상한 (가게 이름, 메뉴 설명이 길게 와도 모델에 이만큼만). */
 const EXTERNAL_TEXT_MAX = 200;
+
+/**
+ * 모델이 도구에 넘긴 id가 `<data source="…">…</data>`로 감싼 채일 수 있다 (검색 결과의 id도 감싸서 준다). 감싼 것을 벗겨 원래 값으로 돌린다.
+ * 벗겨도 id 모양이 아니면 그대로 두어 입력 검사가 거절한다.
+ */
+export function unwrapData(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const m = /^<data source="[a-z0-9-]*">([\s\S]*)<\/data>$/.exec(value.trim());
+  return m === null ? value : (m[1] ?? "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+
+/** 연결 안 id 칸의 입력: 감싼 채 와도 풀고, 길이를 본다. */
+export const refString = z.preprocess(unwrapData, z.string().min(1).max(200));
 
 /**
  * 외부 글을 `<data source="…">`로 감싼다 (agent-runtime.md "인젝션 방어"). 글 안의 `<`, `>`, `&`는 바꿔서 글이 태그를 닫고 빠져나갈 수 없다.

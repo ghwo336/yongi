@@ -36,7 +36,7 @@ export function candidateView(c: Candidate): Record<string, unknown> {
   for (const [key, value] of Object.entries(c.fields)) fields[key] = typeof value === "object" ? wrapData(value) : value;
   return {
     serviceId: c.serviceId,
-    offerRef: c.offerRef,
+    offerRef: wrapData({ source: c.serviceId, text: c.offerRef }),
     title: wrapData(c.title),
     ...(c.sub === undefined ? {} : { sub: wrapData(c.sub) }),
     ...(c.priceAokrw === undefined ? {} : { price: formatWon(c.priceAokrw) }),
@@ -44,7 +44,7 @@ export function candidateView(c: Candidate): Record<string, unknown> {
     ...(c.startAtMs === undefined ? {} : { startKst: kstText(c.startAtMs) }),
     ...(c.train === undefined
       ? {}
-      : { train: { dep: c.train.depStation + " " + kstText(c.train.depAtMs), arr: c.train.arrStation + " " + kstText(c.train.arrAtMs), type: c.train.trainType } }),
+      : { train: { dep: wrapData({ source: c.serviceId, text: c.train.depStation }) + " " + kstText(c.train.depAtMs), arr: wrapData({ source: c.serviceId, text: c.train.arrStation }) + " " + kstText(c.train.arrAtMs), type: wrapData({ source: c.serviceId, text: c.train.trainType }) } }),
     ...(c.confirmBy === undefined ? {} : { confirmBy: c.confirmBy }),
     fields,
   };
@@ -72,8 +72,8 @@ export function searchServicesTool(deps: ToolDeps) {
         const done = await deps.errands.listRecent(ctx.userId, args.kind);
         recent = done.flatMap((e): RecentErrand[] => {
           const quote = StoredQuoteSchema.safeParse(e.quote);
-          if (!quote.success || quote.data.offerRef === undefined || e.serviceId === null) return [];
-          return [{ errandRef: e.id, serviceId: e.serviceId as RecentErrand["serviceId"], offerRef: quote.data.offerRef, title: quote.data.title, atMs: e.createdAtMs }];
+          if (!quote.success || (quote.data.searchOfferRef ?? quote.data.offerRef) === undefined || e.serviceId === null) return [];
+          return [{ errandRef: e.id, serviceId: e.serviceId as RecentErrand["serviceId"], offerRef: quote.data.searchOfferRef ?? quote.data.offerRef ?? "", title: quote.data.title, atMs: e.createdAtMs }];
         });
       }
       const found = await deps.connectors.search(ctx.userId, {

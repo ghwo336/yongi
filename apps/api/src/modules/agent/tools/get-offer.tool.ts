@@ -2,7 +2,7 @@ import { ServiceId, formatWon } from "@yongi/shared";
 import { z } from "zod";
 import { candidateView } from "./search-services.tool";
 import { kstText } from "./format";
-import { defineTool, wrapData } from "./tool";
+import { defineTool, refString, wrapData } from "./tool";
 import type { ToolDeps } from "./tool";
 
 /** 후보 하나의 자세한 내용 (메뉴 옵션, 빈 시간, 시간표, 취소 규칙). 읽기만 한다. */
@@ -10,7 +10,7 @@ export function getOfferTool(deps: ToolDeps) {
   return defineTool({
     name: "get_offer",
     description: "search_services로 찾은 후보 하나의 자세한 내용(옵션, 가능한 시간, 취소 규칙)을 본다. serviceId와 offerRef는 검색 결과 그대로.",
-    input: z.object({ serviceId: ServiceId, offerRef: z.string().min(1).max(200) }),
+    input: z.object({ serviceId: ServiceId, offerRef: refString }),
     emitsCard: false,
     async run(args, ctx) {
       const offer = await deps.connectors.getOffer(ctx.userId, args.serviceId, args.offerRef);
@@ -21,7 +21,7 @@ export function getOfferTool(deps: ToolDeps) {
             ? {}
             : {
                 options: offer.options.map((o) => ({
-                  id: o.id,
+                  id: wrapData({ source: offer.serviceId, text: o.id }),
                   label: wrapData(o.label),
                   ...(o.priceAokrw === undefined ? {} : { price: formatWon(o.priceAokrw) }),
                   available: o.available,

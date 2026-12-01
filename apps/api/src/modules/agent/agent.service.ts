@@ -1,6 +1,8 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { AppError } from "@yongi/shared";
 import type { ConfirmCard } from "@yongi/shared";
+import { APP_CONFIG } from "../../config/config";
+import type { AppConfig } from "../../config/config";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
 import { CardsService } from "../cards/cards.service";
@@ -12,7 +14,7 @@ import { UsersService } from "../users/users.service";
 import { CallsService } from "../calls/calls.service";
 import { MarketService } from "../market/market.service";
 import { PeerService } from "../peer/peer.service";
-import { MAX_CARD_TOOLS, MAX_TOOL_CALLS } from "./limits";
+import { MAX_CARD_TOOLS } from "./limits";
 import { LLM_PROVIDER } from "./llm/llm-provider";
 import type { LlmMessage, LlmProvider, LlmToolCall } from "./llm/llm-provider";
 import { DashFilter } from "./output-filter";
@@ -50,6 +52,7 @@ export class AgentService {
     @Inject(PeerService) protected readonly peer: PeerService,
     @Inject(CardsService) protected readonly cards: CardsService,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(AgentToolRegistry) private readonly registry: AgentToolRegistry,
     @Inject(LLM_PROVIDER) protected readonly llm: LlmProvider,
   ) {}
@@ -66,10 +69,12 @@ export class AgentService {
     const counters: Counters = { toolCalls: 0, cardTools: 0 };
     const cards: ConfirmCard[] = [];
     let spoke = false;
+    const usage = { prompt: 0, completion: 0, rounds: 0 };
+    const maxCalls = this.config.agent.maxToolCalls;
     try {
       for (;;) {
         // 도구 호출을 다 썼으면 도구 없이 불러 말로 마무리하게 한다
-        const toolsLeft = counters.toolCalls < MAX_TOOL_CALLS;
+        const toolsLeft = counters.toolCalls < maxCalls;
         const calls: LlmToolCall[] = [];
         let roundText = "";
         let separate = spoke;
@@ -85,8 +90,10 @@ export class AgentService {
           } else if (chunk.type === "tool_call") {
             calls.push({ id: chunk.id, name: chunk.name, input: chunk.input });
           } else {
-            // 쓴 토큰 수만 적는다 (글은 적지 않는다). 하루 상한(llm_usage)은 아직 없다.
-            this.logger.log("llm 사용 user=" + userId + " prompt=" + (chunk.usage?.promptTokens ?? "?") + " completion=" + (chunk.usage?.completionTokens ?? "?") + " finish=" + (chunk.finishReason ?? "?"));
+            // 토큰 수는 답 하나가 끝난 뒤 한 번에 적는다 (아래 finally, 글은 적지 않는다). 하루 상한(llm_usage)은 아직 없다.
+            usage.rounds += 1;
+            usage.prompt += chunk.usage?.promptTokens ?? 0;
+            usage.completion += chunk.usage?.completionTokens ?? 0;
             if (chunk.finishReason === "length" || chunk.finishReason === "content_filter") this.logger.warn("llm 답이 온전하지 않다 finish=" + chunk.finishReason);
           }
         }
@@ -103,7 +110,7 @@ export class AgentService {
         }
         messages.push({ role: "assistant", content: roundText, toolCalls: calls });
         for (const call of calls) {
-          const run = await this.runTool(userId, call, counters);
+          const run = await this.runTool(userId, call, counters, maxCalls);
           messages.push({ role: "tool", content: run.content, toolCallId: call.id });
           if (run.card !== undefined) {
             cards.push(run.card);
@@ -115,6 +122,8 @@ export class AgentService {
       // 공급자 오류는 상태 번호와 공급자 코드 이름만 들어 있다 (키, 글 없음). 429 insufficient_quota 같은 것이 로그에 보이게.
       if (error instanceof AppError) this.logger.warn("llm 오류 " + error.code + ": " + error.message);
       throw error;
+    } finally {
+      this.logger.log("llm 사용 user=" + userId + " rounds=" + usage.rounds + " prompt=" + usage.prompt + " completion=" + usage.completion + " tools=" + counters.toolCalls);
     }
     // 카드는 떴는데 모델이 말을 안 했으면 카드의 용이 말(서버가 쓴 글)을 쓴다. 새 문구를 만들지 않는다
     const first = cards[0];
@@ -122,9 +131,9 @@ export class AgentService {
   }
 
   /** 도구 호출 하나: 허용 목록과 등록부, 상한, 입력 검사 순서로 거르고 실행한다. 어떤 실패도 모델에게 오류 결과로 돌려주고 차례는 계속된다. */
-  private async runTool(userId: string, call: LlmToolCall, counters: Counters): Promise<ToolRun> {
+  private async runTool(userId: string, call: LlmToolCall, counters: Counters, maxCalls: number): Promise<ToolRun> {
     counters.toolCalls += 1;
-    if (counters.toolCalls > MAX_TOOL_CALLS) return { content: json({ error: "TOOL_LIMIT", message: "도구는 한 메시지에 " + MAX_TOOL_CALLS + "번까지다. 지금까지 알아낸 것으로 말로 답한다" }) };
+    if (counters.toolCalls > maxCalls) return { content: json({ error: "TOOL_LIMIT", message: "도구는 한 메시지에 " + maxCalls + "번까지다. 지금까지 알아낸 것으로 말로 답한다" }) };
     const tool = this.registry.get(call.name);
     if (tool === undefined) {
       this.logger.warn("허용되지 않은 도구 요청 user=" + userId + " name=" + call.name.slice(0, 40));
