@@ -2,4 +2,5 @@
 export * from "./consents";
 export * from "./errands";
 export * from "./identities";
+export * from "./notifications";
 export * from "./users";
