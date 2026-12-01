@@ -21,6 +21,10 @@ export const errands = pgTable(
     quoteJson: jsonb("quote_json"),
     consentId: uuid("consent_id"),
     signRequestId: text("sign_request_id"),
+    /** 이 심부름에 만든 서명 요청 id 모두 (앞선 요청의 뒤늦은 승인도 판정이 키로 알아보게). 현재 것은 `signRequestId`. */
+    signRequestIds: jsonb("sign_request_ids").notNull().default([]),
+    /** 마지막으로 낸 확인 카드 (같은 토큰으로 다시 누르면 첫 결과를 같은 카드로 돌려주려고). */
+    lastCardJson: jsonb("last_card_json"),
     txHash: text("tx_hash"),
     receiptJson: jsonb("receipt_json"),
     errorCode: text("error_code"),

@@ -27,6 +27,10 @@ export class UsersRepository {
     return row;
   }
 
+  async setAppId(userId: string, appId: string): Promise<void> {
+    await this.db.update(pouchiAccounts).set({ appId }).where(eq(pouchiAccounts.userId, userId));
+  }
+
   async findAccount(userId: string): Promise<PouchiAccountRow | undefined> {
     const [row] = await this.db.select().from(pouchiAccounts).where(eq(pouchiAccounts.userId, userId));
     return row;

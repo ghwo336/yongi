@@ -46,6 +46,18 @@ describe("UsersService (실제 Postgres)", () => {
     expect(await svc.walletOf(first.userId)).toBe(WALLET.toLowerCase());
   });
 
+  it("파우치 앱 ID: 로그인 때 저장하고, 다시 로그인하면 바뀐 값으로 맞춘다 (없으면 undefined)", async () => {
+    const address = "0x00000000000000000000000000000000000000e5" as Address; // verify-allow: R10 시험용 가짜 주소
+    const made = await svc.create({ displayName: "x", walletId: "w-9", walletAddress: address, tenantId: "tenant" });
+    expect(await svc.pouchiAppIdOf(made.userId)).toBeUndefined();
+    await svc.create({ displayName: "x", walletId: "w-9", walletAddress: address, tenantId: "tenant", appId: "app-ios" });
+    expect(await svc.pouchiAppIdOf(made.userId)).toBe("app-ios");
+    await svc.create({ displayName: "x", walletId: "w-9", walletAddress: address, tenantId: "tenant", appId: "app-android" });
+    expect(await svc.pouchiAppIdOf(made.userId)).toBe("app-android");
+    const fresh = await svc.create({ displayName: "y", walletId: "w-10", walletAddress: "0x00000000000000000000000000000000000000e6" as Address, tenantId: "tenant", appId: "app-ios" }); // verify-allow: R10 시험용 가짜 주소
+    expect(await svc.pouchiAppIdOf(fresh.userId)).toBe("app-ios");
+  });
+
   it("동시에 같은 지갑으로 가입해도 사용자 하나", async () => {
     const other = "0x00000000000000000000000000000000000000c3" as Address; // verify-allow: R10 시험용 가짜 주소
     const results = await Promise.all(Array.from({ length: 5 }, () => signup(other)));
