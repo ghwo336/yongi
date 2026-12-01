@@ -56,9 +56,11 @@
 | `pnpm dev:app` | Expo 개발 빌드 실행 (`expo start --dev-client`) |
 | `pnpm dev:call-bridge` | 전화 브리지 실행 (데모, Twilio) |
 | `pnpm ui:harness` | RN UI 하네스 (Storybook React Native) |
+| `pnpm ui:tokens` | `design/tokens.json` → `packages/ui/src/tokens.ts` 생성 (다시 돌려도 차이 없음, verify UI2가 검사) |
 | `pnpm test` / `pnpm lint` / `pnpm typecheck` | 테스트, 린트, 타입 검사 (verify가 부른다) |
 | `pnpm db:migrate` / `pnpm db:seed` | 마이그레이션, 목 서비스 시드 |
 | `pnpm contracts:build` / `pnpm contracts:test` | `forge build` / `forge test` |
+| `pnpm contracts:abi` / `pnpm contracts:abi:check` | forge 산출물 → `packages/shared/src/abi` 생성 / 최신인지 검사 (verify A0) |
 | `pnpm contracts:deploy:testnet -- --dry-run\|--run` | PCL 프록시로 테스트넷 배포 (사람이 손으로, 키는 출력하지 않음) |
 | `pnpm policy:apply` | PCL 정책 적용. 먼저 `--check`로 현재 값과 차이를 본다 (사람이 손으로, `docs/wiki/tech/contracts/pcl-policies.md`) |
 | `pnpm services:sweep -- --dry-run\|--run` | 목 서비스가 받은 테스트넷 돈 회수 (사람이 손으로, `docs/wiki/tech/contracts/mock-services.md`) |
