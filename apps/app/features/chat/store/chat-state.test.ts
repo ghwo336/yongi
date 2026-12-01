@@ -1,0 +1,65 @@
+import type { ChatHistoryItem, StoredChatEvent } from "@yongi/shared";
+import { chatReducer, emptyChatState } from "./chat-state";
+import type { ChatState } from "./chat-state";
+
+const say = (messageId: string, text: string): StoredChatEvent => ({ type: "say", messageId, text });
+const hist = (eventId: string, event: ChatHistoryItem["event"]): ChatHistoryItem => ({ eventId, atMs: 1, event });
+const ids = (state: ChatState) => state.items.map((item) => item.eventId ?? item.key);
+
+describe("대화 리듀서", () => {
+  it("빈 기록은 빈 목록", () => {
+    const state = chatReducer(emptyChatState, { type: "history", messages: [] });
+    expect(state.items).toEqual([]);
+    expect(state.lastEventId).toBeUndefined();
+  });
+
+  it("기록을 eventId 순으로 넣고 lastEventId를 가장 큰 값으로", () => {
+    const state = chatReducer(emptyChatState, {
+      type: "history",
+      messages: [hist("e1", { type: "user", text: "안녕", clientMessageId: "c1" }), hist("e2", say("m1", "반가워용"))],
+    });
+    expect(ids(state)).toEqual(["e1", "e2"]);
+    expect(state.lastEventId).toBe("e2");
+  });
+
+  it("같은 eventId는 한 번만 (멱등)", () => {
+    let state = chatReducer(emptyChatState, { type: "event", eventId: "e1", event: say("m1", "a") });
+    state = chatReducer(state, { type: "event", eventId: "e1", event: say("m1", "a") });
+    state = chatReducer(state, { type: "history", messages: [hist("e1", say("m1", "a"))] });
+    expect(state.items).toHaveLength(1);
+  });
+
+  it("늦게 온 옛 사건도 자리에 들어가고 lastEventId는 줄지 않는다", () => {
+    let state = chatReducer(emptyChatState, { type: "event", eventId: "e3", event: say("m3", "c") });
+    state = chatReducer(state, { type: "event", eventId: "e2", event: say("m2", "b") });
+    expect(ids(state)).toEqual(["e2", "e3"]);
+    expect(state.lastEventId).toBe("e3");
+  });
+
+  it("내 말풍선은 먼저 그리고, 기록에 같은 clientMessageId가 오면 그 자리를 확정한다", () => {
+    let state = chatReducer(emptyChatState, { type: "userSent", clientMessageId: "c1", text: "안녕" });
+    expect(state.items[0]).toMatchObject({ kind: "user", pending: true });
+    state = chatReducer(state, { type: "history", messages: [hist("e1", { type: "user", text: "안녕", clientMessageId: "c1" })] });
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]).toMatchObject({ kind: "user", eventId: "e1", pending: false });
+  });
+
+  it("확정 전의 내 말은 항상 맨 뒤", () => {
+    let state = chatReducer(emptyChatState, { type: "userSent", clientMessageId: "c1", text: "또" });
+    state = chatReducer(state, { type: "event", eventId: "e1", event: say("m1", "a") });
+    expect(ids(state)).toEqual(["e1", "pending:c1"]);
+  });
+
+  it("보내기 실패는 말풍선을 두고 표시만 한다", () => {
+    let state = chatReducer(emptyChatState, { type: "userSent", clientMessageId: "c1", text: "x" });
+    state = chatReducer(state, { type: "sendFailed", clientMessageId: "c1" });
+    expect(state.items[0]).toMatchObject({ pending: false, failed: true });
+  });
+
+  it("토큰은 draft에 이어 붙고 지울 수 있다", () => {
+    let state = chatReducer(emptyChatState, { type: "draftToken", text: "안" });
+    state = chatReducer(state, { type: "draftToken", text: "녕" });
+    expect(state.draft).toBe("안녕");
+    expect(chatReducer(state, { type: "draftClear" }).draft).toBe("");
+  });
+});
