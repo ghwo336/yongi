@@ -1,0 +1,96 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { getAddress, isAddress } from "viem";
+import type { Address } from "viem";
+import { CHAIN_CONFIGS, deploymentFileName, getChainConfig } from "@yongi/shared";
+import type { ChainProfile } from "@yongi/shared";
+import { loadArtifact, repoRoot } from "./artifacts";
+import { publicClientFor, senderFor } from "./clients";
+import { defaultDeploymentsDir, writeDeployment } from "./deployments-file";
+import { executeDeploy, planLines, preflight } from "./deploy";
+import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, redactSecrets, resolveRpc } from "./guards";
+import { withLocalSnapshot } from "./local-node";
+import { readServicesFile } from "./services-file";
+
+export type Io = { out(line: string): void; err(line: string): void };
+
+export const OPERATOR_KEY_ENV = "YONGI_OPERATOR_KEY";
+
+function requireAddress(raw: string | undefined, flag: string): Address {
+  if (raw === undefined || !isAddress(raw)) throw new GuardError("--" + flag + " 에 주소(0x + 40자리)를 줘야 한다");
+  return getAddress(raw);
+}
+
+export function resolveProfile(raw: string | undefined): ChainProfile {
+  if (raw === undefined) return getChainConfig().profile;
+  if (!(raw in CHAIN_CONFIGS)) throw new GuardError("모르는 프로필: " + raw + " (있는 것: " + Object.keys(CHAIN_CONFIGS).join(", ") + ")");
+  return raw as ChainProfile;
+}
+
+/**
+ * `pnpm contracts:deploy:testnet -- --dry-run|--run`.
+ * 기본은 --dry-run (보내지 않는다). --run은 확인 환경 변수와 숨김 키 입력이 있어야 한다.
+ */
+export async function runDeployCli(argv: readonly string[], env: Readonly<Record<string, string | undefined>>, io: Io): Promise<number> {
+  const log = (line: string): void => io.out(redactSecrets(line));
+  try {
+    const flags = parseCommonFlags(argv, { safeFlag: "dry-run", extra: ["services-file", "escrow-operator", "resolver", "out-dir"] });
+    const config = getChainConfig(resolveProfile(flags.profile));
+    if (flags.mode === "run") assertRunConfirmed("deploy", config, env);
+    const rpc = resolveRpc(flags.rpc, config);
+    const escrowOperator = requireAddress(flags.rest["escrow-operator"], "escrow-operator");
+    const resolver = flags.rest.resolver === undefined ? escrowOperator : requireAddress(flags.rest.resolver, "resolver");
+    const servicesPath = flags.rest["services-file"] ?? join(repoRoot(), "seed", ".keys", "services.json");
+    const services = readServicesFile(servicesPath).map((s) => ({ id: s.id as string, payee: s.account.address }));
+
+    const outDir = flags.rest["out-dir"] ?? defaultDeploymentsDir();
+    const outFile = join(outDir, deploymentFileName(config.chainId, config.profile));
+    if (flags.mode === "run" && existsSync(outFile)) {
+      throw new GuardError("배포 결과 파일이 이미 있다: " + outFile + " (다시 배포하려면 사람이 파일을 치운 뒤)");
+    }
+
+    const account = flags.mode === "run"
+      ? await acquireAccount({ keyFromEnv: flags.keyFromEnv, env, envName: OPERATOR_KEY_ENV, prompt: "운영자 키(숨김 입력, 화면에 나오지 않는다): " })
+      : undefined;
+    const operator = account?.address ?? requireAddress(flags.operator, "operator");
+    if (account !== undefined && flags.operator !== undefined && requireAddress(flags.operator, "operator") !== account.address) {
+      throw new GuardError("--operator 주소가 입력한 키의 주소와 다르다");
+    }
+
+    const publicClient = publicClientFor(config, rpc.url);
+    const router = loadArtifact("ErrandRouter");
+    const escrow = loadArtifact("MarketEscrow");
+    const base = { config, publicClient, router, escrow, services, escrowOperator, resolver, local: rpc.local, log };
+
+    log("== 배포 계획 (" + (flags.mode === "run" ? "--run: 실제로 보낸다" : "--dry-run: 보내지 않는다") + ") ==");
+    for (const line of planLines(base, operator)) log(line);
+
+    if (flags.mode === "dry-run") {
+      if (rpc.local) {
+        log("== 로컬 노드 시뮬레이션 (운영자를 가장해 돌려 보고 되돌린다) ==");
+        const sender = senderFor(config, rpc.url, operator);
+        const result = await withLocalSnapshot(publicClient, operator, () => executeDeploy({ ...base, sender }));
+        log("== 시뮬레이션 성공 (되돌렸다). 기록될 값: ==");
+        log(JSON.stringify(result.deployment, null, 2));
+      } else {
+        log("== 읽기만 하는 사전 점검 ==");
+        await preflight({ ...base, sender: { address: operator, send: () => Promise.reject(new Error("dry-run은 보내지 않는다")) } });
+        log("사전 점검 통과. 아무것도 보내지 않았다. 보내려면 --run (확인 환경 변수 필요).");
+      }
+      return 0;
+    }
+
+    if (account === undefined) throw new GuardError("키가 없다");
+    const sender = senderFor(config, rpc.url, account);
+    const result = await executeDeploy({ ...base, sender, onProgress: (partial) => void writeDeployment(outDir, partial) });
+    const file = writeDeployment(outDir, result.deployment);
+    log("== 끝 ==");
+    log("배포 결과를 썼다: " + file);
+    log(JSON.stringify(result.deployment, null, 2));
+    return 0;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    io.err(redactSecrets(message));
+    return error instanceof GuardError ? 2 : 1;
+  }
+}

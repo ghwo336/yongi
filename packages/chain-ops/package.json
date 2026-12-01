@@ -14,6 +14,6 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "vitest run"
+    "test": "pnpm --dir ../.. contracts:build && vitest run"
   }
 }
