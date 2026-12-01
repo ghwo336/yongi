@@ -12,5 +12,13 @@
     "test": "python3 -I -m unittest discover -s scripts -p 'test_*.py'",
     "check:dash": "python3 -I scripts/verify.py --only R1",
     "check:wiki": "python3 -I scripts/verify.py --only R8"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
   }
 }
