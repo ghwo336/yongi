@@ -37,13 +37,21 @@ export type RouteDef = {
   response: RouteResponse;
 };
 
-export function json(schema: z.ZodType): RouteResponse {
+export function json<S extends z.ZodType>(schema: S): { status: 200; schema: S } {
   return { status: 200, schema };
 }
-export const noContent: RouteResponse = { status: 204 };
-export function sse(schema: z.ZodType): RouteResponse {
+export const noContent = { status: 204 } as const;
+export function sse<S extends z.ZodType>(schema: S): { status: 200; sse: S } {
   return { status: 200, sse: schema };
 }
+
+/** 경로 정의에서 요청 본문, 응답 본문 타입을 꺼낸다 (`RequestBody<typeof ROUTES.mePatch>`). */
+export type RequestBody<R extends { body?: z.ZodType }> = R["body"] extends z.ZodType ? z.infer<R["body"]> : undefined;
+export type ResponseBody<R extends { response: RouteResponse }> = R["response"] extends { schema: infer S extends z.ZodType }
+  ? z.infer<S>
+  : R["response"] extends { sse: infer S extends z.ZodType }
+    ? z.infer<S>
+    : undefined;
 
 export const IdParamsSchema = z.object({ id: z.string().min(1) });
 
