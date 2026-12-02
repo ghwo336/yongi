@@ -6,14 +6,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getAbiItem, getAddress, toFunctionSelector } from "viem";
 import type { AbiFunction } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { MockServiceId, TESTNET, errandRouterAbi, marketEscrowAbi, onchainServiceId, deploymentFileName } from "@yongi/shared";
+import { MockServiceId, TESTNET, errandRouterAbi, marketEscrowAbi, onchainServiceId, deploymentFileName, wonToAokrw } from "@yongi/shared";
 import { loadArtifact } from "./artifacts";
 import { publicClientFor } from "./clients";
 import { OPERATOR_KEY_ENV, runDeployCli } from "./cli-deploy";
 import { readDeployment } from "./deployments-file";
-import { confirmationValue } from "./guards";
+import { GuardError, confirmationValue } from "./guards";
 import { iPclAbi } from "./pcl-abi";
-import { policyHash } from "./policy";
+import { PAY_PERIODIC_LIMIT_WON, policyHash } from "./policy";
 import { startAnvil, prepareLocalChain, rpcCall } from "./testing/anvil";
 import { payeeArgsFor } from "./testing/fixture";
 import type { LocalAnvil } from "./testing/anvil";
@@ -158,16 +158,71 @@ describe.skipIf(!canRun)("배포 스크립트 (로컬 anvil, 테스트넷 RPC �
     }
   });
 
+  it("--run은 첫 거래 전에 yes를 직접 받는다 (--key-from-env여도). yes가 아니면 아무것도 보내지 않는다", async () => {
+    const pub = publicClientFor(TESTNET, anvil.url);
+    const outDir = join(dir, "pause");
+    const env = { YONGI_CONFIRM_BROADCAST: confirmationValue("deploy", TESTNET), [OPERATOR_KEY_ENV]: operatorKey };
+    const before = await pub.getBlockNumber();
+    for (const answer of ["", "no", "y", "YES", "yes please"]) {
+      const c = collect();
+      const asked: string[] = [];
+      const prompts = { readKey: () => Promise.reject(new Error("부르면 안 된다")), ask: (q: string) => (asked.push(q), Promise.resolve(answer)) };
+      const code = await runDeployCli(["--run", "--key-from-env", ...baseArgs(outDir)], env, c.io, prompts);
+      expect(code, answer).toBe(2);
+      expect(asked).toHaveLength(1);
+      expect(c.text()).toContain("== 배포 계획"); // 계획은 물어보기 전에 보여 줬다
+      expect(c.text()).not.toContain("보냄:");
+      expect(c.errText()).toContain("yes");
+    }
+    expect(await pub.getBlockNumber()).toBe(before);
+    expect(existsSync(outDir)).toBe(false);
+    // 입력이 끝나도(EOF) 안 보낸다
+    const eof = collect();
+    const noInput = { readKey: () => Promise.reject(new Error("x")), ask: () => Promise.reject(new GuardError("입력이 끝났다 (EOF)")) };
+    expect(await runDeployCli(["--run", "--key-from-env", ...baseArgs(outDir)], env, eof.io, noInput)).toBe(2);
+    expect(await pub.getBlockNumber()).toBe(before);
+  });
+
+  it("--skip-confirm-local-test 는 로컬 --rpc에서만 받는다 (시험용 플래그)", async () => {
+    const c = collect();
+    const env = { YONGI_CONFIRM_BROADCAST: confirmationValue("deploy", TESTNET) };
+    const prompts = { readKey: () => Promise.resolve(operatorKey), ask: () => Promise.resolve("") };
+    const code = await runDeployCli(["--run", "--skip-confirm-local-test", "--escrow-operator", escrowOperator, ...payeeArgs, "--out-dir", join(dir, "skip-nonlocal")], env, c.io, prompts);
+    expect(code).toBe(2);
+    expect(c.errText()).toContain("로컬 노드");
+  });
+
+  it("모르는 프로필 이름은 상속된 속성 이름이어도 거절한다", async () => {
+    for (const bad of ["constructor", "__proto__", "toString", "hasOwnProperty", "nope"]) {
+      const c = collect();
+      expect(await runDeployCli(["--profile", bad, "--dry-run", "--operator", operator, "--rpc", anvil.url], {}, c.io), bad).toBe(2);
+      expect(c.errText()).toContain("모르는 프로필");
+    }
+  });
+
   it("--run: 확인 환경 변수와 키가 있으면 배포하고 기록 파일을 쓰고, 다시 돌리면 거절한다", async () => {
     const outDir = join(dir, "real");
     const env = { YONGI_CONFIRM_BROADCAST: confirmationValue("deploy", TESTNET), [OPERATOR_KEY_ENV]: operatorKey };
     const c = collect();
-    const code = await runDeployCli(["--run", "--key-from-env", ...baseArgs(outDir)], env, c.io);
+    const code = await runDeployCli(["--run", "--key-from-env", "--skip-confirm-local-test", ...baseArgs(outDir)], env, c.io);
     expect(c.errText()).toBe("");
     expect(code).toBe(0);
     // 보내기 전에 계획과 거래 내용을 보여 줬다
     expect(c.text()).toContain("--run: 실제로 보낸다");
     expect(c.text()).toContain("보냄: 2 deployPclProxy | to " + TESTNET.contracts.pclPrecompile);
+    // 계획 번호와 거래 번호가 같다 (서비스 수와 상관없이 5, 6, 7)
+    const text = c.text();
+    expect(text).toMatch(/\n5\. 프록시\.registerService\(order-mock/);
+    expect(text).toContain("보냄: 5 registerService order-mock");
+    expect(text).toMatch(/\n6\. MarketEscrow 배포/);
+    expect(text).toContain("보냄: 6 MarketEscrow");
+    expect(text).toMatch(/\n7\. 프록시\.registerService\(market/);
+    expect(text).toContain("보냄: 7 registerService market");
+    // 계획에 걸릴 정책 값이 풀려 있고, 거래마다 뜻이 한 줄 나온다
+    expect(text).toContain("걸리는 정책 LOGICAL_POLICY");
+    expect(text).toContain("maxAmount=" + wonToAokrw(PAY_PERIODIC_LIMIT_WON).toString());
+    expect(text).toMatch(/보냄: 3 changeContractPolicies[^\n]*\n {2}뜻: 프록시 0x[0-9a-fA-F]{40} 의 정책 admin을/);
+    expect(text.match(/\n {2}뜻: /g)?.length).toBe(MockServiceId.options.length + 5);
     expect(c.text().toLowerCase()).not.toContain(operatorKey.slice(2).toLowerCase());
     expect(c.text()).toMatch(/-> 거래 0x[0-9a-f]{64} 블록/); // 거래 해시는 가리지 않는다
     expect(c.text()).toMatch(/정책 해시 0x[0-9a-f]{64}/);
@@ -203,7 +258,7 @@ describe.skipIf(!canRun)("배포 스크립트 (로컬 anvil, 테스트넷 RPC �
 
     // 같은 체인과 프로필에 다시 배포하지 않는다
     const again = collect();
-    expect(await runDeployCli(["--run", "--key-from-env", ...baseArgs(outDir)], env, again.io)).toBe(2);
+    expect(await runDeployCli(["--run", "--key-from-env", "--skip-confirm-local-test", ...baseArgs(outDir)], env, again.io)).toBe(2);
     expect(again.errText()).toContain("이미 있다");
     // 노드 상태 확인용 (스냅샷 되돌림이 진짜 되돌렸는지 위 시험이 본다)
     expect(await rpcCall(anvil.url, "eth_chainId")).toBe("0x" + TESTNET.chainId.toString(16));

@@ -175,6 +175,7 @@ describe.skipIf(!canRun)("배포 이어서 하기 (로컬 anvil, 테스트넷 RP
     const cliArgs = (outDir: string, extra: string[]): string[] => [
       "--run",
       "--key-from-env",
+      "--skip-confirm-local-test",
       "--rpc",
       f.anvil.url,
       "--escrow-operator",

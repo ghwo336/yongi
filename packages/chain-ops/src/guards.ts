@@ -282,3 +282,21 @@ export class SecretRedactor {
 export function redactingIo<T extends { out(line: string): void; err(line: string): void }>(io: T, redactor: SecretRedactor): T {
   return { ...io, out: (line: string) => io.out(redactor.redact(line)), err: (line: string) => io.err(redactor.redact(line)) };
 }
+
+/** 배포와 회수는 테스트넷 프로필에서만 돈다 (메인넷 프로필이 생겨도 이 스크립트로는 못 돌린다). */
+export function assertTestnetOnly(config: ChainConfig, script: string): void {
+  if (config.profile !== "testnet") throw new GuardError(script + " 는 테스트넷 프로필에서만 돈다 (지금 " + config.profile + ")");
+}
+
+/**
+ * 첫 거래를 보내기 전에 계획을 보여 주고 사람이 yes를 직접 쳐야 넘어간다 (--key-from-env여도 같다).
+ * 건너뛰는 시험용 플래그는 로컬 노드(--rpc 127.0.0.1)에서만 받는다.
+ */
+export async function confirmYes(opts: { prompts: Prompts; skipForLocalTest: boolean; localRpc: boolean }): Promise<void> {
+  if (opts.skipForLocalTest) {
+    if (!opts.localRpc) throw new GuardError("--skip-confirm-local-test 는 로컬 노드(--rpc 127.0.0.1)에서만 쓴다");
+    return;
+  }
+  const answer = await opts.prompts.ask("위 계획대로 실제로 보낸다. 계속하려면 yes 를 직접 입력: ");
+  if (answer.trim() !== "yes") throw new GuardError("yes가 아니라서 멈췄다. 아무것도 보내지 않았다");
+}

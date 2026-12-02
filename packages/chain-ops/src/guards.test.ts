@@ -6,6 +6,8 @@ import {
   accountFromKey,
   acquireAccount,
   assertKeySourceAllowed,
+  assertTestnetOnly,
+  confirmYes,
   assertRunConfirmed,
   confirmationValue,
   isLoopbackUrl,
@@ -265,5 +267,23 @@ describe("--key-from-env는 로컬 노드에서만", () => {
         prompts: { readKey: () => Promise.reject(new Error("부르면 안 된다")), ask: () => Promise.resolve("") },
       }),
     ).rejects.toBeInstanceOf(GuardError);
+  });
+});
+
+describe("테스트넷만, yes 확인", () => {
+  it("테스트넷이 아닌 프로필은 거절한다", () => {
+    expect(() => assertTestnetOnly(TESTNET, "deploy")).not.toThrow();
+    expect(() => assertTestnetOnly({ ...TESTNET, profile: "mainnet" as never }, "sweep")).toThrow(/테스트넷/);
+  });
+
+  it("yes를 정확히 쳐야 넘어가고, 건너뛰는 플래그는 로컬 노드에서만 받는다", async () => {
+    const ask = (answer: string) => ({ readKey: () => Promise.resolve(""), ask: () => Promise.resolve(answer) });
+    await expect(confirmYes({ prompts: ask("yes"), skipForLocalTest: false, localRpc: false })).resolves.toBeUndefined();
+    await expect(confirmYes({ prompts: ask(" yes \n"), skipForLocalTest: false, localRpc: false })).resolves.toBeUndefined();
+    for (const bad of ["", "y", "Yes", "no", "yes!"]) {
+      await expect(confirmYes({ prompts: ask(bad), skipForLocalTest: false, localRpc: true })).rejects.toBeInstanceOf(GuardError);
+    }
+    await expect(confirmYes({ prompts: ask("no"), skipForLocalTest: true, localRpc: true })).resolves.toBeUndefined();
+    await expect(confirmYes({ prompts: ask("yes"), skipForLocalTest: true, localRpc: false })).rejects.toThrow(/로컬/);
   });
 });

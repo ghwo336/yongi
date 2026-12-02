@@ -55,7 +55,7 @@ export async function createFixture(): Promise<Fixture> {
 export async function deployOnFixture(f: Fixture): Promise<number> {
   const env = { YONGI_CONFIRM_BROADCAST: confirmationValue("deploy", TESTNET), [OPERATOR_KEY_ENV]: f.operatorKey };
   return await runDeployCli(
-    ["--run", "--key-from-env", "--rpc", f.anvil.url, "--escrow-operator", f.escrowOperator, ...f.payeeArgs, "--out-dir", f.deployDir],
+    ["--run", "--key-from-env", "--skip-confirm-local-test", "--rpc", f.anvil.url, "--escrow-operator", f.escrowOperator, ...f.payeeArgs, "--out-dir", f.deployDir],
     env,
     { out: () => undefined, err: () => undefined },
   );

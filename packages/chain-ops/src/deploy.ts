@@ -5,7 +5,7 @@ import type { ChainConfig, Deployment } from "@yongi/shared";
 import type { Artifact } from "./artifacts";
 import type { Sender } from "./clients";
 import { iPclAbi } from "./pcl-abi";
-import { REQUIRED_TEMPLATES, desiredConfig, diffPolicies, hasChanges, policyHash } from "./policy";
+import { REQUIRED_TEMPLATES, desiredConfig, describePayPolicy, diffPolicies, hasChanges, payPolicySet, policyHash } from "./policy";
 import type { PolicySet } from "./policy";
 
 /**
@@ -58,6 +58,8 @@ export function planLines(ctx: Pick<DeployContext, "config" | "services" | "escr
     "1. ErrandRouter 구현 배포 (생성 코드, 생성자 인자 없음)",
     "2. IPcl.deployPclProxy(UUPS, 0, abi.encode(<1의 구현 주소>, initialize(" + operator + ", " + c.contracts.identityRegistry + "))) -> to " + c.contracts.pclPrecompile,
     "3. IPcl.changeContractPolicies({_contract: <2의 프록시>, admin: " + operator + ", policies: 현재 값 + pay 정책}) -> to " + c.contracts.pclPrecompile,
+    ...describePayPolicy(c, payPolicySet(c)).map((l) => "   걸리는 정책 " + l),
+    "   (이미 걸린 다른 선택자의 정책은 그대로 두고 pay 선택자만 바꾼다. 빈 선택자 정책이 있으면 멈춘다)",
     "4. contractPolicies(<프록시>) 읽어 확인, 정책 해시 기록 (거래 없음)",
   ];
   for (const s of ctx.services) {
@@ -76,9 +78,12 @@ function hex(v: bigint): string {
 }
 
 /** 보내기 직전에 한 줄로 정확한 내용을 보여 준다. */
-function describeTx(label: string, to: Address | undefined, data: Hex, value: bigint | undefined): string {
+function describeTx(label: string, to: Address | undefined, data: Hex, value: bigint | undefined, intent: string): string {
   const selector = data.slice(0, 10);
-  return "보냄: " + label + " | to " + (to ?? "(새 컨트랙트 생성)") + " | value " + hex(value ?? 0n) + " | 선택자 " + selector + " | 데이터 " + String((data.length - 2) / 2) + "바이트";
+  return (
+    "보냄: " + label + " | to " + (to ?? "(새 컨트랙트 생성)") + " | value " + hex(value ?? 0n) + " | 선택자 " + selector + " | 데이터 " + String((data.length - 2) / 2) + "바이트\n" +
+    "  뜻: " + intent
+  );
 }
 
 export async function preflight(ctx: DeployContext): Promise<void> {
@@ -115,8 +120,8 @@ export async function executeDeploy(ctx: DeployContext): Promise<DeployResult> {
     if (state.policyHash !== undefined) partial.policyHash = state.policyHash;
     ctx.onProgress?.(partial, step);
   };
-  const send = async (label: string, tx: { to?: Address; data: Hex; value?: bigint }) => {
-    log(describeTx(label, tx.to, tx.data, tx.value));
+  const send = async (label: string, intent: string, tx: { to?: Address; data: Hex; value?: bigint }) => {
+    log(describeTx(label, tx.to, tx.data, tx.value, intent));
     const receipt = await sender.send({ label, ...tx });
     txHashes[label] = receipt.transactionHash;
     log("  -> 거래 " + receipt.transactionHash + " 블록 " + hex(receipt.blockNumber));
@@ -138,7 +143,7 @@ export async function executeDeploy(ctx: DeployContext): Promise<DeployResult> {
     impl = knownImpl;
     log("건너뜀: 1 구현 " + impl + " (체인에 코드 있음)");
   } else {
-    const implReceipt = await send(String(STEP_NO.impl) + " ErrandRouter 구현", { data: ctx.router.bytecode });
+    const implReceipt = await send(String(STEP_NO.impl) + " ErrandRouter 구현", "ErrandRouter 구현 컨트랙트를 만든다 (생성자 인자 없음)", { data: ctx.router.bytecode });
     const deployed = implReceipt.contractAddress;
     if (deployed === null || deployed === undefined) throw new Error("구현 배포 영수증에 주소가 없다");
     impl = getAddress(deployed);
@@ -157,7 +162,7 @@ export async function executeDeploy(ctx: DeployContext): Promise<DeployResult> {
   } else {
     const initializer = encodeFunctionData({ abi: errandRouterAbi, functionName: "initialize", args: [operator, config.contracts.identityRegistry] });
     const initData = encodeAbiParameters([{ type: "address" }, { type: "bytes" }], [impl, initializer]);
-    const proxyReceipt = await send("2 deployPclProxy", {
+    const proxyReceipt = await send(String(STEP_NO.proxy) + " deployPclProxy", "UUPS 프록시를 만들고 initialize(owner " + operator + ", identityRegistry " + config.contracts.identityRegistry + ") 를 한 거래로 부른다 (구현 " + impl + ")", {
       to: config.contracts.pclPrecompile,
       data: encodeFunctionData({ abi: iPclAbi, functionName: "deployPclProxy", args: [2, 0n, initData] }),
     });
@@ -198,7 +203,7 @@ export async function executeDeploy(ctx: DeployContext): Promise<DeployResult> {
   if (same(current.admin, operator) && !hasChanges(diffPolicies(current.policies, wanted.policies))) {
     log("건너뜀: 3 정책이 이미 원하는 값이다 (admin = 운영자)");
   } else {
-    const bindReceipt = await send("3 changeContractPolicies", {
+    const bindReceipt = await send(String(STEP_NO.policy) + " changeContractPolicies", "프록시 " + proxy + " 의 정책 admin을 " + operator + " 로 하고 정책 " + String(wanted.policies.length) + "개를 전체 교체로 건다 (pay 정책: " + describePayPolicy(config, payPolicySet(config)).join(" ; ") + ")", {
       to: config.contracts.pclPrecompile,
       data: encodeFunctionData({ abi: iPclAbi, functionName: "changeContractPolicies", args: [wanted] }),
     });
@@ -226,7 +231,7 @@ export async function executeDeploy(ctx: DeployContext): Promise<DeployResult> {
       log("건너뜀: " + s.id + " 이미 등록됨");
       continue;
     }
-    await send(String(numbers.services) + " registerService " + s.id, {
+    await send(String(numbers.services) + " registerService " + s.id, "프록시 " + proxy + " 에 " + s.id + " (" + onchainServiceId(s.id) + ") 의 정산 주소를 " + s.payee + " 로 등록한다", {
       to: proxy,
       data: encodeFunctionData({ abi: errandRouterAbi, functionName: "registerService", args: [onchainServiceId(s.id) as Hex, s.payee] }),
     });
@@ -248,7 +253,7 @@ export async function executeDeploy(ctx: DeployContext): Promise<DeployResult> {
     escrowAddr = knownEscrow;
     log("건너뜀: " + String(numbers.escrow) + " 에스크로 " + escrowAddr + " (체인에서 읽은 값이 인자와 같다)");
   } else {
-    const escrowReceipt = await send(String(numbers.escrow) + " MarketEscrow", {
+    const escrowReceipt = await send(String(numbers.escrow) + " MarketEscrow", "MarketEscrow를 만든다 (owner " + operator + ", router " + proxy + ", operator " + ctx.escrowOperator + ", resolver " + ctx.resolver + ")", {
       data: encodeDeployData({ abi: marketEscrowAbi as never, bytecode: ctx.escrow.bytecode, args: [operator, proxy, ctx.escrowOperator, ctx.resolver] } as never),
     });
     const deployed = escrowReceipt.contractAddress;
@@ -268,7 +273,7 @@ export async function executeDeploy(ctx: DeployContext): Promise<DeployResult> {
     if (!same(market[0], escrowAddr)) throw new Error("market 서비스가 이미 다른 주소로 등록돼 있다: " + market[0]);
     log("건너뜀: market 이미 등록됨");
   } else {
-    await send(String(numbers.market) + " registerService market", {
+    await send(String(numbers.market) + " registerService market", "프록시 " + proxy + " 에 market (" + onchainServiceId("market") + ") 의 정산 주소를 에스크로 " + escrowAddr + " 로 등록한다", {
       to: proxy,
       data: encodeFunctionData({ abi: errandRouterAbi, functionName: "registerService", args: [onchainServiceId("market") as Hex, escrowAddr] }),
     });

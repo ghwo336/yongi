@@ -5,7 +5,7 @@ import type { ChainConfig } from "@yongi/shared";
 import { publicClientFor, senderFor } from "./clients";
 import type { Io } from "./cli-deploy";
 import { resolveProfile } from "./cli-deploy";
-import { GuardError, assertRunConfirmed, parseCommonFlags, SecretRedactor, redactingIo, resolveRpc } from "./guards";
+import { GuardError, assertRunConfirmed, assertTestnetOnly, parseCommonFlags, SecretRedactor, redactingIo, resolveRpc } from "./guards";
 import { defaultDeploymentsDir, readDeployment } from "./deployments-file";
 import { defaultEnvFile, readMockShopKeys } from "./mock-shop-keys";
 
@@ -49,6 +49,7 @@ export async function runSweepCli(argv: readonly string[], env: Readonly<Record<
   try {
     const flags = parseCommonFlags(argv, { safeFlag: "dry-run", extra: ["to", "env-file", "deployment-dir"] });
     const config = getChainConfig(resolveProfile(flags.profile));
+    assertTestnetOnly(config, "sweep");
     if (flags.mode === "run") assertRunConfirmed("sweep", config, env);
     const rpc = resolveRpc(flags.rpc, config);
     const toRaw = flags.rest.to;

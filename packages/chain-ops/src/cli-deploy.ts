@@ -10,7 +10,7 @@ import { clearProgress, defaultDeploymentsDir, readDeployment, readProgress, wri
 import { executeDeploy, planLines, preflight } from "./deploy";
 import type { ServicePayee } from "./deploy";
 import type { Prompts } from "./guards";
-import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, SecretRedactor, assertKeySourceAllowed, redactingIo, resolveRpc, ttyPrompts } from "./guards";
+import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, SecretRedactor, assertKeySourceAllowed, assertTestnetOnly, confirmYes, redactingIo, resolveRpc, ttyPrompts } from "./guards";
 import { withLocalSnapshot } from "./local-node";
 
 export type Io = { out(line: string): void; err(line: string): void };
@@ -24,7 +24,7 @@ function requireAddress(raw: string | undefined, flag: string): Address {
 
 export function resolveProfile(raw: string | undefined): ChainProfile {
   if (raw === undefined) return getChainConfig().profile;
-  if (!(raw in CHAIN_CONFIGS)) throw new GuardError("모르는 프로필: " + raw + " (있는 것: " + Object.keys(CHAIN_CONFIGS).join(", ") + ")");
+  if (!Object.hasOwn(CHAIN_CONFIGS, raw)) throw new GuardError("모르는 프로필: " + raw + " (있는 것: " + Object.keys(CHAIN_CONFIGS).join(", ") + ")");
   return raw as ChainProfile;
 }
 
@@ -73,8 +73,9 @@ export async function runDeployCli(argv: readonly string[], env: Readonly<Record
   const log = (line: string): void => rio.out(line);
   let partialWritten = false; // 부분 배포 기록을 썼으면 오류 때 복구 안내를 함께 보인다
   try {
-    const flags = parseCommonFlags(argv, { safeFlag: "dry-run", extra: ["escrow-operator", "resolver", "out-dir"], multi: ["service-payee"], bool: ["resume"] });
+    const flags = parseCommonFlags(argv, { safeFlag: "dry-run", extra: ["escrow-operator", "resolver", "out-dir"], multi: ["service-payee"], bool: ["resume", "skip-confirm-local-test"] });
     const config = getChainConfig(resolveProfile(flags.profile));
+    assertTestnetOnly(config, "deploy");
     if (flags.mode === "run") assertRunConfirmed("deploy", config, env);
     const rpc = resolveRpc(flags.rpc, config);
     assertKeySourceAllowed(flags.keyFromEnv, rpc.local);
@@ -133,6 +134,7 @@ export async function runDeployCli(argv: readonly string[], env: Readonly<Record
     }
 
     if (account === undefined) throw new GuardError("키가 없다");
+    await confirmYes({ prompts, skipForLocalTest: flags.bools["skip-confirm-local-test"] === true, localRpc: rpc.local });
     const sender = senderFor(config, rpc.url, account);
     const result = await executeDeploy({
       ...base,
