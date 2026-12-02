@@ -1,4 +1,5 @@
 import type { CallEvent, ChatEvent } from "@yongi/shared";
+import type { SubscriptionPlan } from "../modules/cards/errand-record";
 
 /**
  * 모듈 사이 사건 (structure.md "사건"). 거꾸로 알려야 할 때 서비스 주입 대신 이것을 쓴다.
@@ -17,6 +18,10 @@ export const EVENTS = {
   permsChanged: "perms.changed",
   chainLimitChanged: "chain.limitChanged",
   chainPausedChanged: "chain.pausedChanged",
+  /** 사용자가 `needs_info` 심부름의 물음에 답했다 (후보 고르기 `pick`, 글). 대화를 이어가는 쪽(agent)이 받는다. */
+  errandAnswered: "errand.answered",
+  /** 심부름의 확인이 끝나 다른 모듈이 이어갈 일이 있다 (구독 시작 카드: 구독 행을 만든다). */
+  errandConfirmed: "errand.confirmed",
 } as const;
 
 /** 대화 사건 하나를 그 사용자의 대화에 싣는다 (chat이 받아 저장하고 스트림에 보낸다). */
@@ -56,3 +61,9 @@ export type ErrandChangedEvent = {
   eventType: string;
   substep: string | null;
 };
+
+/** `POST /errands/:id/answer`가 받은 답. optionId는 카드의 줄(`pick`), text는 글. */
+export type ErrandAnsweredEvent = { userId: string; errandId: string; answer: { optionId: string } | { text: string } };
+
+/** 확인이 끝난 심부름. `subscription_start`: 구독 시작 카드의 한도 서명이 체인에서 확인됐다. */
+export type ErrandConfirmedEvent = { userId: string; errandId: string; what: "subscription_start"; serviceId: string; plan: SubscriptionPlan };

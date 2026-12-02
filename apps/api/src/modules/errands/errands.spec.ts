@@ -155,7 +155,8 @@ describe("ErrandsService 이동표 (실제 Postgres)", () => {
     expect(bad).toEqual([]);
     expect(logs).toHaveBeenCalled();
     logs.mockRestore();
-  }, 120_000); // (사건, 상태) 모든 짝을 실제 Postgres로 돌려 느리다. 병렬 부하에서 20초를 넘긴다
+    // 쌍마다 DB를 여러 번 오가서 부하가 있는 기계에서는 20초를 넘을 수 있다 (표가 커질수록 느려진다)
+  }, 120_000);
 
   it("실패한 카드를 다시 누르는 길(failed -> running)은 결제만: 전화, 판매자(sell) 심부름은 예외", async () => {
     const logs = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);

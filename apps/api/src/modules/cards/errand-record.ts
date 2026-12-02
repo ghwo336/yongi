@@ -1,6 +1,36 @@
 import type { ErrandKind, ErrandStatus, IconName } from "@yongi/shared";
 import { z } from "zod";
 
+/** 구독 계획 (구독 시작 카드가 묶는 값). 금액은 aokrw 10진 문자열. */
+export const SubscriptionPlanSchema = z.object({
+  /** 연결의 상품 id (검색 offerRef). */
+  productId: z.string().min(1),
+  /** 구독 이름 ("커피"): "{이름} 구독". */
+  label: z.string().min(1),
+  /** 상품 이름 ("아메리카노"). */
+  productName: z.string().min(1),
+  amountAokrw: z.string().regex(/^[0-9]+$/),
+  periodSec: z.number().int().positive(),
+  /** 첫 회차 시각 (이미 지났으면 바로 첫 회차). */
+  firstAtMs: z.number().int().positive(),
+  /** 회차 수. 없으면 끝나는 날까지. */
+  rounds: z.number().int().positive().optional(),
+  /** 이 시각 뒤로는 회차를 만들지 않는다. */
+  endsAtMs: z.number().int().positive().optional(),
+});
+export type SubscriptionPlan = z.infer<typeof SubscriptionPlanSchema>;
+
+/** 회차 심부름이 어느 구독의 몇 번째인지 (회차 확인 카드 글의 재료). */
+export const SubscriptionRoundSchema = z.object({
+  subscriptionId: z.string().min(1),
+  round: z.number().int().positive(),
+  atMs: z.number().int().positive(),
+  nextAtMs: z.number().int().positive().nullable(),
+  label: z.string().min(1),
+  productName: z.string().min(1),
+});
+export type SubscriptionRound = z.infer<typeof SubscriptionRoundSchema>;
+
 /**
  * 심부름 행의 견적 칸(`errands.quote_json`)에 저장하는 모양. 금액은 aokrw 10진 문자열 (JSON에 bigint를 넣지 않는다).
  * 카드의 금액과 받는 곳은 이 견적과 서비스 등록 값에서만 온다. LLM 글은 들어오지 않는다.
@@ -23,6 +53,12 @@ export const StoredQuoteSchema = z.object({
    */
   searchOfferRef: z.string().min(1).optional(),
   quoteParams: z.record(z.string(), z.unknown()).optional(),
+  /** 구독 시작 카드의 계획. 있으면 이 심부름은 결제가 아니라 구독 시작 카드(한도 서명)다. */
+  subscriptionPlan: SubscriptionPlanSchema.optional(),
+  /** 구독 회차 심부름의 소속. */
+  subscription: SubscriptionRoundSchema.optional(),
+  /** 자리 없음 대안 카드의 시간 글 ("7시", "7시 반"): 원한 시간에 자리가 없어 대안 시간으로 만든 예약 심부름. 있으면 확인 카드가 ReserveNoSeat 모양이다. */
+  noSeat: z.object({ wantedHourText: z.string().min(1), altHourText: z.string().min(1) }).optional(),
   /** 환불 기한 (예약: 방문 24시간 전, 연결의 견적 취소 정책). 이 시각 뒤 취소는 환불이 없다. 없으면 기한이 없다. */
   refundDeadlineMs: z.number().int().nonnegative().optional(),
   /** 서명 창 요약 줄 글 ("강남 화로 (예약 서비스)", "보증금"). 없으면 서비스 이름과 제목을 쓴다. */

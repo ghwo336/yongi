@@ -745,4 +745,44 @@ describe("결제 흐름 검토 반영 (실제 Postgres, 실제 연결과 목 모
     await forCalls.confirm(userId, errand.id, { consentToken: tokenOf(card) });
     expect(confirmAndStart).not.toHaveBeenCalled();
   });
+
+  it("answer: needs_info 심부름의 물음에 답하면(pick의 optionId, 글) planning으로 돌아가고 errand.answered 사건이 간다. 다른 상태, 전화, 남의 심부름은 거절", async () => {
+    const got: unknown[] = [];
+    events.on("errand.answered", (e: unknown) => got.push(e));
+    const made = await errands.create({ userId, kind: "reservation" });
+    await errands.applyEvent(made.id, { type: "planning_started", source: "server" });
+    await errands.applyEvent(made.id, { type: "info_asked", source: "server" });
+    const res = await svc.answer(userId, made.id, { optionId: "gangnam-hwaro" });
+    expect(res.errand.status).toBe("planning");
+    expect(got).toEqual([{ userId, errandId: made.id, answer: { optionId: "gangnam-hwaro" } }]);
+    await expect(svc.answer(userId, made.id, { text: "또" })).rejects.toMatchObject({ code: "VALIDATION" });
+    const call = await errands.create({ userId, kind: "call_shop" });
+    await expect(svc.answer(userId, call.id, { text: "응" })).rejects.toMatchObject({ code: "VALIDATION" });
+    const other = await insertUser(t.db);
+    const second = await errands.create({ userId, kind: "order" });
+    await errands.applyEvent(second.id, { type: "planning_started", source: "server" });
+    await errands.applyEvent(second.id, { type: "info_asked", source: "server" });
+    await expect(svc.answer(other, second.id, { text: "응" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await svc.answer(userId, second.id, { text: "응" })).errand.status).toBe("planning");
+  });
+
+  it("미뤄 건 전화(waiting_external, call_scheduled)를 그만두면 calls.cancelScheduled로 거절한다. 다른 전화 상태는 기존대로", async () => {
+    const cancelScheduled = vi.fn(async (): Promise<void> => undefined);
+    const forCalls = new ErrandActionsService(errands, cards, consent, new PaymentService(f.chain, pouchi), { cancelScheduled } as never, connectors, users as never, {} as never, jobs as unknown as JobsService, {} as never, events, clock);
+    const made = await errands.create({ userId, kind: "call_shop" });
+    await errands.applyEvent(made.id, { type: "planning_started", source: "server" });
+    await errands.applyEvent(made.id, { type: "card_issued", source: "server" });
+    await errands.applyEvent(made.id, { type: "call_scheduled", source: "user" });
+    expect((await errands.get(userId, made.id)).substep).toBe("call_scheduled");
+    await forCalls.decline(userId, made.id);
+    expect(cancelScheduled).toHaveBeenCalledWith(userId, made.id);
+    // 걸리는 중인 전화는 그만둘 수 없다 (이 길이 아니다)
+    cancelScheduled.mockClear();
+    const running = await errands.create({ userId, kind: "call_shop" });
+    await errands.applyEvent(running.id, { type: "planning_started", source: "server" });
+    await errands.applyEvent(running.id, { type: "card_issued", source: "server" });
+    await errands.applyEvent(running.id, { type: "consent_used", source: "user" });
+    await expect(forCalls.decline(userId, running.id)).rejects.toMatchObject({ code: "VALIDATION" });
+    expect(cancelScheduled).not.toHaveBeenCalled();
+  });
 });
