@@ -50,7 +50,7 @@ export function createTestApp(overrides: { handlers?: Record<string, MockHandler
   const session = createSessionStore(memoryStorage());
   const pouchi = createMockPouchi();
   pouchi.configure({ apiUrl: "x", tenantId: "t", returnUrl: "r", chainId: FAKE_CHAIN });
-  const push: jest.Mocked<PushAdapter> = { hasAsked: jest.fn(async () => false), requestPermission: jest.fn(async () => ({ granted: true, token: "push-token", platform: "ios" as const })) };
+  const push: jest.Mocked<PushAdapter> = { hasAsked: jest.fn(async () => false), requestPermission: jest.fn(async () => ({ granted: true, token: "push-token", platform: "ios" as const })), isGranted: jest.fn(async () => true), openSettings: jest.fn(async () => undefined), onOpened: jest.fn((_listener: (deepLink: string) => void) => () => undefined), initialOpened: jest.fn(async () => undefined) };
   const identity: jest.Mocked<IdentityAdapter> = { open: jest.fn(async (_url: string): Promise<Record<string, string> | null> => ({ code: "ok" })) };
   const haptics: jest.Mocked<HapticsAdapter> = { impactLight: jest.fn(), success: jest.fn(), warning: jest.fn(), selection: jest.fn() };
   const clipboard: jest.Mocked<ClipboardAdapter> = { copy: jest.fn(async (_text: string) => undefined) };
