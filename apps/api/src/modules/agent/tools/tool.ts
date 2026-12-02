@@ -24,7 +24,7 @@ export type ToolContext = {
  * 도구 하나가 돌려주는 것. `result`는 모델에 가는 JSON이다 (외부 글은 `wrapData`로 감싼 채). `card`는 서버가 만든 확인 카드로,
  * 모델에는 가지 않고 대화 사건(confirm_card)으로 나간다 (확인 토큰은 카드 안에만 있다, LLM은 보지 못한다).
  */
-export type ToolOutput = { result: unknown; card?: ConfirmCard };
+export type ToolOutput = { result: unknown; card?: ConfirmCard; /** 카드가 카드 상한에 걸려 버려질 때 부른다 (카드에 딸린 심부름을 닫는다). 결과(후보 등)는 모델에 그대로 간다. */ onDropped?: () => Promise<void> };
 
 /**
  * 도구 정의 (agent-runtime.md "도구 허용 목록"). 이 인터페이스에는 돈을 옮기거나 전화를 거는 자리가 없다:

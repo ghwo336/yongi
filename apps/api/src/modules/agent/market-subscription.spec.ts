@@ -22,7 +22,7 @@ import type { AgentTurnEvent } from "./agent.service";
 import { AgentFollowUps } from "./follow-ups";
 import type { LlmChunk, LlmProvider } from "./llm/llm-provider";
 import { RecordedLlmProvider } from "./llm/recorded-llm.provider";
-import { amountsIn, limitFromUserTexts } from "./tools/limit-price";
+import { amountsIn, limitFromUserTexts, recentLimitTexts } from "./tools/limit-price";
 import { buildAgentTools } from "./tools/index";
 import { unknownLimits } from "./tools/get-limits.tool";
 import { AgentToolRegistry } from "./tools/registry";
@@ -40,18 +40,37 @@ async function drain(it: AsyncIterable<AgentTurnEvent>): Promise<AgentTurnEvent[
 }
 
 describe("한계 가격 읽기 (사용자가 쓴 말에서만)", () => {
-  it("금액 읽기: 8만 원, 8만5천원, 80,000원, 80000원", () => {
-    expect(amountsIn("8만 원").map((a) => a.won)).toEqual([80_000n]);
-    expect(amountsIn("8만5천원").map((a) => a.won)).toEqual([85_000n]);
-    expect(amountsIn("80,000원").map((a) => a.won)).toEqual([80_000n]);
-    expect(amountsIn("80000원").map((a) => a.won)).toEqual([80_000n]);
-    expect(amountsIn("3개 있어").map((a) => a.won)).toEqual([]);
+  it("금액은 원 단위 글자가 붙은 것만: 8만 원, 8.5만 원, 8만5천원, 1만 2,000원, 80,000원, 만원, 5천 원. 날짜, 연도, 개수 같은 숫자는 금액이 아니다", () => {
+    const won = (t: string): bigint[] => amountsIn(t).map((a) => a.won);
+    expect(won("8만 원")).toEqual([80_000n]);
+    expect(won("8.5만 원")).toEqual([85_000n]);
+    expect(won("8만5천원")).toEqual([85_000n]);
+    expect(won("1만 2,000원")).toEqual([12_000n]);
+    expect(won("80,000원")).toEqual([80_000n]);
+    expect(won("80000원")).toEqual([80_000n]);
+    expect(won("만원")).toEqual([10_000n]);
+    expect(won("5천 원")).toEqual([5_000n]);
+    expect(won("3개 있어")).toEqual([]);
+    expect(won("2026년 12월 20일까지만")).toEqual([]);
+    expect(won("80000 정도")).toEqual([]);
+  });
+
+  it("검토자의 경우들: 소수 금액, 깎아 줄 수 있는 폭은 한계 가격이 아니다(애매하면 묻는다), 공개 가격과 최저, 날짜의 까지는 금액이 아니다", () => {
+    expect(limitFromUserTexts(["8.5만 원 밑으로는 안 팔아"], "floor")).toBe(85_000n);
+    expect(limitFromUserTexts(["한 2만 원 정도 내려가도 돼, 공개는 10만원"], "floor")).toBeUndefined();
+    expect(limitFromUserTexts(["공개 가격 10만 원, 최저 8만 원"], "floor")).toBe(80_000n);
+    expect(limitFromUserTexts(["2026년 12월 20일까지만"], "ceiling")).toBeUndefined();
+    // 말이 붙은 금액이 서로 다른 값 둘이면 애매하다
+    expect(limitFromUserTexts(["최저 8만 원, 밑으로는 7만 원"], "floor")).toBeUndefined();
+    // 지난 부탁의 말은 읽지 않는다 (최근 말만 넘긴다)
+    expect(limitFromUserTexts(recentLimitTexts(["점심 1만 원 이내로", "아이폰", "팔아 줘", "사진 올렸어", "상태 좋아요"]), "ceiling")).toBeUndefined();
+    expect(recentLimitTexts(["a", "b", "c", "d", "e"])).toEqual(["b", "c", "d", "e"]);
   });
 
   it("한계 가격 말이 금액 가까이 있는 것만 쓴다: 공개 가격 같은 다른 금액은 쓰지 않고, 가장 나중 말이 먼저다", () => {
     expect(limitFromUserTexts(["공개 가격은 10만 원이고 8만 원 밑으로는 안 팔아"], "floor")).toBe(80_000n);
     expect(limitFromUserTexts(["10만 원에 팔아 줘"], "floor")).toBeUndefined();
-    expect(limitFromUserTexts(["최저 9만 원", "아니 8만 원 밑으론 안 팔래"], "floor")).toBe(80_000n);
+    expect(limitFromUserTexts(["최저 9만 원", "아니 8만 원 밑으로는 안 팔래"], "floor")).toBe(80_000n);
     expect(limitFromUserTexts(["9만 원까지만 살게"], "ceiling")).toBe(90_000n);
     // 최저가를 묻고 사용자가 금액 하나로만 답했다
     expect(limitFromUserTexts(["아이폰 팔아 줘", "8만 원"], "floor")).toBe(80_000n);
@@ -134,7 +153,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     new AgentService(deps.connectors, errands, {} as never, {} as never, users as never, {} as never, market as never, {} as never, cards, clock, testConfig(), registry, llm, events);
   const cardsOf = (es: AgentTurnEvent[]): ConfirmCard[] => es.flatMap((e) => (e.type === "card" ? [e.card] : []));
   const results = (llm: RecordedLlmProvider): string[] => (llm.requests.at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => m.content);
-  const listingArgs = { title: "아이폰 13", body: "상태 좋아요", priceShownWon: "100000", area: "강남역", slots: ["평일 저녁"], photoIds: ["p1"] };
+  const listingArgs = { title: "아이폰 13", body: "상태 좋아요", priceShownWon: "100000", area: "강남역", slots: ["2026-12-10T19:00"], photoIds: ["p1"] };
 
   it("draft_listing: 최저가는 사용자가 쓴 말에서 서버가 읽는다 (모델이 낸 값은 입력에 칸이 없어 버려진다). 카드의 본인 줄에만 있고 모델 결과에는 없다", async () => {
     const llm = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, floorWon: "50000", floor: "50000" }), done], [text("초안 카드를 띄웠어용"), done]] }]);
@@ -178,6 +197,18 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     expect(market.createListingDraft).not.toHaveBeenCalled();
   });
 
+  it("draft_listing 시각: 한국 시간 ISO 글자만 받아 +09:00 시각으로 바꿔 넘긴다. 자연어와 지난 시각은 거절한다", async () => {
+    const ok = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", listingArgs), done], [text("ok"), done]] }]);
+    await drain(service(ok as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "아이폰 팔아 줘. 8만 원 밑으로는 안 팔아" }, []));
+    expect(market.createListingDraft).toHaveBeenLastCalledWith(userId, expect.any(String), expect.objectContaining({ slots: ["2026-12-10T19:00:00+09:00"] }));
+    market.createListingDraft.mockClear();
+    const bad = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, slots: ["평일 저녁"] }), call("2", "draft_listing", { ...listingArgs, slots: ["2026-12-01T19:00"] }), done], [text("날짜를 알려 주세용"), done]] }]);
+    await drain(service(bad as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "아이폰 팔아 줘. 8만 원 밑으로는 안 팔아" }, []));
+    expect(results(bad)[0]).toContain("BAD_ARGUMENTS");
+    expect(results(bad)[1]).toContain("PAST_DATE");
+    expect(market.createListingDraft).not.toHaveBeenCalled();
+  });
+
   it("draft_want: 최고가도 사용자 말에서만 읽는다", async () => {
     const llm = new RecordedLlmProvider([{ when: /구해 줘/, steps: [[call("1", "draft_want", { title: "아이폰 13", body: "256GB", area: "강남역", ceilingWon: "999999" }), done], [text("걸어 둘까용"), done]] }]);
     const [card] = cardsOf(await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "아이폰 13 구해 줘. 9만 원까지만 살게" }, [])));
@@ -203,6 +234,10 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     const { rows } = await t.pool.query("select kind, status, amount::text from errands where id = $1", [card?.errandId]);
     expect(rows).toEqual([{ kind: "subscription_charge", status: "awaiting_confirm", amount: wonToAokrw(4_500n).toString() }]);
     expect(results(llm)[1]).toContain("MISSING_PARAMS");
+    const past = new RecordedLlmProvider([{ when: /구독/, steps: [[call("1", "draft_subscription", { serviceId: "subscription-mock", offerRef, params: { label: "커피", firstDate: "2026-12-01", firstTime: "09:00" } }), done], [text("날짜를 알려 주세용"), done]] }]);
+    const none = await drain(service(past as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "커피 구독 걸어 줘" }, []));
+    expect(cardsOf(none)).toHaveLength(0);
+    expect(results(past)[0]).toContain("PAST_DATE");
   });
 
   describe("용이끼리 차례 (구매자 용이)", () => {

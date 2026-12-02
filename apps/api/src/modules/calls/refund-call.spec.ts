@@ -439,7 +439,19 @@ describe("고객센터 환불 전화 (실제 Postgres, 가짜 브리지가 보�
     it("maskShared: 4자 이하는 통째로, 값이 없으면 그대로, 정규식 글자가 든 값도 안전", () => {
       expect(maskShared("번호 1234 입니다", ["1234"])).toBe("번호 **** 입니다");
       expect(maskShared("그냥 말", [])).toBe("그냥 말");
-      expect(maskShared("a.b+c(d)e 맞아", ["a.b+c(d)e"])).toBe("****(d)e 맞아".replace("****(d)e", "*".repeat(5) + "(d)e"));
+      expect(maskShared("a.b+c(d)e 맞아", ["a.b+c(d)e"])).toBe("****(d)e 맞아");
+    });
+
+    it("maskShared: 말로 읽힌 같은 값도 가린다: 1990.01.02, 1990년 1월 2일, 일구구공 공일 공이, 에이비 일이삼사 (끝 4자리만 남는다)", () => {
+      expect(maskShared("생일은 1990.01.02예요", ["1990-01-02"])).toBe("생일은 ****0102예요");
+      expect(maskShared("생일은 1990년 1월 2일이에요", ["1990-01-02"])).toBe("생일은 **0102일이에요");
+      expect(maskShared("생일은 1990년 01월 02일이에요", ["1990-01-02"])).toBe("생일은 ****0102일이에요");
+      expect(maskShared("일구구공 공일 공이입니다", ["1990-01-02"])).toBe("****0102입니다");
+      expect(maskShared("에이비 일이삼사입니다", ["AB1234"])).toBe("**1234입니다");
+      expect(maskShared("AB 1234와 에이비 일이삼사 둘 다", ["AB1234"])).toBe("**1234와 **1234 둘 다");
+      // 다른 값은 건드리지 않는다
+      expect(maskShared("1990년 3월 4일이요", ["1990-01-02"])).toBe("1990년 3월 4일이요");
+      expect(maskShared("오늘은 날씨가 좋아요", ["AB1234"])).toBe("오늘은 날씨가 좋아요");
     });
 
     it("지우는 길: 그만둠(declined), 미뤄 둔 전화 거절, 막힘, 끝남이면 값이 지워진다", async () => {

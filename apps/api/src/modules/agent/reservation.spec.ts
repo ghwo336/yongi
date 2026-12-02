@@ -132,6 +132,16 @@ describe("예약 흐름: 후보 카드, 고르기, 전화로 확인, 자리 없�
     }
   });
 
+  it("카드 상한(둘)에 걸려 후보 카드가 버려져도 찾은 후보는 모델에 그대로 가고, 카드에 딸린 후보 고르기 심부름은 닫힌다", async () => {
+    const llm = new RecordedLlmProvider([{ when: /예약/, steps: [[call("1", "ask_user", { question: "a" }), call("2", "ask_user", { question: "b" }), call("3", "search_services", searchInput), done], [text("골라 주세용"), done]] }]);
+    const out = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "예약" }, []));
+    expect(cardsOf(out)).toHaveLength(0);
+    const third = JSON.parse(toolResults(llm)[2] ?? "{}") as { candidates?: unknown[]; cardDropped?: boolean };
+    expect(third.cardDropped).toBe(true);
+    expect(third.candidates?.length).toBeGreaterThan(0);
+    expect((await t.pool.query("select status from errands where user_id = $1 and kind = 'reservation'", [userId])).rows).toEqual([{ status: "cancelled" }]);
+  });
+
   it("후보를 고르면(errand.answered pick) 그 후보로 예약을 잡고 보증금 확인 카드를 대화로 보낸다. 후보 고르기용 심부름은 닫힌다", async () => {
     const llm = new RecordedLlmProvider([{ when: "예약", steps: [[call("1", "search_services", searchInput), done], [text("골라 주세용"), done]] }]);
     const [card] = cardsOf(await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "예약" }, [])));

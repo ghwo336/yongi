@@ -40,13 +40,15 @@ export function draftSubscriptionTool(deps: ToolDeps) {
       const t = TIME.exec(firstTime);
       const dayMs = d === null ? Number.NaN : kstDateToMs(Number(d[1]), Number(d[2]), Number(d[3]));
       if (d === null || t === null || !Number.isFinite(dayMs)) return { result: { error: "BAD_ARGUMENTS", fields: ["firstDate", "firstTime"], message: "날짜나 시각이 맞지 않는다" } };
+      const firstAtMs = dayMs + (Number(t[1]) * 60 + Number(t[2])) * 60_000;
+      if (firstAtMs <= ctx.nowMs) return { result: { error: "PAST_DATE", message: "첫 회차가 이미 지난 시각이다. 앞으로의 날짜와 시각을 사용자에게 묻는다" } };
       const plan: SubscriptionPlan = {
         productId: args.offerRef,
         label,
         productName: offer.title.text.slice(0, 60),
         amountAokrw: offer.priceAokrw.toString(10),
         periodSec: WEEK_SEC,
-        firstAtMs: dayMs + (Number(t[1]) * 60 + Number(t[2])) * 60_000,
+        firstAtMs,
         ...(rounds === undefined ? {} : { rounds }),
       };
       const { errand, card } = await deps.errandActions.draftSubscriptionStart({ userId: ctx.userId, serviceId: payable.id, serviceName: serviceNameOf(payable.id), plan });

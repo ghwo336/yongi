@@ -1,6 +1,6 @@
 import type { Candidate, RecentErrand, SearchConstraints } from "@yongi/connectors";
 import { AppError, formatWon, wonToAokrw } from "@yongi/shared";
-import type { ErrandKind } from "@yongi/shared";
+import type { ConfirmCard, ErrandKind } from "@yongi/shared";
 import { z } from "zod";
 import { StoredQuoteSchema } from "../../cards/errand-record";
 import { kstText } from "./format";
@@ -89,7 +89,7 @@ export function searchServicesTool(deps: ToolDeps) {
       if (found.length === 0) throw new AppError("OFFER_NOT_FOUND", "맞는 후보를 찾지 못했다");
       // 예약 후보가 여럿이면 후보 카드(ReserveOptions)로도 보여 준다: 고르면 그 후보로 예약 카드가 이어진다.
       // 보증금 0원 가게는 아직 고를 수 없어 뺀다 (Q-69: 0원은 결제할 수 없다). 모델에 몇 곳을 뺐는지 알린다
-      let optionsCard;
+      let optionsCard: ConfirmCard | undefined;
       let omitted = 0;
       const area = args.constraints?.area;
       const party = args.constraints?.partySize;
@@ -99,18 +99,16 @@ export function searchServicesTool(deps: ToolDeps) {
         omitted = open.length - choosable.length;
         if (choosable.length >= 2 && area !== undefined && party !== undefined && !(await deps.users.get(ctx.userId)).serverPaused) {
           const shown = choosable.slice(0, 3);
-          const container = await deps.errands.create({
-            userId: ctx.userId,
-            kind: "reservation",
-            quote: { pick: { partySize: party, candidates: shown.map((c) => ({ id: c.offerRef, shopName: c.title.text.slice(0, 60), serviceId: c.serviceId, offerRef: c.offerRef, startAtMs: c.startAtMs ?? 0 })) } },
-            source: "server",
-          });
+          const pick = { partySize: party, candidates: shown.map((c) => ({ id: c.offerRef, shopName: c.title.text.slice(0, 60), serviceId: c.serviceId, offerRef: c.offerRef, startAtMs: c.startAtMs ?? 0 })) };
+          const container = await deps.errands.create({ userId: ctx.userId, kind: "reservation", source: "server" });
           await deps.errands.applyEvent(container.id, { type: "info_asked", source: "server" });
-          optionsCard = deps.cards.reserveOptions({
+          const card = deps.cards.reserveOptions({
             errandId: container.id,
             areaText: area + " 근처",
             candidates: shown.map((c) => ({ id: c.offerRef, shopName: c.title.text.slice(0, 60), whenText: whenText(c.startAtMs ?? 0), seatText: party + "명 자리 있음", depositAokrw: c.priceAokrw ?? 0n })),
           });
+          // 사용자가 본 카드와 후보 문맥을 errand-actions가 심부름에 묶는다 (누른 후보가 이 카드의 것인지 알아본다)
+          optionsCard = await deps.errandActions.issueReserveOptions(ctx.userId, container.id, card, pick);
         }
       }
       return {
@@ -120,7 +118,7 @@ export function searchServicesTool(deps: ToolDeps) {
           ...(omitted === 0 ? {} : { omittedZeroDeposit: omitted, note: "보증금이 없는 가게 " + omitted + "곳은 아직 예약할 수 없어 목록에서 뺐다. 사용자에게 한 줄로 알린다" }),
           ...(optionsCard === undefined ? {} : { optionsCard: "shown", message: "후보 카드를 띄웠다. 사용자가 고르면 서버가 그 후보로 예약 카드를 이어서 띄우니, 다른 도구를 더 부르지 말고 카드를 봐 달라고 한 줄로 말한다." }),
         },
-        ...(optionsCard === undefined ? {} : { card: optionsCard }),
+        ...(optionsCard === undefined ? {} : { card: optionsCard, onDropped: async () => void (await deps.errands.applyEvent(optionsCard.errandId, { type: "declined", source: "server" })) }),
       };
     },
   });

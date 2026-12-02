@@ -214,7 +214,12 @@ export class AgentService {
       const out = await tool.run(parsed.data, { userId, nowMs: this.clock.nowMs(), userTexts, ...(peer === undefined ? {} : { peer }) });
       if (out.card !== undefined && !tool.emitsCard) {
         // 카드를 낼 수도 있는 도구: 낸 카드가 카드 상한을 넘으면 버리고 모델에 알린다
-        if (counters.cardTools >= MAX_CARD_TOOLS) return { content: json({ error: "CARD_LIMIT", message: "카드는 한 메시지에 " + MAX_CARD_TOOLS + "장까지다" }) };
+        if (counters.cardTools >= MAX_CARD_TOOLS) {
+          // 결과(찾은 후보 등)는 모델에 그대로 주고 카드만 버린다. 카드에 딸린 심부름은 닫는다
+          await out.onDropped?.().catch(() => undefined);
+          const body = typeof out.result === "object" && out.result !== null ? { ...(out.result as object), cardDropped: true, cardNote: "카드는 한 메시지에 " + MAX_CARD_TOOLS + "장까지라 이 카드는 띄우지 않았다" } : { result: out.result, cardDropped: true };
+          return { content: json(body) };
+        }
         counters.cardTools += 1;
       }
       return { content: json(out.result), ...(out.card === undefined ? {} : { card: out.card }) };

@@ -1,6 +1,6 @@
 import { AppError, wonToAokrw } from "@yongi/shared";
 import { z } from "zod";
-import { limitFromUserTexts } from "./limit-price";
+import { limitFromUserTexts, recentLimitTexts } from "./limit-price";
 import { defineTool } from "./tool";
 import type { ToolDeps } from "./tool";
 
@@ -22,7 +22,7 @@ export function draftWantTool(deps: ToolDeps) {
     emitsCard: true,
     async run(args, ctx) {
       if ((await deps.users.get(ctx.userId)).serverPaused) return { result: { error: "PAUSED", message: "지금 용이가 멈춰 있어서 카드를 만들 수 없다. 사용자에게 멈춤 상태를 알린다" } };
-      const ceilingWon = limitFromUserTexts(ctx.userTexts, "ceiling");
+      const ceilingWon = limitFromUserTexts(recentLimitTexts(ctx.userTexts), "ceiling");
       if (ceilingWon === undefined) return { result: { error: "NEEDS_LIMIT", message: "최고가를 사용자가 아직 말하지 않았다. 얼마까지 살 수 있는지 사용자에게 묻는다 (네가 정하지 않는다)" } };
       const errand = await deps.errands.create({ userId: ctx.userId, kind: "buy", source: "server" });
       try {
