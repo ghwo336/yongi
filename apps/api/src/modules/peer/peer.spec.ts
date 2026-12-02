@@ -1,0 +1,258 @@
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import { Module } from "@nestjs/common";
+import { API_ROUTES } from "@yongi/shared";
+import type { Address, PeerTemplateId } from "@yongi/shared";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createTestDb } from "../../../test/db";
+import type { TestDb } from "../../../test/db";
+import { insertErrand, insertUser } from "../../../test/fixtures";
+import { callRoute, startApp } from "../../../test/harness";
+import type { TestApp } from "../../../test/harness";
+import { authUser, fakeSessionModule } from "../../../test/session";
+import { DB } from "../../db/db.module";
+import { EVENTS } from "../../common/events";
+import type { PeerTurnEvent } from "../../common/events";
+import { UsersService } from "../users/users.service";
+import { MASKED, filterLine } from "./filter-line";
+import type { FilteredText } from "./filter-line";
+import type { PeerTemplate } from "./peer-template";
+import { PeerController } from "./peer.controller";
+import { PeerRepository } from "./peer.repository";
+import { PeerService } from "./peer.service";
+
+const FAKE = "fake" as PeerTemplateId; // 가짜 템플릿: peer가 템플릿 이름과 상관없이 도는지 본다
+const fakeTemplate: PeerTemplate = {
+  id: FAKE,
+  kinds: ["sell", "buy"],
+  counterpart: "match",
+  consent: "시험",
+  shareable: ["title"],
+  secrets: ["floor"],
+  agreement: "시험",
+  money: "none",
+  afterwards: "시험",
+  reputationOf: async () => ({ deals: 2, stars: 4.5, noShows: 0, verified: false }),
+};
+
+describe("filterLine: 걸러야 하는 말", () => {
+  const blocked = [
+    "010-1234-5678로 연락 주세요",
+    "01012345678",
+    "010 1234 5678 입니다",
+    "010.1234.5678",
+    "공일공 일이삼사 오육칠팔",
+    "공 일 공 - 일 이 삼 사 - 오 육 칠 팔",
+    "+82 10 1234 5678",
+    "https://open.kakao.com/o/abc",
+    "www.example.com 보세요",
+    "사진은 example.co.kr 에 있어요",
+    "me@example.com 으로 보내 주세요",
+    "메일 me (at) example.com",
+    "카톡 아이디 yongi123",
+    "카카오톡으로 얘기해요",
+    "텔레그램 yongi_trade",
+    "인스타 아이디는 yongi",
+    "따로 연락해요",
+    "밖에서 직접 연락 주세요",
+    "계좌번호 110-123-456789",
+    "국민은행 123456 입금해 주세요",
+    "입금은 제 계좌로",
+    "토스 아이디 yongi",
+    "번호 알려 주세요",
+    "전화번호 좀",
+  ];
+  for (const text of blocked) {
+    it("가린다: " + text, () => {
+      const r = filterLine(text);
+      expect(r.filtered).toBe(true);
+      expect(r.text).toBe(MASKED);
+    });
+  }
+
+  const ok = ["케이스 흠집은 어느 정도예요?", "배터리는 3개월 전에 교체했어요", "12월 4일 목요일 저녁 7시에 합정역에서 봐요", "4만 5천원에 팔게요", "구성품은 본체 하나, 케이블 둘이에요", "85% 정도 남았고 2번 떨어뜨렸어요", "사진 3장 올렸어요"];
+  for (const text of ok) {
+    it("그대로 둔다: " + text, () => {
+      const r = filterLine(text);
+      expect(r.filtered).toBe(false);
+      expect(r.text).toBe(text);
+    });
+  }
+
+  it("빈 글은 빈 글이다", () => {
+    expect(filterLine("   ")).toEqual({ text: "", filtered: false });
+  });
+});
+
+describe("PeerService (실제 Postgres)", () => {
+  let t: TestDb;
+  let svc: PeerService;
+  let events: EventEmitter2;
+  let repo: PeerRepository;
+  const turns: PeerTurnEvent[] = [];
+  const fakeUsers = {
+    get: async (id: string) => ({ id }),
+    getMe: async (id: string) => ({ user: { yongiName: "별용이 " + id.slice(0, 4), species: "star" }, identity: { verified: true } }),
+  };
+
+  beforeAll(async () => {
+    t = await createTestDb();
+    repo = new PeerRepository(t.db);
+    events = new EventEmitter2();
+    events.on(EVENTS.peerTurn, (e: PeerTurnEvent) => turns.push(e));
+    svc = new PeerService(repo, fakeUsers as unknown as UsersService, events);
+    svc.register(fakeTemplate);
+  });
+  afterAll(async () => {
+    await t.drop();
+  });
+
+  async function pair(): Promise<{ u1: string; u2: string; e1: string; e2: string }> {
+    const u1 = await insertUser(t.db);
+    const u2 = await insertUser(t.db);
+    return { u1, u2, e1: await insertErrand(t.db, u1, { kind: "sell" }), e2: await insertErrand(t.db, u2, { kind: "buy" }) };
+  }
+
+  it("템플릿은 같은 이름을 두 번 등록할 수 없고, 등록 안 된 템플릿으로 이야기를 열 수 없다", async () => {
+    expect(() => svc.register(fakeTemplate)).toThrow(/이미 등록/);
+    const { e1, e2 } = await pair();
+    await expect(svc.openThread({ template: "market", refId: "x", errandIds: [e1, e2] })).rejects.toThrow(/등록되지 않은/);
+  });
+
+  it("openThread는 (템플릿, 참조 id)가 같으면 같은 이야기를 준다", async () => {
+    const { e1, e2 } = await pair();
+    const a = await svc.openThread({ template: FAKE, refId: "deal-1", errandIds: [e1, e2] });
+    const b = await svc.openThread({ template: FAKE, refId: "deal-1", errandIds: [e1, e2] });
+    expect(b.id).toBe(a.id);
+    expect((await svc.threadByRef(FAKE, "deal-1"))?.id).toBe(a.id);
+  });
+
+  it("say: 걸러서 적고(원문 없음), 용이 말이면 상대 차례 사건을 낸다", async () => {
+    const { e1, e2 } = await pair();
+    const th = await svc.openThread({ template: FAKE, refId: "deal-2", errandIds: [e1, e2] });
+    turns.length = 0;
+    expect(await svc.say(th.id, { errandId: e1, role: "yongi" }, "케이스 흠집은 어느 정도예요?")).toEqual({ text: "케이스 흠집은 어느 정도예요?", filtered: false });
+    expect(turns).toEqual([{ threadId: th.id, template: FAKE, refId: "deal-2", toErrandId: e2 }]);
+    const masked = await svc.say(th.id, { errandId: e2, role: "yongi" }, "010-1234-5678 로 전화 주세요");
+    expect(masked).toEqual({ text: MASKED, filtered: true });
+    expect(turns).toHaveLength(2);
+    expect(turns[1]?.toErrandId).toBe(e1);
+    // 원문은 DB 어디에도 없다
+    const all = await t.pool.query("select text, filtered from peer_lines where thread_id = $1 order by at, id", [th.id]);
+    expect(all.rows).toEqual([
+      { text: "케이스 흠집은 어느 정도예요?", filtered: false },
+      { text: MASKED, filtered: true },
+    ]);
+    expect(JSON.stringify(all.rows)).not.toContain("1234");
+  });
+
+  it("system 줄과 turn:false는 사건을 내지 않는다. 참여하지 않은 심부름은 못 적는다", async () => {
+    const { e1, e2 } = await pair();
+    const th = await svc.openThread({ template: FAKE, refId: "deal-3", errandIds: [e1, e2] });
+    turns.length = 0;
+    await svc.say(th.id, { errandId: null, role: "system" }, "가격이 안 맞았어요");
+    await svc.say(th.id, { errandId: e1, role: "yongi" }, "안녕하세요", { turn: false });
+    expect(turns).toHaveLength(0);
+    const { e1: stranger } = await pair();
+    await expect(svc.say(th.id, { errandId: stranger, role: "yongi" }, "끼어들기")).rejects.toThrow(/참여한 심부름/);
+  });
+
+  it("lines: 보는 심부름 기준으로 mine, theirs, system", async () => {
+    const { e1, e2 } = await pair();
+    const th = await svc.openThread({ template: FAKE, refId: "deal-4", errandIds: [e1, e2] });
+    await svc.say(th.id, { errandId: e1, role: "yongi" }, "하나");
+    await svc.say(th.id, { errandId: e2, role: "yongi" }, "둘");
+    await svc.say(th.id, { errandId: null, role: "system" }, "셋");
+    expect((await svc.lines(th.id, e1)).map((l) => [l.from, l.text])).toEqual([["mine", "하나"], ["theirs", "둘"], ["system", "셋"]]);
+    expect((await svc.lines(th.id, e2)).map((l) => l.from)).toEqual(["theirs", "mine", "system"]);
+  });
+
+  it("저장소는 걸러진 글 타입만 받는다 (컴파일 시점)", async () => {
+    const { e1, e2 } = await pair();
+    const th = await svc.openThread({ template: FAKE, refId: "deal-5", errandIds: [e1, e2] });
+    // @ts-expect-error 걸러지지 않은 string은 FilteredText가 아니다
+    const plain: FilteredText = "그냥 글";
+    expect(plain).toBe("그냥 글"); // 위 줄이 타입 오류여야 이 시험 파일이 컴파일된다
+    await repo.insertLine({ id: crypto.randomUUID(), threadId: th.id, fromErrandId: e1, role: "yongi", text: filterLine("걸러서 넣기").text, filtered: false });
+  });
+
+  it("막기: 어느 쪽이 막아도 서로 막힌 것으로 본다. 자기 자신은 못 막고, 풀 수 있다", async () => {
+    const a = await insertUser(t.db);
+    const b = await insertUser(t.db);
+    expect(await svc.isBlocked(a, b)).toBe(false);
+    await svc.block(a, b);
+    expect(await svc.isBlocked(a, b)).toBe(true);
+    expect(await svc.isBlocked(b, a)).toBe(true);
+    await svc.block(a, b); // 두 번 눌러도 같다
+    await expect(svc.block(a, a)).rejects.toThrow(/자기 자신/);
+    await svc.unblock(a, b);
+    expect(await svc.isBlocked(b, a)).toBe(false);
+  });
+
+  it("peerView: 용이 이름, 종, 인증, 템플릿 평판만 (실명, 번호, 지갑이 없다)", async () => {
+    const u = await insertUser(t.db);
+    const view = await svc.peerView(u, FAKE);
+    expect(Object.keys(view).sort()).toEqual(["reputation", "species", "yongiName"]);
+    expect(view.reputation).toEqual({ deals: 2, stars: 4.5, noShows: 0, verified: true });
+  });
+
+  it("account.deleted: 그 사용자의 막기를 지운다 (양쪽 방향)", async () => {
+    const a = await insertUser(t.db);
+    const b = await insertUser(t.db);
+    const c = await insertUser(t.db);
+    await svc.block(a, b);
+    await svc.block(c, a);
+    await svc.onAccountDeleted({ userId: a });
+    expect((await t.pool.query("select 1 from peer_blocks where user_id = $1 or blocked_user_id = $1", [a])).rowCount).toBe(0);
+  });
+});
+
+describe("막기 경로 (GET, POST, DELETE /peer/blocks)", () => {
+  let t: TestDb;
+  let app: TestApp;
+  let users: string[];
+  const W = (n: number): Address => ("0x00000000000000000000000000000000000000" + String(10 + n)) as Address; // verify-allow: R10 시험용 가짜 주소
+
+  beforeAll(async () => {
+    t = await createTestDb();
+    users = [await insertUser(t.db), await insertUser(t.db)];
+    const fakeUsers = {
+      get: async (id: string) => ({ id }),
+      getMe: async (id: string) => ({ user: { yongiName: "용이" + id.slice(0, 4), species: "water" }, identity: { verified: true } }),
+    };
+    @Module({
+      controllers: [PeerController],
+      providers: [
+        { provide: DB, useValue: t.db },
+        PeerRepository,
+        PeerService,
+        { provide: UsersService, useValue: fakeUsers },
+        { provide: EventEmitter2, useValue: new EventEmitter2() },
+      ],
+    })
+    class TestPeerModule {}
+    app = await startApp({
+      imports: [TestPeerModule, fakeSessionModule({ t0: authUser(users[0] as string, W(0)), t1: authUser(users[1] as string, W(1)) })],
+    });
+  });
+  afterAll(async () => {
+    await app.close();
+    await t.drop();
+  });
+
+  it("추가, 목록, 해제. 목록에는 PeerView와 userId만 있다", async () => {
+    const other = users[1] as string;
+    await callRoute(app, API_ROUTES.peerBlocksAdd, { token: "t0", body: { userId: other } });
+    const list = await callRoute(app, API_ROUTES.peerBlocksList, { token: "t0" });
+    const blocked = list.data.blocked;
+    expect(blocked).toHaveLength(1);
+    expect(Object.keys(blocked[0] as object).sort()).toEqual(["reputation", "species", "userId", "yongiName"]);
+    await callRoute(app, API_ROUTES.peerBlocksRemove, { token: "t0", params: { userId: other } });
+    expect((await callRoute(app, API_ROUTES.peerBlocksList, { token: "t0" })).data.blocked).toHaveLength(0);
+  });
+
+  it("세션이 없으면 401, 자기 자신을 막으면 400", async () => {
+    expect((await app.call("GET", "/peer/blocks")).status).toBe(401);
+    const self = await app.call("POST", "/peer/blocks", { token: "t0", body: { userId: users[0] as string } });
+    expect(self.status).toBe(400);
+  });
+});

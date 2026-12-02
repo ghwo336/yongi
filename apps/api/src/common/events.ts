@@ -17,6 +17,8 @@ export const EVENTS = {
   permsChanged: "perms.changed",
   chainLimitChanged: "chain.limitChanged",
   chainPausedChanged: "chain.pausedChanged",
+  /** 용이끼리 이야기에서 상대 용이의 차례 (peer가 내고 agent가 받는다, Y-16 5). */
+  peerTurn: "peer.turn",
 } as const;
 
 /** 대화 사건 하나를 그 사용자의 대화에 싣는다 (chat이 받아 저장하고 스트림에 보낸다). */
@@ -55,4 +57,13 @@ export type ErrandChangedEvent = {
   to: string;
   eventType: string;
   substep: string | null;
+};
+
+/** `peer.turn`: 용이끼리 이야기에 새 줄이 적혀 상대 용이 차례가 왔다. 숨기는 값은 싣지 않는다 (peer.md). */
+export type PeerTurnEvent = {
+  threadId: string;
+  template: string;
+  refId: string;
+  /** 지금 차례인 쪽의 심부름. */
+  toErrandId: string;
 };

@@ -8,5 +8,6 @@ export * from "./errands";
 export * from "./identities";
 export * from "./mocks";
 export * from "./notifications";
+export * from "./peer";
 export * from "./sessions";
 export * from "./users";
