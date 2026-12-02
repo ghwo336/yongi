@@ -877,12 +877,19 @@ export class MarketService implements OnModuleInit {
     const ref = errandRefToBytes32(ctx.buyer.id);
     const payment = await this.chain.router.payment(ref);
     if (payment.status === "refunded") {
-      if (ctx.deal.latePaymentAt !== null) await this.repo.setDeal(ctx.deal.id, { latePaymentAt: null }); // 돌려받았다: 더 살피지 않는다
+      // 돌려받았다: 더 살피지 않는다
+      if (ctx.deal.latePaymentAt !== null || ctx.deal.openUnknownAt !== null) await this.repo.setDeal(ctx.deal.id, { latePaymentAt: null, openUnknownAt: null });
       return;
     }
     if (payment.status !== "paid") return;
     if (payment.quoteHash.toLowerCase() !== marketQuoteHash(await this.termsOf(ctx)).toLowerCase()) return;
-    if ((await this.chain.escrow.deal(ref)).status !== 0) return;
+    const escrowState = (await this.chain.escrow.deal(ref)).status;
+    if (escrowState === 1) {
+      // 접힌 거래인데 체인은 열려 있다 (열기 결과를 몰라 접었는데 올라가 있던 열기가 나중에 닿았다): 조용히 두지 않는다.
+      await this.recoverFundedAfterFail(ctx);
+      return;
+    }
+    if (escrowState !== 0) return;
     // 이 결제(같은 errandRef)로는 다른 거래를 만들 수 없다 (라우터가 같은 errandRef를 다시 받지 않는다): 구하기를 내려 다시 맞추지 않는다.
     await this.repo.setWantStatus(ctx.want.id, ["draft", "wanting", "matched"], "withdrawn");
     // 같은 구하기로 이미 새로 맞춘 거래가 있으면 접는다: 같은 구매자 심부름(같은 errandRef)은 이미 쓰였으니 그 거래는 결제될 수 없다.
@@ -896,13 +903,43 @@ export class MarketService implements OnModuleInit {
     await this.jobs.enqueue(JOBS.refundUnopened, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(payment.paidAtMs + REFUND_UNOPENED_AFTER_MS + 60_000));
   }
 
+  /**
+   * DB는 `failed`인데 에스크로가 Funded다. 돈이 갇히지 않게: 기록하고 구매자에게 알리고, 건넬 기한 뒤 노쇼 환불(refundUnshipped)을 건다.
+   * 돈은 원래 구매자에게만 간다 (체인이 정한다). 보내기 작업은 재시도하지 않는다. 같은 일을 reconcile이 다시 불러도 알림은 한 번이다.
+   */
+  private async recoverFundedAfterFail(ctx: Ctx): Promise<void> {
+    if (ctx.deal.shipBy === null) return;
+    if (ctx.deal.latePaymentAt === null) await this.repo.setDeal(ctx.deal.id, { latePaymentAt: new Date(this.clock.nowMs()) }); // reconcile이 환불될 때까지 계속 본다
+    const key = "stuck-funded:" + ctx.deal.id;
+    if (!this.alerted.has(key)) {
+      this.alertOnce(key, "접힌 거래인데 체인 에스크로가 열려 있다 deal=" + ctx.deal.id + ": 건넬 기한 뒤 구매자에게 돌려보낸다");
+      await this.push(ctx.buyer.userId, "deal_refunded", "deal:" + ctx.deal.id + ":stuck-funded", PUSH.refundedStuck, ctx.buyer.id); // 같은 키 알림은 알림 모듈이 한 번만 보낸다
+    }
+    await this.jobs.enqueue(JOBS.shipBy, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(Math.max(this.clock.nowMs(), ctx.deal.shipBy.getTime() + 1000)));
+  }
+
+  /** 접힌 거래의 열린 에스크로 환불: 건넬 기한이 지난 뒤에만, 구매자에게만 (refundUnshipped). */
+  private async refundFailedFunded(deal: DealRow): Promise<void> {
+    if (deal.shipBy === null || this.clock.nowMs() <= deal.shipBy.getTime()) return;
+    const ctx = await this.ctx(deal);
+    if ((await this.escrowStatus(ctx)) !== 1) return;
+    const sent = await this.sendCall(ctx, { fn: "refundUnshipped", ref: errandRefToBytes32(ctx.buyer.id) });
+    if (sent.result === "sent") this.alert("접힌 거래의 열린 에스크로를 구매자에게 돌려보냈다 deal=" + deal.id);
+  }
+
   private async onRefundUnopened(dealId: string): Promise<void> {
     const deal = await this.repo.deal(dealId);
     if (deal === undefined || deal.status !== "failed") return;
     const ctx = await this.ctx(deal);
     const ref = errandRefToBytes32(ctx.buyer.id);
     const payment = await this.chain.router.payment(ref);
-    if (payment.status !== "paid" || (await this.chain.escrow.deal(ref)).status !== 0) return;
+    if (payment.status !== "paid") return;
+    const escrowState = (await this.chain.escrow.deal(ref)).status;
+    if (escrowState === 1) {
+      await this.recoverFundedAfterFail(ctx);
+      return;
+    }
+    if (escrowState !== 0) return;
     if (this.clock.nowMs() <= payment.paidAtMs + REFUND_UNOPENED_AFTER_MS) return; // 아직 이르다: reconcile이 다시 건다
     const sent = await this.sendCall(ctx, { fn: "refundUnopened", ref });
     if (sent.result === "sent") this.alert("열지 않은 돈을 구매자에게 돌려보냈다 deal=" + dealId);
@@ -919,7 +956,7 @@ export class MarketService implements OnModuleInit {
     }
     // 새 늦은 결제는 접힌 지 얼마 안 된 거래에서 찾고, 이미 찾은 것(latePaymentAt)은 돌려받을 때까지 기간 제한 없이 계속 살핀다 (환불 작업을 다시 건다).
     const recent = await this.repo.failedDealsSince(new Date(this.clock.nowMs() - RECENT_FAILED_MS));
-    const tracked = await this.repo.latePaymentDeals();
+    const tracked = [...(await this.repo.latePaymentDeals()), ...(await this.repo.failedOpenUnknownDeals())]; // 열기 결과를 몰라 접은 거래는 나중에 열기가 닿았는지 계속 본다
     const seen = new Set<string>();
     for (const deal of [...recent, ...tracked]) {
       if (seen.has(deal.id)) continue;
@@ -1052,6 +1089,8 @@ export class MarketService implements OnModuleInit {
 
   /** 건넬 기한(약속 + 1시간)이 지났는데 건넸어가 없다: 누구나 부르는 환불 → 구매자에게 돌아가고 판매자는 노쇼. 구매자 구하기는 다시 열지 않는다. */
   private async onShipBy(dealId: string): Promise<void> {
+    const failed = await this.repo.deal(dealId);
+    if (failed?.status === "failed") return await this.refundFailedFunded(failed); // 접혔는데 체인에서는 열린 거래
     const deal = await this.align(dealId);
     if (deal.status !== "funded" || deal.shipBy === null || this.clock.nowMs() <= deal.shipBy.getTime()) return;
     const ctx = await this.ctx(deal);
@@ -1125,6 +1164,10 @@ export class MarketService implements OnModuleInit {
     const ctx = await this.ctx(await this.align(dealId));
     if (ctx.deal.status !== "disputed") throw new AppError("VALIDATION", "이의가 걸린 거래만 판정한다");
     // 누가 어느 쪽으로 판정했는지는 보내기 전에 남긴다: 보낸 뒤 DB가 실패해도, 결과를 알 수 없어도 기록은 있다 (체인이 확정되면 reconcile이 상태를 맞춘다).
+    const previous = (await this.repo.dispute(dealId))?.resolvedTo ?? null;
+    const direction = toSeller ? "seller" : "buyer";
+    // 앞서 판정이 기록됐는데 결과를 알 수 없었다면 그 호출이 먼저 닿을 수 있다: 반대 방향으로 덮어쓰지 않는다 (같은 방향은 다시 보낼 수 있다).
+    if (previous !== null && previous !== direction) throw new AppError("VALIDATION", "이미 반대 방향으로 판정을 보낸 거래라 바꿀 수 없다. 체인에서 결과를 확인한 뒤 맞춘다");
     await this.repo.resolveDispute(dealId, toSeller ? "seller" : "buyer", resolvedBy);
     let sent;
     try {

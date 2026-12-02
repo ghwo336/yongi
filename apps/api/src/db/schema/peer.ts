@@ -1,4 +1,4 @@
-import { boolean, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { users } from "./users";
 
 /** peer 모듈만 쓴다 (data-model.md). 용이끼리 이야기 하나 (Y-18). 중고는 ref_id = deal id. */
@@ -45,6 +45,7 @@ export const peerRefs = pgTable(
       .references(() => users.id),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
+  (t) => [index("peer_refs_viewer_idx").on(t.viewerUserId)],
 );
 
 /** 용이끼리 막기. 모든 템플릿 공통 (Y-18). */

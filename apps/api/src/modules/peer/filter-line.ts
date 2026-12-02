@@ -36,17 +36,11 @@ function plainForm(raw: string): string {
  * 숫자 덩어리가 전화번호, 계좌 길이이면 연락처다.
  */
 /**
- * 숫자로 둔갑한 글자 (o는 0, l과 i는 1). 숫자 덩어리 안에서만 바꾼다: 숫자에 바로 붙어 있는(사이에 구분 글자가 없는) 글자만이고,
- * 바뀐 글자에 바로 붙은 글자도 이어서 바꾼다 ("o1o", "oo1"). 일반 낱말(olive, line)은 숫자가 붙어 있지 않으면 그대로다.
+ * 숫자로 둔갑한 글자 (o는 0, l과 i는 1)를 모두 숫자로 바꾼다 ("olo-1234-5678", "o l o 1 2 3 4 5 6 7 8").
+ * 일반 낱말(olive, line)이 오탐되지 않는 것은 바꾼 결과가 숫자 덩어리 길이 조건(9자리 이상, 전화번호 머리 7자리 이상)을 채워야만 연락처로 보기 때문이다.
  */
 function lookalikeDigits(text: string): string {
-  let out = text;
-  for (let i = 0; i < 12; i += 1) {
-    const next = out.replace(/[oli](?=[0-9])|(?<=[0-9])[oli]/g, (c) => (c === "o" ? "0" : "1"));
-    if (next === out) break;
-    out = next;
-  }
-  return out;
+  return text.replace(/[oli]/g, (c) => (c === "o" ? "0" : "1"));
 }
 
 /** 띄어 쓰거나 점을 찍어 쪼갠 메신저 이름 (k a k a o). */

@@ -155,6 +155,11 @@ export class MarketRepository {
     return await this.db.select().from(deals).where(and(eq(deals.status, "failed"), sql`${deals.latePaymentAt} is not null`));
   }
 
+  /** 열기 결과를 몰라 접은 거래 (열기가 나중에 체인에 닿았는지 계속 본다). */
+  async failedOpenUnknownDeals(): Promise<DealRow[]> {
+    return await this.db.select().from(deals).where(and(eq(deals.status, "failed"), sql`${deals.openUnknownAt} is not null`));
+  }
+
   /** 접힌 거래 중 성사 조건(가격)까지 갔던 것 (늦은 결제를 찾는다). */
   async failedDealsSince(since: Date): Promise<DealRow[]> {
     return await this.db.select().from(deals).where(and(eq(deals.status, "failed"), sql`${deals.price} is not null`, sql`${deals.updatedAt} >= ${since}`));
