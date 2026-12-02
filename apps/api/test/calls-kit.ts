@@ -1,5 +1,6 @@
 import type { EventEmitter2 } from "@nestjs/event-emitter";
 import { BRIDGE_SIGNATURE_HEADER, BRIDGE_TIMESTAMP_HEADER } from "@yongi/shared";
+import type { ChainReader } from "../src/modules/chain/chain-reader";
 import type { Clock } from "../src/common/clock";
 import { signInternal } from "../src/common/crypto";
 import { BridgeClient } from "../src/modules/calls/bridge-client";
@@ -43,8 +44,10 @@ export function makeCalls(p: {
   jobs: unknown;
   events: EventEmitter2;
   bridge: FakeBridge;
+  /** 체인 멈춤 읽기 (기본: 멈춤 아님). */
+  chainPaused?: () => Promise<boolean>;
 }): CallsService {
   const config = testConfig({ databaseUrl: p.t.url, bridge: { sharedSecret: BRIDGE_SECRET, url: BRIDGE_URL } });
   const bridge = new BridgeClient(config, p.clock, p.bridge.fetch);
-  return new CallsService(p.users as UsersService, p.jobs as JobsService, new CallsRepository(p.t.db), bridge, p.errands, p.cards, p.consent, p.events, config, p.clock);
+  return new CallsService(p.users as UsersService, p.jobs as JobsService, new CallsRepository(p.t.db), bridge, p.errands, p.cards, p.consent, p.events, config, p.clock, { router: { paused: p.chainPaused ?? (async () => false) } } as unknown as ChainReader);
 }

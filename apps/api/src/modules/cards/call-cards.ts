@@ -104,7 +104,6 @@ export function callLiveCard(errand: ErrandRecord, call: StoredCall, input: { ca
     callRef: input.callRef,
     ...(talking ? { interject: { callRef: input.callRef } } : {}),
     transcript: input.transcript.slice(-4),
-    actions: [{ label: "끊기", action: { do: "hangup" } }],
   };
 }
 

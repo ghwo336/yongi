@@ -48,6 +48,8 @@ export const StoredCallSchema = z.object({
     /** 가게는 shop, 고객센터는 support (CallPlan.mode). */
     mode: z.enum(["shop", "support"]),
     purpose: z.string().min(1),
+    /** 시간대 밖이라 미뤄 걸 때 정한 시각 (같은 확인이 다시 오면 이 시각을 돌려준다). */
+    scheduledAtMs: z.number().int().nonnegative().optional(),
     questions: z.array(z.object({ id: z.string().min(1), text: z.string().min(1) })),
   }),
 });

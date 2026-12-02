@@ -9,6 +9,8 @@ export const CALL_LIMITS = {
   shop: { maxDurationSec: 180, maxHoldSec: 60 },
   support: { maxDurationSec: 15 * 60, maxHoldSec: 40 * 60 },
   maxDigits: 10,
+  /** 이 시간 안에 시작했고 끝났다는 사건이 없는 통화는 "진행 중"으로 센다 (사건이 영영 안 와도 번호가 영원히 막히지 않게, 통화 최대 길이 15분 + 대기 40분 + 여유). */
+  activeWindowMs: 60 * 60_000,
 } as const;
 
 /** 미뤄 건 전화의 시각 작업 이름 (errand-actions의 `calls.scheduled`와 겹치지 않게 calls 모듈이 따로 등록한다). */

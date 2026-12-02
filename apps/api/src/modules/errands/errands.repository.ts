@@ -156,7 +156,7 @@ export class ErrandsRepository {
     return rows.length > 0;
   }
 
-  async replaceQuote(errandId: string, quote: unknown, amount: bigint): Promise<ErrandRow | undefined> {
+  async replaceQuote(errandId: string, quote: unknown, amount: bigint | null): Promise<ErrandRow | undefined> {
     const [row] = await this.db.update(errands).set({ quoteJson: quote, amount, updatedAt: new Date() }).where(eq(errands.id, errandId)).returning();
     return row;
   }

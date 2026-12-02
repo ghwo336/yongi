@@ -9,6 +9,17 @@ import type { AppConfig } from "../../config/config";
 export const BRIDGE_FETCH = "CALL_BRIDGE_FETCH";
 export const BRIDGE_TIMEOUT_MS = 8000;
 
+/**
+ * 브리지가 받았는지 모르는 실패 (연결 실패, 시간 초과). 거절 응답과 다르다: 전화가 이미 걸렸을 수 있다.
+ * 호출한 쪽이 통화를 "끝남"으로 닫지 않고 열어 둔다 (끊기가 브리지에 닿게). 같은 키로 한 번 다시 묻는 것만 허용한다 (CLAUDE.md 9, 브리지는 같은 callRef를 한 번만 건다).
+ */
+export class BridgeIndeterminateError extends AppError {
+  constructor(why: string) {
+    super("SERVICE_UNAVAILABLE", "전화 브리지가 받았는지 모른다 (" + why + ")");
+    this.name = "BridgeIndeterminateError";
+  }
+}
+
 /** 브리지가 거절한 이유 (본문 `code`). 번호 목록 밖은 서버 쪽 코드로 바꾼다. */
 const REJECT_CODES: Record<string, "CALL_NUMBER_NOT_ALLOWED"> = { number_not_allowed: "CALL_NUMBER_NOT_ALLOWED" };
 
@@ -44,8 +55,8 @@ export class BridgeClient {
         ...(body === undefined ? {} : { body: raw }),
         signal: AbortSignal.timeout(BRIDGE_TIMEOUT_MS),
       });
-    } catch {
-      throw new AppError("SERVICE_UNAVAILABLE", "전화 브리지에 닿지 못했다");
+    } catch (error) {
+      throw new BridgeIndeterminateError(error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError") ? "시간 초과" : "연결 실패");
     }
     if (res.status === 204 || res.ok) return;
     let code: string | undefined;
