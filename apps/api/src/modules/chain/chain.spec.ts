@@ -268,6 +268,19 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
     expect((seen[0]?.[0] as { fromBlock: string }).fromBlock).toBe("0x4d");
   });
 
+  it("escrow.deal은 에스크로 거래 상태 숫자와 판매자, 금액, 건넬 기한(ms)을 읽는다. 에스크로 주소가 없으면 설정 없음 오류", async () => {
+    const escrowAddr = ("0x" + "e5".repeat(20)) as `0x${string}`;
+    const seen: unknown[][] = [];
+    const reader = new ChainReader(
+      { config: TESTNET, errandRouter: ROUTER, marketEscrow: escrowAddr },
+      mockRpc({ eth_call: (p) => (seen.push(p), encodeFunctionResult({ abi: MARKET_ESCROW_ABI, functionName: "deals", result: [WALLET, 85n * 10n ** 18n, 1_800_000_000n, 0n, 0n, 2] })) }),
+    );
+    const deal = await reader.escrow.deal(REF);
+    expect(deal).toEqual({ status: 2, seller: WALLET, amount: 85n * 10n ** 18n, shipByMs: 1_800_000_000_000 });
+    expect((seen[0]?.[0] as { to: string }).to.toLowerCase()).toBe(escrowAddr);
+    await expect(new ChainReader({ config: TESTNET, errandRouter: ROUTER }, mockRpc({})).escrow.deal(REF)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("에스크로 배포 주소") });
+  });
+
   it("라우터 주소가 설정에 없으면 설정 없음 오류로 실패한다 (조용히 다른 값으로 바꾸지 않는다)", async () => {
     const reader = new ChainReader({ config: TESTNET }, mockRpc({}));
     await expect(reader.router.paused(WALLET)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("ErrandRouter") });

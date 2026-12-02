@@ -9,7 +9,7 @@ import type { AppConfig } from "../../config/config";
 import { CHAIN_SETTINGS, CHAIN_TRANSPORT } from "../chain/chain.tokens";
 import type { ChainSettings } from "../chain/chain.tokens";
 import { decodeChainError } from "../chain/decode-chain-error";
-import { encodeEscrowCall } from "./escrow-port";
+import { EscrowUnknownError, encodeEscrowCall } from "./escrow-port";
 import type { EscrowCall, EscrowPort } from "./escrow-port";
 
 /** 설정이 없을 때 로그에 남기는 이름 (값이 아니다). */
@@ -35,7 +35,22 @@ export class EscrowOperator implements EscrowPort {
     this.publicClient = createPublicClient({ chain: this.chain, transport });
   }
 
-  async send(call: EscrowCall): Promise<Hex> {
+  /** 영수증을 기다리는 시간. 넘으면 결과를 알 수 없음으로 본다 (시험이 줄인다). */
+  static receiptTimeoutMs = 60_000;
+
+  /** 운영자 계정 하나로 보내므로 보내기를 한 줄로 세운다 (nonce가 겹치지 않게). 앞 호출이 실패해도 다음은 이어서 간다. */
+  private tail: Promise<unknown> = Promise.resolve();
+
+  send(call: EscrowCall): Promise<Hex> {
+    const run = this.tail.then(
+      () => this.sendNow(call),
+      () => this.sendNow(call),
+    );
+    this.tail = run.catch(() => undefined);
+    return run;
+  }
+
+  private async sendNow(call: EscrowCall): Promise<Hex> {
     const to = this.settings.marketEscrow;
     if (to === undefined) throw new AppError("INTERNAL", "에스크로 배포 주소가 없다 (배포 결과 파일)");
     const keyValue = this.config.escrowOperatorKey;
@@ -47,17 +62,23 @@ export class EscrowOperator implements EscrowPort {
     try {
       hash = await wallet.sendTransaction({ to, data }); // verify-allow: R2 서버의 유일한 체인 전송 (에스크로 고정 주소, 운영자 키)
     } catch (error) {
-      throw this.asAppError(error);
+      throw this.asFailure(error, call.fn);
     }
-    const receipt = await this.publicClient.waitForTransactionReceipt({ hash, timeout: 60_000 });
+    let receipt;
+    try {
+      receipt = await this.publicClient.waitForTransactionReceipt({ hash, timeout: EscrowOperator.receiptTimeoutMs });
+    } catch {
+      // 영수증을 못 받았다: 올라갔는지 모른다. 다시 보내지 않고 체인을 다시 읽어 맞춘다.
+      throw new EscrowUnknownError(call.fn, hash);
+    }
     if (receipt.status !== "success") throw new AppError("INTERNAL", "에스크로 거래가 되돌려졌다: " + call.fn);
     return hash;
   }
 
-  private asAppError(error: unknown): AppError {
+  /** 체인이 이름 있는 오류로 거절했으면 확실한 실패(AppError), 그 밖의 오류(연결, 시간 초과)는 알 수 없음이다. */
+  private asFailure(error: unknown, fn: string): AppError | EscrowUnknownError {
     const decoded = decodeChainError(error);
-    // 오류 이름이 있으면 errors.md 대응표의 코드로 (ShipDeadlinePassed는 MARKET_DEAL_EXPIRED, TooLate는 MARKET_DISPUTE_CLOSED)
     if (decoded.name !== null) return new AppError(decoded.code, "에스크로 " + decoded.name);
-    return new AppError("INTERNAL", "에스크로 거래를 보내지 못했다");
+    return new EscrowUnknownError(fn);
   }
 }

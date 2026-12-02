@@ -145,6 +145,16 @@ export class MarketRepository {
     return await this.db.select().from(deals).where(or(inArray(deals.sellerErrandId, [...errandIds]), inArray(deals.buyerErrandId, [...errandIds])));
   }
 
+  /** 에스크로와 맞춰야 하는 진행 중 거래 (열기 전 seller_agreed부터 이의까지). */
+  async openDeals(): Promise<DealRow[]> {
+    return await this.db.select().from(deals).where(inArray(deals.status, ["seller_agreed", "funded", "handed", "received", "disputed"]));
+  }
+
+  /** 접힌 거래 중 성사 조건(가격)까지 갔던 것 (늦은 결제를 찾는다). */
+  async failedDealsSince(since: Date): Promise<DealRow[]> {
+    return await this.db.select().from(deals).where(and(eq(deals.status, "failed"), sql`${deals.price} is not null`, sql`${deals.updatedAt} >= ${since}`));
+  }
+
   /** 상태가 `from` 중 하나일 때만 `patch`로 바꾼다. 한 번만 이긴다 (두 번 눌러도, 작업이 두 번 돌아도). */
   async transition(id: string, from: readonly string[], patch: Partial<typeof deals.$inferInsert>): Promise<DealRow | undefined> {
     const [row] = await this.db

@@ -22,7 +22,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import type { NotificationKind } from "../notifications/notification-kinds";
 import { PeerService } from "../peer/peer.service";
 import { UsersService } from "../users/users.service";
-import { ESCROW_PORT } from "./escrow-port";
+import { ESCROW_PORT, EscrowUnknownError } from "./escrow-port";
 import type { EscrowCall, EscrowPort } from "./escrow-port";
 import { PUSH, SYSTEM_LINES } from "./market-copy";
 import { priceFor } from "./market-pricing";
@@ -40,6 +40,8 @@ export const JOBS = {
   shipBy: "deal.shipBy",
   autoReceive: "deal.autoReceive",
   release: "deal.release",
+  refundUnopened: "deal.refundUnopened",
+  reconcile: "market.reconcile",
 } as const;
 
 const HOUR = 3_600_000;
@@ -48,7 +50,16 @@ export const SHIP_GRACE_MS = HOUR; // 건넬 기한 = 약속 시각 + 1시간
 export const AUTO_RECEIVE_MS = HOUR; // 건넸어 뒤 1시간 동안 구매자가 아무것도 안 누르면 받음
 export const HOLD_MS = 3 * 24 * HOUR; // 받은 뒤 3일 이의 기간
 export const MEET_REMIND_MS = 30 * 60_000; // 약속 30분 전 푸시
-const MAX_SHIP_AHEAD_MS = 30 * 24 * HOUR; // 에스크로 open이 받는 shipBy 상한 (30일)
+/** 에스크로를 열 때 건넬 기한이 이만큼은 남아 있어야 한다 (모자라면 열지 않고 접는다). */
+export const FUND_MARGIN_MS = 30 * 60_000;
+/** 약속 시각은 지금부터 이 뒤여야 한다: 판매자 확인 2시간 + 구매자 결제 2시간이 다 지나도 건넬 기한(약속 + 1시간)이 남게. */
+export const MIN_LEAD_MS = 2 * CONFIRM_WINDOW_MS + SHIP_GRACE_MS;
+/** 열지 않은 결제를 구매자에게 돌릴 수 있게 되는 때 (escrow.md refundUnopened: 결제 7일 뒤). */
+export const REFUND_UNOPENED_AFTER_MS = 7 * 24 * HOUR;
+const RECENT_FAILED_MS = 9 * 24 * HOUR; // 접힌 거래의 늦은 결제를 이 기간 동안 찾는다
+const MAX_SHIP_AHEAD_MS = 30 * 24 * HOUR;
+/** 거래 상태의 순서: 체인(에스크로) 상태 숫자와 같다 (0 열기 전, 1 Funded, 2 Shipped, 3 Received, 4 Disputed, 5 Released, 6 Refunded). */
+const RANK: Readonly<Record<string, number>> = { seller_agreed: 0, funded: 1, handed: 2, received: 3, disputed: 4, released: 5, refunded: 6 }; // 에스크로 open이 받는 shipBy 상한 (30일)
 const MAX_PHOTOS = 10;
 const PHOTO_URL_TTL_SEC = 300;
 
@@ -104,6 +115,8 @@ export class MarketService implements OnModuleInit {
     this.jobs.register(JOBS.shipBy, async (p: { dealId: string }) => this.onShipBy(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.autoReceive, async (p: { dealId: string }) => this.onAutoReceive(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.release, async (p: { dealId: string }) => this.onRelease(p.dealId), { retryLimit: 0 });
+    this.jobs.register(JOBS.refundUnopened, async (p: { dealId: string }) => this.onRefundUnopened(p.dealId), { retryLimit: 0 });
+    this.jobs.register(JOBS.reconcile, async () => this.runReconcile(), { cron: "*/5 * * * *" });
   }
 
   // ============================================================ 평판, 보기
@@ -510,9 +523,9 @@ export class MarketService implements OnModuleInit {
     await this.jobs.enqueue(JOBS.confirmTimeout, "deal:" + dealId + ":seller", { dealId, stage: "seller" }, new Date(this.clock.nowMs() + CONFIRM_WINDOW_MS));
   }
 
-  /** 판매자가 가진 만날 시각 중 지금부터 1시간 뒤 이후 가장 이른 것 (ISO-8601 문자열). */
+  /** 판매자가 가진 만날 시각 중 지금부터 5시간(확인 2시간 + 결제 2시간 + 건넬 말미 1시간) 뒤 이후 가장 이른 것 (ISO-8601 문자열). */
   private pickSlot(slots: readonly string[]): Date | null {
-    const earliest = this.clock.nowMs() + HOUR;
+    const earliest = this.clock.nowMs() + MIN_LEAD_MS;
     const times = slots.map((s) => Date.parse(s)).filter((t) => Number.isFinite(t) && t >= earliest).sort((a, b) => a - b);
     const first = times[0];
     return first === undefined ? null : new Date(first);
@@ -607,52 +620,217 @@ export class MarketService implements OnModuleInit {
     };
   }
 
-  // ============================================================ 결제 뒤: 에스크로 열기
-  /** 구매자 결제가 판정되어 심부름이 `paid`가 되면 에스크로를 연다 (errand.changed). */
+  // ============================================================ 체인이 원본: 맞추기, 결제 뒤 열기
+  private alert(message: string): void {
+    this.logger.error("운영 알림: " + message);
+  }
+
+  private async escrowStatus(ctx: Ctx): Promise<number> {
+    return (await this.chain.escrow.deal(errandRefToBytes32(ctx.buyer.id))).status;
+  }
+
+  /**
+   * 에스크로 호출을 보낸다. 확실히 올라갔으면 sent, 알 수 없으면 unknown(같은 호출을 다시 보내지 않고 체인을 다시 읽는 reconcile을 건다),
+   * 체인이 이름 있는 오류로 거절했으면 던진다. 호출은 운영자 계정 하나의 줄(EscrowOperator)로 차례대로 나간다.
+   */
+  private async sendCall(ctx: Ctx, call: EscrowCall): Promise<{ result: "sent"; hash: Hex } | { result: "unknown" }> {
+    try {
+      return { result: "sent", hash: await this.send(call) };
+    } catch (error) {
+      if (!(error instanceof EscrowUnknownError)) throw error;
+      this.alert("에스크로 " + call.fn + " 결과를 알 수 없다 deal=" + ctx.deal.id + " (체인을 다시 읽어 맞춘다)");
+      await this.jobs.enqueue(JOBS.reconcile, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(this.clock.nowMs() + 60_000));
+      return { result: "unknown" };
+    }
+  }
+
+  /**
+   * DB를 체인에 맞춘다. 체인이 앞서 있으면(호출은 올라갔는데 DB를 못 옮김) DB가 따라가고 운영 알림을 남긴다.
+   * DB가 앞서 있으면(체인에 없는 상태) 알림만 남기고 건드리지 않는다. 사용자 동작과 기한 작업은 먼저 이것을 부른다.
+   */
+  async align(dealId: string): Promise<DealRow> {
+    const deal = await this.mustDeal(dealId);
+    const db = RANK[deal.status];
+    if (db === undefined) return deal;
+    const ctx = await this.ctx(deal);
+    const chain = await this.escrowStatus(ctx);
+    if (chain === db) return deal;
+    if (chain < db) {
+      this.alert("DB가 체인보다 앞서 있다 deal=" + dealId + " db=" + deal.status + " chain=" + String(chain));
+      return deal;
+    }
+    this.alert("체인이 DB보다 앞서 있어 DB를 맞춘다 deal=" + dealId + " db=" + deal.status + " chain=" + String(chain));
+    await this.catchUp(ctx, chain);
+    return await this.mustDeal(dealId);
+  }
+
+  private async catchUp(ctx: Ctx, chain: number): Promise<void> {
+    for (let guard = 0; guard < 8; guard += 1) {
+      const deal = await this.mustDeal(ctx.deal.id);
+      const rank = RANK[deal.status];
+      if (rank === undefined || rank >= chain) return;
+      const c: Ctx = { ...ctx, deal };
+      switch (deal.status) {
+        case "seller_agreed":
+          await this.settleFunded(c, null);
+          break;
+        case "funded":
+          if (chain === 6) await this.settleRefunded(c, true, PUSH.refundedNoShow);
+          else await this.settleHanded(c);
+          break;
+        case "handed":
+          if (chain === 4 || chain === 6) await this.settleDisputed(c, "other", "체인 기록에 맞춤", []);
+          else await this.settleReceived(c, null);
+          break;
+        case "received":
+          if (chain === 5) await this.finishReleased(c, ["received"], PUSH.released);
+          else await this.settleDisputed(c, "other", "체인 기록에 맞춤", []);
+          break;
+        case "disputed":
+          if (chain === 5) await this.finishReleased(c, ["disputed"], PUSH.settledResolved);
+          else await this.settleRefunded(c, false, PUSH.refundedResolved);
+          break;
+        default:
+          return;
+      }
+    }
+  }
+
+  /** 구매자 결제가 판정되어 심부름이 `paid`가 되면 에스크로를 연다 (errand.changed). 접힌 거래에 들어온 결제는 환불 길로 보낸다. */
   @OnEvent(EVENTS.errandChanged)
   async onErrandChanged(event: ErrandChangedEvent): Promise<void> {
     if (event.eventType !== "paid") return;
     try {
       const deal = await this.repo.dealByBuyerErrand(event.errandId);
-      if (deal === undefined || deal.status !== "seller_agreed") return;
-      await this.fund(deal.id);
+      if (deal === undefined) return;
+      if (deal.status === "seller_agreed") await this.fund(deal.id);
+      else if (deal.status === "failed") await this.handleLatePayment(await this.ctx(deal));
     } catch (error) {
-      this.logger.error("에스크로 열기 실패 (운영 알림): " + (error instanceof Error ? error.message : String(error)));
+      this.alert("결제 뒤 처리 실패 errand=" + event.errandId + ": " + (error instanceof Error ? error.message : String(error)));
     }
   }
 
+  /**
+   * 에스크로 열기. 체인이 이미 열렸으면 호출하지 않고 DB만 맞춘다. 건넬 기한이 너무 가까우면 열지 않고 거래를 접고 환불 길로 보낸다.
+   * 열기가 실패하면 오류를 올리고 reconcile이 다시 시도한다 (닫힌 반복 없이 5분 간격).
+   */
   async fund(dealId: string): Promise<void> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
-    if (ctx.deal.status !== "seller_agreed") return;
-    const terms = await this.termsOf(ctx);
-    const txHash = await this.send({ fn: "open", terms });
-    const moved = await this.repo.transition(dealId, ["seller_agreed"], { status: "funded", escrowTx: txHash });
+    const deal = await this.align(dealId);
+    if (deal.status !== "seller_agreed") return;
+    const ctx = await this.ctx(deal);
+    if (deal.shipBy === null || deal.shipBy.getTime() < this.clock.nowMs() + FUND_MARGIN_MS) {
+      await this.failPaid(ctx);
+      return;
+    }
+    const sent = await this.sendCall(ctx, { fn: "open", terms: await this.termsOf(ctx) });
+    if (sent.result === "unknown") return;
+    await this.settleFunded(ctx, sent.hash);
+  }
+
+  private async settleFunded(ctx: Ctx, txHash: Hex | null): Promise<void> {
+    const moved = await this.repo.transition(ctx.deal.id, ["seller_agreed"], { status: "funded", escrowTx: txHash });
     if (moved === undefined) return;
     await this.apply(ctx.seller.id, { type: "progressed", source: "server", substep: "handoff" });
     await this.apply(ctx.buyer.id, { type: "progressed", source: "server", substep: "handoff" });
     const meetAt = (moved.meetAt as Date).getTime();
-    await this.jobs.enqueue(JOBS.remind, "deal:" + dealId, { dealId }, new Date(Math.max(this.clock.nowMs(), meetAt - MEET_REMIND_MS)));
-    await this.jobs.enqueue(JOBS.shipBy, "deal:" + dealId, { dealId }, new Date((moved.shipBy as Date).getTime() + 1000));
+    await this.jobs.enqueue(JOBS.remind, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(Math.max(this.clock.nowMs(), meetAt - MEET_REMIND_MS)));
+    await this.jobs.enqueue(JOBS.shipBy, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date((moved.shipBy as Date).getTime() + 1000));
+  }
+
+  /** 결제는 됐는데 안전하게 열 수 없다(건넬 기한이 가깝거나 지났다): 거래를 접고 판매자 매물은 다시 열고, 돈은 열지 않은 결제 환불 길로. */
+  private async failPaid(ctx: Ctx): Promise<void> {
+    const moved = await this.repo.transition(ctx.deal.id, ["seller_agreed"], { status: "failed" });
+    if (moved === undefined) return;
+    this.alert("결제 뒤 건넬 기한이 가까워 열지 않고 접는다 deal=" + ctx.deal.id);
+    await this.repo.setListingStatus(ctx.listing.id, ["matched"], "listed");
+    await this.repo.setWantStatus(ctx.want.id, ["matched"], "withdrawn");
+    await this.apply(ctx.seller.id, { type: "market_reopened", source: "server" });
+    await this.handleLatePayment(await this.ctx(moved));
+  }
+
+  /**
+   * 접힌 거래에 결제가 들어왔다(결제는 조건 해시로 이 거래 것임을 확인). 열지 않은 돈은 결제 7일 뒤 누구나 구매자에게 돌려보낼 수 있다
+   * (escrow.md refundUnopened): 그 시각에 환불 작업을 건다. 운영 알림을 남긴다.
+   */
+  private async handleLatePayment(ctx: Ctx): Promise<void> {
+    if (ctx.deal.price === null || ctx.deal.shipBy === null) return;
+    const ref = errandRefToBytes32(ctx.buyer.id);
+    const payment = await this.chain.router.payment(ref);
+    if (payment.status !== "paid") return;
+    if (payment.quoteHash.toLowerCase() !== marketQuoteHash(await this.termsOf(ctx)).toLowerCase()) return;
+    if ((await this.chain.escrow.deal(ref)).status !== 0) return;
+    this.alert("접힌 거래에 결제가 들어왔다 deal=" + ctx.deal.id + ": 열지 않은 돈을 결제 7일 뒤 구매자에게 돌려보낸다");
+    await this.jobs.enqueue(JOBS.refundUnopened, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(payment.paidAtMs + REFUND_UNOPENED_AFTER_MS + 60_000));
+  }
+
+  private async onRefundUnopened(dealId: string): Promise<void> {
+    const deal = await this.repo.deal(dealId);
+    if (deal === undefined || deal.status !== "failed") return;
+    const ctx = await this.ctx(deal);
+    const ref = errandRefToBytes32(ctx.buyer.id);
+    const payment = await this.chain.router.payment(ref);
+    if (payment.status !== "paid" || (await this.chain.escrow.deal(ref)).status !== 0) return;
+    if (this.clock.nowMs() <= payment.paidAtMs + REFUND_UNOPENED_AFTER_MS) return; // 아직 이르다: reconcile이 다시 건다
+    const sent = await this.sendCall(ctx, { fn: "refundUnopened", ref });
+    if (sent.result === "sent") this.alert("열지 않은 돈을 구매자에게 돌려보냈다 deal=" + dealId);
+  }
+
+  /** 주기 작업: 열린 거래를 체인에 맞추고 기한이 지난 일을 마저 한다 (실패한 자동 받음, 정산, 노쇼 환불, 못 연 에스크로). 접힌 거래의 늦은 결제도 찾는다. */
+  async runReconcile(): Promise<void> {
+    for (const deal of await this.repo.openDeals()) {
+      try {
+        await this.sweepDeal(deal.id);
+      } catch (error) {
+        this.alert("맞추기 실패 deal=" + deal.id + ": " + (error instanceof Error ? error.message : String(error)));
+      }
+    }
+    for (const deal of await this.repo.failedDealsSince(new Date(this.clock.nowMs() - RECENT_FAILED_MS))) {
+      try {
+        await this.handleLatePayment(await this.ctx(deal));
+      } catch (error) {
+        this.alert("늦은 결제 확인 실패 deal=" + deal.id + ": " + (error instanceof Error ? error.message : String(error)));
+      }
+    }
+  }
+
+  private async sweepDeal(dealId: string): Promise<void> {
+    const deal = await this.align(dealId);
+    const now = this.clock.nowMs();
+    if (deal.status === "seller_agreed") {
+      const buyer = await this.errands.find(deal.buyerErrandId);
+      if (buyer !== null && buyer.status === "waiting_external") await this.fund(dealId); // 결제가 끝났는데 아직 못 열었다
+    } else if (deal.status === "funded" && deal.shipBy !== null && now > deal.shipBy.getTime()) {
+      await this.onShipBy(dealId);
+    } else if (deal.status === "handed" && deal.handedAt !== null && now >= deal.handedAt.getTime() + AUTO_RECEIVE_MS) {
+      await this.onAutoReceive(dealId);
+    } else if (deal.status === "received" && deal.holdEndsAt !== null && now >= deal.holdEndsAt.getTime()) {
+      await this.onRelease(dealId);
+    }
   }
 
   // ============================================================ 건넸어, 받았어, 이의
   async handed(userId: string, dealId: string): Promise<DealView> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const ctx = await this.ctx(await this.align(dealId));
     if (ctx.seller.userId !== userId) throw new AppError("FORBIDDEN", "판매자만 누를 수 있다");
     if (ctx.deal.status === "handed") return await this.dealView(userId, ctx.deal);
     if (ctx.deal.status !== "funded") throw new AppError("MARKET_DEAL_EXPIRED", "지금은 건넸어를 누를 수 없다");
-    await this.send({ fn: "markShipped", ref: errandRefToBytes32(ctx.buyer.id) });
-    const moved = await this.repo.transition(dealId, ["funded"], { status: "handed", handedAt: new Date(this.clock.nowMs()) });
-    if (moved === undefined) return await this.dealView(userId, await this.mustDeal(dealId));
-    await this.push(ctx.buyer.userId, "deal_handed", "deal:" + dealId + ":handed", PUSH.handed, ctx.buyer.id);
-    await this.jobs.enqueue(JOBS.autoReceive, "deal:" + dealId, { dealId }, new Date(this.clock.nowMs() + AUTO_RECEIVE_MS));
-    // "못 받았어"가 먼저 와 있었으면 건넸어 직후 이의로 이어진다
-    if (moved.notReceivedAt !== null) await this.openDispute(await this.ctx(moved), "other", "못 받았어요", []);
+    const sent = await this.sendCall(ctx, { fn: "markShipped", ref: errandRefToBytes32(ctx.buyer.id) });
+    if (sent.result === "sent") await this.settleHanded(ctx);
     return await this.dealView(userId, await this.mustDeal(dealId));
   }
 
+  private async settleHanded(ctx: Ctx): Promise<void> {
+    const now = this.clock.nowMs();
+    const moved = await this.repo.transition(ctx.deal.id, ["funded"], { status: "handed", handedAt: new Date(now) });
+    if (moved === undefined) return;
+    await this.push(ctx.buyer.userId, "deal_handed", "deal:" + ctx.deal.id + ":handed", PUSH.handed, ctx.buyer.id);
+    await this.jobs.enqueue(JOBS.autoReceive, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(now + AUTO_RECEIVE_MS));
+    // "못 받았어"가 먼저 와 있었으면 건넸어 직후 이의로 이어진다
+    if (moved.notReceivedAt !== null) await this.openDispute({ ...ctx, deal: moved }, "other", "못 받았어요", []);
+  }
+
   async received(userId: string, dealId: string): Promise<DealView> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const ctx = await this.ctx(await this.align(dealId));
     if (ctx.buyer.userId !== userId) throw new AppError("FORBIDDEN", "구매자만 누를 수 있다");
     await this.markReceived(ctx, userId);
     return await this.dealView(userId, await this.mustDeal(dealId));
@@ -661,7 +839,11 @@ export class MarketService implements OnModuleInit {
   private async markReceived(ctx: Ctx, actor: string | null): Promise<void> {
     if (ctx.deal.status === "received") return;
     if (ctx.deal.status !== "handed") throw new AppError("MARKET_DEAL_EXPIRED", "지금은 받았어를 누를 수 없다");
-    await this.send({ fn: "markReceived", ref: errandRefToBytes32(ctx.buyer.id) });
+    const sent = await this.sendCall(ctx, { fn: "markReceived", ref: errandRefToBytes32(ctx.buyer.id) });
+    if (sent.result === "sent") await this.settleReceived(ctx, actor);
+  }
+
+  private async settleReceived(ctx: Ctx, actor: string | null): Promise<void> {
     const now = this.clock.nowMs();
     const moved = await this.repo.transition(ctx.deal.id, ["handed"], { status: "received", receivedAt: new Date(now), holdEndsAt: new Date(now + HOLD_MS) });
     if (moved === undefined) return;
@@ -672,7 +854,7 @@ export class MarketService implements OnModuleInit {
 
   /** "못 받았어": 건넸어 뒤면 바로 이의, 건넸어 전이면 표시만 해 두고 건넸어 직후 이의로 잇는다. */
   async notReceived(userId: string, dealId: string): Promise<DealView> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const ctx = await this.ctx(await this.align(dealId));
     if (ctx.buyer.userId !== userId) throw new AppError("FORBIDDEN", "구매자만 누를 수 있다");
     if (ctx.deal.status === "funded") {
       if (ctx.deal.notReceivedAt === null) await this.repo.setDeal(dealId, { notReceivedAt: new Date(this.clock.nowMs()) });
@@ -685,7 +867,7 @@ export class MarketService implements OnModuleInit {
   }
 
   async dispute(userId: string, dealId: string, body: { reason: "not_as_described" | "broken" | "missing_parts" | "other"; note?: string; photoIds?: string[] }): Promise<DealView> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const ctx = await this.ctx(await this.align(dealId));
     if (ctx.buyer.userId !== userId) throw new AppError("FORBIDDEN", "구매자만 이의를 걸 수 있다");
     if (ctx.deal.status === "disputed") return await this.dealView(userId, ctx.deal);
     if (ctx.deal.status !== "handed" && ctx.deal.status !== "received") throw new AppError("MARKET_DISPUTE_CLOSED", "지금은 이의를 걸 수 없다");
@@ -699,7 +881,11 @@ export class MarketService implements OnModuleInit {
   }
 
   private async openDispute(ctx: Ctx, reason: string, note: string | null, photoIds: string[]): Promise<void> {
-    await this.send({ fn: "dispute", ref: errandRefToBytes32(ctx.buyer.id) });
+    const sent = await this.sendCall(ctx, { fn: "dispute", ref: errandRefToBytes32(ctx.buyer.id) });
+    if (sent.result === "sent") await this.settleDisputed(ctx, reason, note, photoIds);
+  }
+
+  private async settleDisputed(ctx: Ctx, reason: string, note: string | null, photoIds: string[]): Promise<void> {
     const moved = await this.repo.transition(ctx.deal.id, ["handed", "received"], { status: "disputed" });
     if (moved === undefined) return;
     await this.repo.insertDispute({ dealId: ctx.deal.id, reason, note, photoIds });
@@ -725,33 +911,37 @@ export class MarketService implements OnModuleInit {
     await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + dealId + ":soon:buyer", PUSH.meetSoon, ctx.buyer.id);
   }
 
-  /** 건넬 기한(약속 + 1시간)이 지났는데 건넸어가 없다: 누구나 부를 수 있는 환불 → 구매자에게 돌아가고 판매자는 노쇼. */
+  /** 건넬 기한(약속 + 1시간)이 지났는데 건넸어가 없다: 누구나 부르는 환불 → 구매자에게 돌아가고 판매자는 노쇼. 구매자 구하기는 다시 열지 않는다. */
   private async onShipBy(dealId: string): Promise<void> {
-    const deal = await this.repo.deal(dealId);
-    if (deal === undefined || deal.status !== "funded" || deal.shipBy === null || this.clock.nowMs() <= deal.shipBy.getTime()) return;
+    const deal = await this.align(dealId);
+    if (deal.status !== "funded" || deal.shipBy === null || this.clock.nowMs() <= deal.shipBy.getTime()) return;
     const ctx = await this.ctx(deal);
-    await this.send({ fn: "refundUnshipped", ref: errandRefToBytes32(ctx.buyer.id) });
-    const moved = await this.repo.transition(dealId, ["funded"], { status: "refunded", noShow: true });
+    const sent = await this.sendCall(ctx, { fn: "refundUnshipped", ref: errandRefToBytes32(ctx.buyer.id) });
+    if (sent.result === "sent") await this.settleRefunded(ctx, true, PUSH.refundedNoShow);
+  }
+
+  private async settleRefunded(ctx: Ctx, noShow: boolean, push: { title: string; body: string }): Promise<void> {
+    const moved = await this.repo.transition(ctx.deal.id, ["funded", "disputed"], { status: "refunded", noShow });
     if (moved === undefined) return;
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "withdrawn");
-    await this.repo.setWantStatus(ctx.want.id, ["matched"], "wanting");
+    // 구매자 구하기는 다시 열지 않는다 (구매자 심부름은 환불 확정 뒤 cancelled, market.md). 환불 확정은 인덱서가 체인 로그로 판정한다.
+    await this.repo.setWantStatus(ctx.want.id, ["matched"], "withdrawn");
     await this.apply(ctx.seller.id, { type: "market_closed", source: "job" });
-    // 구매자 심부름의 환불 확정(refunded)은 인덱서가 체인 로그로 판정한다 (체인이 원본)
-    await this.push(ctx.buyer.userId, "deal_refunded", "deal:" + dealId + ":refunded", PUSH.refundedNoShow, ctx.buyer.id);
+    await this.push(ctx.buyer.userId, "deal_refunded", "deal:" + ctx.deal.id + ":refunded", push, ctx.buyer.id);
   }
 
   private async onAutoReceive(dealId: string): Promise<void> {
-    const deal = await this.repo.deal(dealId);
-    if (deal === undefined || deal.status !== "handed") return;
+    const deal = await this.align(dealId);
+    if (deal.status !== "handed") return;
     await this.markReceived(await this.ctx(deal), null);
   }
 
   private async onRelease(dealId: string): Promise<void> {
-    const deal = await this.repo.deal(dealId);
-    if (deal === undefined || deal.status !== "received" || deal.holdEndsAt === null || this.clock.nowMs() < deal.holdEndsAt.getTime()) return;
+    const deal = await this.align(dealId);
+    if (deal.status !== "received" || deal.holdEndsAt === null || this.clock.nowMs() < deal.holdEndsAt.getTime()) return;
     const ctx = await this.ctx(deal);
-    await this.send({ fn: "release", ref: errandRefToBytes32(ctx.buyer.id) });
-    await this.finishReleased(ctx, ["received"], PUSH.released);
+    const sent = await this.sendCall(ctx, { fn: "release", ref: errandRefToBytes32(ctx.buyer.id) });
+    if (sent.result === "sent") await this.finishReleased(ctx, ["received"], PUSH.released);
   }
 
   private async finishReleased(ctx: Ctx, from: readonly string[], push: { title: string; body: string }): Promise<void> {
@@ -767,21 +957,13 @@ export class MarketService implements OnModuleInit {
 
   /** 운영자 판정 (admin 경로). 방향만 고른다: 판매자에게 정산 또는 구매자에게 환불. 금액 나누기 없음. */
   async resolve(dealId: string, toSeller: boolean, resolvedBy: string): Promise<void> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const ctx = await this.ctx(await this.align(dealId));
     if (ctx.deal.status !== "disputed") throw new AppError("VALIDATION", "이의가 걸린 거래만 판정한다");
-    await this.send({ fn: "resolve", ref: errandRefToBytes32(ctx.buyer.id), toSeller });
+    const sent = await this.sendCall(ctx, { fn: "resolve", ref: errandRefToBytes32(ctx.buyer.id), toSeller });
+    if (sent.result === "unknown") throw new AppError("INTERNAL", "판정 결과를 아직 알 수 없다. 잠시 뒤 거래를 다시 확인해 달라");
     await this.repo.resolveDispute(dealId, toSeller ? "seller" : "buyer", resolvedBy);
-    if (toSeller) {
-      await this.finishReleased(ctx, ["disputed"], PUSH.settledResolved);
-      return;
-    }
-    const moved = await this.repo.transition(dealId, ["disputed"], { status: "refunded" });
-    if (moved === undefined) return;
-    await this.repo.setListingStatus(ctx.listing.id, ["matched"], "withdrawn");
-    await this.repo.setWantStatus(ctx.want.id, ["matched"], "wanting");
-    await this.apply(ctx.seller.id, { type: "market_closed", source: "server" });
-    await this.push(ctx.buyer.userId, "deal_refunded", "deal:" + dealId + ":refunded", PUSH.refundedResolved, ctx.buyer.id);
-    await this.push(ctx.seller.userId, "deal_disputed", "deal:" + dealId + ":resolved", PUSH.refundedResolved, ctx.seller.id);
+    if (toSeller) await this.finishReleased(ctx, ["disputed"], PUSH.settledResolved);
+    else await this.settleRefunded(ctx, false, PUSH.refundedResolved);
   }
 
   // ============================================================ 안쪽
