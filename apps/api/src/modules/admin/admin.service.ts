@@ -11,7 +11,7 @@ const ACTOR = "admin";
 
 /**
  * admin: 운영자: 번호 목록, 목 서비스 스위치. 번호 목록 변경은 모두 audit_log에 남긴다 (번호 원문은 기록에도 넣지 않고 끝 4자리와 이름만).
- * 아직 없는 것: 목 서비스 스위치 경로, 중고 분쟁 판정.
+ * 아직 없는 것: 목 서비스 스위치 경로.
  */
 @Injectable()
 export class AdminService {
@@ -30,6 +30,12 @@ export class AdminService {
     const created = await this.calls.createNumber(input, ACTOR);
     await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "number.add", target: created.id, detailJson: { label: created.label, last4: created.last4, purpose: created.purpose, placeRef: created.placeRef ?? null } });
     return created;
+  }
+
+  /** 중고 분쟁 판정: 방향만 (판매자에게 정산 또는 구매자에게 환불). 운영자 키로 에스크로 resolve. 판정 사유는 audit_log에 남긴다. */
+  async resolveMarketDeal(dealId: string, toSeller: boolean, note: string): Promise<void> {
+    await this.market.resolve(dealId, toSeller, ACTOR);
+    await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "market.resolve", target: dealId, detailJson: { toSeller, note } });
   }
 
   async patchNumber(id: string, patch: { active?: boolean; label?: string; placeRef?: string | null }): Promise<AdminNumber> {

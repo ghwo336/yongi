@@ -13,6 +13,8 @@ export type ChainSettings = {
   config: ChainConfig;
   /** 배포 결과 파일의 값. 1a에는 배포가 없어 비어 있다. */
   errandRouter?: Address;
+  /** 중고 에스크로(MarketEscrow) 주소 (배포 결과 파일). 없으면 에스크로 호출은 설정 없음으로 거절한다. */
+  marketEscrow?: Address;
   /** 로그를 읽기 시작할 블록 (배포 결과 파일의 `blocks`). 0부터 훑지 않는다. 없으면 로그를 읽는 기능은 설정 없음 오류로 실패한다. */
   routerFromBlock?: bigint;
   /**
@@ -27,6 +29,7 @@ export function defaultChainSettings(): ChainSettings {
   return {
     config,
     ...(deployment?.contracts.errandRouter === undefined ? {} : { errandRouter: deployment.contracts.errandRouter }),
+    ...(deployment?.contracts.marketEscrow === undefined ? {} : { marketEscrow: deployment.contracts.marketEscrow }),
     ...(deployment?.blocks?.["errandRouter"] === undefined ? {} : { routerFromBlock: BigInt(deployment.blocks["errandRouter"]) }),
   };
 }

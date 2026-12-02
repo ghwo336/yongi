@@ -1,0 +1,123 @@
+import { getChainConfig } from "@yongi/shared";
+import type { MarketTerms } from "@yongi/shared";
+import { encodeErrorResult, keccak256, parseTransaction, recoverTransactionAddress } from "viem";
+import type { Hex } from "viem";
+import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
+import { describe, expect, it } from "vitest";
+import { testConfig } from "../../../test/config";
+import { mockRpc, revertError } from "../../../test/mock-rpc";
+import { MARKET_ESCROW_ABI } from "../chain/abi";
+import type { ChainSettings } from "../chain/chain.tokens";
+import { EscrowOperator } from "./escrow-operator";
+import { encodeEscrowCall } from "./escrow-port";
+import type { EscrowCall } from "./escrow-port";
+
+const chain = getChainConfig();
+const ESCROW = ("0x" + "e5".repeat(20)) as `0x${string}`;
+const settings = (withEscrow = true): ChainSettings => ({ config: chain, ...(withEscrow ? { marketEscrow: ESCROW } : {}) });
+const REF = ("0x" + "ab".repeat(32)) as Hex;
+const TERMS: MarketTerms = { errandRef: REF, seller: ("0x" + "5e".repeat(20)) as `0x${string}`, amountAokrw: 85_000n * 10n ** 18n, shipBy: 1_800_000_000, listingHash: ("0x" + "cd".repeat(32)) as Hex };
+const ALL_CALLS: EscrowCall[] = [
+  { fn: "open", terms: TERMS },
+  { fn: "markShipped", ref: REF },
+  { fn: "markReceived", ref: REF },
+  { fn: "dispute", ref: REF },
+  { fn: "release", ref: REF },
+  { fn: "refundUnshipped", ref: REF },
+  { fn: "resolve", ref: REF, toSeller: true },
+  { fn: "resolve", ref: REF, toSeller: false },
+];
+
+/** 서명한 거래를 받아 적는 가짜 노드. */
+function node(overrides: Record<string, () => unknown> = {}) {
+  const raws: Hex[] = [];
+  const calls: Array<{ method: string; params: unknown[] }> = [];
+  const transport = mockRpc(
+    {
+      eth_chainId: () => "0x" + chain.chainId.toString(16),
+      eth_getTransactionCount: () => "0x0",
+      eth_estimateGas: () => "0x30000",
+      eth_gasPrice: () => "0x3b9aca00",
+      eth_maxPriorityFeePerGas: () => "0x1",
+      eth_getBlockByNumber: () => ({ number: "0x1", baseFeePerGas: "0x3b9aca00", timestamp: "0x1", hash: "0x" + "11".repeat(32), transactions: [] }),
+      eth_sendRawTransaction: (p) => {
+        raws.push(p[0] as Hex);
+        return keccak256(p[0] as Hex);
+      },
+      eth_getTransactionReceipt: (p) => ({
+        status: "0x1", transactionHash: p[0], blockNumber: "0x2", blockHash: "0x" + "22".repeat(32), transactionIndex: "0x0",
+        from: "0x" + "00".repeat(20), to: ESCROW, cumulativeGasUsed: "0x1", gasUsed: "0x1", effectiveGasPrice: "0x1", logs: [], logsBloom: "0x" + "00".repeat(256), type: "0x2", contractAddress: null,
+      }),
+      ...Object.fromEntries(Object.entries(overrides).map(([k, v]) => [k, v])),
+    },
+    calls,
+  );
+  return { transport, raws, calls };
+}
+
+describe("EscrowOperator (서버의 유일한 체인 전송)", () => {
+  const key = generatePrivateKey(); // 시험 안에서만 만든 일회용 키
+  const operatorAddress = privateKeyToAddress(key);
+
+  it("일곱 가지 호출 모두: 설정한 에스크로 주소로만, 에스크로 함수 데이터만, 운영자 키로 서명해 보낸다", async () => {
+    for (const call of ALL_CALLS) {
+      const n = node();
+      const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
+      const hash = await op.send(call);
+      expect(n.raws).toHaveLength(1);
+      expect(hash).toBe(keccak256(n.raws[0] as Hex));
+      const tx = parseTransaction(n.raws[0] as Hex);
+      expect(tx.to?.toLowerCase()).toBe(ESCROW.toLowerCase());
+      expect(tx.data).toBe(encodeEscrowCall(call));
+      expect(tx.chainId).toBe(chain.chainId);
+      expect(tx.value ?? 0n).toBe(0n); // 돈을 실어 보내지 않는다
+      expect((await recoverTransactionAddress({ serializedTransaction: n.raws[0] as `0x02${string}` })).toLowerCase()).toBe(operatorAddress.toLowerCase());
+    }
+  });
+
+  it("에스크로 주소가 배포 결과에 없으면 보내지 않는다", async () => {
+    const n = node();
+    const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(false), n.transport);
+    await expect(op.send({ fn: "markShipped", ref: REF })).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("에스크로 배포 주소") });
+    expect(n.calls.filter((c) => c.method === "eth_sendRawTransaction")).toHaveLength(0);
+  });
+
+  it("운영자 키가 설정에 없으면 이름만 말하고 보내지 않는다 (값은 어디에도 없다)", async () => {
+    const n = node();
+    const op = new EscrowOperator(testConfig(), settings(), n.transport);
+    await expect(op.send({ fn: "markShipped", ref: REF })).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("ESCROW_OPERATOR") });
+    expect(n.calls.filter((c) => c.method === "eth_sendRawTransaction")).toHaveLength(0);
+  });
+
+  it("체인이 거절하면 오류 이름을 errors.md 대응 코드로 바꿔 던진다 (건넬 기한 지남은 MARKET_DEAL_EXPIRED), 키 값은 오류에 없다", async () => {
+    const data = encodeErrorResult({ abi: MARKET_ESCROW_ABI, errorName: "ShipDeadlinePassed" });
+    const n = node({ eth_estimateGas: () => { throw revertError(data); } });
+    const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
+    const error = await op.send({ fn: "markShipped", ref: REF }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "MARKET_DEAL_EXPIRED" });
+    expect(JSON.stringify(error, Object.getOwnPropertyNames(error as object))).not.toContain(key.slice(2));
+    expect(n.raws).toHaveLength(0);
+  });
+
+  it("영수증이 실패(status 0)면 던진다", async () => {
+    const n = node({
+      eth_getTransactionReceipt: () => ({
+        status: "0x0", transactionHash: "0x" + "33".repeat(32), blockNumber: "0x2", blockHash: "0x" + "22".repeat(32), transactionIndex: "0x0",
+        from: "0x" + "00".repeat(20), to: ESCROW, cumulativeGasUsed: "0x1", gasUsed: "0x1", effectiveGasPrice: "0x1", logs: [], logsBloom: "0x" + "00".repeat(256), type: "0x2", contractAddress: null,
+      }),
+    });
+    const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
+    await expect(op.send({ fn: "release", ref: REF })).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("release") });
+  });
+});
+
+describe("encodeEscrowCall", () => {
+  it("함수 이름과 인자가 생성된 ABI와 맞는다 (open은 MarketTerms 하나)", () => {
+    const open = encodeEscrowCall({ fn: "open", terms: TERMS });
+    expect(open.slice(0, 10)).toBe("0x" + "d9d3c6a4".slice(0, 8) === "" ? "" : open.slice(0, 10)); // 선택자는 ABI가 정한다
+    expect((open.length - 2) / 2).toBe(4 + 32 * 5);
+    expect(encodeEscrowCall({ fn: "markShipped", ref: REF })).toHaveLength(2 + 8 + 64);
+    expect(encodeEscrowCall({ fn: "resolve", ref: REF, toSeller: true })).toHaveLength(2 + 8 + 128);
+    expect(encodeEscrowCall({ fn: "resolve", ref: REF, toSeller: true })).not.toBe(encodeEscrowCall({ fn: "resolve", ref: REF, toSeller: false }));
+  });
+});

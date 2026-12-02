@@ -6,6 +6,7 @@ export * from "./chat";
 export * from "./consents";
 export * from "./errands";
 export * from "./identities";
+export * from "./market";
 export * from "./mocks";
 export * from "./notifications";
 export * from "./peer";

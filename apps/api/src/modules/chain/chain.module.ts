@@ -10,6 +10,7 @@ import type { ChainSettings } from "./chain.tokens";
     { provide: CHAIN_TRANSPORT, inject: [CHAIN_SETTINGS], useFactory: (s: ChainSettings) => defaultTransport(s.config) },
     ChainReader,
   ],
-  exports: [ChainReader],
+  // 중고 에스크로 운영자(market)가 같은 설정과 전송을 쓴다. 서명하는 쪽은 market의 escrow-operator 하나뿐이다.
+  exports: [ChainReader, CHAIN_SETTINGS, CHAIN_TRANSPORT],
 })
 export class ChainModule {}

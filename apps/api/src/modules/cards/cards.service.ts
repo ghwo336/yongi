@@ -15,6 +15,8 @@ import { reservationPayCard, reserveNoSeatCard, reserveOptionsCard } from "./res
 import type { LiveExtras, LiveMode } from "./live-card";
 import type { BlockedContext } from "./blocked-card";
 import { callConfirmCard, callOutsideHoursCard } from "./call-cards";
+import { buildDealSellerCard, buildPeerTalkLive, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "./market-cards";
+import type { DealBuyerData, DealSellerData, PeerTalkData, SellDraftData, WantDraftData } from "./market-cards";
 import { KIND_ICON, StoredCallSchema, StoredQuoteSchema } from "./errand-record";
 import type { StoredCall } from "./errand-record";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
@@ -144,6 +146,42 @@ export class CardsService {
     if (errand.kind !== "reservation" || typeof when !== "number" || typeof party !== "number") throw new AppError("INTERNAL", "예약 견적이 아니라 자리 없음 카드를 만들 수 없다");
     const { token, expiresAtMs } = await this.consent.issue({ userId: errand.userId, errandId: errand.id, action: "pay", payloadHash: this.payloadHash(errand, "pay") });
     return reserveNoSeatCard({ errandId: errand.id, ...text, altStartAtMs: when, partySize: party, depositAokrw: BigInt(quote.amountAokrw), token, expiresAtMs, serviceName: quote.serviceName, withinPermission: options.withinPermission === true });
+  }
+
+  // ------------------------------------------------------------ 중고 (market.md, 시안 market 보드). 글은 market-cards.ts 한 곳에서만.
+
+  /** 돈 없는 용이끼리 확인 토큰을 발급한다. 내용 해시는 심부름과 참조(매물, 구하기, 거래 id)에 묶인다. */
+  private async issuePeerToken(errand: ErrandRecord, ref: string): Promise<{ token: string; expiresAtMs: number }> {
+    return await this.consent.issue({ userId: errand.userId, errandId: errand.id, action: "peer", payloadHash: this.peerPayloadHash(errand, ref) });
+  }
+
+  /** consent.consume이 지금 다시 계산해 맞춰 본다 (errand-actions). */
+  peerPayloadHash(errand: ErrandRecord, ref: string): string {
+    return sha256Hex(JSON.stringify({ action: "peer", errandId: errand.id, kind: errand.kind, ref }));
+  }
+
+  async sellDraftCard(errand: ErrandRecord, ref: string, data: SellDraftData): Promise<ConfirmCard> {
+    const { token, expiresAtMs } = await this.issuePeerToken(errand, ref);
+    return buildSellDraftCard(errand, data, token, expiresAtMs);
+  }
+
+  async wantDraftCard(errand: ErrandRecord, ref: string, data: WantDraftData): Promise<ConfirmCard> {
+    const { token, expiresAtMs } = await this.issuePeerToken(errand, ref);
+    return buildWantDraftCard(errand, data, token, expiresAtMs);
+  }
+
+  async dealSellerCard(errand: ErrandRecord, ref: string, data: DealSellerData): Promise<ConfirmCard> {
+    const { token, expiresAtMs } = await this.issuePeerToken(errand, ref);
+    return buildDealSellerCard(errand, data, token, expiresAtMs);
+  }
+
+  /** 구매자 결제 카드: 바탕은 보통 결제 카드(토큰은 pay, 해시는 견적의 quoteHash = MarketTerms 해시)고 글만 시안대로. */
+  async dealBuyerCard(errand: ErrandRecord, data: DealBuyerData): Promise<ConfirmCard> {
+    return overlayDealBuyerCard(await this.confirm(errand, "pay"), data);
+  }
+
+  peerTalkLive(errand: ErrandRecord, data: PeerTalkData): LiveCardView {
+    return buildPeerTalkLive(errand, data);
   }
 
   /**

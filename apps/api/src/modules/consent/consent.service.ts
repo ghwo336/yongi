@@ -10,7 +10,7 @@ import type { AppConfig } from "../../config/config";
 import { JobsService } from "../jobs/jobs.service";
 import { ConsentRepository } from "./consent.repository";
 
-export type ConsentAction = "pay" | "call" | "cancel" | "limit";
+export type ConsentAction = "pay" | "call" | "cancel" | "limit" | "peer";
 
 /** 만료: 결제, 전화, 취소 5분, 한도 10분 (safety/consent.md, 설정값). */
 export const CONSENT_TTL_MS: Readonly<Record<ConsentAction, number>> = {
@@ -18,6 +18,8 @@ export const CONSENT_TTL_MS: Readonly<Record<ConsentAction, number>> = {
   call: 5 * 60_000,
   cancel: 5 * 60_000,
   limit: 10 * 60_000,
+  /** 돈 없는 용이끼리 확인 (매물 올리기, 구하기 걸기, 성사 확인). 판매자 확인 기한이 2시간이다 (market.md). */
+  peer: 2 * 60 * 60_000,
 };
 
 /** 만료된 토큰 행을 지우기 전 남겨 두는 시간. 그 안에는 "만료"와 "이미 씀"을 구별해 답할 수 있다. */
