@@ -227,6 +227,11 @@ export class ErrandsService {
     return last === undefined ? null : ((last.payloadJson ?? {}) as Record<string, unknown>);
   }
 
+  /** 이 심부름에서 갈라져 나온 심부름 (예약을 확인하는 전화 등), 오래된 것부터. */
+  async childrenOf(parentId: string): Promise<ErrandRecord[]> {
+    return (await this.repo.childrenOf(parentId)).map(toRecord);
+  }
+
   /** 사용자가 카드에서 한 답을 적은 진행 사건(`progressed`, payload `{[key]: 값, atMs}`) 중 가장 최근 것. 같은 답을 다시 눌렀는지 알아보는 데 쓴다. */
   async lastAnswerRecord(errandId: string, key: string): Promise<{ value: string; atMs: number } | null> {
     const rows = (await this.repo.eventsOf(errandId)).filter((r) => r.type === "progressed");

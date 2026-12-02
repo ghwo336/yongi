@@ -42,6 +42,7 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
   let svc: ErrandActionsService;
   let jobs: { register: ReturnType<typeof vi.fn>; enqueue: ReturnType<typeof vi.fn> };
   const refund = { answerAsk: vi.fn(), answerRefundCheck: vi.fn() };
+  const callsFake = { answersOf: vi.fn() };
   const users = { walletOf: async () => WALLET, isServerPaused: async () => false, get: async () => ({ yongiName: "꽃용이" }) };
 
   beforeAll(async () => {
@@ -58,7 +59,8 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     errands = new ErrandsService(new ErrandsRepository(t.db), events);
     const consent = new ConsentService(new ConsentRepository(t.db), testConfig(), clock, jobs as unknown as JobsService);
     cards = new CardsService(consent, users as never, clock);
-    svc = new ErrandActionsService(errands, cards, consent, {} as never, {} as never, connectors, users as never, {} as never, jobs as unknown as JobsService, {} as never, events, clock, refund as never);
+    svc = new ErrandActionsService(errands, cards, consent, {} as never, callsFake as never, connectors, users as never, {} as never, jobs as unknown as JobsService, {} as never, events, clock, refund as never);
+    events.on(EVENTS.errandChanged, (e: { errandId: string; to: string }) => svc.onCallErrandChanged(e));
     @Module({ controllers: [ErrandActionsController], providers: [{ provide: ErrandActionsService, useValue: svc }] })
     class TestModule {}
     app = await startApp({ imports: [TestModule, fakeSessionModule({ tok: authUser(userId, WALLET) })] });
@@ -154,12 +156,12 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     const offer = await connectors.getOffer(userId, "reservation-mock", cand.offerRef);
     const startAtMs = offer.options?.find((o) => o.startAtMs !== undefined)?.startAtMs;
     if (startAtMs === undefined) throw new Error("시각이 없다");
-    const params = { kind: "reservation" as const, startAtMs, partySize: 4 };
-    const e = await errands.create({ userId, kind: "reservation", serviceId: "reservation-mock", quote: { quoteParams: params } });
+    const e = await errands.create({ userId, kind: "reservation", source: "server" });
     await errands.applyEvent(e.id, { type: "planning_started", source: "server" });
     await errands.applyEvent(e.id, { type: "info_asked", source: "server" });
     const card = cards.reserveOptions({ errandId: e.id, areaText: "강남역 근처", candidates: [{ id: cand.offerRef, shopName: "강남 화로", whenText: "화요일 저녁 7시", seatText: "4명 자리 있음", depositAokrw: 20_000n * 10n ** 18n }] });
-    await errands.setLastCard(e.id, card);
+    const pick = { partySize: 4, candidates: [{ id: cand.offerRef, shopName: "강남 화로", serviceId: "reservation-mock", offerRef: cand.offerRef, startAtMs }] };
+    await svc.issueReserveOptions(userId, e.id, card, pick);
     return { e, cand, card };
   }
 
@@ -198,7 +200,20 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     expect(got).toEqual([{ userId, errandId: e.id, answer: { text: "두 개요" } }]);
   });
 
-  it("전화로 확인한 뒤 예약 잇기: planning 예약에 자리 보류와 보증금 확인 카드(토큰)가 나오고, 다시 부르면 같은 카드. 예약이 아니거나 planning이 아니면 거절", async () => {
+  it("issueReserveOptions: 이 심부름의 후보 카드만 받는다 (남의 심부름, 다른 심부름의 카드, 문맥에 없는 후보는 거절)", async () => {
+    const { e, cand, card } = await optionsErrand();
+    expect((await errands.get(userId, e.id)).lastCard).toEqual(card);
+    const other = await errands.create({ userId, kind: "reservation" });
+    await errands.applyEvent(other.id, { type: "planning_started", source: "server" });
+    await errands.applyEvent(other.id, { type: "info_asked", source: "server" });
+    await expect(svc.issueReserveOptions(userId, other.id, card)).rejects.toMatchObject({ code: "VALIDATION" });
+    const bad = { ...card, errandId: other.id, options: card.options?.map((o) => ({ ...o, id: "없는 후보" })) };
+    await expect(svc.issueReserveOptions(userId, other.id, bad, { partySize: 4, candidates: [{ id: cand.offerRef, shopName: "x", serviceId: "reservation-mock", offerRef: cand.offerRef, startAtMs: 1 }] })).rejects.toMatchObject({ code: "VALIDATION" });
+    const stranger = await insertUser(t.db);
+    await expect(svc.issueReserveOptions(stranger, e.id, card)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  async function planningParent() {
     const found = await connectors.search(userId, { kind: "reservation", query: "강남 화로", constraints: { date: "2026-12-08" } });
     const cand = found[0];
     if (cand === undefined) throw new Error("후보가 없다");
@@ -211,17 +226,55 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
       searchOfferRef: cand.offerRef, quoteParams: params, payeeLabel: "강남 화로 (예약 서비스)",
       lines: q.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(), amountAokrw: l.amountAokrw.toString() })),
     };
-    const e = await errands.create({ userId, kind: "reservation", serviceId: "reservation-mock", amountAokrw: q.amountAokrw, quote: stored });
-    await errands.applyEvent(e.id, { type: "planning_started", source: "server" });
-    const out = await svc.draftReservationAfterCall(userId, e.id);
+    const parent = await errands.create({ userId, kind: "reservation", serviceId: "reservation-mock", amountAokrw: q.amountAokrw, quote: stored });
+    await errands.applyEvent(parent.id, { type: "planning_started", source: "server" });
+    const call = await errands.create({ userId, kind: "call_shop", parentId: parent.id });
+    await errands.applyEvent(call.id, { type: "planning_started", source: "server" });
+    await errands.applyEvent(call.id, { type: "card_issued", source: "server" });
+    return { parent, call, q };
+  }
+
+  it("전화로 확인한 뒤 예약 잇기: 자리 답이 있으면 다시 견적, 보류, 보증금 확인 카드(토큰). 다시 부르면 같은 카드", async () => {
+    const { parent, call } = await planningParent();
+    callsFake.answersOf.mockResolvedValue({ q1: "네, 자리 있어요" });
+    const out = await svc.draftReservationAfterCall(userId, parent.id);
     if (out === undefined) throw new Error("카드가 없다");
     ConfirmCardSchema.parse(out.card);
-    expect(out.card).toMatchObject({ action: "pay", errandId: e.id });
+    expect(callsFake.answersOf).toHaveBeenCalledWith(call.id);
+    expect(out.card).toMatchObject({ action: "pay", errandId: parent.id });
     expect(out.card.consentToken).toBeTruthy();
-    expect((await errands.get(userId, e.id)).status).toBe("awaiting_confirm");
-    expect(await connectors.status(userId, "reservation-mock", e.id)).toMatchObject({ substep: "held" });
-    expect((await svc.draftReservationAfterCall(userId, e.id))?.card).toEqual(out.card);
+    expect(await connectors.status(userId, "reservation-mock", parent.id)).toMatchObject({ substep: "held" });
+    expect((await svc.draftReservationAfterCall(userId, parent.id))?.card).toEqual(out.card);
     const order = await errands.create({ userId, kind: "order" });
     await expect(svc.draftReservationAfterCall(userId, order.id)).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
+  it("자리 답이 없거나 없다는 답이면 카드를 내지 않고 예약을 접는다 (통화가 끝났다는 것만으로는 자리 확인이 아니다)", async () => {
+    for (const answers of [{}, { q1: "죄송하지만 그 시간은 자리 없어요" }]) {
+      const { parent } = await planningParent();
+      callsFake.answersOf.mockResolvedValue(answers);
+      expect(await svc.draftReservationAfterCall(userId, parent.id)).toBeUndefined();
+      expect((await errands.get(userId, parent.id)).status).toBe("cancelled");
+      expect(published.filter((p) => p.type === "confirm_card" && p.card.errandId === parent.id)).toHaveLength(0);
+    }
+  });
+
+  it("전화 확인 카드를 안 누르면(기다림 시간 뒤 작업) 예약과 전화 카드를 접는다. 전화가 걸리는 중이면 그대로", async () => {
+    const idle = await planningParent();
+    expect(await svc.expireCallParent(idle.parent.id)).toBe(true);
+    expect((await errands.get(userId, idle.parent.id)).status).toBe("cancelled");
+    expect((await errands.get(userId, idle.call.id)).status).toBe("cancelled");
+
+    const live = await planningParent();
+    await errands.applyEvent(live.call.id, { type: "consent_used", source: "user" });
+    expect(await svc.expireCallParent(live.parent.id)).toBe(false);
+    expect((await errands.get(userId, live.parent.id)).status).toBe("planning");
+  });
+
+  it("전화 카드에서 그만둘래를 누르면 그 전화를 기다리던 예약도 접힌다", async () => {
+    const { parent, call } = await planningParent();
+    await svc.decline(userId, call.id);
+    expect((await errands.get(userId, call.id)).status).toBe("cancelled");
+    expect((await errands.get(userId, parent.id)).status).toBe("cancelled");
   });
 });

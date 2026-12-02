@@ -71,11 +71,14 @@ export const StoredQuoteSchema = z.object({
 export type StoredQuote = z.infer<typeof StoredQuoteSchema>;
 
 /**
- * 예약 후보를 묻는 심부름(`needs_info`, 후보 카드가 `lastCard`)의 `quote_json`: 후보를 고른 뒤 견적을 받는 데 쓰는 검색 문맥.
- * 후보 카드의 옵션 id가 연결의 검색 후보 id(offerRef)다. 서비스는 심부름의 `serviceId`.
+ * 예약 후보를 묻는 심부름(`needs_info`, 후보 카드가 `lastCard`)의 `quote_json`: 후보를 고른 뒤 견적을 받는 데 쓰는 검색 문맥 (agent의 search_services가 적는다).
+ * 후보마다 서비스, 검색 후보 id(offerRef), 시각이 있고 인원은 하나다. 후보 카드의 옵션 id가 후보의 `id`다.
  */
 export const ReservePickContextSchema = z.object({
-  quoteParams: z.object({ kind: z.literal("reservation"), startAtMs: z.number().int().positive(), partySize: z.number().int().min(1) }),
+  pick: z.object({
+    partySize: z.number().int().min(1),
+    candidates: z.array(z.object({ id: z.string().min(1), shopName: z.string(), serviceId: z.string().min(1), offerRef: z.string().min(1), startAtMs: z.number().int().positive() })).min(1),
+  }),
 });
 
 /**
