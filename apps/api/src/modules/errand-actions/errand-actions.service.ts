@@ -31,6 +31,10 @@ import type { ConnectorCalls, PortQuote, PortStatus } from "./connector-port";
 
 /** 돈이 나가는 심부름 종류 (확인 카드 하나가 결제 하나). 중고 구매(buy)는 market이 맡는다. */
 const PAYMENT_KINDS: readonly ErrandKind[] = ["order", "reservation", "subscription_charge", "train"];
+/** 결제를 확인하고 판정하는 길을 타는 종류: 중고 구매(buy, serviceId market)가 더해진다. 중고는 연결(connector)이 없어 견적 다시 확인, 접수, 진행 읽기를 하지 않는다. */
+const PAY_CONFIRM_KINDS: readonly ErrandKind[] = [...PAYMENT_KINDS, "buy"];
+/** 중고 거래의 서비스 id (연결 없음, 에스크로 서비스). 구매 심부름은 이 id로 만든다. */
+const MARKET_SERVICE_ID = "market";
 /** 사용자가 카드에서 그만둘 수 있는 상태 (이동표 `declined`). */
 const DECLINABLE = ["draft", "needs_info", "planning", "awaiting_confirm", "blocked", "failed"] as const;
 
@@ -220,6 +224,8 @@ export class ErrandActionsService implements OnModuleInit {
     if (errand.kind === "call_shop" || errand.kind === "call_refund") return this.calls.confirmAndStart(userId, errandId, body);
     const startPlan = this.startPlanOf(errand);
     if (startPlan !== undefined) return this.confirmSubscriptionStart(errand, startPlan, body);
+    // 돈 없는 확인(action peer): 판매 심부름, 아직 성사 전인 구매 심부름(구하기 초안). 성사 뒤 구매자 결제 카드(견적이 있다)는 아래 결제 길
+    if (errand.kind === "sell" || (errand.kind === "buy" && !this.isMarketPay(errand))) return this.confirmPeer(errand, body);
     const quote = this.payableQuote(errand);
     if (await this.users.isServerPaused(userId)) throw new AppError("SERVICE_UNAVAILABLE", "서버 멈춤이라 결제를 시작하지 않는다");
     if (errand.status !== "awaiting_confirm" && errand.status !== "running" && errand.status !== "failed" && errand.status !== "blocked") throw new AppError("CONSENT_INVALID", "지금은 확인할 수 없는 상태다");
@@ -228,7 +234,8 @@ export class ErrandActionsService implements OnModuleInit {
       await this.consent.consume(body.consentToken, { userId, errandId, payloadHash: this.cards.payloadHash(errand, "pay"), action: "pay" });
     } catch (e) {
       if (e instanceof AppError && e.code === "CONSENT_USED") return this.replayConfirm(errand, quote);
-      if (e instanceof AppError && e.code === "CONSENT_EXPIRED" && (errand.status === "awaiting_confirm" || errand.status === "failed")) return this.freshCard(errand, quote, null, "expired");
+      // 중고 결제 카드는 성사 제안과 함께 market이 만든다 (새 카드도 market 몫): 일반 새 카드를 대신 만들지 않는다
+      if (e instanceof AppError && e.code === "CONSENT_EXPIRED" && errand.serviceId !== MARKET_SERVICE_ID && (errand.status === "awaiting_confirm" || errand.status === "failed")) return this.freshCard(errand, quote, null, "expired");
       throw e;
     }
     // 토큰이 이번에 쓰였다. 상태가 awaiting_confirm이 아니면 쓰이지 않은 토큰이 아직 살아 있던 이상한 경우다.
@@ -250,8 +257,9 @@ export class ErrandActionsService implements OnModuleInit {
    * 견적 다시 확인, 잔액, dry run, 서명 지시 (확인 토큰 검사는 이미 끝났다). 심부름은 `awaiting_confirm`이거나, 서명을 취소한 뒤 같은 카드를 다시 누른 `failed`다.
    */
   private async confirmPay(errand: ErrandRecord, stored: StoredQuote): Promise<ConfirmResponse> {
-    const calls = this.connectorCalls();
     const serviceId = errand.serviceId ?? "";
+    if (serviceId === MARKET_SERVICE_ID) return this.confirmMarketPay(errand, stored, serviceId);
+    const calls = this.connectorCalls();
     // 2. 견적 다시 확인: 금액과 줄이 같으면 카드의 견적과 해시를 그대로 쓴다 (사용자가 서명할 해시는 카드의 것이다).
     //    연결의 견적 해시에는 만료 시각이 들어 있어 다시 불러올 때마다 달라진다: 해시로 견주면 늘 새 카드가 된다.
     let fresh: PortQuote;
@@ -267,7 +275,22 @@ export class ErrandActionsService implements OnModuleInit {
     } catch (e) {
       return this.quoteFailed(errand, stored, e);
     }
-    // 3, 4. 잔액, dry run
+    return this.preflightAndSign(errand, stored, serviceId);
+  }
+
+  /**
+   * 중고 구매자 결제: 연결이 없어 견적을 다시 받지 않는다. 대신 카드에 보인 값(견적의 금액, 해시)이 심부름에 적힌 금액과 같은지 본다
+   * (성사 가격은 market이 정한 MarketTerms의 값이다). 해시가 MarketTerms의 것과 같은지는 체인이 결제 때 같은 해시를 기록해 판정에서 다시 맞춘다.
+   */
+  private async confirmMarketPay(errand: ErrandRecord, stored: StoredQuote, serviceId: string): Promise<ConfirmResponse> {
+    if (errand.amountAokrw === null || errand.amountAokrw !== BigInt(stored.amountAokrw) || !/^0x[0-9a-fA-F]{64}$/.test(stored.quoteHash)) {
+      throw new AppError("INTERNAL", "중고 결제 견적의 금액이나 해시가 심부름과 다르다");
+    }
+    return this.preflightAndSign(errand, stored, serviceId);
+  }
+
+  /** 3, 4. 잔액, dry run, 서명 지시 (연결 견적 확인 뒤, 중고는 바로). */
+  private async preflightAndSign(errand: ErrandRecord, stored: StoredQuote, serviceId: string): Promise<ConfirmResponse> {
     const wallet = await this.users.walletOf(errand.userId);
     const pay = this.payInput(errand, stored, wallet);
     const pre = await this.payment.preflight(pay);
@@ -687,6 +710,8 @@ export class ErrandActionsService implements OnModuleInit {
    */
   private async afterPaid(errand: ErrandRecord, stored: StoredQuote, wallet: Address, judged: Extract<Judgement, { outcome: "confirmed" }>, firstApply: boolean): Promise<void> {
     await this.saveReceipt(errand, stored, wallet, judged);
+    // 중고 결제: 접수할 연결이 없다. market이 `paid` 사건(errand.changed)을 보고 에스크로를 연다
+    if (errand.serviceId === MARKET_SERVICE_ID) return;
     if (errand.status === "done") {
       if (firstApply) await this.finish(errand);
       return;
@@ -807,7 +832,7 @@ export class ErrandActionsService implements OnModuleInit {
   /** 연결의 진행을 읽어 상태와 진행 카드를 맞춘다 (작업, 목 진행 사건이 부른다). 같은 단계는 두 번 적용하지 않는다. */
   async pollStatus(errandId: string): Promise<void> {
     const errand = await this.errands.find(errandId);
-    if (errand === null || errand.status !== "waiting_external" || errand.substep === null || errand.substep === "placing" || errand.substep === "cancel_requested") return;
+    if (errand === null || errand.serviceId === MARKET_SERVICE_ID || errand.status !== "waiting_external" || errand.substep === null || errand.substep === "placing" || errand.substep === "cancel_requested") return;
     const status = await this.connectorCalls().status(errand.userId, errand.serviceId ?? "", errand.id);
     if (status.substep !== undefined && status.substep !== errand.substep) {
       await this.errands.applyEvent(errand.id, { type: "progressed", source: "server", substep: status.substep });
@@ -838,7 +863,8 @@ export class ErrandActionsService implements OnModuleInit {
       this.logger.warn("체인 로그에 해당하는 심부름이 없다 (" + errandId + ")");
       return;
     }
-    if (!PAYMENT_KINDS.includes(errand.kind)) return; // 중고 구매 결제는 market이 맡는다
+    // 중고 구매 결제도 같은 판정 길이다 (paid, refunded를 적용하면 market이 errand.changed로 이어 받는다). 구하기 초안(견적 없음)에는 결제가 없다
+    if (!PAY_CONFIRM_KINDS.includes(errand.kind) || (errand.kind === "buy" && !this.isMarketPay(errand))) return;
     if (kind === "refunded") {
       await this.settleRefund(errand, ((await this.errands.lastPayload(errand.id, "cancel_requested"))?.["reason"] as RefundReason | undefined) ?? "user");
       return;
@@ -1114,6 +1140,41 @@ export class ErrandActionsService implements OnModuleInit {
   }
 
   /**
+   * 돈 없는 확인 (action peer): 매물 올리기, 구하기 걸기, "이대로 팔래". 토큰은 `cards.peerPayloadHash(심부름, market.peerRef)`에 묶여 있다.
+   * 같은 토큰을 다시 누르면 첫 결과(done)를 다시 준다. 돈도 전화도 없다.
+   */
+  private async confirmPeer(errand: ErrandRecord, body: { consentToken: string }): Promise<ConfirmResponse> {
+    const ref = await this.market.peerRef(errand.id);
+    try {
+      await this.consent.consume(body.consentToken, { userId: errand.userId, errandId: errand.id, payloadHash: this.cards.peerPayloadHash(errand, ref), action: "peer" });
+    } catch (e) {
+      if (e instanceof AppError && e.code === "CONSENT_USED") return { next: "done" };
+      throw e;
+    }
+    await this.market.confirmPeer(errand.id);
+    return { next: "done" };
+  }
+
+  /** 구매 심부름이 성사 뒤 결제 카드 단계인가 (견적이 있고 중고 서비스). 구하기 초안은 견적이 없다. */
+  private isMarketPay(errand: ErrandRecord): boolean {
+    return errand.kind === "buy" && errand.serviceId === MARKET_SERVICE_ID && StoredQuoteSchema.safeParse(errand.quote).success;
+  }
+
+  /** 중고 심부름 만들기 (판매: sell, 구매: buy는 serviceId `market`). 초안 카드는 market.draftCard가 만들고 `issueMarketDraft`로 싣는다. */
+  async createMarketErrand(userId: string, kind: "sell" | "buy"): Promise<ErrandRecord> {
+    if (await this.users.isServerPaused(userId)) throw new AppError("SERVICE_UNAVAILABLE", "서버 멈춤이라 카드를 만들지 않는다");
+    const created = await this.errands.create({ userId, kind, ...(kind === "buy" ? { serviceId: MARKET_SERVICE_ID } : {}) });
+    await this.errands.applyEvent(created.id, { type: "planning_started", source: "server" });
+    return this.mustGet(created.id);
+  }
+
+  /** market의 초안 카드(매물, 구하기)를 낸다: 심부름을 확인 기다림으로 옮기고 마지막 카드로 남긴다 (확인은 이 상태에서만 받는다). */
+  async issueMarketDraft(errandId: string, card: ConfirmCard): Promise<void> {
+    await this.errands.applyEvent(errandId, { type: "card_issued", source: "server" });
+    await this.errands.setLastCard(errandId, card);
+  }
+
+  /**
    * `POST /errands/:id/decline`: 돈이 나가기 전 심부름을 그만둔다. 서명 창이 열려 있을 수 있는 심부름은 그만둘 수 없다:
    * 그만뒀는데 사용자가 승인하면 돈이 나가기 때문이다 (파우치에는 요청을 거두는 호출이 없다). 체인에 결제가 이미 있어도 그만둘 수 없다 (판정이 먼저).
    */
@@ -1126,6 +1187,12 @@ export class ErrandActionsService implements OnModuleInit {
     }
     if (!(DECLINABLE as readonly string[]).includes(errand.status)) throw new AppError("VALIDATION", "지금은 그만둘 수 없다 (" + errand.status + ")");
     await this.assertNothingInFlight(errand);
+    if (errand.kind === "sell" || errand.kind === "buy") {
+      // 성사 제안에 "안 팔래", "안 살래": 거래를 접고 양쪽을 다시 연다 (market이 이 심부름도 다시 연다). 거래가 없으면 그냥 그만둔다 (초안 그만두기)
+      await this.market.decline(errandId);
+      const after = await this.mustGet(errandId);
+      if (after.status !== errand.status || after.substep !== errand.substep) return { errand: this.cards.view(after) };
+    }
     await this.errands.applyEvent(errandId, { type: "declined", source: "user" });
     return { errand: this.cards.view(await this.mustGet(errandId)) };
   }
@@ -1343,10 +1410,11 @@ export class ErrandActionsService implements OnModuleInit {
 
   /** 결제할 수 있는 심부름인지와 견적을 확인한다 (견적에 연결의 offerRef가 없으면 다시 확인할 수 없어 거절한다). */
   private payableQuote(errand: ErrandRecord): StoredQuote {
-    if (!PAYMENT_KINDS.includes(errand.kind)) throw new AppError("SERVICE_UNAVAILABLE", "이 종류의 확인은 이 길로 처리하지 않는다: " + errand.kind);
+    if (!PAY_CONFIRM_KINDS.includes(errand.kind) || (errand.kind === "buy" && errand.serviceId !== MARKET_SERVICE_ID)) throw new AppError("SERVICE_UNAVAILABLE", "이 종류의 확인은 이 길로 처리하지 않는다: " + errand.kind);
     const parsed = StoredQuoteSchema.safeParse(errand.quote);
     if (!parsed.success || errand.serviceId === null) throw new AppError("INTERNAL", "심부름에 견적이나 서비스가 없다");
-    if (parsed.data.offerRef === undefined) throw new AppError("INTERNAL", "견적에 offerRef가 없다: 연결의 견적 값을 그대로 옮겨 적어야 견적을 다시 확인할 수 있다");
+    // 중고는 연결의 offerRef가 없다 (견적은 market의 MarketTerms)
+    if (parsed.data.offerRef === undefined && errand.serviceId !== MARKET_SERVICE_ID) throw new AppError("INTERNAL", "견적에 offerRef가 없다: 연결의 견적 값을 그대로 옮겨 적어야 견적을 다시 확인할 수 있다");
     return parsed.data;
   }
 
