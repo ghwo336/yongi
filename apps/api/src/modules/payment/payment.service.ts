@@ -237,6 +237,40 @@ export class PaymentService {
     }
   }
 
+  /** 이 지갑의 서비스 한도와 사용량 (체인 값, 읽기만). */
+  async serviceStatus(wallet: Address, serviceId: ServiceId | string): ReturnType<ChainReader["router"]["serviceStatus"]> {
+    return this.chain.router.serviceStatus(wallet, serviceId as ServiceId);
+  }
+
+  /**
+   * 서비스 한도를 정하는 서명 지시 (`setServiceLimit`, 길 NA). 구독 시작 카드의 "정하고 시작"이 쓴다 (perms의 한도 서명과 같은 호출).
+   * 호출 인자는 서버가 계획에서 채우고 사용자가 지갑에서 승인해야 바뀐다 (서버는 한도를 쓰지 못한다).
+   */
+  async buildServiceLimitSign(input: {
+    serviceId: ServiceId | string;
+    enabled: boolean;
+    perTxCap: bigint;
+    periodLimit: bigint;
+    windowSec: number;
+    expiresAtMs: number;
+    idempotencyKey: string;
+    title: string;
+    summary: FactLine[];
+    walletId?: string;
+    appId?: string;
+  }): Promise<SignStep> {
+    const call = {
+      to: this.chain.routerAddress(),
+      value: 0n,
+      data: encodeFunctionData({
+        abi: ERRAND_ROUTER_ABI,
+        functionName: "setServiceLimit",
+        args: [onchainServiceId(input.serviceId), input.enabled, input.perTxCap, input.periodLimit, BigInt(input.windowSec), BigInt(Math.floor(input.expiresAtMs / 1000))],
+      }),
+    };
+    return this.buildSign(call, { idempotencyKey: input.idempotencyKey, title: input.title, summary: input.summary, ...(input.walletId === undefined ? {} : { walletId: input.walletId }), ...(input.appId === undefined ? {} : { appId: input.appId }) });
+  }
+
   /** 결제 기록에 적힌 받는 곳 (환불 영수증의 "보낸 곳"). 체인 읽기. */
   async payeeOf(errandRef: Hex): Promise<Address> {
     return (await this.chain.router.payment(errandRef)).payee;
