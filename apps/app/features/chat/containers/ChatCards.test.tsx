@@ -2,6 +2,7 @@ import { Keyboard } from "react-native";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { PouchiError } from "@yongi/pouchi-native";
 import type { ConfirmCard, StoredChatEvent } from "@yongi/shared";
+import type { MockHandler } from "../../../testing/mock-api";
 import { renderChatHarness, item } from "../../../testing/chat";
 import { emitRemove, mockRouter, pressAndroidBack, resetRouter } from "../../../testing/router";
 import { useOnlineStore } from "../../net/use-online";
@@ -211,7 +212,7 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
 
   describe("서명 화면이 닫히는 길 (스스로, 쓸기, 안드로이드 뒤로, 끝난 뒤)", () => {
     const CANCEL_LINE = "파우치에서 취소했어요. 다시 누르면 이어서 해요";
-    async function openSign(handlers: Record<string, never | { body?: unknown; status?: number }> = {}) {
+    async function openSign(handlers: Record<string, MockHandler> = {}) {
       const view = await renderChatHarness(<Screen />, {
         history: history(payCard),
         handlers: { "POST /api/errands/e1/confirm": { body: signStep("req-1") }, ...handlers },
@@ -256,6 +257,27 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
       await act(async () => pressAndroidBack());
       await waitFor(() => expect(screen.getByText(CANCEL_LINE)).toBeTruthy());
       expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    });
+
+    it("응답을 못 받아 쥔 결과는 이어지면 같은 키로 다시 묻고, 닫는다 (끊김 뒤 이어짐)", async () => {
+      let attempts = 0;
+      const { app } = await openSign({
+        "POST /api/errands/e1/confirm/complete": () => {
+          attempts += 1;
+          if (attempts <= 2) throw new TypeError("network lost"); // 응답을 두 번 못 받는다
+          return { body: { errand: errandView } };
+        },
+      });
+      app.pouchi.queueSign("approved");
+      await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
+      await waitFor(() => expect(attempts).toBe(2));
+      expect(mockRouter.back).not.toHaveBeenCalled();
+      await act(async () => useOnlineStore.setState({ online: false }));
+      expect(screen.getByRole("button", { name: "파우치 다시 열기" })).toBeDisabled();
+      await act(async () => useOnlineStore.setState({ online: true }));
+      await waitFor(() => expect(attempts).toBe(3));
+      await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+      expect(app.pouchi.calls.sign).toHaveLength(1); // 창을 새로 열지 않는다
     });
 
     it("승인 결과를 쥔 채 뒤로: 취소 줄이 아니다. 닫고 같은 키로 한 번 더 물으며 카드는 서버 판정을 기다린다 (C2)", async () => {

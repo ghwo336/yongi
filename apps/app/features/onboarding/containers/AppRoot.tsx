@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import { useConnectivityWatch } from "../../net/use-online";
 import { ServicesProvider, useServices } from "../../../lib/services";
 import type { AppServices } from "../../../lib/services";
 import { GateContainer } from "./GateContainer";
@@ -31,6 +32,7 @@ function SessionReady({ children }: { children: ReactNode }) {
 
 /** 루트 틀의 알맹이: 서비스, 쿼리 캐시, 세션 읽기, 테마, 문지기. `_layout.tsx`가 `<Stack />`을 children으로 넣는다. */
 export function AppRoot({ services, queryClient, children }: { services: AppServices; queryClient: QueryClient; children: ReactNode }) {
+  useConnectivityWatch();
   return (
     <ServicesProvider services={services}>
       <QueryClientProvider client={queryClient}>

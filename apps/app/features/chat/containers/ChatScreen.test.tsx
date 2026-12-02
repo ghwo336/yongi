@@ -1,10 +1,12 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type { ChatHistoryItem, StoredChatEvent } from "@yongi/shared";
 import { SseHttpError } from "../../../lib/sse";
 import type { SseFrame, SseRequest, SseTransport } from "../../../lib/sse";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
 import { resetSendMessageState } from "../hooks/use-send-message";
+import { useOnlineStore } from "../../net/use-online";
+import { OfflineBannerContainer } from "./OfflineBannerContainer";
 import { useDraftStore } from "../store/draft-store";
 import { ChatHeaderContainer } from "./ChatHeaderContainer";
 import { ChatThreadContainer } from "./ChatThreadContainer";
@@ -18,6 +20,7 @@ function Screen() {
   return (
     <>
       <ChatHeaderContainer />
+      <OfflineBannerContainer />
       <ChatThreadContainer />
       <ComposerContainer />
     </>
@@ -47,6 +50,7 @@ async function renderChat(options: { history?: (since: string | undefined) => Ch
 }
 
 beforeEach(() => {
+  useOnlineStore.setState({ online: true });
   useDraftStore.setState({ draft: "" });
 });
 
@@ -140,6 +144,28 @@ describe("Home (대화 화면)", () => {
     await waitFor(() => expect(screen.getByText("내일 점심도 늘 먹던 걸로")).toBeTruthy());
     expect(useDraftStore.getState().draft).toBe("");
     expect(requests.filter((r) => r.method === "POST")).toHaveLength(1);
+  });
+
+  it("끊기면 대화 위에 띠가 나타나고, 이어지면 내려간다 (보드 글)", async () => {
+    await renderChat();
+    await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
+    expect(screen.queryByTestId("banner")).toBeNull();
+    await act(async () => useOnlineStore.setState({ online: false }));
+    expect(screen.getByText("인터넷이 끊겼어요. 다시 연결되면 이어서 할게용.")).toBeTruthy();
+    await act(async () => useOnlineStore.setState({ online: true }));
+    expect(screen.queryByTestId("banner")).toBeNull();
+  });
+
+  it("끊긴 동안은 보내지 않고 글은 입력칸에 남는다 (쌓아 두었다가 나중에 보내지 않는다)", async () => {
+    const { requests } = await renderChat();
+    await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
+    useOnlineStore.setState({ online: false });
+    await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "예약해 줘");
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    expect(requests.filter((r) => r.method === "POST")).toHaveLength(0);
+    expect(useDraftStore.getState().draft).toBe("예약해 줘");
+    await act(async () => useOnlineStore.setState({ online: true }));
+    expect(requests.filter((r) => r.method === "POST")).toHaveLength(0);
   });
 
   it("공백만 있으면 보내지 않는다", async () => {
