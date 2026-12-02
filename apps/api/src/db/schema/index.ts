@@ -12,3 +12,4 @@ export * from "./notifications";
 export * from "./peer";
 export * from "./sessions";
 export * from "./users";
+export * from "./subscriptions";

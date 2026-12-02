@@ -69,15 +69,17 @@ export function useSendMessage() {
       };
       const controller = new AbortController();
       controllers.current.add(controller);
+      let contextErrandId: string | undefined;
       try {
         // 상세에서 "말하기"로 왔으면 다음 메시지 하나에만 그 심부름을 붙이고 지운다 (conversation.md "맥락 붙여 보내기")
-        const contextErrandId = useDraftStore.getState().contextErrandId;
-        if (contextErrandId !== undefined) useDraftStore.getState().setContextErrandId(undefined);
+        // 보내기가 서버에 닿을 때까지는 지우지 않는다 (실패하면 다시 보낼 때도 붙는다)
+        contextErrandId = useDraftStore.getState().contextErrandId;
         const request = api.streamRequest(API_ROUTES.chatMessages, {
           body: { text, clientMessageId, ...(contextErrandId !== undefined ? { contextErrandId } : {}) },
           idempotencyKey: clientMessageId,
         });
         await sse({ ...request, signal: controller.signal }, onFrame);
+        if (contextErrandId !== undefined && useDraftStore.getState().contextErrandId === contextErrandId) useDraftStore.getState().setContextErrandId(undefined);
         batcher.flushNow();
         dispatch({ type: "draftClear" });
         return true;

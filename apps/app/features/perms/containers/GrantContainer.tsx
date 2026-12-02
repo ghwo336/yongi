@@ -32,10 +32,14 @@ export function GrantContainer({ serviceId }: { serviceId: string }) {
   const sending = useRef(false);
   const user = me.data?.user;
 
+  const closeRef = useRef<() => void>(() => undefined);
+  const { release } = useBackAction(() => closeRef.current());
   const close = (): void => {
-    if (!sending.current) router.back();
+    if (sending.current) return;
+    release(); // 스스로 닫을 때는 먼저 막기를 푼다 (안 그러면 자기 뒤로가 다시 막힌다)
+    router.back();
   };
-  useBackAction(close);
+  closeRef.current = close;
 
   const approve = async (): Promise<void> => {
     if (sending.current || id === undefined) return;

@@ -63,7 +63,8 @@ export const TRANSITIONS: Readonly<Record<ErrandEventType, TransitionRule | null
     to: ({ kind, event }) => (kind === "call_refund" && event.substep === "refund_pending" ? "waiting_external" : "done"),
     substep: ({ event }) => event.substep ?? null,
   },
-  external_done: { from: ["waiting_external"], to: "done" },
+  // 구독 시작 카드(결제 아님)는 한도 서명이 체인에서 확인되면 `running`에서 바로 끝난다 (payload.subscriptionStart)
+  external_done: { from: ["waiting_external", "running"], when: (c) => c.from === "waiting_external" || (c.kind === "subscription_charge" && c.event.payload?.["subscriptionStart"] === true), to: "done" },
   market_opened: { from: ["awaiting_confirm"], when: isMarket, to: "waiting_external", substep: ({ kind }) => marketBase(kind) },
   market_agreed: { from: ["awaiting_confirm"], when: isMarket, to: "waiting_external", substep: () => "deal_pending_pay" },
   market_reopened: { from: ["awaiting_confirm", "waiting_external"], when: isMarket, to: "waiting_external", substep: ({ kind }) => marketBase(kind) },

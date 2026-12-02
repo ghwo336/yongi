@@ -1,4 +1,5 @@
 // design: Receipt.dc.html 2026-11-30b
+// design: RefundReceipt.dc.html 2026-11-30b
 import { useLocalSearchParams } from "expo-router";
 import { ReceiptContainer } from "../../../features/errands/containers/ReceiptContainer";
 

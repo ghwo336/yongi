@@ -1,8 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { AppError } from "@yongi/shared";
 import type { AppRoute, CardAction, ConfirmCard } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useCallback } from "react";
+import { Keyboard } from "react-native";
 import { useServices } from "../../../lib/services";
 import { useCancel, useConfirm, useDecline, usePausePrepare, useRate, useResume } from "../../errands/hooks/use-errand-actions";
 import { useOnlineStore } from "../../net/use-online";
@@ -20,8 +20,12 @@ const CALLS_SERVER: ReadonlySet<CardAction["do"]> = new Set(["confirm", "decline
 
 export const callsServer = (action: CardAction): boolean => CALLS_SERVER.has(action.do);
 
+/** 화면이 있는 목적지 (AVAILABLE_TABS처럼, 화면이 생기는 단계에서 더한다). 나머지는 눌러도 열지 않는다 */
+const ROUTES_WITH_SCREEN: ReadonlySet<AppRoute> = new Set<AppRoute>(["me/topup", "errands/[id]", "grant/[serviceId]"]);
+
 /** `open`의 `to`를 expo-router 경로와 칸 값으로 (structure.md "대화 카드" 표). 동적 칸이 있는데 `id`가 없으면 열지 않는다 (서버 버그). */
 export function routeFor(to: AppRoute, id: string | undefined): { pathname: string; params?: Record<string, string> } | undefined {
+  if (!ROUTES_WITH_SCREEN.has(to)) return undefined;
   const slot = /\[([A-Za-z]+)\]/.exec(to)?.[1];
   if (slot === undefined) return { pathname: "/" + to };
   if (id === undefined || id === "") return undefined;
@@ -53,6 +57,7 @@ export function useCardAction(errandId: string) {
       const state = queryClient.getQueryData<ChatState>(chatKey) ?? emptyChatState;
       if (state.busy !== undefined) return; // 두 번 눌러도 한 번, 다른 버튼이 진행 중이면 못 누른다
       if (CALLS_SERVER.has(action.do) && !useOnlineStore.getState().online) return;
+      if (action.do !== "focus") Keyboard.dismiss(); // 카드를 누르면 키보드는 내린다
       const base = { key: press.cardKey, errandId, button: press.button, label: press.label };
       const end = (outcome: "used" | "expired" | "live" | "keep"): void => dispatch({ type: "pressEnd", key: press.cardKey, outcome });
 
@@ -60,9 +65,10 @@ export function useCardAction(errandId: string) {
         case "focus":
           return; // 카드는 살아 있다. 입력칸 초점은 Composer가 초점 신호를 받는 prop이 생기면 잇는다
         case "open": {
-          dispatch({ type: "pressed", ...base, busy: false });
           const target = routeFor(action.to, action.id);
-          if (target) router.push(target as Parameters<typeof router.push>[0]);
+          if (target === undefined) return; // 화면이 아직 없거나 칸 값이 없다: 눌린 글을 남기지 않는다
+          dispatch({ type: "pressed", ...base, busy: false });
+          router.push(target as Parameters<typeof router.push>[0]);
           return;
         }
         case "send":
@@ -81,7 +87,6 @@ export function useCardAction(errandId: string) {
               case "sign": {
                 // 서명 창 동안 이 버튼은 busy로 남고, 결과는 sign 화면이 대화 상태에 알린다
                 useSignStore.getState().begin({ step: result.step, complete: { kind: "errand", errandId } });
-                useSignStore.getState().markOpened(errandId);
                 router.push("/sign");
                 return;
               }
@@ -103,9 +108,9 @@ export function useCardAction(errandId: string) {
                 end("used");
                 return;
             }
-          } catch (error) {
+          } catch {
             // 서버가 오류로 답했거나 응답을 두 번 못 받았다: 카드는 그대로, 자동으로 다시 하지 않는다
-            if (error instanceof Error) end("live");
+            end("live"); // 오류 종류와 상관없이 busy는 푼다
             return;
           }
           return;
@@ -161,9 +166,9 @@ export function useCardAction(errandId: string) {
             const step = await pausePrepare(false);
             useSignStore.getState().begin({ step, complete: { kind: "pause", errandId } });
             router.push("/sign");
-          } catch (error) {
+          } catch {
             // POUCHI_BUSY 같은 거절은 sign 화면을 열지 않고 카드를 그대로 둔다 (pouchi-sign.md)
-            if (error instanceof AppError || error instanceof Error) end("live");
+            end("live");
           }
           return;
         }

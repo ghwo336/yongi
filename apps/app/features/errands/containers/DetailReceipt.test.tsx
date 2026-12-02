@@ -3,7 +3,7 @@ import type { ConfirmCard } from "@yongi/shared";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { ME } from "../../../testing/chat";
 import type { MockHandler } from "../../../testing/mock-api";
-import { mockRouter, resetRouter } from "../../../testing/router";
+import { emitRemove, mockRouter, pressAndroidBack, resetRouter } from "../../../testing/router";
 import { useDraftStore } from "../../chat/store/draft-store";
 import { useOnlineStore } from "../../net/use-online";
 import { CancelSheetContainer } from "./CancelSheetContainer";
@@ -136,6 +136,11 @@ describe("영수증 (Receipt, RefundReceipt)", () => {
     await waitFor(() => expect(screen.getByText("+20,000원")).toBeTruthy());
     expect(screen.getByText("강남 화로 보증금 돌려받음")).toBeTruthy();
     expect(screen.getByText("0x2c9e…7f31")).toBeTruthy();
+    // 보드 글: 라벨은 "마루 체인이 확인한 환불", 줄 이름은 "보낸 곳" (결제는 "보낸 지갑")
+    expect(screen.getByText("마루 체인이 확인한 환불")).toBeTruthy();
+    expect(screen.queryByText("마루 체인이 확인한 영수증")).toBeNull();
+    expect(screen.getByText("보낸 곳")).toBeTruthy();
+    expect(screen.queryByText("보낸 지갑")).toBeNull();
   });
 
   it("상세와 같은 캐시: 읽는 중에도 틀(뒤로, 영수증 제목)은 그대로, 실패는 다시 시도", async () => {
@@ -182,6 +187,36 @@ describe("취소 시트 (Cancel)", () => {
     await fireEvent.press(screen.getByRole("button", { name: "그대로 둘래" }));
     expect(mockRouter.back).toHaveBeenCalled();
     expect(app.mockApi.count("POST /api/errands/e1/cancel")).toBe(0);
+  });
+
+  it("취소하기: 진동 impact light, 연달아 두 번 눌러도 한 번, 닫기는 한 번만", async () => {
+    const { app } = await renderIt(<CancelSheetContainer id="e1" />, { body: {} }, { "POST /api/errands/e1/cancel/prepare": { body: { card } }, "POST /api/errands/e1/cancel": { body: { errand } } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "취소하기" })).not.toBeDisabled());
+    const button = screen.getByRole("button", { name: "취소하기" });
+    await fireEvent.press(button);
+    await fireEvent.press(button);
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+    expect(app.mockApi.count("POST /api/errands/e1/cancel")).toBe(1);
+    expect(app.haptics.impactLight).toHaveBeenCalledTimes(1);
+  });
+
+  it("카드 전에도 버튼 글은 보드 글 (빈 글 없음)", async () => {
+    await renderIt(<CancelSheetContainer id="e1" />, { body: {} }, { "POST /api/errands/e1/cancel/prepare": () => new Promise(() => undefined) });
+    expect(screen.getByRole("button", { name: "취소하기" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "그대로 둘래" })).toBeTruthy();
+  });
+
+  it("쓸기와 안드로이드 뒤로로 닫힌다 (한 번만)", async () => {
+    await renderIt(<CancelSheetContainer id="e1" />, { body: {} }, { "POST /api/errands/e1/cancel/prepare": { body: { card } } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "취소하기" })).toBeTruthy());
+    await act(async () => void emitRemove("GO_BACK"));
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  });
+
+  it("안드로이드 뒤로로도 닫힌다 (한 번만)", async () => {
+    await renderIt(<CancelSheetContainer id="e1" />, { body: {} }, { "POST /api/errands/e1/cancel/prepare": { body: { card } } });
+    await act(async () => pressAndroidBack());
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
   });
 
   it("카드를 못 받으면 글 없이 취소하기는 계속 비활성", async () => {

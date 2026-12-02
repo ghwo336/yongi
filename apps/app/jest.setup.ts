@@ -19,3 +19,6 @@ jest.mock("react-native-reanimated", () => {
     withTiming: (toValue: unknown) => toValue,
   };
 });
+
+// 기기 네트워크 상태는 jest에 없다. netinfo가 주는 목(항상 연결됨)을 쓴다. 끊김 시험은 useOnlineStore를 직접 바꾼다.
+jest.mock("@react-native-community/netinfo", () => jest.requireActual("@react-native-community/netinfo/jest/netinfo-mock.js"));

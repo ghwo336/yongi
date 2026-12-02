@@ -1,24 +1,21 @@
 import type { ConfirmCard, FactLine } from "@yongi/shared";
-import { formatKstDate, formatWon, kstWeekdayName, withParticle } from "@yongi/shared";
+import { AppError, formatKstDate, formatWon, kstWeekdayName, withParticle } from "@yongi/shared";
 
 /**
  * 예약 카드 글 (Main, ReserveOptions, ReserveNoSeat 보드 글 그대로). 숫자와 이름은 서버가 연결의 검색, 견적 결과에서 받아 넣는다 (LLM 글이 들어가지 않는다).
  */
 
-/** 시간대 이름. 보드에는 "저녁"(19시)과 "저녁 7시 30분"만 있다: 나머지 시간대 이름은 보드에 없어 고른 값이다 (18시부터 저녁, 12시부터 오후, 그 앞은 오전). */
-function dayPart(hour: number): string {
-  if (hour >= 18) return "저녁";
-  if (hour >= 12) return "오후";
-  return "오전";
-}
-
-/** "12월 4일 금요일 저녁 7시", 30분이면 "저녁 7시 30분" (Main, ReserveNoSeat 보드의 모양). KST. */
+/**
+ * 시간 글: "12월 4일 금요일 저녁 7시", 30분이면 "저녁 7시 30분" (Main, ReserveNoSeat 보드의 모양). KST.
+ * 보드에 있는 시간대 이름은 "저녁"(19시)뿐이다: 18시 이후만 "저녁"을 붙이고, 나머지는 시간대 이름 없이 시각만 24시간으로 쓴다 (없는 글을 지어내지 않는다).
+ */
 export function reservationWhenText(startAtMs: number): string {
   const kst = new Date(startAtMs + 9 * 3_600_000);
   const hour = kst.getUTCHours();
   const minute = kst.getUTCMinutes();
-  const hour12 = hour % 12 === 0 ? 12 : hour % 12;
-  return formatKstDate(startAtMs) + " " + kstWeekdayName(startAtMs) + "요일 " + dayPart(hour) + " " + String(hour12) + "시" + (minute === 0 ? "" : " " + String(minute) + "분");
+  const evening = hour >= 18;
+  const shown = evening ? (hour % 12 === 0 ? 12 : hour % 12) : hour;
+  return formatKstDate(startAtMs) + " " + kstWeekdayName(startAtMs) + "요일 " + (evening ? "저녁 " : "") + String(shown) + "시" + (minute === 0 ? "" : " " + String(minute) + "분");
 }
 
 /** 예약 확인 카드 (Main 보드): 가게, 날짜와 시간과 인원, 보증금. 취소 기한 줄은 보드에 없다. */
@@ -45,14 +42,17 @@ export type ReserveCandidate = { id: string; shopName: string; whenText: string;
 
 /** 후보 목록 카드 (ReserveOptions 보드): 토큰 없음, 돈은 아직 안 나간다. 고르면 `pick`, 줄 글은 "{가게}로 해 줘". */
 export function reserveOptionsCard(input: { errandId: string; areaText: string; candidates: readonly ReserveCandidate[] }): ConfirmCard {
+  // 보증금 0원 가게는 고를 수 없게 뺀다: 0원 결제는 ErrandRouter가 되돌려서 아직 열리지 않았다 (Q-69, 보기만 하는 줄은 보드에 없다). 호출한 쪽이 뺀 것을 알려야 한다
+  const candidates = input.candidates.filter((c) => c.depositAokrw > 0n);
+  if (candidates.length === 0) throw new AppError("VALIDATION", "고를 수 있는 후보가 없다 (보증금 0원 가게는 아직 열리지 않았다, Q-69)");
   return {
     errandId: input.errandId,
     action: "none",
     variant: "suggest",
-    say: input.areaText + " " + countText(input.candidates.length) + " 찾았어용. 어디로 할까용?",
+    say: input.areaText + " " + countText(candidates.length) + " 찾았어용. 어디로 할까용?",
     lines: [],
     notes: [],
-    options: input.candidates.map((c) => ({
+    options: candidates.map((c) => ({
       id: c.id,
       icon: "reserve" as const,
       title: c.shopName,
@@ -74,7 +74,7 @@ export function reserveNoSeatCard(input: { errandId: string; wantedHourText: str
     errandId: input.errandId,
     action: "pay",
     variant: "pay",
-    say: withParticle(input.wantedHourText, "은/는") + " 자리가 없고 " + input.altHourText + "은 돼용. " + withParticle(input.altHourText, "으로/로") + " 잡을까용?",
+    say: withParticle(input.wantedHourText, "은/는") + " 자리가 없고 " + withParticle(input.altHourText, "은/는") + " 돼용. " + withParticle(input.altHourText, "으로/로") + " 잡을까용?",
     lines: [
       { label: "시간", value: reservationWhenText(input.altStartAtMs) },
       { label: "인원", value: String(input.partySize) + "명", divider: false },
