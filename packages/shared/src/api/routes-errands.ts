@@ -67,7 +67,7 @@ export const ConfirmCompleteResponseSchema = z.union([
 ]);
 
 export const AnswerBodySchema = z.union([
-  z.object({ optionId: z.string().min(1) }),
+  z.object({ optionId: z.string().min(1), questionId: z.string().min(1).optional() }),
   z.object({ text: z.string().min(1) }),
 ]);
 
