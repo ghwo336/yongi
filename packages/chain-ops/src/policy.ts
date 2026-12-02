@@ -68,8 +68,13 @@ export function payPolicySet(config: ChainConfig): PolicySet {
  * 전체 교체 규칙 (pcl-policies.md): 현재 값을 읽고 전체 배열을 다시 만든다. 같은 선택자의 항목만 우리 것으로 바꾸고 나머지는 둔다.
  * 빈 선택자 정책은 만들지 않는다 (모든 호출에 걸린다).
  */
+export function isEmptySelector(p: PolicySet): boolean {
+  return p.selector === "0x";
+}
+
 export function mergePolicies(current: readonly PolicySet[], ours: PolicySet): PolicySet[] {
-  if (ours.selector === "0x") throw new Error("빈 셀렉터 정책은 만들지 않는다 (운영자 함수까지 걸린다)");
+  if (isEmptySelector(ours)) throw new Error("빈 셀렉터 정책은 만들지 않는다 (운영자 함수까지 걸린다)");
+  if (current.some(isEmptySelector)) throw new Error("이미 걸린 정책에 빈 셀렉터 정책이 있다 (모든 호출에 걸린다). 유지한 채 전체 교체하지 않는다");
   const kept = current.filter((p) => p.selector.toLowerCase() !== ours.selector.toLowerCase());
   return [...kept, ours];
 }

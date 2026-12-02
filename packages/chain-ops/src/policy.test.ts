@@ -74,6 +74,12 @@ describe("전체 교체 규칙", () => {
   it("빈 셀렉터 정책은 거절한다", () => {
     expect(() => mergePolicies([], { ...ours, selector: "0x" })).toThrow(/빈 셀렉터/);
   });
+
+  it("이미 걸린 정책에 빈 셀렉터가 있으면 유지한 채 합치지 않는다", () => {
+    const empty: PolicySet = { templateId: "VOLUME_POLICY", policy: "0x1234", selector: "0x" };
+    expect(() => mergePolicies([empty], ours)).toThrow(/빈 셀렉터 정책이 있다/);
+    expect(() => desiredConfig(TESTNET, PROXY, ADMIN, [empty])).toThrow(/빈 셀렉터/);
+  });
 });
 
 describe("차이", () => {

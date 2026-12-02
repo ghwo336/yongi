@@ -9,7 +9,7 @@ import { defaultDeploymentsDir, readDeployment, writeDeployment } from "./deploy
 import type { Prompts } from "./guards";
 import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, SecretRedactor, assertKeySourceAllowed, redactingIo, resolveRpc, ttyPrompts } from "./guards";
 import { iPclAbi } from "./pcl-abi";
-import { desiredConfig, describePayPolicy, diffPolicies, formatDiff, hasChanges, payPolicySet, policyHash } from "./policy";
+import { desiredConfig, describePayPolicy, diffPolicies, formatDiff, hasChanges, isEmptySelector, payPolicySet, policyHash } from "./policy";
 import type { PolicySet } from "./policy";
 
 type Stored = { _contract: Address; admin: Address; policies: readonly PolicySet[] };
@@ -24,7 +24,8 @@ export async function runPolicyCli(argv: readonly string[], env: Readonly<Record
   const rio = redactingIo(io, redactor);
   const log = (line: string): void => rio.out(line);
   try {
-    const flags = parseCommonFlags(argv, { safeFlag: "check", extra: ["deployment-dir"] });
+    const flags = parseCommonFlags(argv, { safeFlag: "check", extra: ["deployment-dir"], bool: ["drop-empty-selector"] });
+    if (flags.operator !== undefined && !isAddress(flags.operator)) throw new GuardError("--operator 는 주소(0x + 40자리)여야 한다");
     const config = getChainConfig(resolveProfile(flags.profile));
     if (flags.mode === "run") assertRunConfirmed("policy", config, env);
     const rpc = resolveRpc(flags.rpc, config);
@@ -43,22 +44,40 @@ export async function runPolicyCli(argv: readonly string[], env: Readonly<Record
     const current = await read();
     const admin: Address = current.admin !== zeroAddress ? current.admin : flags.operator !== undefined && isAddress(flags.operator) ? getAddress(flags.operator) : zeroAddress;
     if (admin === zeroAddress) throw new GuardError("현재 정책 admin을 읽지 못했다 (--operator <주소>를 줘야 한다)");
-    const wanted = desiredConfig(config, proxy, admin, current.policies);
+    // 빈 셀렉터 정책은 모든 호출에 걸린다 (운영자 함수 포함). 전체 교체에 실어 유지하지 않는다: 보이고, --run은 사람이 --drop-empty-selector 를 줘야 지운다
+    const empties = current.policies.filter(isEmptySelector);
+    const wanted = desiredConfig(config, proxy, admin, current.policies.filter((p) => !isEmptySelector(p)));
     const diff = diffPolicies(current.policies, wanted.policies);
+    const currentHash = policyHash({ _contract: current._contract === zeroAddress ? proxy : current._contract, admin, policies: current.policies });
 
     log("== PCL 정책 " + (flags.mode === "run" ? "--run: 적용한다" : "--check: 보지만 보내지 않는다") + " ==");
     log("프록시: " + proxy + " / 정책 admin: " + admin);
-    log("현재 정책 해시: " + policyHash({ _contract: current._contract === zeroAddress ? proxy : current._contract, admin, policies: current.policies }));
+    log("현재 정책 해시(체인): " + currentHash);
+    const recorded = deployment.policyHash;
+    const hashDrift = recorded !== undefined && recorded.toLowerCase() !== currentHash.toLowerCase();
+    if (recorded === undefined) log("배포 파일 정책 해시: (없다)");
+    else log("배포 파일 정책 해시: " + recorded + (hashDrift ? " <- 체인과 다르다 (누가 바꿨거나 파일이 낡았다)" : " (체인과 같다)"));
+    if (empties.length > 0) {
+      log("경고: 빈 셀렉터 정책 " + String(empties.length) + "개가 이미 걸려 있다 (모든 호출에 걸린다, 운영자 함수 포함). 전체 교체에 실어 유지하지 않는다.");
+    }
     for (const line of describePayPolicy(config, payPolicySet(config))) log("원하는 값: " + line);
     for (const line of formatDiff(diff)) log(line);
 
     if (flags.mode === "dry-run") {
-      if (!hasChanges(diff)) {
+      if (!hasChanges(diff) && !hashDrift) {
         log("차이 없음.");
         return 0;
       }
+      if (!hasChanges(diff) && hashDrift) {
+        log("정책 값은 원하는 값과 같지만 체인의 정책 해시가 배포 파일 기록과 다르다 (admin이나 컨트랙트 주소가 바뀌었는지 사람이 확인한 뒤 배포 파일을 고친다).");
+        return 3;
+      }
       log("차이가 있다. 적용하려면 --run (확인 환경 변수 필요).");
       return 3;
+    }
+
+    if (empties.length > 0 && flags.bools["drop-empty-selector"] !== true) {
+      throw new GuardError("빈 셀렉터 정책이 걸려 있다. 유지하지 않고 전체 교체하면 지워진다: 지우려면 사람이 확인한 뒤 --drop-empty-selector 를 같이 준다 (아무것도 보내지 않았다)");
     }
 
     if (!hasChanges(diff)) {
