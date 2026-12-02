@@ -39,6 +39,7 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
   let errands: ErrandsService;
   let cards: CardsService;
   let connectors: ConnectorsService;
+  let svc: ErrandActionsService;
   let jobs: { register: ReturnType<typeof vi.fn>; enqueue: ReturnType<typeof vi.fn> };
   const refund = { answerAsk: vi.fn(), answerRefundCheck: vi.fn() };
   const users = { walletOf: async () => WALLET, isServerPaused: async () => false, get: async () => ({ yongiName: "꽃용이" }) };
@@ -57,7 +58,7 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     errands = new ErrandsService(new ErrandsRepository(t.db), events);
     const consent = new ConsentService(new ConsentRepository(t.db), testConfig(), clock, jobs as unknown as JobsService);
     cards = new CardsService(consent, users as never, clock);
-    const svc = new ErrandActionsService(errands, cards, consent, {} as never, {} as never, connectors, users as never, {} as never, jobs as unknown as JobsService, {} as never, events, clock, refund as never);
+    svc = new ErrandActionsService(errands, cards, consent, {} as never, {} as never, connectors, users as never, {} as never, jobs as unknown as JobsService, {} as never, events, clock, refund as never);
     @Module({ controllers: [ErrandActionsController], providers: [{ provide: ErrandActionsService, useValue: svc }] })
     class TestModule {}
     app = await startApp({ imports: [TestModule, fakeSessionModule({ tok: authUser(userId, WALLET) })] });
@@ -195,5 +196,32 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     const ok = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { text: "두 개요" } });
     expect(ok.data.errand.status).toBe("planning");
     expect(got).toEqual([{ userId, errandId: e.id, answer: { text: "두 개요" } }]);
+  });
+
+  it("전화로 확인한 뒤 예약 잇기: planning 예약에 자리 보류와 보증금 확인 카드(토큰)가 나오고, 다시 부르면 같은 카드. 예약이 아니거나 planning이 아니면 거절", async () => {
+    const found = await connectors.search(userId, { kind: "reservation", query: "강남 화로", constraints: { date: "2026-12-08" } });
+    const cand = found[0];
+    if (cand === undefined) throw new Error("후보가 없다");
+    const offer = await connectors.getOffer(userId, "reservation-mock", cand.offerRef);
+    const startAtMs = offer.options?.find((o) => o.startAtMs !== undefined)?.startAtMs ?? 0;
+    const params = { kind: "reservation" as const, startAtMs, partySize: 4 };
+    const q = await connectors.quote(userId, "reservation-mock", cand.offerRef, params);
+    const stored = {
+      title: "강남 화로 보증금", serviceName: "예약 서비스", amountAokrw: q.amountAokrw.toString(), quoteHash: q.quoteHash, expiresAtMs: q.expiresAtMs, offerRef: q.offerRef,
+      searchOfferRef: cand.offerRef, quoteParams: params, payeeLabel: "강남 화로 (예약 서비스)",
+      lines: q.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(), amountAokrw: l.amountAokrw.toString() })),
+    };
+    const e = await errands.create({ userId, kind: "reservation", serviceId: "reservation-mock", amountAokrw: q.amountAokrw, quote: stored });
+    await errands.applyEvent(e.id, { type: "planning_started", source: "server" });
+    const out = await svc.draftReservationAfterCall(userId, e.id);
+    if (out === undefined) throw new Error("카드가 없다");
+    ConfirmCardSchema.parse(out.card);
+    expect(out.card).toMatchObject({ action: "pay", errandId: e.id });
+    expect(out.card.consentToken).toBeTruthy();
+    expect((await errands.get(userId, e.id)).status).toBe("awaiting_confirm");
+    expect(await connectors.status(userId, "reservation-mock", e.id)).toMatchObject({ substep: "held" });
+    expect((await svc.draftReservationAfterCall(userId, e.id))?.card).toEqual(out.card);
+    const order = await errands.create({ userId, kind: "order" });
+    await expect(svc.draftReservationAfterCall(userId, order.id)).rejects.toMatchObject({ code: "VALIDATION" });
   });
 });

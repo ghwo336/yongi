@@ -174,6 +174,30 @@ export class ErrandActionsService implements OnModuleInit {
     return { kind: "card", errand: await this.mustGet(created.id), card };
   }
 
+  /**
+   * 전화로 자리를 확인한 가게의 예약을 잇는다 (확인하는 전화가 `completed`로 끝난 뒤, agent의 follow-ups가 부른다): 예약 심부름(`planning`)에 자리 보류와 보증금 확인 카드를 낸다.
+   * 가게는 전화로 확인됐으므로 `call_required`로 다시 보내지 않는다. 확인된 시간은 예약 심부름의 견적(원한 시간)이다: 통화 요약에는 시간 칸이 따로 없고 물음의 답은 글이라 쓰지 않는다 (위키 확인 필요).
+   * 카드는 호출한 쪽이 대화에 싣는다. 이미 카드가 나갔으면(`awaiting_confirm`) 같은 카드를 다시 준다. 보류가 안 되면(자리가 그새 찼다) 실패로 두고 undefined.
+   */
+  async draftReservationAfterCall(userId: string, errandId: string): Promise<{ card: ConfirmCard } | undefined> {
+    const errand = await this.errands.get(userId, errandId);
+    if (errand.kind !== "reservation") throw new AppError("VALIDATION", "예약이 아니다");
+    if (errand.status === "awaiting_confirm") {
+      const last = ConfirmCardSchema.safeParse(errand.lastCard);
+      return last.success ? { card: last.data } : undefined;
+    }
+    if (errand.status !== "planning") throw new AppError("VALIDATION", "지금은 이어갈 수 없다 (" + errand.status + ")");
+    if (await this.users.isServerPaused(userId)) throw new AppError("SERVICE_UNAVAILABLE", "서버 멈춤이라 카드를 만들지 않는다");
+    const stored = this.payableQuote(errand);
+    try {
+      await this.holdSeat(errand, stored);
+    } catch (e) {
+      await this.errands.applyEvent(errand.id, { type: "failed", source: "server", code: codeOf(e) });
+      return undefined;
+    }
+    return { card: await this.issueCard(errand.id) };
+  }
+
   /** 대안 시간의 예약 심부름 (원한 시간에 자리가 없을 때): 같은 초안 길(보류, 카드)로 ReserveNoSeat 모양의 확인 카드를 낸다. 시간 글("7시", "7시 반")은 호출한 쪽이 검색 결과에서 만든다. */
   async draftReservationAlternative(input: DraftInput & { noSeat: { wantedHourText: string; altHourText: string } }): Promise<{ kind: "card"; errand: ErrandRecord; card: ConfirmCard } | { kind: "call_required" | "no_seat"; errand: ErrandRecord }> {
     return this.draftReservation({ ...input, quote: { ...input.quote, noSeat: input.noSeat } });
