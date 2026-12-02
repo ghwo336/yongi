@@ -26,7 +26,7 @@ type Registration = { prevent: boolean; callback?: PreventCallback };
 const registrations = new Set<Registration>();
 
 /** 화면이 앞에 있는가 (useFocusEffect 시험용). 기본은 앞. */
-export const focus = { focused: true };
+export const focus: { focused: boolean; segments: string[] } = { focused: true, segments: ["(tabs)"] };
 
 /** 화면을 지우는 동작(GO_BACK, POP, REPLACE 등)이 오면: 막고 있는 화면에 막은 동작을 알린다. 막혔는지와 이어서 하라는 `repeat` 호출을 돌려준다. */
 export function emitRemove(actionType: string): { blocked: boolean; repeat: jest.Mock } {
@@ -62,6 +62,7 @@ export const routerMock = {
       ref.current.prevent = false;
     }, []);
   },
+  useSegments: () => focus.segments,
   useFocusEffect: (effect: () => void | (() => void)) => {
     useEffect(() => (focus.focused ? effect() : undefined), [effect]);
   },
@@ -76,6 +77,7 @@ export function resetRouter(): void {
   installRouterBehavior();
   registrations.clear();
   focus.focused = true;
+  focus.segments = ["(tabs)"];
   installBackSpy();
 }
 

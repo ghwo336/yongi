@@ -20,6 +20,7 @@ async function renderAlerts(handlers: Record<string, MockHandler> = {}, granted 
   const app = createTestApp({ handlers: { "GET /api/me": { body: ME }, "GET /api/notifications/settings": { body: settings }, ...handlers } });
   app.push.isGranted.mockResolvedValue(granted);
   const view = await renderWithApp(<AlertsContainer />, app, { me: ME });
+  await act(async () => undefined); // 기기 권한 읽기가 끝나 상태가 들어온 뒤에 시험이 시작되게 (act 밖 갱신 경고 방지)
   return { app, ...view };
 }
 

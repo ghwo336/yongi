@@ -1,5 +1,6 @@
 import { Tabs } from "expo-router";
 import { ChatTabBarContainer } from "../../features/chat/containers/ChatTabBarContainer";
+import { useTabsBack } from "../../features/layout/use-tabs-back";
 import { useErrandSync } from "../../features/chat/hooks/use-errand-sync";
 import { useResultHaptics } from "../../features/chat/hooks/use-result-haptics";
 
@@ -11,6 +12,7 @@ const TAB_OF = (route: string | undefined): TabKey => (Object.keys(ROUTE_OF) as 
 export default function TabsLayout() {
   useResultHaptics();
   useErrandSync();
+  useTabsBack();
   return (
     <Tabs
       tabBar={(props) => (
