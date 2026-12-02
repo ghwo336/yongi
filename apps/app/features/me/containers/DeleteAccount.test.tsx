@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { ME } from "../../../testing/chat";
 import type { MockHandler } from "../../../testing/mock-api";
-import { emitRemove, mockRouter, resetRouter } from "../../../testing/router";
+import { emitRemove, mockRouter, pressAndroidBack, resetRouter } from "../../../testing/router";
 import { useOnlineStore } from "../../net/use-online";
 import { SignContainer } from "../../sign/containers/SignContainer";
 import { useSignStore } from "../../sign/sign-store";
@@ -94,5 +94,40 @@ describe("계정 지우기 (DeleteAccount)", () => {
     useOnlineStore.setState({ online: false });
     await renderIt();
     await waitFor(() => expect(screen.getByRole("button", { name: "계정 지우기" })).toBeDisabled());
+  });
+});
+
+describe("계정 지우기: 결과를 쥐고 뒤로 (delete-account.md)", () => {
+  it("응답을 못 받은 채 뒤로: 같은 키로 다시 묻고, 지워졌으면 Start로 replace (쌓인 화면 버림)", async () => {
+    let attempts = 0;
+    const { app } = await renderIt({
+      "POST /api/me/delete/prepare": { body: step },
+      "DELETE /api/me": () => {
+        attempts += 1;
+        if (attempts <= 1) throw new TypeError("network lost");
+        return { status: 204 };
+      },
+    });
+    await fireEvent.press(screen.getByRole("button", { name: "계정 지우기" }));
+    await waitFor(() => expect(attempts).toBe(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "파우치 다시 열기" })).not.toBeDisabled());
+    await act(async () => void emitRemove("GO_BACK"));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/start"));
+    expect(app.mockApi.count("DELETE /api/me")).toBe(2);
+  });
+
+  it("다시 물었는데 실패하면 지우기 화면으로 돌아온다 (Start로 가지 않는다)", async () => {
+    const { app } = await renderIt({
+      "POST /api/me/delete/prepare": { body: step },
+      "DELETE /api/me": () => {
+        throw new TypeError("network lost");
+      },
+    });
+    await fireEvent.press(screen.getByRole("button", { name: "계정 지우기" }));
+    await waitFor(() => expect(app.mockApi.count("DELETE /api/me")).toBe(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "파우치 다시 열기" })).not.toBeDisabled());
+    await act(async () => pressAndroidBack()); // 맨 위 화면(서명)만 받는다
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+    expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 });

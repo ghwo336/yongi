@@ -20,6 +20,7 @@ async function renderAlerts(handlers: Record<string, MockHandler> = {}, granted 
   const app = createTestApp({ handlers: { "GET /api/me": { body: ME }, "GET /api/notifications/settings": { body: settings }, ...handlers } });
   app.push.isGranted.mockResolvedValue(granted);
   const view = await renderWithApp(<AlertsContainer />, app, { me: ME });
+  await act(async () => undefined); // 기기 권한 읽기가 끝나 상태가 들어온 뒤에 시험이 시작되게 (act 밖 갱신 경고 방지)
   return { app, ...view };
 }
 
@@ -49,6 +50,18 @@ describe("알림 설정 (Alerts)", () => {
     await fireEvent.press(screen.getByRole("switch", { name: /다녀왔을 때/ }));
     await waitFor(() => expect(app.mockApi.count("PATCH /api/notifications/settings")).toBe(1));
     await waitFor(() => expect(screen.getByRole("switch", { name: /다녀왔을 때/ })).toBeChecked());
+  });
+
+  it("한 줄이 실패해도 그 사이 바꾼 다른 줄은 그대로 둔다 (실패한 줄만 되돌림)", async () => {
+    const { app } = await renderAlerts({
+      "PATCH /api/notifications/settings": ({ body }) => ((body as { done?: boolean }).done !== undefined ? { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } : { body: settings }),
+    });
+    await waitFor(() => expect(screen.getByRole("switch", { name: /다녀왔을 때/ })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("switch", { name: /다녀왔을 때/ })); // 실패할 줄
+    await fireEvent.press(screen.getByRole("switch", { name: /못 갔을 때/ })); // 성공할 줄
+    await waitFor(() => expect(app.mockApi.count("PATCH /api/notifications/settings")).toBe(2));
+    await waitFor(() => expect(screen.getByRole("switch", { name: /다녀왔을 때/ })).toBeChecked());
+    expect(screen.getByRole("switch", { name: /못 갔을 때/ })).not.toBeChecked();
   });
 
   it("같은 줄을 빨리 두 번 누르면 진행 중이 끝난 뒤 마지막 값만 한 번 더", async () => {
@@ -100,6 +113,19 @@ describe("알림 설정, 기기 알림 꺼짐 (AlertsOff)", () => {
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/push/token")?.body).toEqual({ token: "push-token", platform: "ios" });
     expect(app.push.openSettings).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByText("기기 설정에서 알림이 꺼져 있어요")).toBeNull());
+  });
+
+  it("처음부터 켜져 있으면 앞으로 올 때 토큰을 다시 등록하지 않는다 (꺼져 있다 처음 켜졌을 때만)", async () => {
+    let change: ((state: string) => void) | undefined;
+    jest.spyOn(AppState, "addEventListener").mockImplementation((_name, listener) => {
+      change = listener as (state: string) => void;
+      return { remove: () => undefined } as ReturnType<typeof AppState.addEventListener>;
+    });
+    const { app } = await renderAlerts({ "POST /api/push/token": { status: 204 } }, true);
+    await waitFor(() => expect(screen.getByText("가게가 받았을 때")).toBeTruthy());
+    await act(async () => change?.("active"));
+    await act(async () => change?.("active"));
+    expect(app.mockApi.count("POST /api/push/token")).toBe(0);
   });
 
   it("설정에서 켜고 앱으로 돌아오면 모양이 바뀌고 토큰을 등록한다", async () => {

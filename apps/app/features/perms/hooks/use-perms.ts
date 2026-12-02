@@ -20,7 +20,7 @@ export function usePermsPrepare() {
   const { api } = useServices();
   return useCallback(
     async (serviceId: ServiceId, body: { enabled?: boolean } = { enabled: true }) => {
-      const operation = "perms-prepare:" + serviceId;
+      const operation = "perms-prepare:" + serviceId + ":" + JSON.stringify(body); // 다른 내용(켜기, 끄기)은 다른 키
       const key = idempotencyKeyFor(operation);
       try {
         const result = await askAgainOnceOnNetworkError(() => api.call(API_ROUTES.permsPrepare, { params: { serviceId }, body, idempotencyKey: key }));

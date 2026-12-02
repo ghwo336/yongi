@@ -1,0 +1,102 @@
+import { Divider, FactNote, KvRow, MarketRow, Panel, SectionLabel, SegmentTabs, TopBar, VerifiedMark, YongiNotice, color } from "@yongi/ui";
+import type { DealView, ListingView, WantView } from "@yongi/shared";
+import { useRouter } from "expo-router";
+import { Fragment, useState } from "react";
+import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import type { ReactNode } from "react";
+import { myMarket as copy, market as marketCopy } from "../../../copy/Market";
+import { fill } from "../../../lib/fill";
+import { ReadState } from "../../layout/ReadState";
+import { useMe } from "../../me/hooks/use-me";
+import { useMarketMine, useReputation } from "../hooks/use-market";
+
+type TabKey = (typeof copy.tabs)[number]["key"];
+type Row = { key: string; errandId: string; photo?: { url: string }; title: string; sub: string; status: { label: string; tone: "muted" | "accent" | "danger" } };
+
+const listingRow = (listing: ListingView): Row => ({
+  key: "l" + listing.id,
+  errandId: listing.errandId,
+  ...(listing.photos[0] ? { photo: { url: listing.photos[0].url } } : {}),
+  title: listing.title,
+  sub: fill(copy.priceTemplate, { price: listing.priceShown }),
+  status: { label: copy.status[listing.status], tone: listing.status === "matched" ? "accent" : "muted" },
+});
+const wantRow = (want: WantView): Row => ({ key: "w" + want.id, errandId: want.errandId, title: want.summary, sub: want.conditions.join(", "), status: { label: copy.status[want.status], tone: want.status === "matched" ? "accent" : "muted" } });
+const dealRow = (deal: DealView): Row => ({
+  key: "d" + deal.id,
+  errandId: deal.listing.errandId,
+  ...(deal.listing.photos[0] ? { photo: { url: deal.listing.photos[0].url } } : {}),
+  title: deal.listing.title,
+  sub: deal.price !== undefined ? fill(copy.priceTemplate, { price: deal.price }) : "",
+  status: { label: copy.status[deal.listing.status], tone: "muted" },
+});
+
+/**
+ * 내 중고 거래 (my-market.md): 파는 중, 구하는 중, 끝난 거래 탭과 내 평판. 행 글은 서버 글(제목, 보여 줄 가격)이고 상태 글만 copy 표.
+ * 행을 누르면 그 심부름 상세. 당기면 세 목록과 평판을 다시 읽는다. 한계 가격은 어디에도 없다 (서버가 주지 않는다).
+ */
+export function MyMarketContainer() {
+  const router = useRouter();
+  const me = useMe();
+  const mine = useMarketMine();
+  const reputation = useReputation();
+  const [tab, setTab] = useState<TabKey>("selling");
+  const species = me.data?.user.species;
+  const data = mine.data;
+  const rep = reputation.data;
+  const query = {
+    isPending: mine.isPending || reputation.isPending,
+    isError: mine.isError || reputation.isError,
+    isFetching: mine.isFetching || reputation.isFetching,
+    refetch: () => Promise.all([mine.refetch(), reputation.refetch()]),
+  };
+
+  const rows = (): Row[] => {
+    if (!data) return [];
+    if (tab === "selling") return data.listings.filter((l) => l.status === "listed" || l.status === "matched" || l.status === "draft").map(listingRow);
+    if (tab === "wanting") return data.wants.filter((w) => w.status === "wanting" || w.status === "matched" || w.status === "draft").map(wantRow);
+    return [...data.deals.filter((d) => d.status === "released" || d.status === "refunded" || d.status === "failed").map(dealRow), ...data.listings.filter((l) => l.status === "withdrawn" || l.status === "sold").map(listingRow), ...data.wants.filter((w) => w.status === "withdrawn" || w.status === "bought").map(wantRow)];
+  };
+
+  const list = rows();
+  const body = (): ReactNode => (
+    <ScrollView testID="my-market-scroll" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={query.isFetching && !query.isPending} onRefresh={() => void query.refetch()} />}>
+      {list.length === 0 && species ? (
+        <YongiNotice species={species} title={copy.empty} desc={copy.emptyHint} />
+      ) : (
+        list.map((row, index) => (
+          <Fragment key={row.key}>
+            {index > 0 ? <Divider /> : null}
+            <MarketRow {...(row.photo ? { photo: row.photo } : {})} title={row.title} sub={row.sub} status={row.status} onPress={() => router.push({ pathname: "/errands/[id]", params: { id: row.errandId } })} />
+          </Fragment>
+        ))
+      )}
+      {rep ? (
+        <Panel tone="surface">
+          <SectionLabel tone="muted" text={copy.reputation} />
+          <KvRow label={copy.deals} value={fill(copy.countTemplate, { n: String(rep.deals) })} />
+          <KvRow label={copy.stars} value={rep.stars === null ? copy.noStars : String(rep.stars)} />
+          <KvRow label={copy.noShows} value={fill(copy.countTemplate, { n: String(rep.noShows) })} />
+          {rep.verified ? <VerifiedMark label={marketCopy.verified} /> : null}
+        </Panel>
+      ) : null}
+      <FactNote icon="lock" tone="muted" size={12} text={copy.note} />
+    </ScrollView>
+  );
+
+  return (
+    <View style={styles.screen}>
+      <TopBar title={copy.title} backLabel={copy.back} onBack={() => router.back()} />
+      <SegmentTabs items={[...copy.tabs]} active={tab} onChange={(key) => setTab(key as TabKey)} />
+      <ReadState query={query} hasData={data !== undefined && rep !== undefined}>
+        {body()}
+      </ReadState>
+    </View>
+  );
+}
+
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 MyMarket 값 그대로).
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: color.bg },
+  content: { paddingTop: 12, paddingHorizontal: 20, paddingBottom: 40, gap: 16 },
+});

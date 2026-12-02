@@ -2,6 +2,7 @@ import { EndedServiceRow, FactNote, PillButton, ServiceLimitCard, TabTitle, Yong
 import type { PermsView, ServicePerm } from "@yongi/shared";
 import { ServiceId } from "@yongi/shared";
 import { useRouter } from "expo-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { ReactNode } from "react";
@@ -13,7 +14,7 @@ import { ReadState } from "../../layout/ReadState";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
 import { useSignStore } from "../../sign/sign-store";
-import { usePerms, usePermsPrepare, useServerUnpause } from "../hooks/use-perms";
+import { permsKey, usePerms, usePermsPrepare, useServerUnpause } from "../hooks/use-perms";
 
 /**
  * 내 권한 탭 (perms.md, perms-empty.md, paused.md, paused-half.md): `GET /perms` 한 번으로 갈래를 고른다.
@@ -74,6 +75,7 @@ function ListView({ data, refreshing, onRefresh }: { data: PermsView; refreshing
   const { haptics } = useServices();
   const prepare = usePermsPrepare();
   const pausePrepare = usePausePrepare();
+  const queryClient = useQueryClient();
   const start = useSignStart();
   const [busyService, setBusyService] = useState<string | undefined>(undefined);
   const [stopping, setStopping] = useState(false);
@@ -106,7 +108,10 @@ function ListView({ data, refreshing, onRefresh }: { data: PermsView; refreshing
     setStopping(true);
     haptics.impactLight();
     try {
-      start({ step: await pausePrepare(true), complete: { kind: "pause" } });
+      const step = await pausePrepare(true);
+      // 서버 멈춤은 prepare에서 바로 걸린다: 서명을 취소해도 이 탭은 PausedHalf로 바뀌어야 한다
+      void queryClient.invalidateQueries({ queryKey: permsKey });
+      start({ step, complete: { kind: "pause" } });
     } catch {
       // 거절: 화면 그대로
     } finally {
@@ -171,6 +176,7 @@ function PausedView({ data, refreshing, onRefresh, half }: { data: PermsView; re
   const { haptics } = useServices();
   const pausePrepare = usePausePrepare();
   const serverUnpause = useServerUnpause();
+  const queryClient = useQueryClient();
   const start = useSignStart();
   const [busy, setBusy] = useState<"primary" | "secondary" | undefined>(undefined);
   const working = useRef(false);
@@ -183,7 +189,11 @@ function PausedView({ data, refreshing, onRefresh, half }: { data: PermsView; re
     haptics.impactLight();
     try {
       if (which === "secondary") await serverUnpause(); // 서버 멈춤만 푼다 (서명 없음)
-      else start({ step: await pausePrepare(half), complete: { kind: "pause" } }); // 깨우기(false)는 서명, 마저 멈추기(true)도 서명
+      else {
+        const step = await pausePrepare(half); // 깨우기(false)는 서명, 마저 멈추기(true)도 서명
+        void queryClient.invalidateQueries({ queryKey: permsKey });
+        start({ step, complete: { kind: "pause" } });
+      }
     } catch {
       // 거절, 실패: 화면 그대로
     } finally {

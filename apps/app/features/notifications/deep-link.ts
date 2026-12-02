@@ -6,6 +6,14 @@
 export function routeForDeepLink(link: string): { pathname: string; params?: Record<string, string> } {
   const path = link.replace(/^yongi:\/\//, "").replace(/^\/+/, "").replace(/[?#].*$/, "");
   const parts = path.split("/").filter(Boolean);
-  if (parts[0] === "errands" && parts[1] !== undefined && parts[1] !== "") return { pathname: "/errands/[id]", params: { id: decodeURIComponent(parts[1]) } };
+  if (parts[0] === "errands" && parts[1] !== undefined && parts[1] !== "") {
+    let id: string;
+    try {
+      id = decodeURIComponent(parts[1]);
+    } catch {
+      return { pathname: "/" }; // 깨진 칸 값은 열지 않고 대화로
+    }
+    return { pathname: "/errands/[id]", params: { id } };
+  }
   return { pathname: "/" };
 }

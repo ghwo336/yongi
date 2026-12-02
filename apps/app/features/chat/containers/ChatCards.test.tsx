@@ -280,20 +280,38 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
       expect(app.pouchi.calls.sign).toHaveLength(1); // 창을 새로 열지 않는다
     });
 
-    it("승인 결과를 쥔 채 뒤로: 취소 줄이 아니다. 닫고 같은 키로 한 번 더 물으며 카드는 서버 판정을 기다린다 (C2)", async () => {
-      const { app } = await openSign({ "POST /api/errands/e1/confirm/complete": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
+    it("승인 결과를 쥔 채 뒤로(응답을 못 받음): 취소 줄이 아니다. 닫고 같은 키로 한 번 더 물으며 카드는 서버 판정을 기다린다 (C2)", async () => {
+      let attempts = 0;
+      const { app } = await openSign({
+        "POST /api/errands/e1/confirm/complete": () => {
+          attempts += 1;
+          if (attempts <= 2) throw new TypeError("network lost"); // 응답을 두 번 못 받는다
+          return { body: { errand: errandView } };
+        },
+      });
       app.pouchi.queueSign("approved");
       await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
-      await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(1));
+      await waitFor(() => expect(attempts).toBe(2));
       // 요청이 닿은 것과 실패가 처리된 것은 다르다: 결과를 쥐고 busy가 풀릴 때까지 기다린 뒤에 나간다 (보내는 중에는 뒤로가 막힌다)
       await waitFor(() => expect(screen.getByRole("button", { name: "파우치 다시 열기" })).not.toBeDisabled());
       await act(async () => void emitRemove("GO_BACK"));
-      await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(2));
-      // 카드 상태는 대화 캐시가 다음 틱에 알린다: 요청이 닿은 것과 카드가 바뀐 것은 따로 기다린다
+      await waitFor(() => expect(attempts).toBe(3));
       await waitFor(() => expect(screen.queryByRole("button", { name: "다녀와" })).toBeNull()); // 다시 눌러 새로 시작하지 못한다
       expect(screen.queryByText(CANCEL_LINE)).toBeNull();
       expect(mockRouter.back).toHaveBeenCalledTimes(1);
       expect(useSignStore.getState().current).toBeUndefined();
+    });
+
+    it("서버가 오류로 답해 쥔 결과로 뒤로: 취소 줄이 아니고 다시 보내지 않는다", async () => {
+      const { app } = await openSign({ "POST /api/errands/e1/confirm/complete": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
+      app.pouchi.queueSign("approved");
+      await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
+      await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(1));
+      await waitFor(() => expect(screen.getByRole("button", { name: "파우치 다시 열기" })).not.toBeDisabled());
+      await act(async () => void emitRemove("GO_BACK"));
+      await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+      expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(1);
+      expect(screen.queryByText(CANCEL_LINE)).toBeNull();
     });
   });
 

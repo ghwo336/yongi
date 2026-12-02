@@ -5,6 +5,7 @@ import type { MockHandler } from "../../../testing/mock-api";
 import { mockRouter, resetRouter } from "../../../testing/router";
 import { useOnlineStore } from "../../net/use-online";
 import { useSignStore } from "../../sign/sign-store";
+import { SignContainer } from "../../sign/containers/SignContainer";
 import { PermsTabContainer } from "./PermsTabContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
@@ -165,5 +166,36 @@ describe("내 권한 빈 상태와 멈춤 (PermsEmpty, Paused, PausedHalf)", () 
     useOnlineStore.setState({ online: false });
     await renderPerms(view({ paused: { chain: true, server: true } }));
     await waitFor(() => expect(screen.getByRole("button", { name: "다시 깨우기" })).toBeDisabled());
+  });
+});
+
+describe("모두 멈추기 서명을 취소하면 (PausedHalf로)", () => {
+  it("prepare에서 서버 멈춤이 바로 걸리므로, 서명을 취소해도 탭을 다시 읽어 PausedHalf가 된다", async () => {
+    let paused = false;
+    function Host() {
+      const current = useSignStore((store) => store.current);
+      return (
+        <>
+          <PermsTabContainer />
+          {current ? <SignContainer /> : null}
+        </>
+      );
+    }
+    const app = createTestApp({
+      handlers: {
+        "GET /api/me": { body: ME },
+        "GET /api/perms": () => ({ body: view({ paused: { chain: false, server: paused } }) }),
+        "POST /api/perms/pause/prepare": () => {
+          paused = true; // 서버 멈춤은 prepare에서 바로 걸린다
+          return { body: sign };
+        },
+      },
+    });
+    app.pouchi.queueSign("cancelled");
+    await renderWithApp(<Host />, app, { me: ME });
+    await waitFor(() => expect(screen.getByRole("button", { name: "모두 멈추기" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "모두 멈추기" }));
+    await waitFor(() => expect(screen.getByText("앱에서는 멈췄어요")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "파우치로 마저 멈추기" })).toBeTruthy();
   });
 });

@@ -55,6 +55,11 @@ export function useChatItems() {
       dispatch,
     });
     controller.start();
+    // 앱을 열 때 용이가 먼저 건 말(제안)을 한 번 더 읽는다 (calendar.md). 이미 기록에 있는 것은 합쳐진다. 실패해도 대화는 그대로
+    void api
+      .call(API_ROUTES.suggestionsList)
+      .then(({ suggestions }) => dispatch({ type: "suggestions", suggestions }))
+      .catch(() => undefined);
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") controller.restart();
     });

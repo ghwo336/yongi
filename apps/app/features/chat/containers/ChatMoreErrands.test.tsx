@@ -195,3 +195,16 @@ describe("먼저 제안 (Calendar, CalendarConnected, CalendarExpired)", () => {
     expect(app.mockApi.requests.filter((r) => r.key.startsWith("POST"))).toHaveLength(0);
   });
 });
+
+describe("앱을 열 때 먼저 제안 읽기 (GET /suggestions)", () => {
+  const sg = (id: string) => ({ id, card: { errandId: "x" + id, action: "none" as const, variant: "suggest" as const, say: "제안 " + id, lines: [], notes: [], primary: { label: "잡아 줘 " + id, action: { do: "accept" as const } } } });
+
+  it("기록에 없는 제안만 목록에 더한다 (기록에 있는 것은 두 번 그리지 않는다)", async () => {
+    await renderChatHarness(<ChatThreadContainer />, {
+      history: [item("e01", { type: "suggestion", suggestion: sg("s1") })],
+      handlers: { "GET /api/suggestions": { body: { suggestions: [sg("s1"), sg("s2")] } } },
+    });
+    await waitFor(() => expect(screen.getByText("제안 s2")).toBeTruthy());
+    expect(screen.getAllByText("제안 s1")).toHaveLength(1);
+  });
+});

@@ -605,3 +605,24 @@ describe("같은 키와 읽어 주기 (검토 반영)", () => {
     spy.mockRestore();
   });
 });
+
+describe("물음이 여럿 (questionId)", () => {
+  it("물음마다 questionId가 answer에 실리고 키도 다르다 (한 심부름에 물음 둘)", async () => {
+    const bodies: unknown[] = [];
+    const keys: string[] = [];
+    const ask = (id: string, text: string): ConfirmCard =>
+      card({ errandId: "e1", say: text, primary: { label: "말해 줘 " + id, action: { do: "answer", optionId: "allow", questionId: id } }, secondary: { label: "말하지 마 " + id, action: { do: "answer", optionId: "deny", questionId: id } } });
+    await renderChatHarness(<Screen />, {
+      history: base(confirmEvent(ask("q1", "생년월일 말해도 될까용?")), confirmEvent(ask("q2", "이름 말해도 될까용?"))),
+      handlers: { "POST /api/errands/e1/answer": ({ body, headers }) => (bodies.push(body), keys.push(headers["Idempotency-Key"] ?? ""), { body: { errand: {} } }) },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "말해 줘 q1" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "말해 줘 q1" }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "말해 줘 q2" })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("button", { name: "말해 줘 q2" }));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies).toEqual([{ optionId: "allow", questionId: "q1" }, { optionId: "allow", questionId: "q2" }]);
+    expect(new Set(keys).size).toBe(2);
+  });
+});

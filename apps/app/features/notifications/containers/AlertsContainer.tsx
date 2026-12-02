@@ -1,6 +1,6 @@
 import { FactNote, ListGroup, Panel, PillButton, SwitchRow, TopBar, color, fontFamily, fontSize } from "@yongi/ui";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppState, ScrollView, StyleSheet, Text, View } from "react-native";
 import { alerts as copy, alertsOff } from "../../../copy/Alerts";
 import { fill } from "../../../lib/fill";
@@ -28,24 +28,28 @@ export function AlertsContainer() {
   const update = useUpdateNotifySettings();
   const pushToken = usePushToken();
   const [granted, setGranted] = useState<boolean | undefined>(undefined);
+  const wasGranted = useRef<boolean | undefined>(undefined);
   const settings = query.data;
   const subject = me.data?.user.yongiNameForms?.subject;
 
   // 들어올 때와 앱이 앞으로 올 때마다 권한을 읽는다. 켜진 것을 알면 토큰을 등록한다
   useEffect(() => {
     let alive = true;
-    const check = async (register: boolean): Promise<void> => {
+    // 권한이 꺼져 있다가 처음 켜진 것을 알았을 때만 토큰을 등록한다 (처음 들어올 때부터 켜져 있으면 이미 등록되어 있다)
+    const check = async (): Promise<void> => {
       const now = await push.isGranted();
       if (!alive) return;
+      const before = wasGranted.current;
+      wasGranted.current = now;
       setGranted(now);
-      if (now && register) {
+      if (now && before === false) {
         const result = await push.requestPermission(); // 이미 허락이면 창 없이 토큰만 준다
         if (alive && result.token !== undefined) pushToken.mutate({ token: result.token, platform: result.platform });
       }
     };
-    void check(false);
+    void check();
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") void check(true);
+      if (state === "active") void check();
     });
     return () => {
       alive = false;
@@ -58,6 +62,7 @@ export function AlertsContainer() {
     // 아직 한 번도 묻지 않았으면(iOS) OS 권한 창을 먼저 띄운다
     if (!(await push.hasAsked())) {
       const result = await push.requestPermission();
+      wasGranted.current = result.granted;
       setGranted(result.granted);
       if (result.granted && result.token !== undefined) pushToken.mutate({ token: result.token, platform: result.platform });
       return;

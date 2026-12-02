@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { ApiClient } from "./api";
 import type { ClipboardAdapter, HapticsAdapter, LinksAdapter } from "./device";
 import type { IdentityAdapter } from "./identity";
+import type { PhotosAdapter } from "./photos";
 import type { PouchiAdapter } from "./pouchi";
 import type { PushAdapter } from "./push";
 import type { SessionStore } from "./session";
@@ -20,6 +21,7 @@ export type AppServices = {
   haptics: HapticsAdapter;
   clipboard: ClipboardAdapter;
   links: LinksAdapter;
+  photos: PhotosAdapter;
 };
 
 const ServicesContext = createContext<AppServices | null>(null);

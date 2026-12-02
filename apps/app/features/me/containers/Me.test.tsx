@@ -31,6 +31,20 @@ describe("나 탭 (Me, MeNew)", () => {
     for (const text of ["꽃용이", "지갑", "54,000원", "본인 인증", "카카오로 됨", "용이 바꾸기", "알림", "마루 체인 기록", "연결된 서비스", "로그아웃", "계정 지우기"]) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
   });
 
+  it("중고 거래 줄: 인증한 사람에게만, 값은 파는 중 N, 누르면 내 중고 거래", async () => {
+    const lst = (id: string, status: string) => ({ id, errandId: "e" + id, title: "t", body: "b", photos: [], priceShown: "1원", area: "a", slots: [], status });
+    await renderMe({ "GET /api/market/mine": { body: { listings: [lst("1", "listed"), lst("2", "matched"), lst("3", "withdrawn")], wants: [], deals: [] } } });
+    await waitFor(() => expect(screen.getByText("파는 중 2")).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: /중고 거래/ }));
+    expect(mockRouter.push).toHaveBeenCalledWith("/me/market");
+  });
+
+  it("인증 전이면 중고 거래 줄이 없다 (MeNew)", async () => {
+    await renderMe({}, { ...ME, identity: { verified: false } });
+    await waitFor(() => expect(screen.getByText("아직 안 했어요")).toBeTruthy());
+    expect(screen.queryByText("중고 거래")).toBeNull();
+  });
+
   it("처음(심부름 0, 인증 안 됨): 처음 글과 아직 안 했어요", async () => {
     await renderMe({ "GET /api/errands/stats": { body: { doneCount: 0 } } }, { ...ME, identity: { verified: false } });
     await waitFor(() => expect(screen.getByText("아직 함께 다녀온 심부름이 없어용")).toBeTruthy());

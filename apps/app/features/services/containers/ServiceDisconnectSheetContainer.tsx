@@ -20,7 +20,11 @@ export function ServiceDisconnectSheetContainer({ id }: { id: string }) {
   const list = useServiceList();
   const disconnect = useDisconnect();
   const sending = useRef(false);
-  const row = list.data?.services.find((service) => service.id === id);
+  const found = list.data?.services.find((service) => service.id === id);
+  // 끊은 뒤 목록이 다시 읽혀 행이 바뀌어도 닫힐 때까지 시트 내용은 그대로 둔다 (빈 화면이 깜빡이지 않게)
+  const lastRow = useRef(found);
+  if (found?.disconnect !== undefined) lastRow.current = found;
+  const row = found?.disconnect !== undefined ? found : lastRow.current;
   const species = me.data?.user.species;
 
   const closeRef = useRef<() => void>(() => undefined);
