@@ -44,7 +44,8 @@ export function useUpdateNotifySettings() {
         delete entry.next;
       }
     } catch {
-      if (before) queryClient.setQueryData<NotifySettings>(notifyKey, before); // 실패: 원래 값
+      // 실패: 이 줄만 원래 값으로 (그 사이 바꾼 다른 줄은 그대로)
+      if (before) queryClient.setQueryData<NotifySettings>(notifyKey, (settings) => (settings ? { ...settings, [key]: before[key] } : settings));
     } finally {
       inflight.delete(key);
     }

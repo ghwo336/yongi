@@ -1,4 +1,4 @@
-import type { ChatHistoryItem, StoredChatEvent } from "@yongi/shared";
+import type { ChatHistoryItem, StoredChatEvent, SuggestionView } from "@yongi/shared";
 
 /**
  * 대화 캐시 한 곳 (structure.md "카드 상태는 대화 캐시 하나에서"): 목록, 입력 중인 용이 말(draft), 카드 수명
@@ -51,6 +51,8 @@ export type ChatAction =
   | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string; interjected?: boolean }
   /** 고르는 줄(`pick`)의 answer가 닿았다: 보내는 중 표시를 푼다 */
   | { type: "sentOk"; clientMessageId: string }
+  /** 앱을 열 때 읽은 제안 목록: 기록에 없는 것만 마지막 자리에 넣는다 */
+  | { type: "suggestions"; suggestions: SuggestionView[] }
   /** 먼저 제안을 치웠다 ("괜찮아" 204): 그 카드를 목록에서 뺀다 */
   | { type: "removeSuggestion"; id: string }
   /** 통화 중인 용이에게 전했다 (204): 그 말풍선 아래 "전했어요" 줄 */
@@ -137,6 +139,17 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         action.clientMessageId,
         action.interjected,
       );
+    case "suggestions": {
+      const known = new Set(state.items.flatMap((item) => (item.kind !== "user" && item.event.type === "suggestion" ? [item.event.suggestion.id] : [])));
+      const fresh = action.suggestions.filter((suggestion) => !known.has(suggestion.id));
+      if (fresh.length === 0) return state;
+      let seq = state.localSeq;
+      const added: ChatItem[] = fresh.map((suggestion) => {
+        seq += 1;
+        return { kind: "local", key: "local:" + String(seq), event: { type: "suggestion", suggestion }, ...(state.lastEventId !== undefined ? { anchor: state.lastEventId } : {}) };
+      });
+      return { ...state, localSeq: seq, items: normalize([...state.items, ...added]) };
+    }
     case "removeSuggestion": {
       const gone = state.items.filter((item) => item.kind !== "user" && item.event.type === "suggestion" && item.event.suggestion.id === action.id);
       if (gone.length === 0) return state;
@@ -296,9 +309,16 @@ export function cardLife(state: ChatState, key: string): CardLife {
   const index = state.items.findIndex((item) => item.key === key);
   const item = state.items[index];
   const errandId = item && item.kind !== "user" ? errandIdOf(item.event) : undefined;
+  // 같은 심부름의 새 카드가 오면 옛 카드는 지남. 단 통화 중 물음(`questionId`)은 물음마다 따로 산다 (물음이 여럿일 때 앞 물음을 지나게 하지 않는다)
+  const questionOf = (event: StoredChatEvent): string | undefined => {
+    if (!isCardEvent(event)) return undefined;
+    const action = event.card.primary?.action;
+    return action?.do === "answer" ? action.questionId : undefined;
+  };
+  const mine = item && item.kind !== "user" ? questionOf(item.event) : undefined;
   const superseded =
     errandId !== undefined &&
-    state.items.slice(index + 1).some((later) => later.kind !== "user" && isCardEvent(later.event) && errandIdOf(later.event) === errandId);
+    state.items.slice(index + 1).some((later) => later.kind !== "user" && isCardEvent(later.event) && errandIdOf(later.event) === errandId && !(mine !== undefined && questionOf(later.event) !== undefined && questionOf(later.event) !== mine));
   let life: CardLife["life"] = "live";
   if (use.used === true) life = "used";
   else if (superseded) life = use.pressedLabel !== undefined ? "used" : "expired";

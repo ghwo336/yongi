@@ -183,7 +183,7 @@ export function useCardAction(errandId: string) {
           if (action.do === "pick" && pickId !== undefined) dispatch({ type: "userSent", clientMessageId: pickId, text: action.text });
           dispatch({ type: "pressed", ...base, busy: true });
           try {
-            await answer(errandId, action.optionId);
+            await answer(errandId, action.optionId, action.do === "answer" ? action.questionId : undefined);
             if (pickId !== undefined) dispatch({ type: "sentOk", clientMessageId: pickId });
             end("used");
           } catch {
@@ -262,6 +262,6 @@ export function useCardAction(errandId: string) {
           return; // 이 단계에서 만들지 않은 종류 (connect, market)
       }
     },
-    [queryClient, dispatch, router, haptics, links, confirm, decline, resume, rate, cancel, pausePrepare, answer, hangup, handoff, send, errandId],
+    [queryClient, dispatch, router, haptics, links, confirm, decline, resume, rate, cancel, pausePrepare, answer, hangup, handoff, acceptSuggestion, dismissSuggestion, send, errandId],
   );
 }
