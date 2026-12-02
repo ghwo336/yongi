@@ -138,3 +138,60 @@ describe("열차 (Train, TrainPick)", () => {
     expect(screen.queryByText("연습 예매예요. 진짜 표가 아니에요")).toBeNull();
   });
 });
+
+describe("먼저 제안 (Calendar, CalendarConnected, CalendarExpired)", () => {
+  const suggestion = (id: string, patch: Partial<ConfirmCard>): StoredChatEvent => ({
+    type: "suggestion",
+    suggestion: { id, card: { errandId: "x" + id, action: "none", variant: "suggest", say: "캘린더에 금요일 송년회가 있는데 아직 장소가 없어용. 자리 잡아 둘까용?", lines: [], notes: [], offer: { icon: "calendar", title: "팀 송년회", sub: "12월 4일 금요일 저녁 7시, 4명", note: "구글 캘린더에서 봤어용" }, primary: { label: "잡아 줘", action: { do: "accept" } }, secondary: { label: "괜찮아", action: { do: "dismiss" } }, ...patch } },
+  });
+
+  it("제안 카드: 상품 줄과 두 버튼. 잡아 줘는 accept (진동 impact light), 카드는 씀", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, {
+      history: [item("e01", suggestion("s1", {}))],
+      handlers: { "POST /api/suggestions/s1/accept": { body: { errand: { id: "n1", kind: "reservation", status: "planning", icon: "reserve", title: "t", sub: "s", statusTag: { label: "하는 중", tone: "accent" }, struck: false, dayLabel: "오늘" } } } },
+    });
+    await waitFor(() => expect(screen.getByText("팀 송년회")).toBeTruthy());
+    expect(screen.getByText("구글 캘린더에서 봤어용")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "잡아 줘" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/suggestions/s1/accept")).toBe(1));
+    expect(app.haptics.impactLight).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "잡아 줘" })).toBeNull());
+  });
+
+  it("괜찮아는 dismiss 204 뒤 카드를 목록에서 뺀다 (진동 없음)", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", suggestion("s1", {}))], handlers: { "POST /api/suggestions/s1/dismiss": { status: 204 } } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "괜찮아" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "괜찮아" }));
+    await waitFor(() => expect(screen.queryByText("팀 송년회")).toBeNull());
+    expect(app.haptics.impactLight).not.toHaveBeenCalled();
+  });
+
+  it("수락 실패는 카드를 그대로 둔다 (자동 재시도 없음)", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", suggestion("s1", {}))], handlers: { "POST /api/suggestions/s1/accept": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "잡아 줘" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "잡아 줘" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/suggestions/s1/accept")).toBe(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "잡아 줘" })).not.toBeDisabled());
+    expect(app.mockApi.count("POST /api/suggestions/s1/accept")).toBe(1);
+  });
+
+  it("끊김이면 버튼은 비활성", async () => {
+    useOnlineStore.setState({ online: false });
+    await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", suggestion("s1", {}))] });
+    await waitFor(() => expect(screen.getByRole("button", { name: "잡아 줘" })).toBeDisabled());
+  });
+
+  it("연결 끊김 카드: 줄은 서버 글. 다시 연결(connect)은 이 앱에 구글 로그인이 없어 서버를 부르지 않는다. 나중에는 dismiss", async () => {
+    const expired = suggestion("s2", {
+      say: "구글 캘린더 연결이 끊겼어용. 다시 연결할까용?",
+      offer: undefined,
+      lines: [{ label: "연결", value: "구글 캘린더" }, { label: "멈춘 일", value: "일정 보고 미리 챙기기" }],
+      primary: { label: "다시 연결", action: { do: "connect", serviceId: "google-calendar" } },
+      secondary: { label: "나중에", action: { do: "dismiss" } },
+    });
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", expired)] });
+    await waitFor(() => expect(screen.getByText("일정 보고 미리 챙기기")).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "다시 연결" }));
+    expect(app.mockApi.requests.filter((r) => r.key.startsWith("POST"))).toHaveLength(0);
+  });
+});

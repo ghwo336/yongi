@@ -51,6 +51,8 @@ export type ChatAction =
   | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string; interjected?: boolean }
   /** 고르는 줄(`pick`)의 answer가 닿았다: 보내는 중 표시를 푼다 */
   | { type: "sentOk"; clientMessageId: string }
+  /** 먼저 제안을 치웠다 ("괜찮아" 204): 그 카드를 목록에서 뺀다 */
+  | { type: "removeSuggestion"; id: string }
   /** 통화 중인 용이에게 전했다 (204): 그 말풍선 아래 "전했어요" 줄 */
   | { type: "interjected"; clientMessageId: string }
   | { type: "userSent"; clientMessageId: string; text: string }
@@ -135,6 +137,11 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         action.clientMessageId,
         action.interjected,
       );
+    case "removeSuggestion": {
+      const gone = state.items.filter((item) => item.kind !== "user" && item.event.type === "suggestion" && item.event.suggestion.id === action.id);
+      if (gone.length === 0) return state;
+      return { ...state, items: state.items.filter((item) => !gone.includes(item)) };
+    }
     case "sentOk":
       return { ...state, items: state.items.map((item) => (item.kind === "user" && item.clientMessageId === action.clientMessageId && item.eventId === undefined ? { ...item, pending: false, failed: false } : item)) };
     case "interjected":

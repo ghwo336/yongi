@@ -9,6 +9,7 @@ import { useChatItems } from "../hooks/use-chat-state";
 import { useSendMessage } from "../hooks/use-send-message";
 import type { ChatState } from "../store/chat-state";
 import { ConsentCardContainer } from "./ConsentCardContainer";
+import { SuggestionCardContainer } from "./SuggestionCardContainer";
 import { InfoCardContainer } from "./InfoCardContainer";
 import { LiveCardContainer } from "./LiveCardContainer";
 import { RatingContainer, ResultBubbleContainer } from "./ResultBubbleContainer";
@@ -72,6 +73,8 @@ function eventNode(key: string, event: StoredChatEvent, yongiName: string): Reac
       return event.card.consentToken !== undefined ? <ConsentCardContainer itemKey={key} card={event.card} /> : <InfoCardContainer itemKey={key} card={event.card} />;
     case "blocked":
       return <InfoCardContainer itemKey={key} card={event.card} />;
+    case "suggestion":
+      return <SuggestionCardContainer itemKey={key} suggestion={event.suggestion} />;
     case "live_card":
       return <LiveCardContainer live={event.live} />;
     case "result":

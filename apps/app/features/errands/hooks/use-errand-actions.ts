@@ -170,3 +170,16 @@ export function useInterject() {
     [api],
   );
 }
+
+/** `POST /suggestions/:id/accept` ("잡아 줘": 먼저 제안을 받아들인다). 이어서 확인 카드는 스트림으로 온다. */
+export function useAcceptSuggestion() {
+  const { api } = useServices();
+  const keyed = useKeyed();
+  return useCallback((id: string) => keyed("accept:" + id, (key) => api.call(API_ROUTES.suggestionsAccept, { params: { id }, idempotencyKey: key })), [api, keyed]);
+}
+
+/** `POST /suggestions/:id/dismiss` ("괜찮아", 204). */
+export function useDismissSuggestion() {
+  const { api } = useServices();
+  return useCallback((id: string) => api.call(API_ROUTES.suggestionsDismiss, { params: { id } }), [api]);
+}
