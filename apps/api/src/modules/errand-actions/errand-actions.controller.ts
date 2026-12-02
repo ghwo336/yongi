@@ -48,6 +48,15 @@ export class ErrandActionsController {
     return this.actions.cancel(user.userId, params.id, body);
   }
 
+  @Api(API_ROUTES.errandsAnswer)
+  answer(
+    @CurrentUser() user: AuthUser,
+    @RouteParams(API_ROUTES.errandsAnswer) params: { id: string },
+    @RouteBody(API_ROUTES.errandsAnswer) body: { optionId: string } | { text: string },
+  ): Promise<{ errand: ErrandView }> {
+    return this.actions.answer(user.userId, params.id, body);
+  }
+
   @Api(API_ROUTES.errandsResume)
   resume(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.errandsResume) params: { id: string }): Promise<{ next: "new_card"; card: ConfirmCard }> {
     return this.actions.resume(user.userId, params.id);

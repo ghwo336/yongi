@@ -1,6 +1,7 @@
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Logger } from "@nestjs/common";
 import { ConfirmCardSchema, errandRefToBytes32, onchainServiceId } from "@yongi/shared";
+import { reservationWhenText } from "../cards/reserve-cards";
 import type { Address, ChatEvent } from "@yongi/shared";
 import { encodeAbiParameters, encodeEventTopics, keccak256, parseAbi, toBytes } from "viem";
 import type { Hex } from "viem";
@@ -314,14 +315,40 @@ describe("예약 끝까지 (실제 예약 연결과 목 모듈, 가짜 체인, �
     expect(detail.refundReceipt?.proofs).toHaveLength(3);
   });
 
-  it("환불 기한이 지난 취소: 시트가 '못 돌려받아용'을 먼저 알리고, 그래도 취소하면 환불 없이 바로 cancelled", async () => {
-    const d = await paidAndPlaced("2026-12-05"); // 오늘 저녁 7시: 24시간 전 기한은 이미 지났다
+  it("환불 기한이 지난 취소: 시트가 '못 돌려받아용'만 알리고(환불 안내 글, 제목, 줄 없음), 그래도 취소하면 환불 없이 바로 cancelled", async () => {
+    const d = await paidAndPlaced(FUTURE);
+    clock.now = d.startAtMs - 23 * 3_600_000; // 방문 24시간 전 기한이 지났다 (방문은 아직)
     const prep = await svc.cancelPrepare(userId, d.errand.id);
-    expect(prep.card).toMatchObject({ say: "기한이 지나서 보증금은 못 돌려받아용", primary: { label: "그래도 취소" }, secondary: { label: "그만" }, lines: [] });
+    expect(prep.card).toMatchObject({ say: "기한이 지나서 보증금은 못 돌려받아용", primary: { label: "그래도 취소" }, secondary: { label: "그만" }, lines: [], notes: [] });
+    expect(prep.card.title).toBeUndefined();
     const res = await svc.cancel(userId, d.errand.id, { consentToken: tokenOf(prep.card) });
     expect(res.errand.status).toBe("cancelled");
     expect(refunds).toHaveLength(0);
     expect((await errands.getDetail(userId, d.errand.id)).refundReceipt).toBeUndefined();
+  });
+
+  it("취소 시트를 낸 뒤 환불 기한이 지나면 옛 토큰은 거절된다 (환불을 약속한 시트로 환불 없이 취소하지 않는다), 새 시트는 못 돌려받는다고 알린다", async () => {
+    const d = await paidAndPlaced(FUTURE);
+    const prep = await svc.cancelPrepare(userId, d.errand.id);
+    expect(prep.card.lines).toEqual(expect.arrayContaining([{ label: "돌려받는 돈", value: "20,000원", tone: "strong" }]));
+    clock.now = d.startAtMs - 23 * 3_600_000;
+    await expect(svc.cancel(userId, d.errand.id, { consentToken: tokenOf(prep.card) })).rejects.toMatchObject({ code: "CONSENT_INVALID" });
+    expect((await errands.get(userId, d.errand.id)).status).toBe("waiting_external");
+    const again = await svc.cancelPrepare(userId, d.errand.id);
+    expect(again.card.say).toBe("기한이 지나서 보증금은 못 돌려받아용");
+  });
+
+  it("이미 환불 기한이 지난 시간의 예약은 카드를 만들지 않는다 (처음부터 환불이 없다, 시안이 정해질 때까지). 환불 기한을 모르면 카드를 만들지 않는다", async () => {
+    const r = await reserve(FUTURE);
+    clock.now = r.startAtMs - 23 * 3_600_000;
+    await expect(svc.draft({ userId, kind: "reservation", serviceId: "reservation-mock", quote: r.quote })).rejects.toMatchObject({ code: "VALIDATION" });
+    clock.now = NOW;
+    const noParams = { ...r.quote };
+    delete noParams.quoteParams;
+    await expect(svc.draft({ userId, kind: "reservation", serviceId: "reservation-mock", quote: noParams })).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    // 견적에 환불 기한이 실려 있으면 다시 견적하지 않는다
+    const carried = await svc.draftReservation({ userId, kind: "reservation", serviceId: "reservation-mock", quote: { ...noParams, refundDeadlineMs: r.startAtMs - 24 * 3_600_000 } });
+    expect(carried.kind).toBe("card");
   });
 
   it("가게가 거절하면(스위치) 기한과 상관없이 환불: 말, 환불 요청, 환불 로그가 닿으면 cancelled", async () => {
@@ -343,13 +370,26 @@ describe("예약 끝까지 (실제 예약 연결과 목 모듈, 가짜 체인, �
     }
   });
 
+  it("가게 거절은 환불 기한이 지난 뒤에도 환불한다", async () => {
+    await mocksOf().setSwitches("reservation-mock", { rejectRate: 1 });
+    try {
+      const d = await paidAndPlaced(FUTURE);
+      clock.now = d.startAtMs - 23 * 3_600_000; // 기한 뒤, 방문 전
+      await svc.pollStatus(d.errand.id);
+      expect(await errands.get(userId, d.errand.id)).toMatchObject({ status: "waiting_external", substep: "cancel_requested" });
+      expect(refunds).toHaveLength(1);
+    } finally {
+      await mocksOf().setSwitches("reservation-mock", { rejectRate: 0 });
+    }
+  });
+
   it("보증금 0원은 거절한다 (Q-69): 연결은 견적을 주지 않고, 0원 초안도 만들지 않는다", async () => {
     await expect(connectors.quote(userId, "reservation-mock", "nonhyeon-gogi@2026-12-08", { kind: "reservation", startAtMs: Date.UTC(2026, 11, 8, 10, 30), partySize: 4 } as never)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
     const r = await reserve(FUTURE);
     await expect(svc.draft({ userId, kind: "reservation", serviceId: "reservation-mock", quote: { ...r.quote, amountAokrw: "0" } })).rejects.toMatchObject({ code: "VALIDATION" });
   });
 
-  it("전화로 확인하는 가게는 보류도 카드도 만들지 않는다 (전화 심부름으로 가야 한다): 심부름은 실패로 남는다", async () => {
+  it("전화로 확인하는 가게: 보류도 카드도 없이 planning에 둔다 (전화 심부름을 먼저 띄운다). draft는 던진다", async () => {
     const found = await connectors.search(userId, { kind: "reservation", query: "전화 확인", constraints: { date: FUTURE } });
     const cand = found[0];
     if (cand === undefined) throw new Error("전화 확인 가게가 없다");
@@ -358,11 +398,91 @@ describe("예약 끝까지 (실제 예약 연결과 목 모듈, 가짜 체인, �
     const startAtMs = offer.options?.find((o) => o.startAtMs !== undefined)?.startAtMs ?? 0;
     const params = { kind: "reservation", startAtMs, partySize: 2 };
     const q = await connectors.quote(userId, "reservation-mock", cand.offerRef, params as never);
-    await expect(svc.draft({ userId, kind: "reservation", serviceId: "reservation-mock", quote: storedOf(q, { quoteParams: params, searchOfferRef: cand.offerRef }) })).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    const quote = storedOf(q, { quoteParams: params, searchOfferRef: cand.offerRef });
+    const r = await svc.draftReservation({ userId, kind: "reservation", serviceId: "reservation-mock", quote });
+    expect(r.kind).toBe("call_required");
+    expect((await errands.get(userId, r.errand.id)).status).toBe("planning");
+    expect(await connectors.status(userId, "reservation-mock", r.errand.id).catch(() => "없음")).toBe("없음");
     expect(published.some((e) => e.type === "confirm_card")).toBe(false);
+    await expect(svc.draft({ userId, kind: "reservation", serviceId: "reservation-mock", quote })).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
   });
 
-  it("후보 목록 카드와 자리 없음 대안 카드는 보드 글 그대로다", async () => {
+  it("원한 시간에 자리가 없으면(보류 때 매진) planning에 두고 no_seat. 대안 시간 심부름은 같은 초안 길로 ReserveNoSeat 카드를 낸다 (직접 토큰을 내지 않는다)", async () => {
+    const r = await reserve(FUTURE);
+    const withDeadline = { ...r.quote, refundDeadlineMs: r.startAtMs - 24 * 3_600_000 };
+    await mocksOf().setSwitches("reservation-mock", { soldOutRate: 1 });
+    try {
+      const none = await svc.draftReservation({ userId, kind: "reservation", serviceId: "reservation-mock", quote: withDeadline });
+      expect(none.kind).toBe("no_seat");
+      expect((await errands.get(userId, none.errand.id)).status).toBe("planning");
+    } finally {
+      await mocksOf().setSwitches("reservation-mock", { soldOutRate: 0 });
+    }
+    const alt = { ...withDeadline, quoteParams: { ...withDeadline.quoteParams, startAtMs: Date.UTC(2026, 11, 8, 10, 30) } };
+    const made = await svc.draftReservationAlternative({ userId, kind: "reservation", serviceId: "reservation-mock", quote: alt, noSeat: { wantedHourText: "7시", altHourText: "7시 반" } });
+    if (made.kind !== "card") throw new Error("카드가 아니다: " + made.kind);
+    ConfirmCardSchema.parse(made.card);
+    expect(made.card.say).toBe("7시는 자리가 없고 7시 반은 돼용. 7시 반으로 잡을까용?");
+    expect(made.card.primary?.label).toBe("7시 반으로 해");
+    expect(made.card.lines.map((l) => [l.label, l.value])).toEqual([["시간", "12월 8일 화요일 저녁 7시 30분"], ["인원", "4명"], ["보증금", "20,000원"]]);
+    expect(made.card.consentToken).toBeDefined();
+    expect(await connectors.status(userId, "reservation-mock", made.errand.id)).toMatchObject({ substep: "held" });
+    // 새 카드를 내도(만료) 같은 모양
+    clock.now = NOW + 6 * 60_000;
+    const fresh = await svc.confirm(userId, made.errand.id, { consentToken: tokenOf(made.card) });
+    if (fresh.next !== "new_card") throw new Error();
+    expect(fresh.card.say).toBe("7시는 자리가 없고 7시 반은 돼용. 7시 반으로 잡을까용?");
+  });
+
+  it("막힘 상태에서 자리를 다시 잡지 못하면 던지지 않고 막힘 카드를 다시 보인다 (이동표에 없는 이동 없음)", async () => {
+    f.simulate = { ok: false, error: { source: "router", name: "WalletPaused", args: [], code: "CHAIN_PAUSED", named: {} } };
+    const d = await draftOf(FUTURE);
+    const first = await svc.confirm(userId, d.errand.id, { consentToken: tokenOf(d.card) });
+    expect(first.next).toBe("blocked");
+    await svc.expireHold(d.errand.id, NOW + 10 * 60_000); // 보류가 끝났다
+    // (연결은 놓은 보류도 만료 시각 전에는 같은 보류로 돌려준다: 시각이 지난 뒤에 다시 잡는다)
+    clock.now = NOW + 11 * 60_000;
+    f.simulate = { ok: true };
+    await mocksOf().setSwitches("reservation-mock", { soldOutRate: 1 });
+    try {
+      const again = await svc.confirm(userId, d.errand.id, { consentToken: tokenOf(d.card) });
+      expect(again).toMatchObject({ next: "blocked", code: "OFFER_SOLD_OUT" });
+      expect((await errands.get(userId, d.errand.id)).status).toBe("blocked");
+    } finally {
+      await mocksOf().setSwitches("reservation-mock", { soldOutRate: 0 });
+    }
+  });
+
+  it("새 카드(한도를 고친 뒤, 멈춤이 풀린 뒤)는 자리를 다시 잡는다. '자리를 다시 확인할게용'은 보류가 실제로 끝났을 때만", async () => {
+    f.simulate = { ok: false, error: { source: "router", name: "WalletPaused", args: [], code: "CHAIN_PAUSED", named: {} } };
+    const u = await insertUser(t.db);
+    const r = await reserve(FUTURE);
+    const d = await svc.draft({ userId: u, kind: "reservation", serviceId: "reservation-mock", quote: r.quote });
+    await svc.confirm(u, d.errand.id, { consentToken: tokenOf(d.card) });
+    // 보류가 아직 살아 있을 때: 말 없이 새 카드
+    published.length = 0;
+    await svc.onPermsChanged({ userId: u, paused: false });
+    expect(published.map((e) => e.type)).toEqual(["confirm_card"]);
+    // 다시 막히고, 보류가 끝난 뒤: 다시 잡고 말한다
+    await svc.confirm(u, d.errand.id, { consentToken: tokenOf((published[0] as { card: { consentToken?: string } }).card) });
+    await svc.expireHold(d.errand.id, NOW + 10 * 60_000);
+    expect(await connectors.status(userId, "reservation-mock", d.errand.id)).toEqual({});
+    clock.now = NOW + 11 * 60_000;
+    published.length = 0;
+    await svc.onPermsChanged({ userId: u, paused: false });
+    expect(published.map((e) => e.type)).toEqual(["say", "confirm_card"]);
+    expect(published[0]).toMatchObject({ text: "자리를 다시 확인할게용" });
+    expect(await connectors.status(userId, "reservation-mock", d.errand.id)).toMatchObject({ substep: "held" });
+  });
+
+  it("결제된(접수된) 예약은 보류 만료 작업이 놓지 않는다", async () => {
+    const d = await paidAndPlaced(FUTURE);
+    await svc.expireHold(d.errand.id, NOW + 10 * 60_000);
+    expect(await connectors.status(userId, "reservation-mock", d.errand.id)).toMatchObject({ substep: "held" });
+    expect((await errands.get(userId, d.errand.id)).status).toBe("waiting_external");
+  });
+
+  it("후보 목록 카드는 보드 글 그대로, 보증금 0원 가게는 고를 수 없어 뺀다 (Q-69). 시간 글은 보드에 있는 '저녁'만 쓴다", async () => {
     const options = cards.reserveOptions({
       errandId: "e1",
       areaText: "강남역 근처",
@@ -373,24 +493,15 @@ describe("예약 끝까지 (실제 예약 연결과 목 모듈, 가짜 체인, �
       ],
     });
     ConfirmCardSchema.parse(options);
-    expect(options.say).toBe("강남역 근처 세 곳 찾았어용. 어디로 할까용?");
+    expect(options.say).toBe("강남역 근처 두 곳 찾았어용. 어디로 할까용?");
     expect(options.options?.map((o) => [o.title, o.sub, o.strong])).toEqual([
       ["강남 화로", "금요일 7시, 4명 자리 있음", "보증금 20,000원"],
       ["역삼 숯불집", "금요일 7시, 4명 자리 있음", "보증금 30,000원"],
-      ["논현 고기상회", "금요일 7시 반, 4명 자리 있음", "보증금 없음"],
     ]);
     expect(options.options?.[0]?.button.action).toEqual({ do: "pick", optionId: "a", text: "강남 화로로 해 줘" });
     expect(options.secondary?.label).toBe("다른 데 찾아 줘");
-    // 자리 없음: 대안 시간(7시 반)으로 만든 예약 심부름의 확인 카드
-    const r = await reserve(FUTURE);
-    const alt = { ...r.quote, quoteParams: { ...r.quote.quoteParams, startAtMs: Date.UTC(2026, 11, 8, 10, 30) } };
-    const d = await svc.draft({ userId, kind: "reservation", serviceId: "reservation-mock", quote: alt });
-    const noSeat = await cards.reserveNoSeat(d.errand, { wantedHourText: "7시", altHourText: "7시 반" }, { withinPermission: true });
-    ConfirmCardSchema.parse(noSeat);
-    expect(noSeat.say).toBe("7시는 자리가 없고 7시 반은 돼용. 7시 반으로 잡을까용?");
-    expect(noSeat.primary?.label).toBe("7시 반으로 해");
-    expect(noSeat.lines.map((l) => [l.label, l.value])).toEqual([["시간", "12월 8일 화요일 저녁 7시 30분"], ["인원", "4명"], ["보증금", "20,000원"]]);
-    expect(noSeat.notes).toEqual([{ icon: "shield", text: "예약 서비스 권한 안이에요", chain: true }]);
-    expect(noSeat.consentToken).toBeDefined();
+    expect(() => cards.reserveOptions({ errandId: "e1", areaText: "강남역 근처", candidates: [{ id: "c", shopName: "논현 고기상회", whenText: "7시", seatText: "자리 있음", depositAokrw: 0n }] })).toThrowError(expect.objectContaining({ code: "VALIDATION" }));
+    expect(reservationWhenText(Date.UTC(2026, 11, 8, 3, 30))).toBe("12월 8일 화요일 12시 30분");
+    expect(reservationWhenText(Date.UTC(2026, 11, 8, 10, 0))).toBe("12월 8일 화요일 저녁 7시");
   });
 });
