@@ -285,8 +285,10 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
       app.pouchi.queueSign("approved");
       await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
       await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(1));
+      // 요청이 닿은 것과 실패가 처리된 것은 다르다: 결과를 쥐고 busy가 풀릴 때까지 기다린 뒤에 나간다 (보내는 중에는 뒤로가 막힌다)
+      await waitFor(() => expect(screen.getByRole("button", { name: "파우치 다시 열기" })).not.toBeDisabled());
       await act(async () => void emitRemove("GO_BACK"));
-      await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(2), { timeout: 4000 });
+      await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(2));
       expect(screen.queryByText(CANCEL_LINE)).toBeNull();
       expect(screen.queryByRole("button", { name: "다녀와" })).toBeNull(); // 다시 눌러 새로 시작하지 못한다
       expect(mockRouter.back).toHaveBeenCalledTimes(1);
