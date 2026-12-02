@@ -1,4 +1,5 @@
 import type { ConfirmCard } from "@yongi/shared";
+import { common } from "../../../copy/common";
 import { ConfirmCard as ConfirmCardView, Divider, OptionRow, ShareToggle, TrainLeg } from "@yongi/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
@@ -54,7 +55,7 @@ export function CardView({ itemKey, card }: { itemKey: string; card: ConfirmCard
               disabled={inactive}
               onPress={() => void run(option.button.action, { cardKey: itemKey, button, label: option.title ?? option.button.label, card })}
             >
-              {option.train ? <TrainLeg dep={option.train.dep} arr={option.train.arr} trainType={option.train.trainType} /> : null}
+              {option.train ? <TrainLeg dep={option.train.dep} arr={option.train.arr} trainType={option.train.trainType} depLabel={common.trainDep} arrLabel={common.trainArr} /> : null}
             </OptionRow>
           </Fragment>
         );

@@ -11,4 +11,7 @@ export const common = {
   checkA11y: { pass: "확인됨", wait: "기다리는 중", todo: "아직" },
   /** 다녀옴 말풍선과 상세의 영수증 링크 (OrderDone, Main, Detail 보드) */
   receiptLink: "마루 체인 영수증",
+  /** 열차 줄 읽기 낱말 (tech/app/ui/errand/TrainLeg.md "서울 08:00 출발, 부산 10:40 도착, KTX") */
+  trainDep: "출발",
+  trainArr: "도착",
 } as const;
