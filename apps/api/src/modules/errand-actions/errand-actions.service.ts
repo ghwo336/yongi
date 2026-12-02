@@ -12,8 +12,9 @@ import { uuidv7 } from "../../common/ids";
 import { JOB_CHAIN_LOG } from "../../common/job-names";
 import type { ChatPublishEvent, ErrandAnsweredEvent, ErrandConfirmedEvent, PermsChangedEvent, WalletFundedEvent } from "../../common/events";
 import { CallsService } from "../calls/calls.service";
+import { ASK_ANSWER_WINDOW_MS, RefundCallService } from "../calls/refund-call.service";
 import { CardsService } from "../cards/cards.service";
-import { StoredQuoteSchema, SubscriptionPlanSchema } from "../cards/errand-record";
+import { ReservePickContextSchema, StoredQuoteSchema, SubscriptionPlanSchema } from "../cards/errand-record";
 import type { ErrandRecord, StoredQuote, SubscriptionPlan } from "../cards/errand-record";
 import { WEEK_SEC, planLastRoundMs } from "../cards/subscription-cards";
 import { REFUND_LATE_TEXT, SHOP_REJECTED_RESERVATION_TEXT, SHOP_REJECTED_TEXT } from "../cards/live-card";
@@ -32,6 +33,9 @@ import type { ConnectorCalls, PortQuote, PortStatus } from "./connector-port";
 const PAYMENT_KINDS: readonly ErrandKind[] = ["order", "reservation", "subscription_charge", "train"];
 /** 사용자가 카드에서 그만둘 수 있는 상태 (이동표 `declined`). */
 const DECLINABLE = ["draft", "needs_info", "planning", "awaiting_confirm", "blocked", "failed"] as const;
+
+/** 서비스 이름 글 (agent의 service-names와 같은 값: agent를 import할 수 없어 사본). */
+const SERVICE_LABELS: Readonly<Record<string, string>> = { "order-mock": "주문 서비스", "reservation-mock": "예약 서비스" };
 
 export const JOB_STATUS_POLL = "errand.status_poll";
 export const JOB_REFUND_WATCH = "errand.refund_watch";
@@ -96,7 +100,13 @@ export class ErrandActionsService implements OnModuleInit {
     @Inject(MarketService) protected readonly market: MarketService,
     @Inject(EventEmitter2) private readonly events: EventEmitter2,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(RefundCallService) protected readonly refundCallsPort?: RefundCallService,
   ) {}
+
+  private get refundCalls(): RefundCallService {
+    if (this.refundCallsPort === undefined) throw new AppError("SERVICE_UNAVAILABLE", "환불 전화 서비스가 없다");
+    return this.refundCallsPort;
+  }
 
   onModuleInit(): void {
     // 접수(place)나 환불 요청으로 이어질 수 있는 작업은 자동 재시도하지 않는다 (retryLimit 0): 같은 일이 두 번 일어나지 않게 하고,
@@ -972,17 +982,135 @@ export class ErrandActionsService implements OnModuleInit {
   // ---------------------------------------------------------------- 그만두기, 취소
 
   /**
-   * `POST /errands/:id/answer`: `needs_info` 심부름의 물음에 답한다 (후보 줄 `pick`의 optionId, 또는 글). 심부름은 `planning`으로 돌아가고(`info_answered`),
-   * 답은 `errand.answered` 사건으로 대화를 이어가는 쪽(agent)에 간다 (이 모듈은 agent를 import할 수 없다). 돈과 전화는 여기서 시작하지 않는다 (확인 카드가 유일한 입구).
-   * 통화 중 동의 질문의 답은 calls의 몫이다 (전화 심부름은 거절).
+   * `POST /errands/:id/answer`: 사용자가 카드에서 고른 답 (확인 토큰 없음, 돈과 전화는 여기서 시작하지 않는다: 확인 카드가 유일한 입구).
+   * - 환불 전화(`call_refund`): 통화 중 물음(`running`)의 `allow`, `deny`는 calls의 `answerAsk`, 환불 확인(`waiting_external.refund_pending`)의 `received`, `not_yet`은 `answerRefundCheck`.
+   *   같은 답을 다시 눌렀을 때(첫 결과 그대로)는 답을 기록한 사건(`progressed`)으로 알아본다. 답 몸에 물음 id가 없어 "같은 답, 60초 안"으로 본다 (위키 변경 필요).
+   * - 그 밖의 전화 심부름: 이 길로 답하지 않는다.
+   * - `needs_info`: 후보 카드의 `pick`(optionId는 사용자가 본 카드의 후보 id만)이나 글. 예약 후보면 고른 후보로 예약 카드까지 이어 간다(`continuePick`).
+   *   그 밖에는 `planning`으로 돌아가고 `errand.answered` 사건으로 대화를 이어가는 쪽(agent)에 간다 (이 모듈은 agent를 import할 수 없다).
    */
   async answer(userId: string, errandId: string, body: { optionId: string } | { text: string }): Promise<{ errand: ErrandView }> {
     const errand = await this.errands.get(userId, errandId);
-    if (errand.kind === "call_shop" || errand.kind === "call_refund") throw new AppError("VALIDATION", "전화 심부름의 물음에는 이 길로 답하지 않는다");
-    if (errand.status !== "needs_info") throw new AppError("VALIDATION", "지금은 답할 수 없다 (" + errand.status + ")");
-    await this.errands.applyEvent(errandId, { type: "info_answered", source: "user" });
+    if (errand.kind === "call_refund") return this.answerRefundCall(errand, body);
+    if (errand.kind === "call_shop") throw new AppError("VALIDATION", "전화 심부름의 물음에는 이 길로 답하지 않는다");
+    return this.answerNeedsInfo(errand, body);
+  }
+
+  private async answerRefundCall(errand: ErrandRecord, body: { optionId: string } | { text: string }): Promise<{ errand: ErrandView }> {
+    if (!("optionId" in body)) throw new AppError("VALIDATION", "버튼으로만 답할 수 있다", { field: "optionId" });
+    const optionId = body.optionId;
+    const view = async (): Promise<{ errand: ErrandView }> => ({ errand: this.cards.view(await this.mustGet(errand.id)) });
+    const isCheck = errand.status === "waiting_external" && errand.substep === "refund_pending";
+    const isAsk = errand.status === "running";
+    // 같은 답을 이미 처리했다: 첫 결과를 그대로 (새 실행도, 오류도 아니다)
+    if (await this.sameAnswerRecently(errand.id, isCheck ? "refundCheck" : "refundAsk", optionId)) return view();
+    if (errand.status === "done" && optionId === "received") return view();
+    if (!isAsk && !isCheck) throw new AppError("VALIDATION", "지금은 답할 수 없다 (" + errand.status + ")");
+    try {
+      if (isCheck) await this.refundCalls.answerRefundCheck(errand.userId, errand.id, optionId);
+      else await this.refundCalls.answerAsk(errand.userId, errand.id, optionId);
+    } catch (e) {
+      // 동시에 두 번 눌렀다: 먼저 이긴 쪽의 기록이 있으면 그 결과
+      if (codeOf(e) === "VALIDATION" && (await this.sameAnswerRecently(errand.id, isCheck ? "refundCheck" : "refundAsk", optionId))) return view();
+      throw e;
+    }
+    const current = await this.mustGet(errand.id);
+    // 답을 기록한다 (진행 사건, 상태와 세부 단계는 그대로): 환불 확인은 `received`로 끝났으면 기록할 상태가 없다
+    if (current.status === "running" || current.status === "waiting_external") {
+      await this.errands.applyEvent(errand.id, {
+        type: "progressed",
+        source: "user",
+        ...(current.substep === null ? {} : { substep: current.substep }),
+        payload: { [isCheck ? "refundCheck" : "refundAsk"]: optionId, atMs: this.clock.nowMs() },
+      });
+    }
+    return view();
+  }
+
+  /** 같은 종류의 답을 같은 값으로 60초 안에 이미 처리했나 (`progressed` 사건 기록). */
+  private async sameAnswerRecently(errandId: string, key: "refundAsk" | "refundCheck", optionId: string): Promise<boolean> {
+    const prior = await this.errands.lastAnswerRecord(errandId, key);
+    return prior !== null && prior.value === optionId && this.clock.nowMs() - prior.atMs <= ASK_ANSWER_WINDOW_MS;
+  }
+
+  private async answerNeedsInfo(errand: ErrandRecord, body: { optionId: string } | { text: string }): Promise<{ errand: ErrandView }> {
+    const errandId = errand.id;
+    const userId = errand.userId;
+    const picked = "optionId" in body ? body.optionId : undefined;
+    if (errand.status !== "needs_info") {
+      // 같은 후보를 다시 눌렀다: 첫 결과를 그대로
+      if (picked !== undefined) {
+        const first = await this.errands.lastPayload(errandId, "info_answered");
+        if (first !== null && first["optionId"] === picked) {
+          const next = (await this.errands.lastPayload(errandId, "declined"))?.["pickedErrandId"];
+          return { errand: this.cards.view(typeof next === "string" ? await this.mustGet(next) : await this.mustGet(errandId)) };
+        }
+      }
+      throw new AppError("VALIDATION", "지금은 답할 수 없다 (" + errand.status + ")");
+    }
+    // 사용자가 본 카드의 후보만 고를 수 있다 (아무 optionId나 받지 않는다)
+    let option: { id: string; title: string } | undefined;
+    if (picked !== undefined) {
+      const card = ConfirmCardSchema.safeParse(errand.lastCard);
+      const found = card.success ? card.data.options?.find((o) => o.id === picked) : undefined;
+      if (found === undefined) throw new AppError("VALIDATION", "카드에 없는 후보다", { field: "optionId" });
+      option = { id: found.id, title: found.title ?? "" };
+    }
+    try {
+      await this.errands.applyEvent(errandId, { type: "info_answered", source: "user", ...(picked === undefined ? {} : { payload: { optionId: picked } }) });
+    } catch (e) {
+      // 동시에 두 번 눌렀다: 먼저 이긴 쪽이 이미 옮겼다
+      const now = await this.mustGet(errandId);
+      if (picked !== undefined && now.status !== "needs_info") return this.answerNeedsInfo(now, body);
+      throw e;
+    }
+    if (option !== undefined && errand.kind === "reservation") {
+      const next = await this.continuePick(await this.mustGet(errandId), option);
+      if (next !== null) return { errand: this.cards.view(next) };
+    }
     await this.events.emitAsync(EVENTS.errandAnswered, { userId, errandId, answer: body } satisfies ErrandAnsweredEvent);
     return { errand: this.cards.view(await this.mustGet(errandId)) };
+  }
+
+  /**
+   * 예약 후보를 골랐다 (ReserveOptions의 `pick`): 후보를 견적으로 받아 예약 심부름 초안(`draftReservation`, 자리 보류)과 확인 카드를 낸다.
+   * 후보 검색의 문맥은 이 심부름의 견적 JSON `quoteParams`({kind: reservation, startAtMs, partySize})와 서비스 id다: 없으면 이어 갈 수 없어 null (agent가 이어 간다).
+   * 카드가 나오면 원래 심부름은 그만두고(`declined`, 새 심부름 id를 적는다) 새 심부름을 돌려준다. 전화로 확인하는 가게와 자리 없음은
+   * 새 초안을 접고 null (이 모듈은 agent를 부를 수 없어 `errand.answered` 사건으로 이어 가게 한다).
+   */
+  private async continuePick(errand: ErrandRecord, option: { id: string; title: string }): Promise<ErrandRecord | null> {
+    const ctx = ReservePickContextSchema.safeParse(errand.quote);
+    if (!ctx.success || errand.serviceId === null) return null;
+    const params = ctx.data.quoteParams as Parameters<ConnectorCalls["quote"]>[3];
+    try {
+      const fresh = await this.connectorCalls().quote(errand.userId, errand.serviceId, option.id, params);
+      const serviceName = SERVICE_LABELS[errand.serviceId] ?? "서비스";
+      const stored: StoredQuote = {
+        title: option.title.slice(0, 60),
+        sub: serviceName,
+        serviceName,
+        amountAokrw: fresh.amountAokrw.toString(10),
+        quoteHash: fresh.quoteHash,
+        offerRef: fresh.offerRef,
+        searchOfferRef: option.id,
+        quoteParams: params,
+        payeeLabel: option.title.slice(0, 60) + " (" + serviceName + ")",
+        expiresAtMs: fresh.expiresAtMs,
+        lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(10), amountAokrw: l.amountAokrw.toString(10) })),
+      };
+      const made = await this.draftReservation({ userId: errand.userId, kind: "reservation", serviceId: errand.serviceId, quote: stored, parentId: errand.id });
+      if (made.kind !== "card") {
+        await this.errands.applyEvent(made.errand.id, { type: "declined", source: "server" });
+        return null;
+      }
+      await this.errands.applyEvent(errand.id, { type: "declined", source: "server", payload: { pickedErrandId: made.errand.id } });
+      await this.publish(errand.userId, { type: "confirm_card", card: made.card });
+      return made.errand;
+    } catch (e) {
+      // 견적을 못 받았다: 심부름을 실패로 두면 사람이 다시 시킬 수 있다 (자동 재시도는 없다)
+      await this.errands.applyEvent(errand.id, { type: "failed", source: "server", code: codeOf(e) });
+      throw e;
+    }
   }
 
   /**

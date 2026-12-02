@@ -1,0 +1,187 @@
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import { Logger, Module } from "@nestjs/common";
+import { API_ROUTES, AppError, ConfirmCardSchema } from "@yongi/shared";
+import type { Address, ChatEvent } from "@yongi/shared";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { testConfig } from "../../../test/config";
+import { createTestDb } from "../../../test/db";
+import type { TestDb } from "../../../test/db";
+import { insertUser } from "../../../test/fixtures";
+import { callRoute, startApp } from "../../../test/harness";
+import type { TestApp } from "../../../test/harness";
+import { authUser, fakeSessionModule } from "../../../test/session";
+import { EVENTS } from "../../common/events";
+import type { ChatPublishEvent } from "../../common/events";
+import { CardsService } from "../cards/cards.service";
+import { ConnectorsService } from "../connectors/connectors.service";
+import { ConsentRepository } from "../consent/consent.repository";
+import { ConsentService } from "../consent/consent.service";
+import { ErrandsRepository } from "../errands/errands.repository";
+import { ErrandsService } from "../errands/errands.service";
+import type { JobsService } from "../jobs/jobs.service";
+import { MocksRepository } from "../mocks/mocks.repository";
+import { MocksService } from "../mocks/mocks.service";
+import { ErrandActionsController } from "./errand-actions.controller";
+import { ErrandActionsService } from "./errand-actions.service";
+
+// 2026-12-05 12:00 KST (토요일). 연결 패키지 시험의 기준 시각
+const NOW = Date.UTC(2026, 11, 5, 3, 0, 0);
+// verify-allow: R10 시험용 가짜 주소 (체인 값 아님)
+const WALLET = "0x00000000000000000000000000000000000000b2" as Address;
+
+describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 전화 서비스)", () => {
+  let t: TestDb;
+  let userId: string;
+  let app: TestApp;
+  const clock = { now: NOW, nowMs() { return this.now; } };
+  let events: EventEmitter2;
+  let published: ChatEvent[];
+  let errands: ErrandsService;
+  let cards: CardsService;
+  let connectors: ConnectorsService;
+  let jobs: { register: ReturnType<typeof vi.fn>; enqueue: ReturnType<typeof vi.fn> };
+  const refund = { answerAsk: vi.fn(), answerRefundCheck: vi.fn() };
+  const users = { walletOf: async () => WALLET, isServerPaused: async () => false, get: async () => ({ yongiName: "꽃용이" }) };
+
+  beforeAll(async () => {
+    vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    t = await createTestDb();
+    userId = await insertUser(t.db);
+    events = new EventEmitter2();
+    published = [];
+    events.on(EVENTS.chatPublish, (e: ChatPublishEvent) => published.push(e.event));
+    jobs = { register: vi.fn(), enqueue: vi.fn(async () => true) };
+    const mocks = new MocksService({} as never, jobs as unknown as JobsService, new MocksRepository(t.db), testConfig(), {} as never, events);
+    connectors = new ConnectorsService(mocks, {} as never, jobs as unknown as JobsService, clock);
+    errands = new ErrandsService(new ErrandsRepository(t.db), events);
+    const consent = new ConsentService(new ConsentRepository(t.db), testConfig(), clock, jobs as unknown as JobsService);
+    cards = new CardsService(consent, users as never, clock);
+    const svc = new ErrandActionsService(errands, cards, consent, {} as never, {} as never, connectors, users as never, {} as never, jobs as unknown as JobsService, {} as never, events, clock, refund as never);
+    @Module({ controllers: [ErrandActionsController], providers: [{ provide: ErrandActionsService, useValue: svc }] })
+    class TestModule {}
+    app = await startApp({ imports: [TestModule, fakeSessionModule({ tok: authUser(userId, WALLET) })] });
+  });
+  afterAll(async () => {
+    await app.close();
+    await t.drop();
+  });
+  beforeEach(() => {
+    clock.now = NOW;
+    published.length = 0;
+    refund.answerAsk.mockReset().mockResolvedValue(undefined);
+    refund.answerRefundCheck.mockReset().mockResolvedValue(undefined);
+  });
+
+  const answer = (id: string, body: { optionId: string } | { text: string }) => app.call("POST", "/errands/" + id + "/answer", { token: "tok", body });
+
+  async function refundErrand(stage: "running" | "refund_pending") {
+    const e = await errands.create({ userId, kind: "call_refund" });
+    await errands.applyEvent(e.id, { type: "planning_started", source: "server" });
+    await errands.applyEvent(e.id, { type: "card_issued", source: "server" });
+    await errands.applyEvent(e.id, { type: "consent_used", source: "user" });
+    if (stage === "refund_pending") await errands.applyEvent(e.id, { type: "call_ended", source: "bridge", substep: "refund_pending" });
+    return e;
+  }
+
+  it("환불 통화 중 물음: allow, deny는 calls.answerAsk로 간다. 같은 답을 다시 누르면 첫 결과 (다시 부르지 않는다), 다른 답은 서비스가 거절한다", async () => {
+    const e = await refundErrand("running");
+    const first = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: "allow" } });
+    expect(first.data.errand.id).toBe(e.id);
+    expect(refund.answerAsk).toHaveBeenCalledWith(userId, e.id, "allow");
+    const again = await answer(e.id, { optionId: "allow" });
+    expect(again.status).toBe(200);
+    expect(refund.answerAsk).toHaveBeenCalledTimes(1);
+    // 다른 답: 서비스가 지난 물음이라 거절한다
+    refund.answerAsk.mockRejectedValueOnce(new AppError("VALIDATION", "그 물음은 지났다"));
+    expect((await answer(e.id, { optionId: "deny" })).status).toBe(400);
+    // 60초가 지나면 같은 답도 새 물음의 답이다
+    clock.now = NOW + 61_000;
+    await answer(e.id, { optionId: "allow" });
+    expect(refund.answerAsk).toHaveBeenCalledTimes(3);
+    // 글로 답하는 길은 없다
+    expect((await answer(e.id, { text: "응" })).status).toBe(400);
+  });
+
+  it("환불 확인: received는 calls.answerRefundCheck로 끝나고 다시 눌러도 첫 결과, not_yet은 60초 안에 두 번 눌러도 한 번만 센다", async () => {
+    const e = await refundErrand("refund_pending");
+    refund.answerRefundCheck.mockImplementation(async (_u: string, id: string, option: string) => {
+      if (option === "received") await errands.applyEvent(id, { type: "external_done", source: "user" });
+    });
+    await answer(e.id, { optionId: "not_yet" });
+    await answer(e.id, { optionId: "not_yet" });
+    expect(refund.answerRefundCheck).toHaveBeenCalledTimes(1);
+    expect((await errands.get(userId, e.id)).status).toBe("waiting_external");
+    const done = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: "received" } });
+    expect(done.data.errand.status).toBe("done");
+    const callsBefore = refund.answerRefundCheck.mock.calls.length;
+    const again = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: "received" } });
+    expect(again.data.errand.status).toBe("done");
+    expect(refund.answerRefundCheck).toHaveBeenCalledTimes(callsBefore);
+    // 끝난 심부름에 다른 답은 거절
+    expect((await answer(e.id, { optionId: "not_yet" })).status).toBe(400);
+  });
+
+  it("남의 환불 심부름이나 알 수 없는 상태는 답할 수 없다", async () => {
+    const other = await insertUser(t.db);
+    const theirs = await errands.create({ userId: other, kind: "call_refund" });
+    expect((await answer(theirs.id, { optionId: "allow" })).status).toBe(404);
+    const draftOnly = await errands.create({ userId, kind: "call_refund" });
+    expect((await answer(draftOnly.id, { optionId: "allow" })).status).toBe(400);
+    expect(refund.answerAsk).not.toHaveBeenCalled();
+  });
+
+  // ---------------------------------------------------------------- 예약 후보 고르기
+
+  /** 실제 연결의 검색 결과로 후보 카드를 만들고 `needs_info` 심부름에 싣는다 (agent가 할 일의 같은 값). */
+  async function optionsErrand() {
+    const found = await connectors.search(userId, { kind: "reservation", query: "강남 화로", constraints: { date: "2026-12-08" } });
+    const cand = found[0];
+    if (cand === undefined) throw new Error("후보가 없다");
+    const offer = await connectors.getOffer(userId, "reservation-mock", cand.offerRef);
+    const startAtMs = offer.options?.find((o) => o.startAtMs !== undefined)?.startAtMs;
+    if (startAtMs === undefined) throw new Error("시각이 없다");
+    const params = { kind: "reservation" as const, startAtMs, partySize: 4 };
+    const e = await errands.create({ userId, kind: "reservation", serviceId: "reservation-mock", quote: { quoteParams: params } });
+    await errands.applyEvent(e.id, { type: "planning_started", source: "server" });
+    await errands.applyEvent(e.id, { type: "info_asked", source: "server" });
+    const card = cards.reserveOptions({ errandId: e.id, areaText: "강남역 근처", candidates: [{ id: cand.offerRef, shopName: "강남 화로", whenText: "화요일 저녁 7시", seatText: "4명 자리 있음", depositAokrw: 20_000n * 10n ** 18n }] });
+    await errands.setLastCard(e.id, card);
+    return { e, cand, card };
+  }
+
+  it("예약 후보 pick: 카드에 있는 후보만 받고(아무 optionId는 400), 고르면 자리 보류, 확인 카드(토큰)가 나오고 원래 심부름은 닫힌다. 다시 눌러도 같은 새 심부름", async () => {
+    const { e, cand } = await optionsErrand();
+    expect((await answer(e.id, { optionId: "아무거나" })).status).toBe(400);
+    expect((await errands.get(userId, e.id)).status).toBe("needs_info");
+
+    const res = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: cand.offerRef } });
+    const next = res.data.errand;
+    expect(next.id).not.toBe(e.id);
+    expect(next.status).toBe("awaiting_confirm");
+    expect((await errands.get(userId, e.id)).status).toBe("cancelled");
+    expect(await connectors.status(userId, "reservation-mock", next.id)).toMatchObject({ substep: "held" });
+    const sent = published.find((p) => p.type === "confirm_card");
+    if (sent?.type !== "confirm_card") throw new Error("카드가 안 나갔다");
+    ConfirmCardSchema.parse(sent.card);
+    expect(sent.card).toMatchObject({ action: "pay", errandId: next.id });
+    expect(sent.card.consentToken).toBeTruthy();
+    expect(sent.card.say).toContain("강남 화로");
+
+    const again = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: cand.offerRef } });
+    expect(again.data.errand.id).toBe(next.id);
+    expect(published.filter((p) => p.type === "confirm_card")).toHaveLength(1);
+  });
+
+  it("후보 카드가 없는 심부름에 optionId를 보내면 400. 글 답은 기존대로 planning과 errand.answered", async () => {
+    const got: unknown[] = [];
+    events.on(EVENTS.errandAnswered, (x: unknown) => got.push(x));
+    const e = await errands.create({ userId, kind: "order" });
+    await errands.applyEvent(e.id, { type: "planning_started", source: "server" });
+    await errands.applyEvent(e.id, { type: "info_asked", source: "server" });
+    expect((await answer(e.id, { optionId: "x" })).status).toBe(400);
+    const ok = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { text: "두 개요" } });
+    expect(ok.data.errand.status).toBe("planning");
+    expect(got).toEqual([{ userId, errandId: e.id, answer: { text: "두 개요" } }]);
+  });
+});
