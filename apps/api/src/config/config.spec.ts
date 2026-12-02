@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { assertMockKeysAllowed, ConfigError, loadConfig } from "./config";
+import { assertEscrowKeyAllowed, assertMockKeysAllowed, ConfigError, loadConfig } from "./config";
 import { ENV_NAMES } from "./env";
 
 const GOOD = {
@@ -139,9 +139,9 @@ describe("예시 파일과 스키마", () => {
       .map((l) => /^([A-Z][A-Z0-9_]*)=/.exec(l)?.[1])
       .filter((n): n is string => n !== undefined);
 
-  it("예시 파일의 이름은 모두 스키마가 안다 (escrow 예시는 단계 7이라 제외)", () => {
+  it("예시 파일의 이름은 모두 스키마가 안다 (escrow 예시 포함, 단계 7)", () => {
     const known = new Set(ENV_NAMES);
-    for (const file of [".env.example", "pouchi.env.example"]) {
+    for (const file of [".env.example", "pouchi.env.example", "escrow.env.example"]) {
       for (const n of names(read(file))) expect(known.has(n), file + " " + n).toBe(true);
     }
   });
@@ -179,5 +179,45 @@ describe("예시 파일과 스키마", () => {
     expect(() => assertMockKeysAllowed(true, "mainnet")).toThrow(/MOCK_SHOP_KEYS/);
     expect(() => assertMockKeysAllowed(false, "mainnet")).not.toThrow();
     expect(() => assertMockKeysAllowed(true, "testnet")).not.toThrow();
+  });
+});
+
+describe("중고 설정 (사진 저장소, 에스크로 운영자 키)", () => {
+  const PHOTO = { PHOTO_STORE_ENDPOINT: "https://s3.example.com", PHOTO_STORE_BUCKET: "b", PHOTO_STORE_ACCESS_KEY: "ak", PHOTO_STORE_SECRET_KEY: "sk" };
+  const KEY = "0x" + "ab".repeat(32);
+
+  it("비어 있으면 둘 다 없다 (중고 기능만 설정 없음으로 거절한다)", () => {
+    const cfg = loadConfig(GOOD);
+    expect(cfg.photoStore).toBeUndefined();
+    expect(cfg.escrowOperatorKey).toBeUndefined();
+    expect(loadConfig({ ...GOOD, PHOTO_STORE_BUCKET: "", ESCROW_OPERATOR_PRIVATE_KEY: "" }).photoStore).toBeUndefined();
+  });
+
+  it("사진 저장소는 넷이 다 있어야 한다. 일부만 있으면 비어 있는 이름을 말하고 뜨지 않는다", () => {
+    expect(loadConfig({ ...GOOD, ...PHOTO }).photoStore).toEqual({ endpoint: "https://s3.example.com", bucket: "b", accessKey: "ak", secretKey: "sk" });
+    try {
+      loadConfig({ ...GOOD, PHOTO_STORE_ENDPOINT: "https://s3.example.com", PHOTO_STORE_BUCKET: "b" });
+      expect.unreachable("던져야 한다");
+    } catch (e) {
+      expect((e as ConfigError).names.sort()).toEqual(["PHOTO_STORE_ACCESS_KEY", "PHOTO_STORE_SECRET_KEY"]);
+    }
+  });
+
+  it("에스크로 운영자 키: 모양이 맞으면 받고, 틀리면 값은 말하지 않고 이름만 말한다", () => {
+    expect(loadConfig({ ...GOOD, ESCROW_OPERATOR_PRIVATE_KEY: KEY }).escrowOperatorKey).toBe(KEY);
+    try {
+      loadConfig({ ...GOOD, ESCROW_OPERATOR_PRIVATE_KEY: "0x1234" });
+      expect.unreachable("던져야 한다");
+    } catch (e) {
+      expect((e as ConfigError).names).toEqual(["ESCROW_OPERATOR_PRIVATE_KEY"]);
+      expect((e as Error).message).not.toContain("0x1234");
+    }
+  });
+
+  it("메인넷 프로필에서 에스크로 운영자 키가 있으면 뜨지 않는다", () => {
+    expect(() => assertEscrowKeyAllowed(true, "mainnet")).toThrow(ConfigError);
+    expect(() => assertEscrowKeyAllowed(true, "preview")).toThrow(ConfigError);
+    expect(() => assertEscrowKeyAllowed(false, "mainnet")).not.toThrow();
+    expect(() => assertEscrowKeyAllowed(true, "testnet")).not.toThrow();
   });
 });

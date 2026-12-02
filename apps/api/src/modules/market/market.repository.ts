@@ -1,0 +1,213 @@
+import { Inject, Injectable } from "@nestjs/common";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { DB } from "../../db/db.module";
+import type { Db } from "../../db/db.module";
+import { dealDisputes, deals, listings, marketPhotos, ratings, wants } from "../../db/schema";
+
+export type PhotoRow = typeof marketPhotos.$inferSelect;
+export type ListingRow = typeof listings.$inferSelect;
+export type WantRow = typeof wants.$inferSelect;
+export type DealRow = typeof deals.$inferSelect;
+export type DisputeRow = typeof dealDisputes.$inferSelect;
+
+/** 진행이 끝난 거래 상태 (부분 유니크가 빠지는 상태). */
+export const CLOSED_DEAL_STATUSES = ["failed", "released", "refunded"] as const;
+
+/** 쿼리만 (structure.md). 업무 규칙과 한계 가격 복호화는 service 몫. */
+@Injectable()
+export class MarketRepository {
+  constructor(@Inject(DB) private readonly db: Db) {}
+
+  // ---- 사진
+  async insertPhoto(row: typeof marketPhotos.$inferInsert): Promise<void> {
+    await this.db.insert(marketPhotos).values(row);
+  }
+
+  async photosByIds(ids: readonly string[]): Promise<PhotoRow[]> {
+    if (ids.length === 0) return [];
+    return await this.db.select().from(marketPhotos).where(inArray(marketPhotos.id, [...ids]));
+  }
+
+  async photosOfUser(userId: string): Promise<PhotoRow[]> {
+    return await this.db.select().from(marketPhotos).where(eq(marketPhotos.userId, userId));
+  }
+
+  async deletePhotosOfUser(userId: string): Promise<void> {
+    await this.db.delete(marketPhotos).where(eq(marketPhotos.userId, userId));
+  }
+
+  // ---- 매물
+  async insertListing(row: typeof listings.$inferInsert): Promise<ListingRow> {
+    const [saved] = await this.db.insert(listings).values(row).returning();
+    if (saved === undefined) throw new Error("매물을 저장하지 못했다");
+    return saved;
+  }
+
+  async listing(id: string): Promise<ListingRow | undefined> {
+    const [row] = await this.db.select().from(listings).where(eq(listings.id, id));
+    return row;
+  }
+
+  async listingByErrand(errandId: string): Promise<ListingRow | undefined> {
+    const [row] = await this.db.select().from(listings).where(eq(listings.errandId, errandId));
+    return row;
+  }
+
+  async updateListing(id: string, patch: Partial<typeof listings.$inferInsert>): Promise<ListingRow | undefined> {
+    const [row] = await this.db.update(listings).set(patch).where(eq(listings.id, id)).returning();
+    return row;
+  }
+
+  /** 상태가 `from` 중 하나일 때만 바꾼다 (경쟁에서 한 번만 이긴다). */
+  async setListingStatus(id: string, from: readonly string[], to: string): Promise<boolean> {
+    const rows = await this.db.update(listings).set({ status: to }).where(and(eq(listings.id, id), inArray(listings.status, [...from]))).returning({ id: listings.id });
+    return rows.length > 0;
+  }
+
+  async listedListings(): Promise<ListingRow[]> {
+    return await this.db.select().from(listings).where(eq(listings.status, "listed")).orderBy(asc(listings.createdAt), asc(listings.id));
+  }
+
+  async listingsOfUser(userId: string): Promise<ListingRow[]> {
+    return await this.db.select().from(listings).where(eq(listings.userId, userId)).orderBy(desc(listings.createdAt));
+  }
+
+  /** 거래 기록이 걸린 매물은 지우지 않고 내용만 비운다 (상대 거래 기록이 가리키는 행이다). */
+  async deleteListingsOfUser(userId: string): Promise<void> {
+    await this.db.execute(sql`delete from listings l where l.user_id = ${userId} and not exists (select 1 from deals d where d.listing_id = l.id)`);
+    await this.db.update(listings).set({ title: "삭제됨", body: "", photoIds: [], floorEnc: "", area: "", slotsJson: [], status: "withdrawn" }).where(eq(listings.userId, userId));
+  }
+
+  // ---- 구하기
+  async insertWant(row: typeof wants.$inferInsert): Promise<WantRow> {
+    const [saved] = await this.db.insert(wants).values(row).returning();
+    if (saved === undefined) throw new Error("구하기를 저장하지 못했다");
+    return saved;
+  }
+
+  async want(id: string): Promise<WantRow | undefined> {
+    const [row] = await this.db.select().from(wants).where(eq(wants.id, id));
+    return row;
+  }
+
+  async wantByErrand(errandId: string): Promise<WantRow | undefined> {
+    const [row] = await this.db.select().from(wants).where(eq(wants.errandId, errandId));
+    return row;
+  }
+
+  async updateWant(id: string, patch: Partial<typeof wants.$inferInsert>): Promise<WantRow | undefined> {
+    const [row] = await this.db.update(wants).set(patch).where(eq(wants.id, id)).returning();
+    return row;
+  }
+
+  async setWantStatus(id: string, from: readonly string[], to: string): Promise<boolean> {
+    const rows = await this.db.update(wants).set({ status: to }).where(and(eq(wants.id, id), inArray(wants.status, [...from]))).returning({ id: wants.id });
+    return rows.length > 0;
+  }
+
+  async wantingWants(): Promise<WantRow[]> {
+    return await this.db.select().from(wants).where(eq(wants.status, "wanting")).orderBy(asc(wants.createdAt), asc(wants.id));
+  }
+
+  async wantsOfUser(userId: string): Promise<WantRow[]> {
+    return await this.db.select().from(wants).where(eq(wants.userId, userId)).orderBy(desc(wants.createdAt));
+  }
+
+  async deleteWantsOfUser(userId: string): Promise<void> {
+    await this.db.execute(sql`delete from wants w where w.user_id = ${userId} and not exists (select 1 from deals d where d.want_id = w.id)`);
+    await this.db.update(wants).set({ summary: "삭제됨", conditionsJson: [], ceilingEnc: "", area: "", status: "withdrawn" }).where(eq(wants.userId, userId));
+  }
+
+  // ---- 거래
+  /** 진행 중 거래가 이미 있으면(부분 유니크) 넣지 않고 false. */
+  async insertDeal(row: typeof deals.$inferInsert): Promise<boolean> {
+    const rows = await this.db.insert(deals).values(row).onConflictDoNothing().returning({ id: deals.id });
+    return rows.length > 0;
+  }
+
+  async deal(id: string): Promise<DealRow | undefined> {
+    const [row] = await this.db.select().from(deals).where(eq(deals.id, id));
+    return row;
+  }
+
+  async dealBySellerErrand(errandId: string): Promise<DealRow | undefined> {
+    const [row] = await this.db.select().from(deals).where(eq(deals.sellerErrandId, errandId)).orderBy(desc(deals.createdAt)).limit(1);
+    return row;
+  }
+
+  async dealByBuyerErrand(errandId: string): Promise<DealRow | undefined> {
+    const [row] = await this.db.select().from(deals).where(eq(deals.buyerErrandId, errandId)).orderBy(desc(deals.createdAt)).limit(1);
+    return row;
+  }
+
+  async dealsOfErrands(errandIds: readonly string[]): Promise<DealRow[]> {
+    if (errandIds.length === 0) return [];
+    return await this.db.select().from(deals).where(or(inArray(deals.sellerErrandId, [...errandIds]), inArray(deals.buyerErrandId, [...errandIds])));
+  }
+
+  /** 상태가 `from` 중 하나일 때만 `patch`로 바꾼다. 한 번만 이긴다 (두 번 눌러도, 작업이 두 번 돌아도). */
+  async transition(id: string, from: readonly string[], patch: Partial<typeof deals.$inferInsert>): Promise<DealRow | undefined> {
+    const [row] = await this.db
+      .update(deals)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(and(eq(deals.id, id), inArray(deals.status, [...from])))
+      .returning();
+    return row;
+  }
+
+  async setDeal(id: string, patch: Partial<typeof deals.$inferInsert>): Promise<void> {
+    await this.db.update(deals).set({ ...patch, updatedAt: new Date() }).where(eq(deals.id, id));
+  }
+
+  /** 이 사용자가 판매자이거나 구매자인 거래 중 진행 중인 것이 있는가 (account가 삭제를 막는다). */
+  async hasOpenDeal(userId: string): Promise<boolean> {
+    const rows = await this.db.execute(sql`
+      select 1 from deals d
+      join errands se on se.id = d.seller_errand_id
+      join errands be on be.id = d.buyer_errand_id
+      where (se.user_id = ${userId} or be.user_id = ${userId})
+        and d.status not in ('failed', 'released', 'refunded')
+      limit 1`);
+    return rows.rows.length > 0;
+  }
+
+  // ---- 분쟁, 평점, 평판
+  async insertDispute(row: typeof dealDisputes.$inferInsert): Promise<void> {
+    await this.db.insert(dealDisputes).values(row).onConflictDoNothing();
+  }
+
+  async dispute(dealId: string): Promise<DisputeRow | undefined> {
+    const [row] = await this.db.select().from(dealDisputes).where(eq(dealDisputes.dealId, dealId));
+    return row;
+  }
+
+  async resolveDispute(dealId: string, to: "seller" | "buyer", by: string): Promise<void> {
+    await this.db.update(dealDisputes).set({ resolvedTo: to, resolvedBy: by, resolvedAt: new Date() }).where(eq(dealDisputes.dealId, dealId));
+  }
+
+  async insertRating(row: typeof ratings.$inferInsert): Promise<boolean> {
+    const rows = await this.db.insert(ratings).values(row).onConflictDoNothing().returning({ d: ratings.dealId });
+    return rows.length > 0;
+  }
+
+  /** 평판 재료: 끝난(정산) 거래 수, 받은 별점 평균, 노쇼 수. 판매자 사용자는 매물 주인이다. */
+  async reputationOf(userId: string): Promise<{ deals: number; avg: number | null; noShows: number }> {
+    const done = await this.db.execute(sql`
+      select count(*)::int as n from deals d
+      join listings l on l.id = d.listing_id
+      join wants w on w.id = d.want_id
+      where d.status = 'released' and (l.user_id = ${userId} or w.user_id = ${userId})`);
+    const stars = await this.db.execute(sql`select avg(stars)::float8 as avg, count(*)::int as n from ratings where to_user_id = ${userId}`);
+    const noShow = await this.db.execute(sql`
+      select count(*)::int as n from deals d
+      join listings l on l.id = d.listing_id
+      where d.no_show = true and l.user_id = ${userId}`);
+    const first = <T,>(r: { rows: unknown[] }): T => r.rows[0] as T;
+    const avgRow = first<{ avg: number | null; n: number }>(stars);
+    return {
+      deals: first<{ n: number }>(done).n,
+      avg: avgRow.n === 0 ? null : avgRow.avg,
+      noShows: first<{ n: number }>(noShow).n,
+    };
+  }
+}

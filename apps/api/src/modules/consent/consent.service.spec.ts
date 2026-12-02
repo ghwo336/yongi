@@ -45,7 +45,7 @@ describe("ConsentService (확인 토큰, 실제 Postgres)", () => {
       expect(rows.some((r) => r.tokenHash === token)).toBe(false);
       expect(JSON.stringify(rows)).not.toContain(token);
     }
-    expect(CONSENT_TTL_MS).toEqual({ pay: 300_000, call: 300_000, cancel: 300_000, limit: 600_000 });
+    expect(CONSENT_TTL_MS).toEqual({ pay: 300_000, call: 300_000, cancel: 300_000, limit: 600_000, peer: 7_200_000 });
   });
 
   it("맞는 사용자, 심부름, 해시면 한 번 통과하고 행동을 돌려준다", async () => {

@@ -92,6 +92,13 @@
       "when": 1796174370702,
       "tag": "0012_subscriptions",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796176345893,
+      "tag": "0013_peer_market",
+      "breakpoints": true
     }
   ]
 }

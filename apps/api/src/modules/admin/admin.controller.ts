@@ -19,6 +19,11 @@ export class AdminController {
     return { number: await this.admin.addNumber(body) };
   }
 
+  @Api(API_ROUTES.adminMarketResolve)
+  async resolveMarket(@RouteParams(API_ROUTES.adminMarketResolve) params: { id: string }, @RouteBody(API_ROUTES.adminMarketResolve) body: { toSeller: boolean; note: string }): Promise<void> {
+    await this.admin.resolveMarketDeal(params.id, body.toSeller, body.note);
+  }
+
   @Api(API_ROUTES.adminNumbersPatch)
   async patch(@RouteParams(API_ROUTES.adminNumbersPatch) params: { id: string }, @RouteBody(API_ROUTES.adminNumbersPatch) body: { active?: boolean; label?: string; placeRef?: string | null }): Promise<{ number: AdminNumber }> {
     return { number: await this.admin.patchNumber(params.id, body) };

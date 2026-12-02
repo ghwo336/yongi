@@ -18,6 +18,8 @@ export const EVENTS = {
   permsChanged: "perms.changed",
   chainLimitChanged: "chain.limitChanged",
   chainPausedChanged: "chain.pausedChanged",
+  /** 용이끼리 이야기에서 상대 용이의 차례 (peer가 내고 agent가 받는다, Y-16 5). */
+  peerTurn: "peer.turn",
   /** 사용자가 `needs_info` 심부름의 물음에 답했다 (후보 고르기 `pick`, 글). 대화를 이어가는 쪽(agent)이 받는다. */
   errandAnswered: "errand.answered",
   /** 심부름의 확인이 끝나 다른 모듈이 이어갈 일이 있다 (구독 시작 카드: 구독 행을 만든다). */
@@ -62,6 +64,14 @@ export type ErrandChangedEvent = {
   substep: string | null;
 };
 
+/** `peer.turn`: 용이끼리 이야기에 새 줄이 적혀 상대 용이 차례가 왔다. 숨기는 값은 싣지 않는다 (peer.md). */
+export type PeerTurnEvent = {
+  threadId: string;
+  template: string;
+  refId: string;
+  /** 지금 차례인 쪽의 심부름. */
+  toErrandId: string;
+};
 /** `POST /errands/:id/answer`가 받은 답. optionId는 카드의 줄(`pick`), text는 글. */
 export type ErrandAnsweredEvent = { userId: string; errandId: string; answer: { optionId: string } | { text: string } };
 

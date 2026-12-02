@@ -2,7 +2,7 @@ import type { AppErrorCode } from "@yongi/shared";
 import { codeForChainError } from "@yongi/shared";
 import type { Abi, Hex } from "viem";
 import { BaseError, decodeErrorResult, isHex } from "viem";
-import { ERRAND_ROUTER_ABI, MARKET_ESCROW_ERRORS_ABI, PCL_ERRORS_ABI } from "./abi";
+import { ERRAND_ROUTER_ABI, MARKET_ESCROW_ABI, PCL_ERRORS_ABI } from "./abi";
 
 export type DecodedChainError = {
   source: "router" | "escrow" | "pcl" | "unknown";
@@ -18,7 +18,7 @@ export type DecodedChainError = {
 
 const SOURCES: ReadonlyArray<{ source: "router" | "escrow" | "pcl"; abi: Abi }> = [
   { source: "router", abi: ERRAND_ROUTER_ABI },
-  { source: "escrow", abi: MARKET_ESCROW_ERRORS_ABI },
+  { source: "escrow", abi: MARKET_ESCROW_ABI },
   { source: "pcl", abi: PCL_ERRORS_ABI },
 ];
 

@@ -4,7 +4,7 @@ import { concat, encodeAbiParameters, encodeErrorResult, encodeEventTopics, enco
 import type { Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { mockRpc, revertError } from "../../../test/mock-rpc";
-import { ERRAND_ROUTER_ABI, MARKET_ESCROW_ERRORS_ABI, PCL_ERRORS_ABI, IDENTITY_REGISTRY_ABI } from "./abi";
+import { ERRAND_ROUTER_ABI, MARKET_ESCROW_ABI, PCL_ERRORS_ABI, IDENTITY_REGISTRY_ABI } from "./abi";
 import { ChainReader, MAX_LOG_BLOCK_RANGE } from "./chain-reader";
 import { decodeChainError } from "./decode-chain-error";
 
@@ -46,6 +46,9 @@ const ESCROW_TABLE: Array<{ name: string; code: AppErrorCode }> = [
   { name: "TooEarly", code: "INTERNAL" },
   { name: "TooLate", code: "MARKET_DISPUTE_CLOSED" },
   { name: "NotResolver", code: "INTERNAL" },
+  { name: "NotParty", code: "INTERNAL" },
+  { name: "BadSignature", code: "INTERNAL" },
+  { name: "ShipDeadlinePassed", code: "MARKET_DEAL_EXPIRED" },
   { name: "TransferFailed", code: "INTERNAL" },
 ];
 
@@ -85,7 +88,7 @@ describe("decodeChainError: ErrandRouter 오류 17개", () => {
 
 describe("decodeChainError: 에스크로, PCL, 모르는 바이트", () => {
   it.each(ESCROW_TABLE)("에스크로 $name -> $code", ({ name, code }) => {
-    const decoded = decodeChainError(encodeErrorResult({ abi: MARKET_ESCROW_ERRORS_ABI, errorName: name as never }));
+    const decoded = decodeChainError(encodeErrorResult({ abi: MARKET_ESCROW_ABI, errorName: name as never }));
     // TransferFailed는 라우터와 같은 서명이라 라우터로 풀린다 (둘 다 INTERNAL)
     expect(decoded.code).toBe(code);
     expect(ESCROW_ERROR_CODES[name as keyof typeof ESCROW_ERROR_CODES]).toBe(code);

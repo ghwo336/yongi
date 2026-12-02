@@ -27,6 +27,10 @@ export type AppConfig = {
   /** 목 가게 정산 EOA 키 (테스트넷 전용). 없으면 목 환불을 거절한다. */
   mockShopKeys?: Record<string, string>;
   adminApiKey?: string;
+  /** 중고 사진 저장소(S3 호환). 넷이 다 있을 때만 있다. 없으면 사진 올리기는 설정 없음으로 거절한다. */
+  photoStore?: { endpoint: string; bucket: string; accessKey: string; secretKey: string };
+  /** 중고 에스크로 운영자 서명 키 (테스트넷 전용, Y-17). 값은 로그, DB, 응답에 쓰지 않는다. 없으면 에스크로 상태 바꾸기는 설정 없음으로 거절한다. */
+  escrowOperatorKey?: string;
   expoAccessToken?: string;
   /** true면 jobs 작업자로만 뜬다 (WORKER=1). */
   worker: boolean;
@@ -49,6 +53,11 @@ export function assertMockKeysAllowed(hasKeys: boolean, profile: string): void {
   if (hasKeys && profile !== "testnet") throw new ConfigError(["MOCK_SHOP_KEYS"], "MOCK_SHOP_KEYS는 테스트넷에서만 쓴다 (메인넷 설정에서는 서버가 뜨지 않는다, Y-21)");
 }
 
+/** 에스크로 운영자 키는 테스트넷에서만 (Y-17). 메인넷 설정에서 키가 있으면 서버가 뜨지 않는다 (다중서명으로 옮기기 전, Q-47). */
+export function assertEscrowKeyAllowed(hasKey: boolean, profile: string): void {
+  if (hasKey && profile !== "testnet") throw new ConfigError(["ESCROW_OPERATOR_PRIVATE_KEY"], "에스크로 운영자 키는 테스트넷에서만 쓴다 (메인넷 설정에서는 서버가 뜨지 않는다, Y-17)"); // verify-allow: R2 에스크로 운영자 키 이름
+}
+
 export function loadConfig(env: Record<string, string | undefined>): AppConfig {
   const parsed = EnvSchema.safeParse(env);
   if (!parsed.success) {
@@ -58,6 +67,7 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
   }
   const e = parsed.data;
   assertMockKeysAllowed(e.MOCK_SHOP_KEYS !== undefined, getChainConfig().profile);
+  assertEscrowKeyAllowed(e.ESCROW_OPERATOR_PRIVATE_KEY !== undefined, getChainConfig().profile); // verify-allow: R2 에스크로 운영자 키 이름
   return {
     databaseUrl: e.DATABASE_URL,
     sessionSecret: e.SESSION_SECRET,
@@ -78,6 +88,10 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     bridge: { sharedSecret: e.BRIDGE_SHARED_SECRET, url: e.CALL_BRIDGE_URL },
     ...(e.MOCK_SHOP_KEYS === undefined ? {} : { mockShopKeys: MockShopKeysSchema.parse(JSON.parse(e.MOCK_SHOP_KEYS)) as Record<string, string> }),
     adminApiKey: e.ADMIN_API_KEY,
+    ...(e.PHOTO_STORE_ENDPOINT === undefined || e.PHOTO_STORE_BUCKET === undefined || e.PHOTO_STORE_ACCESS_KEY === undefined || e.PHOTO_STORE_SECRET_KEY === undefined
+      ? {}
+      : { photoStore: { endpoint: e.PHOTO_STORE_ENDPOINT, bucket: e.PHOTO_STORE_BUCKET, accessKey: e.PHOTO_STORE_ACCESS_KEY, secretKey: e.PHOTO_STORE_SECRET_KEY } }),
+    ...(e.ESCROW_OPERATOR_PRIVATE_KEY === undefined ? {} : { escrowOperatorKey: e.ESCROW_OPERATOR_PRIVATE_KEY }), // verify-allow: R2 에스크로 운영자 키 이름
     expoAccessToken: e.EXPO_ACCESS_TOKEN,
     worker: e.WORKER === "1",
   };
