@@ -7,6 +7,7 @@ import { useServices } from "../../../lib/services";
 import { meKey } from "../../me/hooks/use-me";
 import type { Me } from "../../me/hooks/use-me";
 import { nextOnboardingRoute } from "../gate";
+import { useGateStore } from "../gate-store";
 
 /**
  * 세션 문지기 (`_layout.tsx`가 놓는다). 앱을 처음 열 때 한 번 어디로 갈지 정한다 (navigation.md "처음 열 때 어디로"):
@@ -35,6 +36,7 @@ export function GateContainer() {
       }
       if (cancelled) return;
       router.replace(destination as "/");
+      useGateStore.getState().decide(destination);
       await SplashScreen.hideAsync();
     })();
     return () => {
