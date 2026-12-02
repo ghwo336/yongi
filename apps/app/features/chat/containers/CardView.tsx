@@ -77,12 +77,7 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
   // 중고 카드 (sell-draft.md ~ deal-done.md): 사진 줄, 남은 날, 조건 알약, 본인 인증 표시, 영수증 링크, 별점 물음. 모두 서버 글과 값 그대로
   const strip = usePhotoStrip(card);
   const part = card.market;
-  const top = part?.hold !== undefined || strip.node ? (
-    <Fragment key="m-top">
-      {part?.hold !== undefined ? <HoldPart hold={part.hold} /> : null}
-      {strip.node}
-    </Fragment>
-  ) : undefined;
+  const top = part?.hold !== undefined ? <HoldPart key="m-hold" hold={part.hold} /> : undefined;
   const afterLines =
     part?.peerVerified === true || part?.receiptUrl !== undefined ? (
       <Fragment key="m-after">
@@ -94,14 +89,14 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
   const note =
     outside || part?.rateFor !== undefined ? (
       <>
-        {part?.rateFor !== undefined ? <RatePart card={card} name={part.rateFor} /> : null}
+        {part?.rateFor !== undefined ? <RatePart card={card} question={part.rateFor} /> : null}
         {outside}
       </>
     ) : undefined;
   // 올리는 중인 사진이 있으면 주 버튼은 올리기가 끝날 때까지 busy
   const view = strip.uploading && props.primary ? { ...props, primary: { ...props.primary, busy: true } } : props;
   return (
-    <ConfirmCardView {...view} {...(note ? { note } : {})}>
+    <ConfirmCardView {...view} {...(note ? { note } : {})} {...(strip.node ? { media: strip.node } : {})}>
       {cardBody(card, {
         ...(toggles ? { toggles } : {}),
         ...(options ? { options } : {}),

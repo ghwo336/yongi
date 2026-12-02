@@ -12,8 +12,6 @@ export const market = {
   holdHoursTemplate: "{h}시간 남았어요",
   /** DealDone */
   receipt: "마루 체인 영수증",
-  /** {name} = 상대 용이 이름 (market.rateFor) */
-  rateTemplate: "{name}와 거래는 어땠어요?",
   starTemplate: "별 {n}개",
   /** PeerTalk: 접힌 앞의 말, 가격 안내 */
   olderTemplate: "앞의 말 {n}개",

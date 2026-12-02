@@ -75,3 +75,23 @@ export function useUploadPhoto() {
     },
   });
 }
+
+/**
+ * 상대 막기와 풀기: 상대는 거래의 `peerRef`로만 가리킨다 (상대의 user id를 받지 않는다, Y-25). 지금 앱에는 막기 버튼이 있는 화면이 없어
+ * 화면이 생기면 이 훅을 쓴다 (`POST /peer/blocks { peerRef }`, `DELETE /peer/blocks/:peerRef`).
+ */
+export function usePeerBlocks() {
+  const { api } = useServices();
+  const queryClient = useQueryClient();
+  const refresh = (): void => void queryClient.invalidateQueries({ queryKey: ["market"] });
+  return {
+    block: async (peerRef: string): Promise<void> => {
+      await api.call(API_ROUTES.peerBlocksAdd, { body: { peerRef } });
+      refresh();
+    },
+    unblock: async (peerRef: string): Promise<void> => {
+      await api.call(API_ROUTES.peerBlocksRemove, { params: { peerRef } });
+      refresh();
+    },
+  };
+}

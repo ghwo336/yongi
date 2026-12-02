@@ -5,7 +5,7 @@ import { useCallback } from "react";
 import { Keyboard } from "react-native";
 import { useServices } from "../../../lib/services";
 import { useDealAction } from "../../market/hooks/use-market";
-import { useAcceptSuggestion, useAnswer, useCancel, useConfirm, useDecline, useDismissSuggestion, useHandoff, useHangup, usePausePrepare, useRate, useResume } from "../../errands/hooks/use-errand-actions";
+import { useAcceptSuggestion, useAnswer, useCancel, useSubscriptionCancel, useConfirm, useDecline, useDismissSuggestion, useHandoff, useHangup, usePausePrepare, useRate, useResume } from "../../errands/hooks/use-errand-actions";
 import { useOnlineStore } from "../../net/use-online";
 import { useSignStore } from "../../sign/sign-store";
 import { emptyChatState } from "../store/chat-state";
@@ -60,6 +60,7 @@ export function useCardAction(errandId: string) {
   const resume = useResume();
   const rate = useRate();
   const cancel = useCancel();
+  const cancelSubscription = useSubscriptionCancel();
   const pausePrepare = usePausePrepare();
   const answer = useAnswer();
   const hangup = useHangup();
@@ -170,7 +171,9 @@ export function useCardAction(errandId: string) {
           haptics.impactLight();
           dispatch({ type: "pressed", ...base, busy: true });
           try {
-            await cancel({ errandId, consentToken });
+            // 구독 그만두기 카드는 구독 경로로 (심부름 취소 경로가 아니다)
+            if (action.subscriptionId !== undefined) await cancelSubscription({ subscriptionId: action.subscriptionId, consentToken });
+            else await cancel({ errandId, consentToken });
             end("used");
           } catch {
             end("live");
@@ -285,6 +288,6 @@ export function useCardAction(errandId: string) {
           return; // 이 단계에서 만들지 않은 종류 (connect)
       }
     },
-    [queryClient, dispatch, router, haptics, links, confirm, decline, resume, rate, cancel, pausePrepare, answer, hangup, handoff, acceptSuggestion, dismissSuggestion, deal, send, errandId],
+    [queryClient, dispatch, router, haptics, links, confirm, decline, resume, rate, cancel, cancelSubscription, pausePrepare, answer, hangup, handoff, acceptSuggestion, dismissSuggestion, deal, send, errandId],
   );
 }

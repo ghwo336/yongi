@@ -6,7 +6,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { market as copy } from "../../../copy/Market";
 import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
-import { useDealAction, useMarketMine } from "../../market/hooks/use-market";
+import { useDealAction } from "../../market/hooks/use-market";
 import { MAX_PHOTOS, usePhotoUploads } from "../../market/hooks/use-photo-uploads";
 import { useOnline } from "../../net/use-online";
 
@@ -73,19 +73,17 @@ export function HoldPart({ hold }: { hold: { startedAtMs: number; endsAtMs: numb
 }
 
 /**
- * 별점 물음 (DealDone, 판 밖). 누른 별까지 바로 채우고 바로 보낸다 (확인 버튼 없음). 실패하면 빈 별로 돌아간다.
- * 거래 번호는 카드에 없어 내 거래 목록에서 이 심부름의 거래를 찾는다 (못 찾으면 누를 수 없다, 보고).
+ * 별점 물음 (DealDone, 판 밖). 물음 글은 서버가 조사까지 맞춰 쓴 것 그대로, 거래는 `market.dealId`. 누른 별까지 바로 채우고 바로 보낸다 (확인 버튼 없음). 실패하면 빈 별로 돌아간다.
  */
-export function RatePart({ card, name }: { card: ConfirmCard; name: string }) {
-  const mine = useMarketMine();
+export function RatePart({ card, question }: { card: ConfirmCard; question: string }) {
   const deal = useDealAction();
   const online = useOnline();
   const [value, setValue] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
   const sending = useRef(false);
-  const dealId = mine.data?.deals.find((entry) => entry.listing.errandId === card.errandId)?.id;
+  const dealId = card.market?.dealId; // 서버가 거래를 정해 준다 (구매자도 같다, Y-25)
   return (
     <View style={styles.rate}>
-      <Text style={styles.rateText}>{fill(copy.rateTemplate, { name })}</Text>
+      <Text style={styles.rateText}>{question}</Text>
       <StarRating
         value={value}
         disabled={!online || dealId === undefined || value > 0}
