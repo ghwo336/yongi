@@ -150,6 +150,11 @@ export class MarketRepository {
     return await this.db.select().from(deals).where(inArray(deals.status, ["seller_agreed", "funded", "handed", "received", "disputed"]));
   }
 
+  /** 늦은 결제를 찾아 둔 접힌 거래 (돌려받을 때까지 계속 살핀다). */
+  async latePaymentDeals(): Promise<DealRow[]> {
+    return await this.db.select().from(deals).where(and(eq(deals.status, "failed"), sql`${deals.latePaymentAt} is not null`));
+  }
+
   /** 접힌 거래 중 성사 조건(가격)까지 갔던 것 (늦은 결제를 찾는다). */
   async failedDealsSince(since: Date): Promise<DealRow[]> {
     return await this.db.select().from(deals).where(and(eq(deals.status, "failed"), sql`${deals.price} is not null`, sql`${deals.updatedAt} >= ${since}`));
