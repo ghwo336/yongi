@@ -241,8 +241,9 @@ export class MarketRepository {
     return row;
   }
 
-  async clearResolution(dealId: string): Promise<void> {
-    await this.db.update(dealDisputes).set({ resolvedTo: null, resolvedBy: null, resolvedAt: null }).where(eq(dealDisputes.dealId, dealId));
+  /** 이 호출이 남긴 판정 기록만 지운다 (resolvedAt이 같을 때만: 다른 호출이 남긴 기록을 지우지 않는다). */
+  async clearResolution(dealId: string, at: Date): Promise<void> {
+    await this.db.update(dealDisputes).set({ resolvedTo: null, resolvedBy: null, resolvedAt: null }).where(and(eq(dealDisputes.dealId, dealId), eq(dealDisputes.resolvedAt, at)));
   }
 
   /** 같은 구하기로 만든 다른 거래 중 아직 진행 중인 것 (맞춤, 제안, 판매자 동의: 아직 결제 전). */
@@ -250,8 +251,20 @@ export class MarketRepository {
     return await this.db.select().from(deals).where(and(eq(deals.wantId, wantId), inArray(deals.status, ["matched", "proposed", "seller_agreed"]), sql`${deals.id} <> ${exceptDealId}`));
   }
 
-  async resolveDispute(dealId: string, to: "seller" | "buyer", by: string): Promise<void> {
-    await this.db.update(dealDisputes).set({ resolvedTo: to, resolvedBy: by, resolvedAt: new Date() }).where(eq(dealDisputes.dealId, dealId));
+  /**
+   * 판정 방향을 한 번에 조건부로 남긴다: 기록이 없을 때만 새로 쓰고(created), 같은 방향 기록이 있으면 그대로 두고 통과한다(created 아님).
+   * 반대 방향 기록이 있거나 이의 행이 없으면 undefined (동시에 반대로 판정해도 하나만 통과한다).
+   */
+  async resolveDispute(dealId: string, to: "seller" | "buyer", by: string): Promise<{ created: boolean; at: Date | null } | undefined> {
+    const at = new Date();
+    const rows = await this.db
+      .update(dealDisputes)
+      .set({ resolvedTo: to, resolvedBy: by, resolvedAt: at })
+      .where(and(eq(dealDisputes.dealId, dealId), sql`${dealDisputes.resolvedTo} is null`))
+      .returning({ d: dealDisputes.dealId });
+    if (rows.length > 0) return { created: true, at };
+    const same = await this.db.select({ d: dealDisputes.dealId }).from(dealDisputes).where(and(eq(dealDisputes.dealId, dealId), eq(dealDisputes.resolvedTo, to)));
+    return same.length > 0 ? { created: false, at: null } : undefined;
   }
 
   async insertRating(row: typeof ratings.$inferInsert): Promise<boolean> {

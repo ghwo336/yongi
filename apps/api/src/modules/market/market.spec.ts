@@ -1017,6 +1017,54 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(w.escrow.attempts).toBe(attempts + 1);
     });
 
+    it("동시에 반대 방향으로 판정해도 하나만 통과하고, 지는 쪽은 VALIDATION이다 (기록은 하나)", async () => {
+      const w = await funded();
+      const id = (await w.dealOf()).id;
+      await w.market.handed(w.sellerUser, id);
+      await w.market.received(w.buyerUser, id);
+      await w.market.dispute(w.buyerUser, id, { reason: "other", note: "시험" });
+      const repo = (w.market as unknown as { repo: { resolveDispute(d: string, to: "seller" | "buyer", by: string): Promise<unknown> } }).repo;
+      const both = await Promise.all([repo.resolveDispute(id, "seller", "a"), repo.resolveDispute(id, "buyer", "b")]);
+      expect(both.filter((r) => r !== undefined)).toHaveLength(1);
+      const settled = await Promise.allSettled([w.market.resolve(id, true, "admin"), w.market.resolve(id, false, "admin")]);
+      expect(settled.filter((r) => r.status === "rejected")).not.toHaveLength(0);
+      expect(settled.some((r) => r.status === "rejected" && (r.reason as { code?: string }).code === "VALIDATION")).toBe(true);
+    });
+
+    it("같은 방향으로 다시 보낸 판정이 WrongState로 되돌려져도 앞선 호출의 기록은 지워지지 않는다", async () => {
+      const w = await funded();
+      const id = (await w.dealOf()).id;
+      await w.market.handed(w.sellerUser, id);
+      await w.market.received(w.buyerUser, id);
+      await w.market.dispute(w.buyerUser, id, { reason: "other", note: "시험" });
+      w.escrow.unknownNext = { applied: false };
+      await expect(w.market.resolve(id, false, "admin")).rejects.toMatchObject({ code: "INTERNAL" });
+      w.escrow.failNext = new AppError("INTERNAL", "에스크로 WrongState");
+      await expect(w.market.resolve(id, false, "admin2")).rejects.toBeDefined();
+      expect((await t.pool.query("select resolved_to, resolved_by from deal_disputes where deal_id = $1", [id])).rows[0]).toEqual({ resolved_to: "buyer", resolved_by: "admin" });
+    });
+
+    it("같은 구매자 심부름으로 더 새로 만든 거래가 있으면 접힌 옛 거래로는 열린 에스크로를 건드리지 않는다", async () => {
+      const w = await agreed();
+      const buyer = await w.errands.find(w.buyErrand);
+      const deal = await w.dealOf();
+      w.payments.set(ref(w), { status: "paid", paidAtMs: T0, quoteHash: (buyer?.quote as { quoteHash: `0x${string}` }).quoteHash });
+      w.escrow.unknownNext = { applied: false };
+      await w.payBuyer();
+      w.setNow((deal.shipBy as Date).getTime() - FUND_MARGIN_MS + 1);
+      await w.market.fund(deal.id);
+      expect((await w.dealOf()).status).toBe("failed");
+      w.escrow.state.set(ref(w), 1);
+      const repo = (w.market as unknown as { repo: { dealByBuyerErrand(id: string): Promise<unknown> } }).repo;
+      const spy = vi.spyOn(repo, "dealByBuyerErrand").mockResolvedValue({ ...deal, id: "00000000-0000-7000-8000-000000000000" });
+      await w.market.runReconcile();
+      expect(w.push.sent.some((p) => p.key === "deal:" + deal.id + ":stuck-funded")).toBe(false);
+      w.setNow((deal.shipBy as Date).getTime() + 2000);
+      await w.jobs.run(JOBS.shipBy, { dealId: deal.id });
+      expect(w.escrow.calls.map((c) => c.fn)).not.toContain("refundUnshipped");
+      spy.mockRestore();
+    });
+
     it("늦은 결제로 구하기를 내릴 때, 같은 구하기로 새로 맞춘 거래도 접는다 (같은 구매자 심부름은 다시 결제될 수 없다)", async () => {
       const w = await agreed();
       const id = (await w.dealOf()).id;

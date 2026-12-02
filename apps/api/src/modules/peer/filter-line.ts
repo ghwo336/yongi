@@ -36,11 +36,17 @@ function plainForm(raw: string): string {
  * 숫자 덩어리가 전화번호, 계좌 길이이면 연락처다.
  */
 /**
- * 숫자로 둔갑한 글자 (o는 0, l과 i는 1)를 모두 숫자로 바꾼다 ("olo-1234-5678", "o l o 1 2 3 4 5 6 7 8").
- * 일반 낱말(olive, line)이 오탐되지 않는 것은 바꾼 결과가 숫자 덩어리 길이 조건(9자리 이상, 전화번호 머리 7자리 이상)을 채워야만 연락처로 보기 때문이다.
+ * 숫자로 둔갑한 글자 (o는 0, l과 i는 1)를 숫자로 바꾼다 ("olo-1234-5678", "o l o 1 2 3 4 5 6 7 8").
+ * 바꾸는 것은 영문자가 o, l, i와 숫자로만 이루어진 낱말뿐이다 (hello, oil 45,000원의 hello는 그대로, iphone도 그대로).
+ * 바꾼 글은 숫자 덩어리가 0으로 시작할 때만 연락처로 본다 (containsContact가 판단한다).
  */
 function lookalikeDigits(text: string): string {
-  return text.replace(/[oli]/g, (c) => (c === "o" ? "0" : "1"));
+  return text.replace(/(?<![a-z])[oli0-9]*[oli][oli0-9]*(?![a-z])/g, (w) => w.replace(/[oli]/g, (c) => (c === "o" ? "0" : "1")));
+}
+
+/** 금액 표기 (45,000원, 10,000,000원, 45000원)는 숫자 덩어리로 보지 않는다: 가격 줄이 전화번호로 오인되지 않게 "원"만 남긴다. */
+function withoutMoney(text: string): string {
+  return text.replace(/(?<![\d,.-])(?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{0,7})\s*원/g, "원");
 }
 
 /** 띄어 쓰거나 점을 찍어 쪼갠 메신저 이름 (k a k a o). */
@@ -118,11 +124,13 @@ export function containsContact(raw: string): boolean {
   const respelled = plain.replace(/[ㄱㅋ]\s*r/g, "카");
   if (respelled !== plain && PATTERNS.some((p) => p.test(respelled))) return true;
   if (singleCharRuns(text).some((run) => SQUEEZED_WORDS.test(run))) return true;
-  for (const form of [text, lookalikeDigits(text)]) {
+  const base = withoutMoney(text);
+  for (const [form, lookalike] of [[base, false], [lookalikeDigits(base), true]] as const) {
     const runs = numericRuns(form);
     for (let i = 0; i < runs.length; i++) {
       const run = runs[i] as { digits: string; spoken: boolean };
       const d = run.digits;
+      if (lookalike && !d.startsWith("0")) continue; // 비슷한 글자로 바꾼 글은 0으로 시작하는 번호 꼴만 본다 (i 100,000원 같은 줄이 걸리지 않게)
       if (d.length >= 9) return true; // 전화번호, 계좌번호 길이
       if (PHONE_START.test(d) && d.length >= 7) return true;
       if (run.spoken && d.length >= 7) return true; // 공일공 일이삼사 처럼 읽어 쓴 번호

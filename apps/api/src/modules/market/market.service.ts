@@ -909,6 +909,7 @@ export class MarketService implements OnModuleInit {
    */
   private async recoverFundedAfterFail(ctx: Ctx): Promise<void> {
     if (ctx.deal.shipBy === null) return;
+    if (!(await this.isCurrentDealOfBuyerErrand(ctx.deal))) return;
     if (ctx.deal.latePaymentAt === null) await this.repo.setDeal(ctx.deal.id, { latePaymentAt: new Date(this.clock.nowMs()) }); // reconcile이 환불될 때까지 계속 본다
     const key = "stuck-funded:" + ctx.deal.id;
     if (!this.alerted.has(key)) {
@@ -918,9 +919,15 @@ export class MarketService implements OnModuleInit {
     await this.jobs.enqueue(JOBS.shipBy, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(Math.max(this.clock.nowMs(), ctx.deal.shipBy.getTime() + 1000)));
   }
 
+  /** 에스크로 ref는 구매자 심부름이다: 같은 심부름으로 더 새로 만든 거래가 있으면 그 거래의 에스크로라 이 접힌 거래로는 건드리지 않는다. */
+  private async isCurrentDealOfBuyerErrand(deal: DealRow): Promise<boolean> {
+    return (await this.repo.dealByBuyerErrand(deal.buyerErrandId))?.id === deal.id;
+  }
+
   /** 접힌 거래의 열린 에스크로 환불: 건넬 기한이 지난 뒤에만, 구매자에게만 (refundUnshipped). */
   private async refundFailedFunded(deal: DealRow): Promise<void> {
     if (deal.shipBy === null || this.clock.nowMs() <= deal.shipBy.getTime()) return;
+    if (!(await this.isCurrentDealOfBuyerErrand(deal))) return;
     const ctx = await this.ctx(deal);
     if ((await this.escrowStatus(ctx)) !== 1) return;
     const sent = await this.sendCall(ctx, { fn: "refundUnshipped", ref: errandRefToBytes32(ctx.buyer.id) });
@@ -1164,16 +1171,16 @@ export class MarketService implements OnModuleInit {
     const ctx = await this.ctx(await this.align(dealId));
     if (ctx.deal.status !== "disputed") throw new AppError("VALIDATION", "이의가 걸린 거래만 판정한다");
     // 누가 어느 쪽으로 판정했는지는 보내기 전에 남긴다: 보낸 뒤 DB가 실패해도, 결과를 알 수 없어도 기록은 있다 (체인이 확정되면 reconcile이 상태를 맞춘다).
-    const previous = (await this.repo.dispute(dealId))?.resolvedTo ?? null;
-    const direction = toSeller ? "seller" : "buyer";
     // 앞서 판정이 기록됐는데 결과를 알 수 없었다면 그 호출이 먼저 닿을 수 있다: 반대 방향으로 덮어쓰지 않는다 (같은 방향은 다시 보낼 수 있다).
-    if (previous !== null && previous !== direction) throw new AppError("VALIDATION", "이미 반대 방향으로 판정을 보낸 거래라 바꿀 수 없다. 체인에서 결과를 확인한 뒤 맞춘다");
-    await this.repo.resolveDispute(dealId, toSeller ? "seller" : "buyer", resolvedBy);
+    // 기록은 조건부 한 문장이라 동시에 반대로 판정해도 하나만 통과한다.
+    const recorded = await this.repo.resolveDispute(dealId, toSeller ? "seller" : "buyer", resolvedBy);
+    if (recorded === undefined) throw new AppError("VALIDATION", "이미 반대 방향으로 판정을 보낸 거래라 바꿀 수 없다. 체인에서 결과를 확인한 뒤 맞춘다");
     let sent;
     try {
       sent = await this.sendCall(ctx, { fn: "resolve", ref: errandRefToBytes32(ctx.buyer.id), toSeller });
     } catch (error) {
-      await this.repo.clearResolution(dealId); // 체인이 거절했다: 판정은 일어나지 않았다
+      // 체인이 거절했다: 이 호출이 새로 남긴 기록만 지운다 (앞선 호출의 기록은 그 호출 결과가 맞춘다)
+      if (recorded.created && recorded.at !== null) await this.repo.clearResolution(dealId, recorded.at);
       throw error;
     }
     if (sent.result === "unknown") throw new AppError("INTERNAL", "판정 결과를 아직 알 수 없다. 잠시 뒤 거래를 다시 확인해 달라");
