@@ -11,6 +11,7 @@ import type { AppServices } from "../lib/services";
 import type { SseTransport } from "../lib/sse";
 import type { PushAdapter } from "../lib/push";
 import type { IdentityAdapter } from "../lib/identity";
+import type { PhotosAdapter } from "../lib/photos";
 import type { ClipboardAdapter, HapticsAdapter, LinksAdapter } from "../lib/device";
 import { createMockApi } from "./mock-api";
 import type { MockApi, MockHandler } from "./mock-api";
@@ -40,6 +41,7 @@ export type TestApp = {
   haptics: jest.Mocked<HapticsAdapter>;
   clipboard: jest.Mocked<ClipboardAdapter>;
   links: jest.Mocked<LinksAdapter>;
+  photos: jest.Mocked<PhotosAdapter>;
   onAuthRequired: jest.Mock;
 };
 
@@ -55,6 +57,7 @@ export function createTestApp(overrides: { handlers?: Record<string, MockHandler
   const haptics: jest.Mocked<HapticsAdapter> = { impactLight: jest.fn(), success: jest.fn(), warning: jest.fn(), selection: jest.fn() };
   const clipboard: jest.Mocked<ClipboardAdapter> = { copy: jest.fn(async (_text: string) => undefined) };
   const links: jest.Mocked<LinksAdapter> = { openExternal: jest.fn(async (_url: string) => undefined), openTel: jest.fn(async (_number: string) => undefined) };
+  const photos: jest.Mocked<PhotosAdapter> = { pick: jest.fn(async (_limit: number) => []) };
   const services: AppServices = {
     api: mockApi.client,
     session,
@@ -65,8 +68,9 @@ export function createTestApp(overrides: { handlers?: Record<string, MockHandler
     haptics,
     clipboard,
     links,
+    photos,
   };
-  return { mockApi, session, pouchi, services, push, identity, haptics, clipboard, links, onAuthRequired };
+  return { mockApi, session, pouchi, services, push, identity, haptics, clipboard, links, photos, onAuthRequired };
 }
 
 /** 컨테이너를 서비스, 쿼리 캐시와 함께 그린다. */

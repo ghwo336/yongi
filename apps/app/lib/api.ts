@@ -46,7 +46,7 @@ export type ApiClient = {
   ): { url: string; method: "GET" | "POST"; headers: Record<string, string>; body?: string };
 };
 
-type CallInput = { params?: Record<string, string>; query?: Record<string, string | undefined>; body?: unknown } & Extras;
+type CallInput = { params?: Record<string, string>; query?: Record<string, string | undefined>; body?: unknown; /** multipart 경로(사진)의 본문 */ formData?: FormData } & Extras;
 
 export function buildPath(route: Pick<RouteDef, "path">, params: Record<string, string> = {}): string {
   let path: string = route.path;
@@ -79,8 +79,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     // 토큰을 실어 보냈을 때만 401이 "세션 거절"이다 (세션을 읽기 전에 나간 요청의 401로 로그아웃하지 않는다)
     const tokenSent = options.getToken() !== null;
     const requestHeaders = headers(input.idempotencyKey ? { [IDEMPOTENCY_KEY_HEADER]: input.idempotencyKey } : {});
-    let body: string | undefined;
-    if (route.body) {
+    let body: string | FormData | undefined;
+    if (route.multipart) {
+      // Content-Type은 붙이지 않는다 (fetch가 경계값과 함께 정한다)
+      body = input.formData;
+    } else if (route.body) {
       requestHeaders["Content-Type"] = "application/json";
       body = JSON.stringify(route.body.parse(input.body));
     }
