@@ -23,6 +23,7 @@ const deal = (patch: Record<string, unknown> = {}) => ({
   role: "seller",
   status: "funded",
   listing: { id: "l1", errandId: "e1", title: "에어팟 프로 2세대", body: "b", photos: [photo("p1")], priceShown: "95000000000000000000000", area: "합정", slots: [], status: "sold" },
+  peerRef: "pr1",
   peer: { yongiName: "별용이", species: "star", reputation: { deals: 3, stars: 4.7, noShows: 0, verified: true } },
   lines: [],
   ...patch,
@@ -226,11 +227,11 @@ describe("성사 확인과 거래 진행 (DealSeller, DealBuyer, DealHandoff, De
     say: "85,000원 들어왔어용!",
     lines: [{ label: "판 물건", value: "에어팟 프로 2세대" }, { label: "받은 돈", value: "85,000원", tone: "strong" }],
     notes: [{ icon: "info", text: "별점은 상대 용이의 평판에 남아요", chain: false }],
-    market: { receiptUrl: "https://explorer.test/tx/0xabc", rateFor: "별용이" },
+    market: { receiptUrl: "https://explorer.test/tx/0xabc", rateFor: "별용이와 거래는 어땠어요?", dealId: "d1" },
   });
 
-  it("DealDone: 영수증 링크는 외부 브라우저, 별점 물음과 별 다섯, 안내는 판 밖", async () => {
-    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(done)), handlers: { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [deal()] } } } });
+  it("DealDone: 물음은 서버 글 그대로(조사 맞춘 것), 영수증 링크는 외부 브라우저, 별점 물음과 별 다섯, 안내는 판 밖", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(done)), handlers: {} });
     await waitFor(() => expect(screen.getByText("별용이와 거래는 어땠어요?")).toBeTruthy());
     expect(screen.getByText("별점은 상대 용이의 평판에 남아요")).toBeTruthy();
     expect(screen.getAllByRole("radio")).toHaveLength(5);
@@ -241,7 +242,7 @@ describe("성사 확인과 거래 진행 (DealSeller, DealBuyer, DealHandoff, De
   it("별 하나를 누르면 그 별까지 바로 보낸다 (POST rate { stars })", async () => {
     const { app } = await renderChatHarness(<ChatThreadContainer />, {
       history: base(confirmEvent(done)),
-      handlers: { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [deal()] } }, "POST /api/market/deals/d1/rate": { status: 204 } },
+      handlers: { "POST /api/market/deals/d1/rate": { status: 204 } },
     });
     await waitFor(() => expect(screen.getByRole("radio", { name: "별 4개" })).not.toBeDisabled());
     await fireEvent.press(screen.getByRole("radio", { name: "별 4개" }));
@@ -252,7 +253,7 @@ describe("성사 확인과 거래 진행 (DealSeller, DealBuyer, DealHandoff, De
   it("별점 보내기 실패는 빈 별로 돌아간다 (다시 누를 수 있다)", async () => {
     const { app } = await renderChatHarness(<ChatThreadContainer />, {
       history: base(confirmEvent(done)),
-      handlers: { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [deal()] } }, "POST /api/market/deals/d1/rate": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } },
+      handlers: { "POST /api/market/deals/d1/rate": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } },
     });
     await waitFor(() => expect(screen.getByRole("radio", { name: "별 2개" })).not.toBeDisabled());
     await fireEvent.press(screen.getByRole("radio", { name: "별 2개" }));
@@ -261,10 +262,58 @@ describe("성사 확인과 거래 진행 (DealSeller, DealBuyer, DealHandoff, De
     await waitFor(() => expect(screen.getByRole("radio", { name: "별 2개" })).not.toBeDisabled());
   });
 
+  it("구매자 쪽도 market.dealId로 보낸다 (내 거래 목록을 읽지 않는다)", async () => {
+    const buyerDone = { ...done, market: { ...done.market, dealId: "d7", rateFor: "꽃용이과 거래는 어땠어요?" } };
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(buyerDone)), handlers: { "POST /api/market/deals/d7/rate": { status: 204 } } });
+    await waitFor(() => expect(screen.getByText("꽃용이과 거래는 어땠어요?")).toBeTruthy());
+    await fireEvent.press(screen.getByRole("radio", { name: "별 5개" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/market/deals/d7/rate")).toBe(1));
+    expect(app.mockApi.count("GET /api/market/mine")).toBe(0);
+  });
+
   it("환불로 끝난 카드(rateFor 없음)는 별점 물음이 없다", async () => {
     await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent({ ...done, market: { receiptUrl: "https://explorer.test/tx/0xabc" } })) });
     await waitFor(() => expect(screen.getByText("85,000원 들어왔어용!")).toBeTruthy());
     expect(screen.queryByTestId("star-rating")).toBeNull();
+  });
+});
+
+describe("사진 줄 자리 (media)", () => {
+  it("사진 줄은 흰 판 안이 아니라 용이 말과 판 사이(media)에 있다", async () => {
+    const sell = card({ say: "이대로 올릴까용?", lines: [{ label: "보여 줄 가격", value: "95,000원" }], primary: { label: "올려 줘", action: { do: "confirm" } }, market: { photos: [photo("p1")], canAddPhoto: true, title: "에어팟" }, consentToken: "t", expiresAtMs: 1 });
+    await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(sell)) });
+    await waitFor(() => expect(screen.getByTestId("photo-strip")).toBeTruthy());
+    expect(screen.getByTestId("panel")).toBeTruthy();
+    // 사진 줄은 판의 자손이 아니다
+    let node = screen.getByTestId("photo-strip").parent;
+    let insidePanel = false;
+    while (node) {
+      if (node.props?.testID === "panel") insidePanel = true;
+      node = node.parent;
+    }
+    expect(insidePanel).toBe(false);
+  });
+});
+
+describe("구독 그만두기 (subscriptionId)", () => {
+  it("cancel 동작에 subscriptionId가 있으면 구독 경로로 (심부름 취소 경로는 부르지 않는다)", async () => {
+    const cancelCard = card({
+      action: "cancel",
+      variant: "pay",
+      say: "커피 구독을 그만둘까용?",
+      lines: [{ label: "다음 회차", value: "12월 7일" }],
+      primary: { label: "그만둘래", action: { do: "cancel", subscriptionId: "s1" } },
+      secondary: { label: "그대로 둘래", action: { do: "decline" } },
+      consentToken: "ct",
+      expiresAtMs: 1,
+    });
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(cancelCard)), handlers: { "POST /api/subscriptions/s1/cancel": { body: { id: "s1", serviceId: "subscription-mock", title: "커피 구독", status: "cancelled" } } } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "그만둘래" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "그만둘래" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/subscriptions/s1/cancel")).toBe(1));
+    expect(app.mockApi.requests.find((r) => r.key === "POST /api/subscriptions/s1/cancel")?.body).toEqual({ consentToken: "ct" });
+    expect(app.mockApi.count("POST /api/errands/e1/cancel")).toBe(0);
+    expect(app.haptics.impactLight).toHaveBeenCalledTimes(1);
   });
 });
 
