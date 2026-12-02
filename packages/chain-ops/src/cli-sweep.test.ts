@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -8,7 +8,7 @@ import { runSweepCli } from "./cli-sweep";
 import { publicClientFor } from "./clients";
 import { confirmationValue } from "./guards";
 import { rpcCall } from "./testing/anvil";
-import { createFixture } from "./testing/fixture";
+import { createFixture, writeEnvFile } from "./testing/fixture";
 import type { Fixture } from "./testing/fixture";
 
 const canRun = spawnSync("anvil", ["--version"], { stdio: "ignore" }).status === 0;
@@ -26,7 +26,7 @@ describe.skipIf(!canRun)("services:sweep (로컬 anvil, 테스트넷 RPC 없음)
   const addr = (id: string): `0x${string}` => privateKeyToAccount(f.serviceKeys[id] as `0x${string}`).address;
   const hex = (v: bigint): string => "0x" + v.toString(16);
   const confirm = { YONGI_CONFIRM_BROADCAST: confirmationValue("sweep", TESTNET) };
-  const args = (extra: string[]): string[] => ["--rpc", f.anvil.url, "--services-file", f.servicesFile, "--to", dest, ...extra];
+  const args = (extra: string[]): string[] => ["--rpc", f.anvil.url, "--env-file", f.envFile, "--to", dest, ...extra];
 
   beforeAll(async () => {
     f = await createFixture();
@@ -68,15 +68,14 @@ describe.skipIf(!canRun)("services:sweep (로컬 anvil, 테스트넷 RPC 없음)
       const c = collect();
       return { code: await runSweepCli(argv, confirm, c.io), err: c.errText() };
     };
-    expect((await run(["--rpc", f.anvil.url, "--services-file", f.servicesFile])).code).toBe(2);
-    const self = await run(["--rpc", f.anvil.url, "--services-file", f.servicesFile, "--to", addr(ids[0] as string)]);
+    expect((await run(["--rpc", f.anvil.url, "--env-file", f.envFile])).code).toBe(2);
+    const self = await run(["--rpc", f.anvil.url, "--env-file", f.envFile, "--to", addr(ids[0] as string)]);
     expect(self.code).toBe(2);
     expect(self.err).toContain("정산 주소");
-    const loose = join(f.dir, "keys", "loose.json");
-    writeFileSync(loose, JSON.stringify(f.serviceKeys));
+    const loose = writeEnvFile(join(f.dir, "loose"), f.serviceKeys);
     chmodSync(loose, 0o644);
-    expect((await run(["--rpc", f.anvil.url, "--services-file", loose, "--to", dest])).err).toContain("0600");
-    expect((await run(["--rpc", "https://rpc.example.com", "--services-file", f.servicesFile, "--to", dest])).err).toContain("로컬 노드");
+    expect((await run(["--rpc", f.anvil.url, "--env-file", loose, "--to", dest])).err).toContain("0600");
+    expect((await run(["--rpc", "https://rpc.example.com", "--env-file", f.envFile, "--to", dest])).err).toContain("로컬 노드");
   });
 
   it("--run은 잔액에서 수수료를 뺀 만큼 모으고, 수수료보다 적은 주소와 빈 주소는 건너뛴다", async () => {

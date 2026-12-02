@@ -1,13 +1,11 @@
 import { getAddress, isAddress } from "viem";
 import type { Address } from "viem";
 import { getChainConfig } from "@yongi/shared";
-import { join } from "node:path";
-import { repoRoot } from "./artifacts";
 import { publicClientFor, senderFor } from "./clients";
 import type { Io } from "./cli-deploy";
 import { resolveProfile } from "./cli-deploy";
 import { GuardError, assertRunConfirmed, parseCommonFlags, SecretRedactor, redactingIo, resolveRpc } from "./guards";
-import { readServicesFile } from "./services-file";
+import { defaultEnvFile, readMockShopKeys } from "./mock-shop-keys";
 
 const TRANSFER_GAS = 21_000n; // 일반 계정끼리 네이티브 전송
 
@@ -15,7 +13,7 @@ type Row = { id: string; address: Address; balance: bigint; amount: bigint };
 
 /**
  * `pnpm services:sweep -- --dry-run|--run --to <테스트 지갑>`. 목 서비스 정산 주소가 받은 테스트넷 돈을 한 곳으로 모은다 (mock-services.md).
- * 목 서비스 키는 키 파일에서 메모리로만 읽고 출력하지 않는다. 잔액에서 전송 수수료를 뺀 만큼만 보내고, 수수료만도 안 되는 주소는 건너뛴다.
+ * 목 서비스 키는 사람의 apps/api/.env 의 MOCK_SHOP_KEYS(Y-21)에서 메모리로만 읽고 출력하지 않는다. 잔액에서 전송 수수료를 뺀 만큼만 보내고, 수수료만도 안 되는 주소는 건너뛴다.
  * 기본은 --dry-run (보내지 않는다). --run은 확인 환경 변수가 있어야 한다.
  */
 export async function runSweepCli(argv: readonly string[], env: Readonly<Record<string, string | undefined>>, io: Io): Promise<number> {
@@ -23,14 +21,14 @@ export async function runSweepCli(argv: readonly string[], env: Readonly<Record<
   const rio = redactingIo(io, redactor);
   const log = (line: string): void => rio.out(line);
   try {
-    const flags = parseCommonFlags(argv, { safeFlag: "dry-run", extra: ["to", "services-file"] });
+    const flags = parseCommonFlags(argv, { safeFlag: "dry-run", extra: ["to", "env-file"] });
     const config = getChainConfig(resolveProfile(flags.profile));
     if (flags.mode === "run") assertRunConfirmed("sweep", config, env);
     const rpc = resolveRpc(flags.rpc, config);
     const toRaw = flags.rest.to;
     if (toRaw === undefined || !isAddress(toRaw)) throw new GuardError("--to 에 돈을 모을 테스트 지갑 주소(0x + 40자리)를 줘야 한다");
     const to = getAddress(toRaw);
-    const services = readServicesFile(flags.rest["services-file"] ?? join(repoRoot(), "seed", ".keys", "services.json"), redactor);
+    const services = readMockShopKeys(flags.rest["env-file"] ?? defaultEnvFile(), redactor);
     if (services.some((s) => s.account.address === to)) throw new GuardError("--to 가 목 서비스 정산 주소 중 하나다");
 
     const publicClient = publicClientFor(config, rpc.url);

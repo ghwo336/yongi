@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, chmodSync, existsSync, mkdirSync } from "node:fs";
+import { mkdtempSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -15,6 +15,7 @@ import { confirmationValue } from "./guards";
 import { iPclAbi } from "./pcl-abi";
 import { policyHash } from "./policy";
 import { startAnvil, prepareLocalChain, rpcCall } from "./testing/anvil";
+import { payeeArgsFor } from "./testing/fixture";
 import type { LocalAnvil } from "./testing/anvil";
 
 const hasAnvil = spawnSync("anvil", ["--version"], { stdio: "ignore" }).status === 0;
@@ -51,7 +52,7 @@ describe("MockPcl이 IPcl과 같은 선택자를 가진다", () => {
 describe.skipIf(!canRun)("배포 스크립트 (로컬 anvil, 테스트넷 RPC 없음)", () => {
   let anvil: LocalAnvil;
   let dir: string;
-  let servicesFile: string;
+  let payeeArgs: string[];
   const operatorKey = generatePrivateKey(); // 시험 안에서만 만든 일회용 키 (로컬 anvil 전용, 저장하지 않는다)
   const operator = privateKeyToAccount(operatorKey).address;
   const escrowOperator = privateKeyToAccount(generatePrivateKey()).address;
@@ -61,18 +62,16 @@ describe.skipIf(!canRun)("배포 스크립트 (로컬 anvil, 테스트넷 RPC �
     anvil = await startAnvil(TESTNET.chainId);
     await prepareLocalChain(anvil.url, TESTNET, [operator]);
     dir = mkdtempSync(join(tmpdir(), "chain-ops-deploy-"));
-    mkdirSync(join(dir, "keys"));
+    // 목 서비스 키는 배포 스크립트에 들어가지 않는다. 주소만 --service-payee 로 준다 (Y-21)
     for (const id of MockServiceId.options) serviceKeys[id] = generatePrivateKey();
-    servicesFile = join(dir, "keys", "services.json");
-    writeFileSync(servicesFile, JSON.stringify(serviceKeys));
-    chmodSync(servicesFile, 0o600);
+    payeeArgs = payeeArgsFor(serviceKeys as Record<string, `0x${string}`>);
   });
 
   afterAll(async () => {
     await anvil.stop();
   });
 
-  const baseArgs = (outDir: string): string[] => ["--rpc", anvil.url, "--escrow-operator", escrowOperator, "--services-file", servicesFile, "--out-dir", outDir];
+  const baseArgs = (outDir: string): string[] => ["--rpc", anvil.url, "--escrow-operator", escrowOperator, ...payeeArgs, "--out-dir", outDir];
 
   it("--dry-run(기본)은 시뮬레이션 뒤 되돌리고 파일을 쓰지 않으며 키 모양을 출력하지 않는다", async () => {
     const pub = publicClientFor(TESTNET, anvil.url);
@@ -87,8 +86,8 @@ describe.skipIf(!canRun)("배포 스크립트 (로컬 anvil, 테스트넷 RPC �
     expect(await pub.getBlockNumber()).toBe(before); // 되돌렸다
     expect(existsSync(outDir)).toBe(false);
     const everything = c.text() + c.errText();
-    for (const key of [operatorKey, ...Object.values(serviceKeys)]) expect(everything).not.toContain(key.slice(2));
-    // 정산 주소(키에서 나온 주소)는 계획에 나온다
+    expect(everything).not.toContain(operatorKey.slice(2));
+    // 정산 주소는 계획에 나온다
     for (const key of Object.values(serviceKeys)) expect(everything).toContain(privateKeyToAccount(key as `0x${string}`).address);
   });
 
@@ -113,27 +112,45 @@ describe.skipIf(!canRun)("배포 스크립트 (로컬 anvil, 테스트넷 RPC �
     const good = { YONGI_CONFIRM_BROADCAST: confirmationValue("deploy", TESTNET) };
     expect((await run(["--run", "--key-from-env", ...baseArgs(join(dir, "x2"))], { ...good })).err).toContain(OPERATOR_KEY_ENV);
     expect((await run(["--run", "--key-from-env", ...baseArgs(join(dir, "x3"))], { [OPERATOR_KEY_ENV]: operatorKey, YONGI_CONFIRM_BROADCAST: "deploy:1:testnet" })).code).toBe(2);
-    expect((await run(["--dry-run", "--operator", operator, "--rpc", "https://rpc.example.com", "--escrow-operator", escrowOperator, "--services-file", servicesFile], {})).err).toContain("로컬 노드");
+    expect((await run(["--dry-run", "--operator", operator, "--rpc", "https://rpc.example.com", "--escrow-operator", escrowOperator, ...payeeArgs], {})).err).toContain("로컬 노드");
     expect((await run(["--dry-run", "--run"], {})).code).toBe(2);
     expect((await run(["--nope"], {})).code).toBe(2);
     expect((await run(["--dry-run", "--operator", "0x1234", ...baseArgs(join(dir, "x4"))], {})).err).toContain("--operator");
   });
 
-  it("목 서비스 키 파일이 0600이 아니면 거절한다", async () => {
-    const loose = join(dir, "keys", "loose.json");
-    writeFileSync(loose, JSON.stringify(serviceKeys));
-    chmodSync(loose, 0o644);
+  it("--service-payee는 목 서비스 셋 모두, 한 번씩, 0 주소가 아닌 주소로만 받는다. 키 파일 옵션은 없다", async () => {
+    const run = async (extra: string[]): Promise<{ code: number; err: string }> => {
+      const c = collect();
+      const code = await runDeployCli(["--operator", operator, "--rpc", anvil.url, "--escrow-operator", escrowOperator, ...extra], {}, c.io);
+      return { code, err: c.errText() };
+    };
+    const [first, ...others] = [...MockServiceId.options];
+    const addrOf = (id: string): string => privateKeyToAccount(serviceKeys[id] as `0x${string}`).address;
+    const all = (ids: readonly string[]): string[] => ids.flatMap((id) => ["--service-payee", id + "=" + addrOf(id)]);
+    expect((await run([])).err).toContain("--service-payee 가 빠졌다");
+    expect((await run(all(others))).err).toContain(String(first));
+    expect((await run([...all(MockServiceId.options), "--service-payee", String(first) + "=" + addrOf(String(first))])).err).toContain("두 번");
+    expect((await run([...all(others), "--service-payee", String(first) + "=0x" + "0".repeat(40)])).err).toContain("0 주소");
+    expect((await run([...all(others), "--service-payee", String(first) + "=0x1234"])).err).toContain("주소");
+    expect((await run([...all(MockServiceId.options), "--service-payee", "nope-mock=" + addrOf(String(first))])).err).toContain("모른다");
+    expect((await run([...all(MockServiceId.options), "--services-file", "x.json"])).code).toBe(2);
+    expect((await run(all(MockServiceId.options))).code).toBe(0);
+  });
+
+  it("--key-from-env는 로컬 --rpc 없이는 거절한다 (실제 체인 설정값 RPC로는 아무것도 하지 않는다)", async () => {
     const c = collect();
-    const code = await runDeployCli(["--operator", operator, "--rpc", anvil.url, "--escrow-operator", escrowOperator, "--services-file", loose], {}, c.io);
+    const env = { YONGI_CONFIRM_BROADCAST: confirmationValue("deploy", TESTNET), [OPERATOR_KEY_ENV]: operatorKey };
+    const code = await runDeployCli(["--run", "--key-from-env", "--escrow-operator", escrowOperator, ...payeeArgs, "--out-dir", join(dir, "nokey")], env, c.io);
     expect(code).toBe(2);
-    expect(c.errText()).toContain("0600");
+    expect(c.errText()).toContain("숨김 입력");
+    expect(c.text()).toBe("");
   });
 
   it("노드의 chainId가 설정과 다르면 거절한다", async () => {
     const other = await startAnvil(TESTNET.chainId + 1);
     try {
       const c = collect();
-      const code = await runDeployCli(["--operator", operator, "--rpc", other.url, "--escrow-operator", escrowOperator, "--services-file", servicesFile], {}, c.io);
+      const code = await runDeployCli(["--operator", operator, "--rpc", other.url, "--escrow-operator", escrowOperator, ...payeeArgs], {}, c.io);
       expect(code).toBe(1);
       expect(c.errText()).toContain("chainId");
     } finally {

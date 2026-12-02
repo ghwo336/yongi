@@ -1,17 +1,17 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { getAddress, isAddress } from "viem";
+import { getAddress, isAddress, zeroAddress } from "viem";
 import type { Address } from "viem";
-import { CHAIN_CONFIGS, deploymentFileName, getChainConfig } from "@yongi/shared";
+import { CHAIN_CONFIGS, MockServiceId, deploymentFileName, getChainConfig } from "@yongi/shared";
 import type { ChainProfile } from "@yongi/shared";
-import { loadArtifact, repoRoot } from "./artifacts";
+import { loadArtifact } from "./artifacts";
 import { publicClientFor, senderFor } from "./clients";
 import { defaultDeploymentsDir, writeDeployment } from "./deployments-file";
 import { executeDeploy, planLines, preflight } from "./deploy";
+import type { ServicePayee } from "./deploy";
 import type { Prompts } from "./guards";
 import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, SecretRedactor, assertKeySourceAllowed, redactingIo, resolveRpc, ttyPrompts } from "./guards";
 import { withLocalSnapshot } from "./local-node";
-import { readServicesFile } from "./services-file";
 
 export type Io = { out(line: string): void; err(line: string): void };
 
@@ -29,6 +29,29 @@ export function resolveProfile(raw: string | undefined): ChainProfile {
 }
 
 /**
+ * `--service-payee <서비스 id>=<주소>` (여러 번). 배포는 키를 받지 않고 주소만 받는다 (Y-21).
+ * 목 서비스 id 셋이 빠짐없이, 한 번씩, 0 주소가 아닌 주소로 와야 한다.
+ */
+export function parseServicePayees(raw: readonly string[]): ServicePayee[] {
+  const known = MockServiceId.options as readonly string[];
+  const byId = new Map<string, Address>();
+  for (const item of raw) {
+    const eq = item.indexOf("=");
+    const id = eq < 0 ? item : item.slice(0, eq);
+    const addr = eq < 0 ? "" : item.slice(eq + 1);
+    if (!known.includes(id)) throw new GuardError("--service-payee 의 서비스 id를 모른다: " + id + " (있는 것: " + known.join(", ") + ")");
+    if (!isAddress(addr)) throw new GuardError("--service-payee " + id + " 에 주소(0x + 40자리)를 줘야 한다: --service-payee " + id + "=0x...");
+    const address = getAddress(addr);
+    if (address === zeroAddress) throw new GuardError("--service-payee " + id + " 가 0 주소다");
+    if (byId.has(id)) throw new GuardError("--service-payee " + id + " 를 두 번 줬다");
+    byId.set(id, address);
+  }
+  const missing = known.filter((id) => !byId.has(id));
+  if (missing.length > 0) throw new GuardError("--service-payee 가 빠졌다: " + missing.join(", ") + " (서비스마다 --service-payee <id>=<주소>)");
+  return known.map((id) => ({ id, payee: byId.get(id) as Address }));
+}
+
+/**
  * `pnpm contracts:deploy:testnet -- --dry-run|--run`.
  * 기본은 --dry-run (보내지 않는다). --run은 확인 환경 변수와 숨김 키 입력이 있어야 한다.
  */
@@ -37,15 +60,14 @@ export async function runDeployCli(argv: readonly string[], env: Readonly<Record
   const rio = redactingIo(io, redactor);
   const log = (line: string): void => rio.out(line);
   try {
-    const flags = parseCommonFlags(argv, { safeFlag: "dry-run", extra: ["services-file", "escrow-operator", "resolver", "out-dir"] });
+    const flags = parseCommonFlags(argv, { safeFlag: "dry-run", extra: ["escrow-operator", "resolver", "out-dir"], multi: ["service-payee"] });
     const config = getChainConfig(resolveProfile(flags.profile));
     if (flags.mode === "run") assertRunConfirmed("deploy", config, env);
     const rpc = resolveRpc(flags.rpc, config);
     assertKeySourceAllowed(flags.keyFromEnv, rpc.local);
     const escrowOperator = requireAddress(flags.rest["escrow-operator"], "escrow-operator");
     const resolver = flags.rest.resolver === undefined ? escrowOperator : requireAddress(flags.rest.resolver, "resolver");
-    const servicesPath = flags.rest["services-file"] ?? join(repoRoot(), "seed", ".keys", "services.json");
-    const services = readServicesFile(servicesPath, redactor).map((s) => ({ id: s.id as string, payee: s.account.address }));
+    const services = parseServicePayees(flags.many["service-payee"] ?? []);
 
     const outDir = flags.rest["out-dir"] ?? defaultDeploymentsDir();
     const outFile = join(outDir, deploymentFileName(config.chainId, config.profile));
