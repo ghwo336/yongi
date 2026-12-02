@@ -1,6 +1,7 @@
 import { KvRow, Divider, Panel, SignWait, TextButton } from "@yongi/ui";
 import { PouchiError } from "@yongi/pouchi-native";
 import type { SignResult } from "@yongi/shared";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pouchiSign } from "../../../copy/PouchiSign";
@@ -25,6 +26,7 @@ import type { SignCurrent } from "../sign-store";
  */
 export function SignContainer() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { pouchi } = useServices();
   const me = useMe();
   const online = useOnline();
@@ -58,12 +60,14 @@ export function SignContainer() {
         else dispatch({ type: "signAborted", errandId });
       }
       useSignStore.getState().clear();
+      // 내 권한 탭은 서명을 마쳤든 취소했든 서버 값으로 다시 읽는다 (멈춤은 서명 전에 서버에서 이미 걸렸을 수 있다)
+      if (c.complete.kind === "perms" || c.complete.kind === "pause") void queryClient.invalidateQueries({ queryKey: ["perms"] });
       release();
       if (how === "done" && c.complete.kind === "deleteAccount") router.replace("/start"); // 계정이 지워졌다: 쌓인 화면을 모두 버리고 Start로
       else if (how === "done" && c.complete.kind === "perms") router.dismissAll(); // 쓸 돈 시트도 닫고 대화로
       else router.back();
     },
-    [dispatch, router, release],
+    [dispatch, router, release, queryClient],
   );
 
   const complete = useCallback(
@@ -161,7 +165,16 @@ export function SignContainer() {
     if (!current || completing.current) return;
     const held = pendingResult.current;
     if (held !== undefined) {
-      if (online) void complete(current, held);
+      const resend = online && heldByNetwork.current; // 응답을 못 받은 때만 같은 키로 한 번 더 묻는다 (서버가 오류로 답했으면 다시 보내지 않는다)
+      if (current.complete.kind === "deleteAccount") {
+        // 계정 지우기: 결과를 알기 전에는 나가지 않는다. 지워졌으면 complete가 Start로 보내고, 아니면 지우기 화면으로 돌아간다
+        void (async () => {
+          if (resend) await complete(current, held);
+          if (!gone.current) close(current, "aborted");
+        })();
+        return;
+      }
+      if (resend) void complete(current, held);
       close(current, "held");
       return;
     }
