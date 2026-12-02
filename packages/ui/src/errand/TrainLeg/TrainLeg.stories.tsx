@@ -4,7 +4,7 @@ import { TrainLeg } from "./TrainLeg";
 const meta = {
   title: "errand/TrainLeg",
   component: TrainLeg,
-  args: { dep: { time: "08:00", station: "서울" }, arr: { time: "10:40", station: "부산" }, trainType: "KTX", size: "md" },
+  args: { dep: { time: "08:00", station: "서울" }, arr: { time: "10:40", station: "부산" }, trainType: "KTX", depLabel: "출발", arrLabel: "도착", size: "md" },
 } satisfies Meta<typeof TrainLeg>;
 
 export default meta;
