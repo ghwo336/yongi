@@ -2,7 +2,7 @@ import { AppError } from "@yongi/shared";
 import type { ConfirmCard } from "@yongi/shared";
 import type { Hex } from "viem";
 import type { ErrandRecord } from "../src/modules/cards/errand-record";
-import { buildDealSellerCard, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "../src/modules/cards/market-cards";
+import { buildDealDoneCard, buildDealSellerCard, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "../src/modules/cards/market-cards";
 import type { CardsService } from "../src/modules/cards/cards.service";
 import { EscrowUnknownError } from "../src/modules/market/escrow-port";
 import type { EscrowCall, EscrowPort } from "../src/modules/market/escrow-port";
@@ -201,6 +201,7 @@ export function fakeCards(): { cards: CardsService; seen: Array<{ card: string; 
     sellDraftCard: async (e: ErrandRecord, _ref: string, data: never) => (seen.push({ card: "sellDraft", data }), buildSellDraftCard(e, data, "tok-peer", 1)),
     wantDraftCard: async (e: ErrandRecord, _ref: string, data: never) => (seen.push({ card: "wantDraft", data }), buildWantDraftCard(e, data, "tok-peer", 1)),
     dealSellerCard: async (e: ErrandRecord, _ref: string, data: never) => (seen.push({ card: "dealSeller", data }), buildDealSellerCard(e, data, "tok-peer", 1)),
+    dealDoneCard: (e: ErrandRecord, data: never) => (seen.push({ card: "dealDone", data }), buildDealDoneCard(e, data)),
     dealBuyerCard: async (e: ErrandRecord, data: never) => (seen.push({ card: "dealBuyer", data }), overlayDealBuyerCard(basePayCard(e), data)),
   } as unknown as CardsService;
   return { cards, seen };

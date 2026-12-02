@@ -7,6 +7,7 @@ import type { CardsService } from "../../cards/cards.service";
 import type { ErrandActionsService } from "../../errand-actions/errand-actions.service";
 import type { ConnectorsService } from "../../connectors/connectors.service";
 import type { ErrandsService } from "../../errands/errands.service";
+import type { SubscriptionsService } from "../../subscriptions/subscriptions.service";
 import type { UsersService } from "../../users/users.service";
 import type { AgentToolName } from "./tool-names";
 
@@ -52,6 +53,7 @@ export type ToolDeps = {
   errandActions: ErrandActionsService;
   calls: CallsService;
   market: MarketService;
+  subscriptions: SubscriptionsService;
   cards: CardsService;
   users: UsersService;
   clock: Clock;

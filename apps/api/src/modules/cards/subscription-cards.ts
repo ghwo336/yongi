@@ -83,3 +83,23 @@ export function subscriptionRoundCard(input: { errandId: string; round: Subscrip
     expiresAtMs: input.expiresAtMs,
   };
 }
+
+/**
+ * 구독 그만두기 확인 카드 (돈이 나가지 않는 확인, 토큰은 시작 카드의 심부름에 묶인다). 시안 보드가 없어 글은 기존 취소 카드 글("정말 취소할까용?", "그대로 둘래")에
+ * 맞춘 고른 값이다 (보고 대상). 방패 문장은 없다: 그만두는 것은 서버가 하는 일이지 체인이 막는 일이 아니다.
+ */
+export function subscriptionCancelCard(input: { errandId: string; subscriptionId: string; label: string; nextAtMs: number | null; token: string; expiresAtMs: number }): ConfirmCard {
+  return {
+    errandId: input.errandId,
+    action: "cancel",
+    variant: "pay",
+    title: input.label + " 구독을 그만둘까요?",
+    say: "정말 그만둘까용?",
+    lines: input.nextAtMs === null ? [] : [{ label: "다음 회차", value: roundWhenText(input.nextAtMs) }],
+    notes: [{ icon: "info", text: "그만두면 다음 회차부터 물어보지 않아요", chain: false }],
+    primary: { label: "그만두기", action: { do: "cancel", subscriptionId: input.subscriptionId } },
+    secondary: { label: "그대로 둘래", action: { do: "dismiss" } },
+    consentToken: input.token,
+    expiresAtMs: input.expiresAtMs,
+  };
+}

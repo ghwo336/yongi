@@ -4,12 +4,15 @@ import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
 import { AppError, formatWon } from "@yongi/shared";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
+import type { ConfirmCard } from "@yongi/shared";
 import { EVENTS } from "../../common/events";
 import type { AccountDeletedEvent, ChatPublishEvent, ErrandChangedEvent, ErrandConfirmedEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { SubscriptionPlanSchema } from "../cards/errand-record";
 import type { SubscriptionPlan } from "../cards/errand-record";
 import { clockText } from "../cards/subscription-cards";
+import { CardsService } from "../cards/cards.service";
+import { ConsentService } from "../consent/consent.service";
 import { ErrandActionsService } from "../errand-actions/errand-actions.service";
 import { JobsService } from "../jobs/jobs.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -43,6 +46,8 @@ export class SubscriptionsService implements OnModuleInit {
     @Inject(NotificationsService) protected readonly notifications: NotificationsService,
     @Inject(JobsService) protected readonly jobs: JobsService,
     @Inject(UsersService) private readonly users: UsersService,
+    @Inject(CardsService) private readonly cards: CardsService,
+    @Inject(ConsentService) private readonly consent: ConsentService,
     @Inject(SubscriptionsRepository) private readonly repo: SubscriptionsRepository,
     @Inject(EventEmitter2) private readonly events: EventEmitter2,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -190,6 +195,26 @@ export class SubscriptionsService implements OnModuleInit {
       if (open !== undefined) await this.errandActions.expireRound(open);
     }
     return this.view(await this.mustOwn(userId, subscriptionId));
+  }
+
+  /**
+   * 그만두기 확인 카드 (카드만, 아무것도 그만두지 않는다). 확인 토큰은 구독을 시작한 심부름과 이 구독에 묶인다.
+   * 이미 그만둔 구독이나 시작 심부름이 없는 구독은 카드를 만들지 않는다.
+   */
+  async cancelPrepare(userId: string, subscriptionId: string): Promise<{ card: ConfirmCard }> {
+    const sub = await this.mustOwn(userId, subscriptionId);
+    if (sub.status === "ended") throw new AppError("VALIDATION", "이미 그만둔 구독이다");
+    if (sub.startErrandId === null) throw new AppError("VALIDATION", "시작 카드가 없는 구독은 확인 카드를 만들 수 없다");
+    const view = this.view(sub);
+    return { card: await this.cards.subscriptionCancel({ userId, startErrandId: sub.startErrandId, subscriptionId: sub.id, label: view.label, nextAtMs: view.nextAtMs }) };
+  }
+
+  /** 카드의 확인 토큰을 낸 뒤에만 그만둔다 (토큰은 한 번만 쓰이고 구독과 시작 심부름, 사용자가 맞아야 한다). */
+  async cancelConfirmed(userId: string, subscriptionId: string, consentToken: string): Promise<SubscriptionView> {
+    const sub = await this.mustOwn(userId, subscriptionId);
+    if (sub.startErrandId === null) throw new AppError("VALIDATION", "시작 카드가 없는 구독은 이 길로 그만둘 수 없다");
+    await this.consent.consume(consentToken, { userId, errandId: sub.startErrandId, payloadHash: this.cards.subscriptionCancelPayloadHash(sub.startErrandId, sub.id), action: "cancel" });
+    return await this.cancel(userId, subscriptionId);
   }
 
   async list(userId: string): Promise<SubscriptionView[]> {

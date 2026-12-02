@@ -1,5 +1,5 @@
 import type { ConfirmCard, LiveCardView, PeerLine, PhotoRef } from "@yongi/shared";
-import { formatWon, kstParts } from "@yongi/shared";
+import { formatWon, kstParts, withParticle } from "@yongi/shared";
 import type { ErrandRecord } from "./errand-record";
 
 /**
@@ -131,5 +131,32 @@ export function buildPeerTalkLive(errand: ErrandRecord, data: PeerTalkData): Liv
     title: data.peerName + "와 이야기 중",
     sub: data.listingTitle,
     market: { dealId: data.dealId, statusLabel: data.statusLabel ?? "진행 중", peerName: data.peerName, ...(data.peerRef === undefined ? {} : { peerRef: data.peerRef }), lines: data.lines },
+  };
+}
+
+export type DealDoneData = { side: "seller" | "buyer"; dealId: string; title: string; priceAokrw: bigint; peerName: string; receiptUrl?: string };
+
+/**
+ * 정산 끝 카드 (시안 보드 DealDone, 토큰 없음, 돈이 이미 움직인 뒤). 별점 물음은 서버가 조사까지 맞춰 쓰고 (별용이와, 꽃용이와, 달과),
+ * 카드에 dealId를 실어 구매자 쪽에서도 어느 거래의 별점인지 알게 한다 (Y-25). 구매자 쪽 말은 시안에 없어 고른 값이다 (보고 대상).
+ */
+export function buildDealDoneCard(errand: ErrandRecord, data: DealDoneData): ConfirmCard {
+  const seller = data.side === "seller";
+  return {
+    errandId: errand.id,
+    action: "none",
+    variant: "result",
+    say: seller ? formatWon(data.priceAokrw) + " 들어왔어용!" : "거래가 끝났어용!",
+    lines: [
+      { label: seller ? "판 물건" : "산 물건", value: data.title },
+      { label: seller ? "받은 돈" : "낸 돈", value: formatWon(data.priceAokrw), tone: "strong" },
+      { label: seller ? "산 사람" : "판 사람", value: data.peerName },
+    ],
+    notes: [{ icon: "info", text: "별점은 상대 용이의 평판에 남아요", chain: false }],
+    market: {
+      dealId: data.dealId,
+      ...(data.receiptUrl === undefined ? {} : { receiptUrl: data.receiptUrl }),
+      rateFor: withParticle(data.peerName, "과/와") + " 거래는 어땠어요?",
+    },
   };
 }
