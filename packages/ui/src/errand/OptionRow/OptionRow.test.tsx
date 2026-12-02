@@ -1,0 +1,40 @@
+import { render, screen, userEvent } from "@testing-library/react-native";
+import { Text } from "react-native";
+import { OptionRow } from "./OptionRow";
+
+const base = { accessibilityLabel: "강남 화로, 자리 있음", onPress: () => undefined };
+
+describe("OptionRow", () => {
+  test("버튼이고 라벨은 행 전체 글, 누르면 콜백", async () => {
+    const onPress = jest.fn();
+    await render(<OptionRow {...base} title="강남 화로" sub="자리 있음" onPress={onPress} />);
+    await userEvent.press(screen.getByRole("button", { name: "강남 화로, 자리 있음" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  test("이름, 부가 설명, 굵은 줄을 그린다", async () => {
+    await render(<OptionRow {...base} icon="reserve" title="강남 화로" sub="자리 있음" strong="보증금 20,000원" />);
+    expect(screen.getByText("강남 화로")).toBeTruthy();
+    expect(screen.getByText("자리 있음")).toBeTruthy();
+    expect(screen.getByText("보증금 20,000원")).toBeTruthy();
+  });
+
+  test("children을 넣을 수 있고 높이는 56", async () => {
+    await render(
+      <OptionRow {...base}>
+        <Text>열차</Text>
+      </OptionRow>,
+    );
+    expect(screen.getByText("열차")).toBeTruthy();
+    expect(screen.getByRole("button")).toHaveStyle({ minHeight: 56 });
+  });
+
+  test("진행 중과 비활성에서는 콜백이 없다", async () => {
+    const onPress = jest.fn();
+    await render(<OptionRow {...base} title="가" onPress={onPress} busy />);
+    await userEvent.press(screen.getByRole("button"));
+    await render(<OptionRow {...base} title="가" onPress={onPress} disabled />);
+    await userEvent.press(screen.getByRole("button"));
+    expect(onPress).not.toHaveBeenCalled();
+  });
+});

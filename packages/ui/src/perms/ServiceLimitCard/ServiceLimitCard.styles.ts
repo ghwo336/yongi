@@ -1,0 +1,16 @@
+import { StyleSheet } from "react-native";
+import { color, fontSize, radius } from "../../tokens";
+import { weight } from "../../typography";
+
+/** 시안 Perms, Paused 보드: 회색 카드 모서리 20, 안쪽 14 / 14 / 16 (흐림은 14), 안 간격 12, 머리 줄 사이 12 */
+export const styles = StyleSheet.create({
+  card: { gap: 12, paddingTop: 14, paddingHorizontal: 14, paddingBottom: 16, borderRadius: radius.card, backgroundColor: color.surface },
+  cardDim: { paddingBottom: 14 },
+  head: { flexDirection: "row", alignItems: "center", gap: 12 },
+  texts: { flexGrow: 1, flexShrink: 1, gap: 1 },
+  name: { fontSize: fontSize.body, fontWeight: weight.semibold, color: color.ink },
+  nameDim: { color: color.muted },
+  until: { fontSize: fontSize.small, color: color.muted },
+  body: { gap: 6 },
+  memo: { fontSize: fontSize.small, color: color.muted },
+});
