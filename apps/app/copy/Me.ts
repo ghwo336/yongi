@@ -4,6 +4,9 @@ export const me = {
   lineTemplate: "{name}님 심부름 {count}번 다녀왔어용",
   lineFirst: "아직 함께 다녀온 심부름이 없어용",
   wallet: "지갑",
+  /** 중고 거래 줄 (인증한 사람만): 값 "파는 중 {n}" */
+  market: "중고 거래",
+  sellingTemplate: "파는 중 {n}",
   identity: "본인 인증",
   identityNone: "아직 안 했어요",
   species: "용이 바꾸기",

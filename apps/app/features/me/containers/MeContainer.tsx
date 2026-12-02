@@ -8,6 +8,7 @@ import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
 import { ReadState } from "../../layout/ReadState";
 import { useLogout } from "../../onboarding/hooks/use-session";
+import { useMarketMine } from "../../market/hooks/use-market";
 import { useWallet } from "../../wallet/hooks/use-wallet";
 import { useErrandStats } from "../hooks/use-errand-stats";
 import { useMe } from "../hooks/use-me";
@@ -15,7 +16,7 @@ import { useMe } from "../hooks/use-me";
 /**
  * 나 탭 (me.md, me-new.md): 용이 프로필, 지갑, 본인 인증, 설정으로 가는 목록. 읽기는 `GET /me`, `/errands/stats`, `/wallet` 셋 (같은 캐시).
  * 다녀온 심부름이 0이면 처음 글, 인증이 안 되었으면 "아직 안 했어요"(꽃색). 글은 서버가 준 값 그대로 (이름, 잔액, 인증 방법).
- * 아직 화면이 없는 줄(본인 인증 쌓기, 중고 거래)은 누르면 아무 일도 하지 않는다 (보고). 로그아웃은 확인 창 없이 Start로.
+ * 아직 화면이 없는 줄(본인 인증 쌓기)은 누르면 아무 일도 하지 않는다 (보고). 로그아웃은 확인 창 없이 Start로.
  */
 export function MeContainer() {
   const router = useRouter();
@@ -23,6 +24,7 @@ export function MeContainer() {
   const me = useMe();
   const stats = useErrandStats();
   const wallet = useWallet();
+  const mineMarket = useMarketMine(); // 중고 줄의 값만 (못 읽어도 나 탭은 그대로)
   const logout = useLogout();
   const [leaving, setLeaving] = useState(false);
   const user = me.data?.user;
@@ -55,6 +57,16 @@ export function MeContainer() {
             <View style={styles.groups}>
               <ListGroup>
                 <MenuRow icon="wallet" label={copy.wallet} value={wallet.data.balanceText} onPress={() => router.push("/me/wallet")} />
+                {me.data?.identity.verified ? (
+                  <MenuRow
+                    icon="tag"
+                    label={copy.market}
+                    {...(mineMarket.data && mineMarket.data.listings.filter((l) => l.status === "listed" || l.status === "matched").length > 0
+                      ? { value: fill(copy.sellingTemplate, { n: String(mineMarket.data.listings.filter((l) => l.status === "listed" || l.status === "matched").length) }) }
+                      : {})}
+                    onPress={() => router.push("/me/market")}
+                  />
+                ) : null}
                 <MenuRow
                   icon="idCard"
                   label={copy.identity}
