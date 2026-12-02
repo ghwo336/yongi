@@ -7,6 +7,7 @@ export const styles = StyleSheet.create({
   card: { gap: 12, paddingTop: 14, paddingHorizontal: 14, paddingBottom: 16, borderRadius: radius.card, backgroundColor: color.surface },
   cardDim: { paddingBottom: 14 },
   head: { flexDirection: "row", alignItems: "center", gap: 12 },
+  press: { flexGrow: 1, flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 12 },
   texts: { flexGrow: 1, flexShrink: 1, gap: 1 },
   name: { fontSize: fontSize.body, fontWeight: weight.semibold, color: color.ink },
   nameDim: { color: color.muted },

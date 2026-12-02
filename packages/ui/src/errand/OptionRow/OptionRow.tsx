@@ -5,7 +5,7 @@ import { Text } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { IconBox } from "../../base/IconBox";
 import { size } from "../../tokens";
-import { styles } from "./OptionRow.styles";
+import { PRESSED_OPACITY, styles } from "./OptionRow.styles";
 
 export type OptionRowProps = {
   icon?: IconName;
@@ -30,7 +30,7 @@ export function OptionRow({ icon, title, sub, strong, children, onPress, busy, d
       accessibilityState={{ disabled: inactive, busy: Boolean(busy) }}
       disabled={inactive}
       onPress={onPress}
-      style={[styles.row, hasTexts ? null : styles.rowChildrenOnly]}
+      style={({ pressed }) => [styles.row, hasTexts ? null : styles.rowChildrenOnly, pressed ? { opacity: PRESSED_OPACITY } : null]}
     >
       {icon ? <IconBox icon={icon} tone="gray" size={44} /> : null}
       {hasTexts ? (
@@ -40,7 +40,12 @@ export function OptionRow({ icon, title, sub, strong, children, onPress, busy, d
           {strong ? <Text style={styles.strong}>{strong}</Text> : null}
         </View>
       ) : null}
-      {children ? <View style={styles.children}>{children}</View> : null}
+      {/* 행 라벨이 전체를 읽으므로 안의 부품은 따로 읽지 않는다 */}
+      {children ? (
+        <View style={styles.children} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          {children}
+        </View>
+      ) : null}
       <Icon name="chevron" size={size.icon[2]} color="chevron" />
     </Pressable>
   );

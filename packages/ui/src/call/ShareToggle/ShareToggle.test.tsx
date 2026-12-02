@@ -9,6 +9,7 @@ describe("ShareToggle", () => {
     expect(screen.getByRole("checkbox", { name: "예약번호" })).toBeChecked();
     expect(screen.getByTestId("share-box")).toHaveStyle({ backgroundColor: species.flower.accent });
     expect(screen.getByTestId("icon-check", HIDDEN)).toBeTruthy();
+    expect(screen.getByTestId("icon-check", HIDDEN).props.width).toBe(14);
   });
 
   test("끔은 체크가 없다", async () => {

@@ -6,7 +6,8 @@ const photos = [{ url: "https://example.invalid/a.jpg" }, { url: "https://exampl
 const meta = {
   title: "market/PhotoStrip",
   component: PhotoStrip,
-  args: { photos, canAdd: true, addLabel: "사진 넣기", onAdd: () => undefined, onOpen: () => undefined, onRetry: () => undefined },
+  args: { photos, canAdd: true, addLabel: "사진 넣기",
+    photoLabel: (n, state) => (state === "ready" ? `사진 ${n}` : `사진 ${n}, ${state}`), onAdd: () => undefined, onOpen: () => undefined, onRetry: () => undefined },
 } satisfies Meta<typeof PhotoStrip>;
 
 export default meta;

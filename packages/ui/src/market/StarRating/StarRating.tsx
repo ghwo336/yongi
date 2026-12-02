@@ -15,7 +15,8 @@ const STARS = [1, 2, 3, 4, 5] as const;
 
 /**
  * 별 다섯. 누른 별까지 채운다 (중고 상대 평판에만 쓴다).
- * 채운 별의 모양은 보드에 없어 종 색 채움으로 둔다 (디자인 요청 대상).
+ * DR-42: 채운 별의 모양은 보드에 없다. 누른 별까지 채워야 하므로 종 색 채움만 둔다.
+ * 별은 보드 크기 30이라 base Icon(최대 26, 채움 없음)으로 못 그려 직접 그린다.
  */
 export function StarRating({ value, onRate, disabled, starLabel }: StarRatingProps) {
   const theme = useYongiTheme();

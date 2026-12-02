@@ -1,4 +1,4 @@
-import { render, screen, userEvent } from "@testing-library/react-native";
+import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
 import { Text } from "react-native";
 import { OptionRow } from "./OptionRow";
 
@@ -25,7 +25,7 @@ describe("OptionRow", () => {
         <Text>열차</Text>
       </OptionRow>,
     );
-    expect(screen.getByText("열차")).toBeTruthy();
+    expect(screen.getByText("열차", { includeHiddenElements: true })).toBeTruthy();
     expect(screen.getByRole("button")).toHaveStyle({ minHeight: 56 });
   });
 
@@ -36,5 +36,21 @@ describe("OptionRow", () => {
     await render(<OptionRow {...base} title="가" onPress={onPress} disabled />);
     await userEvent.press(screen.getByRole("button"));
     expect(onPress).not.toHaveBeenCalled();
+  });
+
+  test("누르는 동안 투명도 0.6", async () => {
+    await render(<OptionRow {...base} title="가" />);
+    await fireEvent(screen.getByRole("button"), "responderGrant", { nativeEvent: { touches: [], pageX: 0, pageY: 0, locationX: 0, locationY: 0, timestamp: 0 }, persist: () => undefined });
+    expect(screen.getByRole("button")).toHaveStyle({ opacity: 0.6 });
+  });
+
+  test("안의 부품은 따로 읽히지 않는다", async () => {
+    await render(
+      <OptionRow {...base}>
+        <Text>열차</Text>
+      </OptionRow>,
+    );
+    expect(screen.queryByText("열차")).toBeNull();
+    expect(screen.getByText("열차", { includeHiddenElements: true })).toBeTruthy();
   });
 });

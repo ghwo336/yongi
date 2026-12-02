@@ -39,7 +39,10 @@ describe("ServiceLimitCard", () => {
   });
 
   test("흐림: 스위치 끔, 막대와 메모 없음", async () => {
-    await render(<ServiceLimitCard {...base} dim usage={usage} memo="메모" />);
+    const onToggle = jest.fn();
+    await render(<ServiceLimitCard {...base} dim usage={usage} memo="메모" onToggle={onToggle} />);
+    await userEvent.press(screen.getByRole("switch"));
+    expect(onToggle).not.toHaveBeenCalled();
     expect(screen.getByRole("switch")).not.toBeChecked();
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.queryByText("메모")).toBeNull();
@@ -51,5 +54,13 @@ describe("ServiceLimitCard", () => {
     await render(<ServiceLimitCard {...base} onToggle={onToggle} toggleBusy />);
     await userEvent.press(screen.getByRole("switch"));
     expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  test("스위치는 카드 버튼 안에 들어 있지 않다 (형제)", async () => {
+    await render(<ServiceLimitCard {...base} />);
+    const press = screen.getByTestId("service-limit-press");
+    expect(screen.getByRole("switch").parent).not.toBe(press);
+    expect(screen.getAllByRole("switch")).toHaveLength(1);
+    expect(screen.getAllByRole("button")).toHaveLength(1);
   });
 });
