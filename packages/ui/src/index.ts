@@ -7,3 +7,4 @@ export { fontFamily } from "./Text";
 export * from "./errand";
 export * from "./money";
 export * from "./call";
+export * from "./perms";
