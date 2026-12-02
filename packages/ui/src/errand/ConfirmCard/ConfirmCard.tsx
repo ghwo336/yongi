@@ -11,6 +11,8 @@ export type ConfirmCardButton = { label: string; onPress: () => void; busy?: boo
 export type ConfirmCardProps = {
   say: string;
   children?: ReactNode;
+  /** 용이 말과 흰 판 사이 (SellDraft, DealBuyer의 사진 줄). 껍데기 안 사이 10을 그대로 쓴다. */
+  media?: ReactNode;
   note?: ReactNode;
   life?: "live" | "used" | "expired";
   usedLabel?: string;
@@ -30,6 +32,7 @@ export type ConfirmCardProps = {
 export function ConfirmCard({
   say,
   children,
+  media,
   note,
   life = "live",
   usedLabel,
@@ -75,6 +78,7 @@ export function ConfirmCard({
       style={[styles.shell, wide ? styles.wide : null, life === "expired" ? { opacity: EXPIRED_OPACITY } : null]}
     >
       <Text style={styles.say}>{say}</Text>
+      {media}
       {children ? (
         <Panel tone="white">
           <View style={styles.lines}>{children}</View>

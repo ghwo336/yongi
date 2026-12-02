@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-native";
+import { PhotoStrip } from "../../market/PhotoStrip";
 import { Divider } from "../../base/Divider";
 import { FactNote } from "../../base/FactNote";
 import { KvRow } from "../../base/KvRow";
@@ -35,6 +36,20 @@ export const OneButton: Story = { args: { secondary: undefined } };
 /** 보조 하나만, 넓게 (CallBlocked "알겠어") */
 export const OneSecondaryButtonWide: Story = {
   args: { say: "오늘은 전화를 많이 했어용. 내일 다시 해 줄게용.", children: undefined, primary: undefined, secondary: { label: "알겠어", onPress: noop } },
+};
+/** 용이 말과 흰 판 사이에 사진 줄 (SellDraft, DealBuyer 보드) */
+export const WithMedia: Story = {
+  args: {
+    say: "사진 고마워용. 이대로 올릴까용?",
+    media: (
+      <PhotoStrip
+        photos={[{ url: "https://example.invalid/a.jpg" }, { url: "https://example.invalid/b.jpg" }]}
+        canAdd
+        addLabel="사진 넣기"
+        photoLabel={(n) => `사진 ${n}`}
+      />
+    ),
+  },
 };
 export const NoWhitePanel: Story = { args: { say: "그만뒀어용.", children: undefined, primary: undefined, secondary: { label: "알겠어", onPress: noop } } };
 export const SecondaryFirst: Story = {
