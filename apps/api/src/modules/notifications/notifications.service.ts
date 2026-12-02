@@ -17,6 +17,15 @@ import { PUSH_SENDER } from "./push-sender";
 import type { PushSender } from "./push-sender";
 
 /** 보내는 모듈이 문구와 딥링크를 준다 (이 모듈은 문구를 쓰지 않는다). 본문에 금액과 가게 이름 외 민감 정보를 넣지 않는 것은 보내는 쪽 몫. */
+/**
+ * 딥링크는 앱 스킴 한 모양만 보낸다 (tech/app/notifications.md: `yongi://`): 심부름은 `yongi://errands/<id>`, 대화는 `yongi://chat`.
+ * 스킴이 빠진 옛 모양(`errands/<id>`)이 와도 이 모양으로 맞춘다 (운영 HTTPS 링크는 앱이 따로 연다).
+ */
+export function normalizeDeepLink(link: string): string {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(link)) return link;
+  return "yongi://" + link.replace(/^\/+/, "");
+}
+
 export type PushPayload = { title: string; body: string; deepLink: string; errandUpdate?: ErrandUpdateKind };
 export type SendResult = "sent" | "deferred" | "duplicate" | "suppressed";
 
@@ -127,7 +136,7 @@ export class NotificationsService implements OnModuleInit {
   private async deliver(id: string, userId: string, payload: PushPayload): Promise<void> {
     const tokens = await this.repo.tokensOf(userId);
     if (tokens.length > 0) {
-      await this.sender.send(tokens.map((to) => ({ to, title: payload.title, body: payload.body, data: { deepLink: payload.deepLink } })));
+      await this.sender.send(tokens.map((to) => ({ to, title: payload.title, body: payload.body, data: { deepLink: normalizeDeepLink(payload.deepLink) } })));
     }
     await this.repo.markSent(id, new Date(this.clock.nowMs()));
   }

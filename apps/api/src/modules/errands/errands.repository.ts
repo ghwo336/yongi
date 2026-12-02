@@ -1,6 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { ErrandStatus } from "@yongi/shared";
-import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { errandEvents, errands } from "../../db/schema";
@@ -182,6 +182,10 @@ export class ErrandsRepository {
       .from(errands)
       .where(and(eq(errands.userId, userId), eq(errands.serviceId, serviceId), inArray(errands.status, ["awaiting_confirm", "blocked"])))
       .orderBy(desc(errands.id));
+  }
+
+  async childrenOf(parentId: string): Promise<ErrandRow[]> {
+    return this.db.select().from(errands).where(eq(errands.parentId, parentId)).orderBy(asc(errands.id));
   }
 
   async eventsOf(errandId: string): Promise<ErrandEventRow[]> {
