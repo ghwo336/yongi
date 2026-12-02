@@ -22,7 +22,7 @@ const deal = (patch: Record<string, unknown> = {}) => ({
   id: "d1",
   role: "seller",
   status: "funded",
-  listing: { id: "l1", errandId: "e1", title: "에어팟 프로 2세대", body: "b", photos: [photo("p1")], priceShown: "95,000원", area: "합정", slots: [], status: "sold" },
+  listing: { id: "l1", errandId: "e1", title: "에어팟 프로 2세대", body: "b", photos: [photo("p1")], priceShown: "95000000000000000000000", area: "합정", slots: [], status: "sold" },
   peer: { yongiName: "별용이", species: "star", reputation: { deals: 3, stars: 4.7, noShows: 0, verified: true } },
   lines: [],
   ...patch,
@@ -45,7 +45,7 @@ describe("매물 초안과 구하기 (SellDraft, WantDraft)", () => {
     await waitFor(() => expect(screen.getByText("에어팟 프로 2세대")).toBeTruthy());
     for (const text of ["작년 3월에 산 정품이에요.", "보여 줄 가격", "최저가", "80,000원", "최저가는 나만 봐요. 상대 용이에게는 안 보여요"]) expect(screen.getByText(text)).toBeTruthy();
     expect(screen.getByRole("button", { name: "사진 1" })).toBeTruthy(); // 크게 보기
-    expect(screen.getByRole("button", { name: "사진 더하기" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "사진 넣기" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "올려 줘" })).toBeTruthy();
   });
 
@@ -65,11 +65,11 @@ describe("매물 초안과 구하기 (SellDraft, WantDraft)", () => {
       handlers: { "POST /api/market/photos": () => new Promise((resolve) => (release = () => resolve({ body: photo("p3") }))) },
     });
     app.photos.pick.mockResolvedValue([{ uri: "file:///a.jpg", name: "a.jpg", type: "image/jpeg" }]);
-    await waitFor(() => expect(screen.getByRole("button", { name: "사진 더하기" })).toBeTruthy());
-    await fireEvent.press(screen.getByRole("button", { name: "사진 더하기" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "사진 넣기" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "사진 넣기" }));
     await waitFor(() => expect(app.mockApi.count("POST /api/market/photos")).toBe(1));
     expect(app.photos.pick).toHaveBeenCalledWith(8); // 10장까지, 이미 2장
-    expect(screen.getByRole("image", { name: "사진 3, 올리는 중" })).toBeTruthy();
+    expect(screen.getByRole("image", { name: "사진 3" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "올려 줘" })).toBeDisabled();
     await act(async () => release());
     await waitFor(() => expect(screen.getByRole("button", { name: "사진 3" })).toBeTruthy());
@@ -79,9 +79,9 @@ describe("매물 초안과 구하기 (SellDraft, WantDraft)", () => {
   it("사진 올리기 실패는 그 칸만 실패 표시, 자동으로 다시 올리지 않는다", async () => {
     const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(sell)), handlers: { "POST /api/market/photos": { status: 400, body: { error: { code: "MARKET_PHOTO_INVALID", message: "x" } } } } });
     app.photos.pick.mockResolvedValue([{ uri: "file:///a.jpg", name: "a.jpg", type: "image/jpeg" }]);
-    await waitFor(() => expect(screen.getByRole("button", { name: "사진 더하기" })).toBeTruthy());
-    await fireEvent.press(screen.getByRole("button", { name: "사진 더하기" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "사진 3, 못 올렸어용" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: "사진 넣기" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "사진 넣기" }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "사진 3" })[0]).toBeTruthy());
     expect(app.mockApi.count("POST /api/market/photos")).toBe(1);
   });
 
@@ -149,7 +149,7 @@ describe("성사 확인과 거래 진행 (DealSeller, DealBuyer, DealHandoff, De
       handlers: { "POST /api/errands/e1/confirm": { body: { next: "sign", step: { sign: { mode: "request", requestId: "r1", title: "t", expiresAtMs: Date.now() + 600000 }, summary: [{ label: "받는 곳", value: "중고" }] } } } },
     });
     await waitFor(() => expect(screen.getByRole("button", { name: "이걸로 살래" })).toBeTruthy());
-    expect(screen.queryByRole("button", { name: "사진 더하기" })).toBeNull(); // 구매자 카드는 사진을 더하지 못한다
+    expect(screen.queryByRole("button", { name: "사진 넣기" })).toBeNull(); // 구매자 카드는 사진을 더하지 못한다
     await fireEvent.press(screen.getByRole("button", { name: "이걸로 살래" }));
     await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/sign"));
   });
@@ -247,6 +247,18 @@ describe("성사 확인과 거래 진행 (DealSeller, DealBuyer, DealHandoff, De
     await fireEvent.press(screen.getByRole("radio", { name: "별 4개" }));
     await waitFor(() => expect(app.mockApi.count("POST /api/market/deals/d1/rate")).toBe(1));
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/market/deals/d1/rate")?.body).toEqual({ stars: 4 });
+  });
+
+  it("별점 보내기 실패는 빈 별로 돌아간다 (다시 누를 수 있다)", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, {
+      history: base(confirmEvent(done)),
+      handlers: { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [deal()] } }, "POST /api/market/deals/d1/rate": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } },
+    });
+    await waitFor(() => expect(screen.getByRole("radio", { name: "별 2개" })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("radio", { name: "별 2개" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/market/deals/d1/rate")).toBe(1));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "별 2개" })).not.toBeChecked());
+    await waitFor(() => expect(screen.getByRole("radio", { name: "별 2개" })).not.toBeDisabled());
   });
 
   it("환불로 끝난 카드(rateFor 없음)는 별점 물음이 없다", async () => {

@@ -75,7 +75,7 @@ export function DisputeSheetContainer({ id }: { id: string }) {
               <RadioRow key={value} label={copy.reasons[value]} selected={reason === value} disabled={busy} onPress={() => setReason(value)} />
             ))}
           </View>
-          <TextField label={copy.noteLabel} multiline placeholder={copy.notePlaceholder} value={note} onChangeText={setNote} />
+          <TextField label={copy.notePlaceholder} multiline placeholder={copy.notePlaceholder} value={note} onChangeText={setNote} />
           <PhotoStrip
             photos={shown}
             {...(!busy && online && uploads.items.length < MAX_PHOTOS ? { canAdd: true, onAdd: () => void uploads.add(0) } : {})}
@@ -86,7 +86,7 @@ export function DisputeSheetContainer({ id }: { id: string }) {
             onRetry={(index) => uploads.retry(index)}
             help={copy.photoHelp}
             addLabel={marketCopy.addPhoto}
-            photoLabel={(n, state) => marketCopy.photo + " " + String(n) + (state === "uploading" ? ", " + marketCopy.photoUploading : state === "failed" ? ", " + marketCopy.photoFailed : "")}
+            photoLabel={(n) => marketCopy.photo + " " + String(n)}
           />
           <FactNote icon="shield" tone="muted" size={12} text={copy.note} />
           <BlockButton size="sheet" label={copy.submit} busy={busy} disabled={reason === undefined || !online || uploads.uploading} onPress={() => void submit()} />

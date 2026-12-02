@@ -38,6 +38,8 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
   const run = useCardAction(live.errandId);
   /** 버튼마다 따로 씀을 센다 (끊기를 눌러도 "통화 내용 보기"는 눌린다) */
   const keyOf = (button: string): string => "live:" + live.errandId + ":" + button;
+  /** 버튼의 신원: 자리 번호가 아니라 글과 동작 (카드가 바뀌어 버튼 자리가 밀려도 다른 버튼의 눌림 기록을 물려받지 않는다) */
+  const idOf = (button: { label: string; action: CardAction }): string => "a:" + JSON.stringify([button.label, button.action]);
   const user = me.data?.user;
   const market = live.market;
   const [expanded, setExpanded] = useState(false);
@@ -90,7 +92,7 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
           ))}
           {market?.lines !== undefined ? <FactNote icon="lock" tone="muted" size={12} text={marketCopy.priceNote} /> : null}
           {actions.map((button, index) => {
-            const id = "a" + String(index);
+            const id = idOf(button);
             // 중고 거래 진행 카드의 버튼 줄: 첫째는 주 버튼, 둘째는 글자 버튼 (deal-handoff.md)
             if (market !== undefined && index === 0)
               return (
