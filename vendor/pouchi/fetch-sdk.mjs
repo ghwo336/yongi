@@ -1,5 +1,6 @@
 // 파우치 서버 SDK(@pouchi/sdk)를 받아 vendor/pouchi/sdk에 푼다. 저장소에는 SDK 파일을 넣지 않는다 (재배포 허락이 글로 없다).
-// 받는 곳과 sha256은 파우치 공식 manifest(https://pouchi.io/downloads/sdk/manifest.json)의 0.5.1 값이다. 맞지 않으면 지우고 실패한다.
+// 받는 곳과 sha256은 파우치 표준 SDK 공식 manifest(https://auth.pouchi.io/downloads/manifest.json, currentWebSdk)의 0.5.1 값이다. 맞지 않으면 지우고 실패한다.
+// 2026-12-02: 같은 파일(sha256 같음)이 pouchi.io/downloads/sdk/에서 auth.pouchi.io/downloads/npm/으로 옮겨졌다 (옛 주소 404).
 // 사용: pnpm --filter @yongi/api pouchi:fetch-sdk   (POUCHI_ADAPTER=beta8로 서버를 띄우기 전에 한 번)
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
@@ -11,8 +12,8 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const VERSION = "0.5.1";
-const FILE = "pouchi-sdk-0.5.1-a385d21bda93.tgz";
-const URL_BASE = "https://pouchi.io/downloads/sdk/";
+const FILE = "pouchi-sdk-0.5.1.tgz";
+const URL_BASE = "https://auth.pouchi.io/downloads/npm/";
 // verify-allow: R5 공개 SDK 파일의 sha256 (키 아님)
 const SHA256 = "e968b7a7cd9c5277e1492f1bc42d811e6ab64bc6667d237dd5715e2d2e11c0cf";
 
