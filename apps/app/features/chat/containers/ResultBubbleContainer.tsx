@@ -1,6 +1,7 @@
-import { Bubble, FaceRating, TextButton } from "@yongi/ui";
+import { Bubble, FaceRating, Icon, TextButton, color, fontSize } from "@yongi/ui";
 import type { StoredChatEvent } from "@yongi/shared";
 import { useRouter } from "expo-router";
+import { StyleSheet, Text, View } from "react-native";
 import { common } from "../../../copy/common";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
@@ -36,7 +37,8 @@ export function ResultBubbleContainer({ result }: { result: ResultEvent }) {
 
 /**
  * 평가 말풍선 (SSE `rating`, order-done.md): "어땠어용?" 아래 얼굴 칸 셋. 누르면 그 칸의 `CardAction`(`rate`)을 `useCardAction`이 실행하고
- * 그 칸만 busy, 다른 칸은 비활성. 평가는 말 버튼이라 진동이 없다. 누른 뒤(씀)의 줄 모양은 FaceRating에 prop이 없어 칸을 그리지 않는다 (보고).
+ * 그 칸만 busy, 다른 칸은 비활성. 평가는 말 버튼이라 진동이 없다. 누른 뒤(씀)는 칸 줄 자리에 체크 14와 누른 칸 글 13 muted (card-states.md,
+ * order-done.md "평가 누른 뒤"). FaceRating에 씀 모양 prop이 없어 부품 조합으로 그린다 (DR-40, 부품에 생기면 바꾼다).
  */
 export function RatingContainer({ itemKey, rating }: { itemKey: string; rating: RatingEvent }) {
   const me = useMe();
@@ -51,7 +53,14 @@ export function RatingContainer({ itemKey, rating }: { itemKey: string; rating: 
   const busyFace = life.busyButton?.startsWith("face:") ? (Number(life.busyButton.slice(5)) as 1 | 2 | 3) : undefined;
   return (
     <Bubble from="yongi" text={rating.say} speakerLabel={user.yongiName}>
-      {life.life === "used" ? null : (
+      {life.life === "used" ? (
+        life.pressedLabel !== undefined ? (
+          <View testID="rating-used" accessible accessibilityLabel={life.pressedLabel} style={styles.used}>
+            <Icon name="check" size={14} color="muted" strokeWidth={2} />
+            <Text style={styles.usedLabel}>{life.pressedLabel}</Text>
+          </View>
+        ) : null
+      ) : (
         <FaceRating
           species={user.species}
           items={faces}
@@ -66,3 +75,9 @@ export function RatingContainer({ itemKey, rating }: { itemKey: string; rating: 
     </Bubble>
   );
 }
+
+// DR-34, DR-40: 임시. 씀 줄은 CardStates 보드의 결과 줄(체크 14, 글 13 muted, 간격 6)과 같다.
+const styles = StyleSheet.create({
+  used: { flexDirection: "row", alignItems: "center", gap: 6 },
+  usedLabel: { fontSize: fontSize.sub2, color: color.muted },
+});

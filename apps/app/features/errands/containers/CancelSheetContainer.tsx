@@ -2,9 +2,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { BlockButton, FactNote, KvRow, Panel, Sheet, TextButton, YongiChip, color, fontFamily } from "@yongi/ui";
 import type { ConfirmCard } from "@yongi/shared";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { cancel as copy } from "../../../copy/Cancel";
+import { useServices } from "../../../lib/services";
 import { useOnline } from "../../net/use-online";
 import { useMe } from "../../me/hooks/use-me";
 import { useBackAction } from "../../onboarding/hooks/use-back-action";
@@ -25,6 +26,8 @@ export function CancelSheetContainer({ id }: { id: string }) {
   const cancel = useCancel();
   const [card, setCard] = useState<ConfirmCard | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const { haptics } = useServices();
   const species = me.data?.user.species;
 
   useEffect(() => {
@@ -35,21 +38,30 @@ export function CancelSheetContainer({ id }: { id: string }) {
     // 열 때 한 번 (끊김에서 이어져도 다시 부르지 않는다: 새 카드는 시트를 다시 열 때)
   }, [id]);
 
+  const closeRef = useRef<() => void>(() => undefined);
+  const { release } = useBackAction(() => closeRef.current());
   const close = (): void => {
-    if (!busy) router.back();
+    if (sending.current) return;
+    release(); // 스스로 닫을 때는 먼저 막기를 푼다
+    router.back();
   };
-  useBackAction(close);
+  closeRef.current = close;
 
   const submit = async (): Promise<void> => {
-    if (!card?.consentToken || busy) return;
+    if (!card?.consentToken || sending.current) return;
+    sending.current = true; // 두 번 눌러도 한 번 (state는 다음 그림까지 늦다)
     setBusy(true);
+    haptics.impactLight();
     try {
       await cancel({ errandId: id, consentToken: card.consentToken });
       void queryClient.invalidateQueries({ queryKey: errandKey(id) });
-      router.back();
+      // 성공: 이 토큰은 썼다. 닫힐 때까지 다시 누르지 못하게 sending은 그대로 둔다
+      sending.current = false;
+      close();
+      sending.current = true;
     } catch {
       // 만료, 실패: 시트 그대로 busy만 푼다. 다시 열면 새 카드
-    } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
@@ -72,8 +84,8 @@ export function CancelSheetContainer({ id }: { id: string }) {
           </Panel>
         ) : null}
         <FactNote icon="shield" tone="muted" size={13} text={copy.note} />
-        <BlockButton kind="danger" size="sheet" label={card?.primary?.label ?? ""} busy={busy} disabled={!card || !online} onPress={() => void submit()} />
-        <TextButton tone="muted" label={card?.secondary?.label ?? ""} disabled={busy} onPress={close} />
+        <BlockButton kind="danger" size="sheet" label={card?.primary?.label ?? copy.primary} busy={busy} disabled={!card || !online} onPress={() => void submit()} />
+        <TextButton tone="muted" label={card?.secondary?.label ?? copy.secondary} disabled={busy} onPress={close} />
       </View>
     </Sheet>
   );

@@ -5,11 +5,13 @@ import { errands } from "./Errands";
 import { grant } from "./Grant";
 import { pouchiSign } from "./PouchiSign";
 import { receipt } from "./Receipt";
+import { refundReceipt } from "./RefundReceipt";
 import { topUp } from "./TopUp";
 import { wallet } from "./Wallet";
 import { home } from "./Home";
 import { login } from "./Login";
 import { notify } from "./Notify";
+import { offline } from "./Offline";
 import { pick } from "./Pick";
 import { start } from "./Start";
 import { verify } from "./Verify";
@@ -28,7 +30,7 @@ function strings(value: unknown): string[] {
 
 describe("copy", () => {
   it("글에 em dash, en dash가 없다 (CLAUDE.md 1)", () => {
-    for (const text of strings([common, home, login, notify, pick, start, verify, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, topUp, wallet])) {
+    for (const text of strings([common, home, login, notify, pick, start, verify, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, refundReceipt, offline, topUp, wallet])) {
       expect(text).not.toContain(EM);
       expect(text).not.toContain(EN);
     }

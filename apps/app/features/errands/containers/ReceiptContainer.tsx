@@ -1,7 +1,8 @@
 import { BlockButton, IconPointList, KvRow, ReceiptHeader, TopBar, color } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { ScrollView, StyleSheet, View } from "react-native";
-import { receipt as copy } from "../../../copy/Receipt";
+import { receipt as payCopy } from "../../../copy/Receipt";
+import { refundReceipt } from "../../../copy/RefundReceipt";
 import { useServices } from "../../../lib/services";
 import { ReadState } from "../../layout/ReadState";
 import { useErrand } from "../hooks/use-errands";
@@ -16,6 +17,7 @@ export function ReceiptContainer({ id, kind = "pay" }: { id: string; kind?: "pay
   const { links } = useServices();
   const query = useErrand(id);
   const data = query.data;
+  const copy = kind === "refund" ? refundReceipt : payCopy;
   const shown = kind === "refund" ? data?.refundReceipt : data?.receipt;
 
   return (

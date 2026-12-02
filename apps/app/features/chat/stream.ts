@@ -32,7 +32,19 @@ export type ChatStreamController = {
  * 세션이 거절되면(401) 다시 붙지 않고 멈춘다 (api 클라이언트의 onAuthRequired가 앱을 Start로 보낸다).
  */
 export function createChatStreamController(deps: ChatStreamDeps): ChatStreamController {
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  // 기본 기다림은 stop과 restart가 바로 깨운다 (화면이 사라진 뒤 15초 타이머가 남지 않게)
+  let wake: (() => void) | undefined;
+  const defaultSleep = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const timer = setTimeout(done, ms);
+      function done(): void {
+        clearTimeout(timer);
+        wake = undefined;
+        resolve();
+      }
+      wake = done;
+    });
+  const sleep = deps.sleep ?? defaultSleep;
   let generation = 0;
   let abort: AbortController | undefined;
 
@@ -102,9 +114,11 @@ export function createChatStreamController(deps: ChatStreamDeps): ChatStreamCont
       generation += 1;
       abort?.abort();
       abort = undefined;
+      wake?.();
     },
     restart() {
       abort?.abort();
+      wake?.();
       begin();
     },
   };

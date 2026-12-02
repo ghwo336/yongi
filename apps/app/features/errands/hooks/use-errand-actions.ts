@@ -51,8 +51,9 @@ export function useConfirmComplete() {
   const queryClient = useQueryClient();
   const keyed = useKeyed();
   return useCallback(
-    async (input: { errandId: string; result: SignResultBody }): Promise<ConfirmCompleteResult> => {
-      const result = await keyed("complete:" + input.errandId, (key) =>
+    async (input: { errandId: string; result: SignResultBody; requestId?: string }): Promise<ConfirmCompleteResult> => {
+      // 서명이 둘인 일은 서명마다 다른 키 (requestId)
+      const result = await keyed("complete:" + input.errandId + (input.requestId !== undefined ? ":" + input.requestId : ""), (key) =>
         api.call(API_ROUTES.errandsConfirmComplete, { params: { id: input.errandId }, body: { result: input.result }, idempotencyKey: key }),
       );
       void queryClient.invalidateQueries({ queryKey: ["errands"] });

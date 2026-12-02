@@ -12,6 +12,14 @@ export const mockRouter = {
   dismissAll: jest.fn(),
 };
 
+/** 실제 라우터처럼 화면을 지우는 동작은 막고 있는 화면의 `usePreventRemove`를 거친다 (스스로 닫는 화면이 release 없이 back을 부르면 시험이 잡는다). */
+function installRouterBehavior(): void {
+  mockRouter.back.mockImplementation(() => void emitRemoveTop("GO_BACK"));
+  mockRouter.replace.mockImplementation(() => void emitRemove("REPLACE"));
+  mockRouter.dismissAll.mockImplementation(() => void emitRemove("POP_TO_TOP"));
+}
+installRouterBehavior();
+
 /** usePreventRemove 목: 실제 API(막을지, 막은 동작을 받는 콜백, 막기를 끄는 함수를 돌려줌)와 같은 모양. */
 type PreventCallback = (options: { data: { action: { type: string } }; repeat: () => void }) => void;
 type Registration = { prevent: boolean; callback?: PreventCallback };
@@ -30,6 +38,12 @@ export function emitRemove(actionType: string): { blocked: boolean; repeat: jest
     registration.callback?.({ data: { action: { type: actionType } }, repeat });
   }
   return { blocked, repeat };
+}
+
+/** `router.back()`: 맨 위 화면(가장 나중에 붙은 것) 하나만 지워진다. 막혀 있으면 막은 동작을 알린다. */
+function emitRemoveTop(actionType: string): void {
+  const top = [...registrations].pop();
+  if (top?.prevent) top.callback?.({ data: { action: { type: actionType } }, repeat: jest.fn() });
 }
 
 export const routerMock = {
@@ -59,6 +73,7 @@ export function resetRouter(): void {
   mockRouter.canGoBack.mockReturnValue(true);
   mockRouter.canDismiss.mockReset();
   mockRouter.canDismiss.mockReturnValue(true);
+  installRouterBehavior();
   registrations.clear();
   focus.focused = true;
   installBackSpy();
