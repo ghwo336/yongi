@@ -3,6 +3,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import type { PrivateKeyAccount } from "viem/accounts";
 import { MockServiceId } from "@yongi/shared";
 import { GuardError } from "./guards";
+import type { SecretRedactor } from "./guards";
 
 /**
  * 목 서비스 정산 키 파일 (seed/.keys/services.json, 0600, git 제외). 모양: {"order-mock": "0x키", ...} (mock-services.md).
@@ -12,7 +13,7 @@ const KEY_HEX = /^0x[0-9a-fA-F]{64}$/;
 
 export type MockServiceAccount = { id: MockServiceId; account: PrivateKeyAccount };
 
-export function readServicesFile(path: string): MockServiceAccount[] {
+export function readServicesFile(path: string, redactor: SecretRedactor): MockServiceAccount[] {
   let mode: number;
   try {
     mode = statSync(path).mode;
@@ -31,6 +32,7 @@ export function readServicesFile(path: string): MockServiceAccount[] {
   }
   const data = parsed as Record<string, unknown>;
   for (const value of Object.values(data)) {
+    if (typeof value === "string") redactor.add(value);
     if (typeof value !== "string" || !KEY_HEX.test(value)) {
       throw new GuardError("목 서비스 키 파일 모양이 {서비스 id: 0x 키 64자리}가 아니다 (값은 말하지 않는다)");
     }

@@ -102,7 +102,9 @@ describe.skipIf(!canRun)("policy:apply (로컬 anvil, 테스트넷 RPC 없음)",
     expect(c.errText()).toBe("");
     expect(code).toBe(0);
     expect(c.text()).toContain("보냄: changeContractPolicies");
-    expect(c.text()).not.toContain(f.operatorKey.slice(2));
+    expect(c.text().toLowerCase()).not.toContain(f.operatorKey.slice(2).toLowerCase());
+    expect(c.text()).toMatch(/-> 거래 0x[0-9a-f]{64} 블록/);
+    expect(c.text()).toMatch(/정책 해시 0x[0-9a-f]{64}/);
     const deployment = readDeployment(f.deployDir, TESTNET.chainId, TESTNET.profile);
     const pub = publicClientFor(TESTNET, f.anvil.url);
     const stored = (await pub.readContract({ address: TESTNET.contracts.pclPrecompile, abi: iPclAbi, functionName: "contractPolicies", args: [await router()] })) as {

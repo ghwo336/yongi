@@ -8,7 +8,8 @@ import {
   isLoopbackUrl,
   parseCommonFlags,
   readHiddenLine,
-  redactSecrets,
+  SecretRedactor,
+  redactingIo,
   resolveRpc,
 } from "./guards";
 
@@ -89,8 +90,44 @@ describe("키", () => {
     }
   });
 
-  it("출력 거르개가 키 모양을 가린다", () => {
-    const fake = "0x" + "ab".repeat(32);
-    expect(redactSecrets("key " + fake + " end")).toBe("key 0x<redacted> end");
+});
+
+describe("출력 거르개 (메모리의 실제 키와 글자가 같은 것만)", () => {
+  const key = "0x" + "ab12".repeat(16);
+  const txHash = "0x" + "cd34".repeat(16); // 거래 해시나 서비스 id처럼 키가 아닌 32바이트 값
+  const policyHash = "0x" + "ef56".repeat(16);
+
+  it("키는 0x가 있든 없든 대소문자와 상관없이 가리고, 다른 32바이트 값은 그대로 둔다", () => {
+    const r = new SecretRedactor();
+    r.add(key);
+    const text = [key, key.slice(2), key.toUpperCase().replace("0X", "0x"), key.slice(2).toUpperCase(), "거래 " + txHash, "정책 " + policyHash].join(" | ");
+    const out = r.redact(text);
+    expect(out).not.toContain(key.slice(2));
+    expect(out.toLowerCase()).not.toContain(key.slice(2).toLowerCase());
+    expect(out).toContain(txHash);
+    expect(out).toContain(policyHash);
+  });
+
+  it("등록하지 않은 값은 가리지 않는다 (아무 32바이트 값이나 지우지 않는다)", () => {
+    expect(new SecretRedactor().redact("거래 " + txHash)).toBe("거래 " + txHash);
+  });
+
+  it("기대 밖 모양으로 입력된 비밀도 등록하면 가린다", () => {
+    const r = new SecretRedactor();
+    r.add("not-a-key-but-secret.value");
+    expect(r.redact("x not-a-key-but-secret.value y")).toBe("x <redacted> y");
+  });
+
+  it("redactingIo는 out과 err 둘 다 거치고, 받는 쪽(raw)에는 거른 글만 간다", () => {
+    const r = new SecretRedactor();
+    r.add(key);
+    const rawOut: string[] = [];
+    const rawErr: string[] = [];
+    const io = redactingIo({ out: (l: string) => rawOut.push(l), err: (l: string) => rawErr.push(l) }, r);
+    io.out("키 " + key + " 거래 " + txHash);
+    io.err("오류 " + key.slice(2));
+    expect(rawOut.join("")).not.toContain(key.slice(2));
+    expect(rawOut.join("")).toContain(txHash);
+    expect(rawErr.join("")).not.toContain(key.slice(2));
   });
 });

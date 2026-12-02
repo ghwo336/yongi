@@ -8,7 +8,7 @@ import { loadArtifact, repoRoot } from "./artifacts";
 import { publicClientFor, senderFor } from "./clients";
 import { defaultDeploymentsDir, writeDeployment } from "./deployments-file";
 import { executeDeploy, planLines, preflight } from "./deploy";
-import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, redactSecrets, resolveRpc } from "./guards";
+import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, SecretRedactor, redactingIo, resolveRpc } from "./guards";
 import { withLocalSnapshot } from "./local-node";
 import { readServicesFile } from "./services-file";
 
@@ -32,7 +32,9 @@ export function resolveProfile(raw: string | undefined): ChainProfile {
  * 기본은 --dry-run (보내지 않는다). --run은 확인 환경 변수와 숨김 키 입력이 있어야 한다.
  */
 export async function runDeployCli(argv: readonly string[], env: Readonly<Record<string, string | undefined>>, io: Io): Promise<number> {
-  const log = (line: string): void => io.out(redactSecrets(line));
+  const redactor = new SecretRedactor();
+  const rio = redactingIo(io, redactor);
+  const log = (line: string): void => rio.out(line);
   try {
     const flags = parseCommonFlags(argv, { safeFlag: "dry-run", extra: ["services-file", "escrow-operator", "resolver", "out-dir"] });
     const config = getChainConfig(resolveProfile(flags.profile));
@@ -41,7 +43,7 @@ export async function runDeployCli(argv: readonly string[], env: Readonly<Record
     const escrowOperator = requireAddress(flags.rest["escrow-operator"], "escrow-operator");
     const resolver = flags.rest.resolver === undefined ? escrowOperator : requireAddress(flags.rest.resolver, "resolver");
     const servicesPath = flags.rest["services-file"] ?? join(repoRoot(), "seed", ".keys", "services.json");
-    const services = readServicesFile(servicesPath).map((s) => ({ id: s.id as string, payee: s.account.address }));
+    const services = readServicesFile(servicesPath, redactor).map((s) => ({ id: s.id as string, payee: s.account.address }));
 
     const outDir = flags.rest["out-dir"] ?? defaultDeploymentsDir();
     const outFile = join(outDir, deploymentFileName(config.chainId, config.profile));
@@ -50,7 +52,7 @@ export async function runDeployCli(argv: readonly string[], env: Readonly<Record
     }
 
     const account = flags.mode === "run"
-      ? await acquireAccount({ keyFromEnv: flags.keyFromEnv, env, envName: OPERATOR_KEY_ENV, prompt: "운영자 키(숨김 입력, 화면에 나오지 않는다): " })
+      ? await acquireAccount({ keyFromEnv: flags.keyFromEnv, env, envName: OPERATOR_KEY_ENV, redactor, prompt: "운영자 키(숨김 입력, 화면에 나오지 않는다): " })
       : undefined;
     const operator = account?.address ?? requireAddress(flags.operator, "operator");
     if (account !== undefined && flags.operator !== undefined && requireAddress(flags.operator, "operator") !== account.address) {
@@ -90,7 +92,7 @@ export async function runDeployCli(argv: readonly string[], env: Readonly<Record
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    io.err(redactSecrets(message));
+    rio.err(message);
     return error instanceof GuardError ? 2 : 1;
   }
 }

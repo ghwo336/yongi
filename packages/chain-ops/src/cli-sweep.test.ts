@@ -87,6 +87,8 @@ describe.skipIf(!canRun)("services:sweep (로컬 anvil, 테스트넷 RPC 없음)
     expect(code).toBe(0);
     for (const key of Object.values(f.serviceKeys)) expect(c.text()).not.toContain(key.slice(2));
     expect(c.text()).toContain("보냄: " + ids[0]);
+    expect(c.text()).toMatch(/-> 거래 0x[0-9a-f]{64} 블록/); // 거래 해시는 가리지 않는다
+    for (const key of Object.values(f.serviceKeys)) expect(c.text().toLowerCase()).not.toContain(key.slice(2).toLowerCase());
     const after = await Promise.all(ids.map((id) => balance(addr(id))));
     // 넉넉했던 둘은 거의 비었다 (수수료 예약과 실제 수수료의 차이만 남는다)
     expect(after[0] as bigint).toBeLessThan(10n ** 15n);

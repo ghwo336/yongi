@@ -6,7 +6,7 @@ import { repoRoot } from "./artifacts";
 import { publicClientFor, senderFor } from "./clients";
 import type { Io } from "./cli-deploy";
 import { resolveProfile } from "./cli-deploy";
-import { GuardError, assertRunConfirmed, parseCommonFlags, redactSecrets, resolveRpc } from "./guards";
+import { GuardError, assertRunConfirmed, parseCommonFlags, SecretRedactor, redactingIo, resolveRpc } from "./guards";
 import { readServicesFile } from "./services-file";
 
 const TRANSFER_GAS = 21_000n; // 일반 계정끼리 네이티브 전송
@@ -19,7 +19,9 @@ type Row = { id: string; address: Address; balance: bigint; amount: bigint };
  * 기본은 --dry-run (보내지 않는다). --run은 확인 환경 변수가 있어야 한다.
  */
 export async function runSweepCli(argv: readonly string[], env: Readonly<Record<string, string | undefined>>, io: Io): Promise<number> {
-  const log = (line: string): void => io.out(redactSecrets(line));
+  const redactor = new SecretRedactor();
+  const rio = redactingIo(io, redactor);
+  const log = (line: string): void => rio.out(line);
   try {
     const flags = parseCommonFlags(argv, { safeFlag: "dry-run", extra: ["to", "services-file"] });
     const config = getChainConfig(resolveProfile(flags.profile));
@@ -28,7 +30,7 @@ export async function runSweepCli(argv: readonly string[], env: Readonly<Record<
     const toRaw = flags.rest.to;
     if (toRaw === undefined || !isAddress(toRaw)) throw new GuardError("--to 에 돈을 모을 테스트 지갑 주소(0x + 40자리)를 줘야 한다");
     const to = getAddress(toRaw);
-    const services = readServicesFile(flags.rest["services-file"] ?? join(repoRoot(), "seed", ".keys", "services.json"));
+    const services = readServicesFile(flags.rest["services-file"] ?? join(repoRoot(), "seed", ".keys", "services.json"), redactor);
     if (services.some((s) => s.account.address === to)) throw new GuardError("--to 가 목 서비스 정산 주소 중 하나다");
 
     const publicClient = publicClientFor(config, rpc.url);
@@ -71,7 +73,7 @@ export async function runSweepCli(argv: readonly string[], env: Readonly<Record<
     for (const r of rows) log(r.id + " " + (await publicClient.getBalance({ address: r.address })).toString());
     return 0;
   } catch (error) {
-    io.err(redactSecrets(error instanceof Error ? error.message : String(error)));
+    rio.err(error instanceof Error ? error.message : String(error));
     return error instanceof GuardError ? 2 : 1;
   }
 }

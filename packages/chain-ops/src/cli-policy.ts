@@ -6,7 +6,7 @@ import { publicClientFor, senderFor } from "./clients";
 import { OPERATOR_KEY_ENV, resolveProfile } from "./cli-deploy";
 import type { Io } from "./cli-deploy";
 import { defaultDeploymentsDir, readDeployment, writeDeployment } from "./deployments-file";
-import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, redactSecrets, resolveRpc } from "./guards";
+import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, SecretRedactor, redactingIo, resolveRpc } from "./guards";
 import { iPclAbi } from "./pcl-abi";
 import { desiredConfig, describePayPolicy, diffPolicies, formatDiff, hasChanges, payPolicySet, policyHash } from "./policy";
 import type { PolicySet } from "./policy";
@@ -19,7 +19,9 @@ type Stored = { _contract: Address; admin: Address; policies: readonly PolicySet
  * 종료 코드: 0 = 차이 없음(또는 적용 끝), 3 = --check에서 차이 있음, 2 = 거절, 1 = 오류.
  */
 export async function runPolicyCli(argv: readonly string[], env: Readonly<Record<string, string | undefined>>, io: Io): Promise<number> {
-  const log = (line: string): void => io.out(redactSecrets(line));
+  const redactor = new SecretRedactor();
+  const rio = redactingIo(io, redactor);
+  const log = (line: string): void => rio.out(line);
   try {
     const flags = parseCommonFlags(argv, { safeFlag: "check", extra: ["deployment-dir"] });
     const config = getChainConfig(resolveProfile(flags.profile));
@@ -61,7 +63,7 @@ export async function runPolicyCli(argv: readonly string[], env: Readonly<Record
       log("차이가 없어 보낼 것이 없다.");
       return 0;
     }
-    const account = await acquireAccount({ keyFromEnv: flags.keyFromEnv, env, envName: OPERATOR_KEY_ENV, prompt: "정책 admin 키(숨김 입력, 화면에 나오지 않는다): " });
+    const account = await acquireAccount({ keyFromEnv: flags.keyFromEnv, env, envName: OPERATOR_KEY_ENV, redactor, prompt: "정책 admin 키(숨김 입력, 화면에 나오지 않는다): " });
     if (account.address !== admin) throw new GuardError("입력한 키의 주소(" + account.address + ")가 정책 admin(" + admin + ")이 아니다");
     const sender = senderFor(config, rpc.url, account);
     const data = encodeFunctionData({ abi: iPclAbi, functionName: "changeContractPolicies", args: [wanted] });
@@ -75,7 +77,7 @@ export async function runPolicyCli(argv: readonly string[], env: Readonly<Record
     log("적용 끝. 정책 해시 " + hash + " (" + join(dir, "...") + " 갱신)");
     return 0;
   } catch (error) {
-    io.err(redactSecrets(error instanceof Error ? error.message : String(error)));
+    rio.err(error instanceof Error ? error.message : String(error));
     return error instanceof GuardError ? 2 : 1;
   }
 }

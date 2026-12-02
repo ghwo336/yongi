@@ -151,7 +151,9 @@ describe.skipIf(!canRun)("배포 스크립트 (로컬 anvil, 테스트넷 RPC �
     // 보내기 전에 계획과 거래 내용을 보여 줬다
     expect(c.text()).toContain("--run: 실제로 보낸다");
     expect(c.text()).toContain("보냄: 2 deployPclProxy | to " + TESTNET.contracts.pclPrecompile);
-    expect(c.text()).not.toContain(operatorKey.slice(2));
+    expect(c.text().toLowerCase()).not.toContain(operatorKey.slice(2).toLowerCase());
+    expect(c.text()).toMatch(/-> 거래 0x[0-9a-f]{64} 블록/); // 거래 해시는 가리지 않는다
+    expect(c.text()).toMatch(/정책 해시 0x[0-9a-f]{64}/);
 
     const deployment = readDeployment(outDir, TESTNET.chainId, TESTNET.profile); // DeploymentSchema 왕복
     expect(existsSync(join(outDir, deploymentFileName(TESTNET.chainId, TESTNET.profile)))).toBe(true);

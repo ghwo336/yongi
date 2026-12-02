@@ -150,17 +150,50 @@ export async function readHiddenLine(prompt: string, input: NodeJS.ReadStream = 
  * 키는 이 함수 안에서만 다루고 반환하는 것은 계정(주소로 서명 가능한 객체)뿐이다. 출력하지 않는다.
  */
 export async function acquireAccount(
-  opts: { keyFromEnv: boolean; env: Readonly<Record<string, string | undefined>>; envName: string; prompt: string },
+  opts: {
+    keyFromEnv: boolean;
+    env: Readonly<Record<string, string | undefined>>;
+    envName: string;
+    prompt: string;
+    redactor: SecretRedactor;
+    readKey?: (prompt: string) => Promise<string>;
+  },
 ): Promise<PrivateKeyAccount> {
   if (opts.keyFromEnv) {
     const fromEnv = opts.env[opts.envName];
     if (fromEnv === undefined || fromEnv === "") throw new GuardError(opts.envName + " 가 비어 있다 (--key-from-env)");
+    opts.redactor.add(fromEnv);
     return accountFromKey(fromEnv);
   }
-  return accountFromKey(await readHiddenLine(opts.prompt));
+  const typed = await (opts.readKey ?? ((p) => readHiddenLine(p)))(opts.prompt);
+  opts.redactor.add(typed);
+  return accountFromKey(typed);
 }
 
-/** 오류 글과 출력에 키 모양이 섞이지 않게 거른다. */
-export function redactSecrets(text: string): string {
-  return text.replace(/0x[0-9a-fA-F]{64}\b/g, "0x<redacted>");
+/**
+ * 출력 거르개: 메모리에 들고 있는 실제 비밀 값과 글자가 같은 것만 가린다 (0x 있든 없든, 대소문자 무관).
+ * 거래 해시, 정책 해시, 서비스 id 같은 32바이트 값은 비밀이 아니라 그대로 보여 준다.
+ */
+export class SecretRedactor {
+  private readonly bodies = new Set<string>();
+
+  /** 비밀 값 하나를 등록한다. 0x는 떼고 본문만 기억한다. 너무 짧은 값은 글 전체를 망가뜨리므로 무시한다. */
+  add(secret: string): void {
+    const trimmed = secret.trim();
+    const body = (trimmed.startsWith("0x") || trimmed.startsWith("0X") ? trimmed.slice(2) : trimmed).toLowerCase();
+    if (body.length >= 8) this.bodies.add(body);
+  }
+
+  redact(text: string): string {
+    let out = text;
+    for (const body of this.bodies) {
+      out = out.replace(new RegExp(body.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "<redacted>");
+    }
+    return out;
+  }
+}
+
+/** 출력 줄마다 거르개를 거치게 하는 Io. 거르개는 키를 받는 즉시 등록해야 한다. */
+export function redactingIo<T extends { out(line: string): void; err(line: string): void }>(io: T, redactor: SecretRedactor): T {
+  return { ...io, out: (line: string) => io.out(redactor.redact(line)), err: (line: string) => io.err(redactor.redact(line)) };
 }
