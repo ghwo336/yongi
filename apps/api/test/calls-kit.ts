@@ -6,6 +6,8 @@ import { signInternal } from "../src/common/crypto";
 import { BridgeClient } from "../src/modules/calls/bridge-client";
 import { CallsRepository } from "../src/modules/calls/calls.repository";
 import { CallsService } from "../src/modules/calls/calls.service";
+import { RefundCallService } from "../src/modules/calls/refund-call.service";
+import type { NotificationsService } from "../src/modules/notifications/notifications.service";
 import type { CardsService } from "../src/modules/cards/cards.service";
 import type { ConsentService } from "../src/modules/consent/consent.service";
 import type { ErrandsService } from "../src/modules/errands/errands.service";
@@ -34,7 +36,7 @@ export class FakeBridge {
   }) as typeof fetch;
 }
 
-export function makeCalls(p: {
+export type KitParams = {
   t: TestDb;
   clock: Clock;
   errands: ErrandsService;
@@ -46,8 +48,28 @@ export function makeCalls(p: {
   bridge: FakeBridge;
   /** 체인 멈춤 읽기 (기본: 멈춤 아님). */
   chainPaused?: () => Promise<boolean>;
-}): CallsService {
+  /** 푸시 (기본: 보낸 것을 `pushes`에 적는 가짜). */
+  notifications?: unknown;
+};
+
+/** 푸시를 받아 적는 가짜 (종류, 키, 본문). */
+export const pushes: { kind: string; key: string; body: string; deepLink: string }[] = [];
+export const fakeNotifications = {
+  send: async (_userId: string, kind: string, key: string, payload: { body: string; deepLink: string }) => {
+    pushes.push({ kind, key, body: payload.body, deepLink: payload.deepLink });
+    return "sent";
+  },
+};
+
+export function makeCallsKit(p: KitParams): { calls: CallsService; refund: RefundCallService } {
   const config = testConfig({ databaseUrl: p.t.url, bridge: { sharedSecret: BRIDGE_SECRET, url: BRIDGE_URL } });
   const bridge = new BridgeClient(config, p.clock, p.bridge.fetch);
-  return new CallsService(p.users as UsersService, p.jobs as JobsService, new CallsRepository(p.t.db), bridge, p.errands, p.cards, p.consent, p.events, config, p.clock, { router: { paused: p.chainPaused ?? (async () => false) } } as unknown as ChainReader);
+  const repo = new CallsRepository(p.t.db);
+  const refund = new RefundCallService(repo, bridge, p.errands, p.cards, p.jobs as JobsService, p.events, (p.notifications ?? fakeNotifications) as NotificationsService, config, p.clock);
+  const calls = new CallsService(p.users as UsersService, p.jobs as JobsService, repo, bridge, p.errands, p.cards, p.consent, p.events, config, p.clock, { router: { paused: p.chainPaused ?? (async () => false) } } as unknown as ChainReader, refund);
+  return { calls, refund };
+}
+
+export function makeCalls(p: KitParams): CallsService {
+  return makeCallsKit(p).calls;
 }

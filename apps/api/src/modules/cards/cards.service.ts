@@ -94,6 +94,9 @@ export class CardsService {
         purpose: call.purpose,
         questions: call.questions.map((q) => [q.id, q.text]),
         caller: "company",
+        // 카드에 보인 체크 칸 (이름과 값의 해시): 칸이 바뀌면 토큰이 맞지 않는다. 켠 항목은 누를 때 정해지므로 묶지 않고 확인할 때 이 칸의 부분집합인지 본다
+        share: (call.share ?? []).map((s) => [s.key, s.label, sha256Hex(s.enc)]),
+        handoff: call.handoff === true,
         startAtMs: startAtMs ?? null,
       }),
     );

@@ -37,8 +37,28 @@ export function durationText(sec: number): string {
 
 const withId = (errand: ErrandRecord, rest: Omit<ConfirmCard, "errandId">): ConfirmCard => ({ errandId: errand.id, ...rest });
 
-/** 걸기 전 확인 (CallConfirm). */
+/** 걸기 전 확인: 가게는 CallConfirm, 고객센터(support)는 RefundConfirm (체크 칸, 본인 통화 줄). */
 export function callConfirmCard(errand: ErrandRecord, call: StoredCall, token: string, expiresAtMs: number): ConfirmCard {
+  const share = (call.share ?? []).map((s) => ({ key: s.key, label: s.label, on: true }));
+  if (call.mode === "support") {
+    return withId(errand, {
+      action: "call",
+      variant: "call",
+      say: call.label + "에 전화해서 환불 받아 볼게용. 이렇게 걸어도 될까용?",
+      lines: [
+        { label: "받는 곳", value: call.label },
+        { label: "부탁할 것", value: call.purpose },
+      ],
+      ...(share.length === 0 ? {} : { shareable: share }),
+      // 판 밖 줄: 아이콘 없이 읽히는 글. 넘기기 번호가 없으면 약속할 수 없어 줄을 뺀다
+      notes: call.handoff === true ? [{ icon: "info", text: "상담원이 본인 통화를 원하면 바로 넘겨 드릴게용", chain: false }] : [],
+      primary: { label: "걸어 줘", action: { do: "confirm" } },
+      secondary: { label: "안 할래", action: { do: "decline" } },
+      order: "primary-first",
+      consentToken: token,
+      expiresAtMs,
+    });
+  }
   return withId(errand, {
     action: "call",
     variant: "call",
@@ -48,6 +68,7 @@ export function callConfirmCard(errand: ErrandRecord, call: StoredCall, token: s
       { label: "물어볼 것", value: call.questions.map((q) => q.text).join(", ") },
       { label: "보이는 번호", value: "용이 전화번호 (회사 번호)" },
     ],
+    ...(share.length === 0 ? {} : { shareable: share }),
     notes: [],
     primary: { label: "걸어 줘", action: { do: "confirm" } },
     secondary: { label: "안 할래", action: { do: "decline" } },

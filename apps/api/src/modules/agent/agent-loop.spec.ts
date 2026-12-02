@@ -74,8 +74,8 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
   let registry: AgentToolRegistry;
   let clockOffset = 0;
   const clock = { nowMs: (): number => Date.now() + clockOffset };
-  const user = { yongiName: "꽃순이", species: "flower", serverPaused: false };
-  const users = { get: async (): Promise<typeof user> => user, isServerPaused: async (): Promise<boolean> => user.serverPaused };
+  const user = { yongiName: "꽃순이", species: "flower", serverPaused: false, displayName: "호재" };
+  const users = { get: async (): Promise<typeof user> => user, isServerPaused: async (): Promise<boolean> => user.serverPaused, getPhoneForHandoff: async (): Promise<string | null> => null };
 
   function service(llm: LlmProvider, reg: AgentToolRegistry = registry): AgentService {
     return new AgentService(connectors, errands, forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), cards, clock, testConfig(), reg, llm);
@@ -489,7 +489,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(JSON.stringify(llm.requests.at(-1))).not.toContain(card?.consentToken ?? "no-token");
       expect(JSON.stringify(llm.requests.at(-1))).not.toContain("12345678");
       // 입력 스키마에 번호 칸이 없다
-      expect(JSON.stringify(llm.requests[0]?.tools.find((x) => x.name === "draft_call")?.inputSchema)).not.toMatch(/phone|number|e164|tel/i);
+      expect(JSON.stringify(llm.requests[0]?.tools.find((x) => x.name === "draft_call")?.inputSchema)).not.toMatch(/phone|e164|tel/i);
     });
 
     it("번호 목록에 없는 장소는 카드를 만들지 않고 오류를 준다 (번호를 직접 넣어도 소용없다)", async () => {
@@ -500,6 +500,33 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(cardsOf(events)).toHaveLength(0);
       expect(bridge.requests).toHaveLength(0);
       expect((await t.pool.query("select 1 from errands where user_id = $1", [userId])).rowCount).toBe(0);
+    });
+
+    it("고객센터(환불) 전화: 말해도 되는 정보는 사용자 자료에서만 (이름은 프로필, 예약번호는 사용자가 쓴 말에 있는 값). 지어낸 값과 목록 밖 정보는 뺀다. 값은 암호화되어 저장되고 모델에는 이름만 돌아간다", async () => {
+      await t.pool.query("delete from allowed_numbers");
+      await calls.createNumber({ label: "항공사 고객센터", e164: "+82215881234", purpose: "refund", placeRef: "place-cs" }, "시험");
+      const llm = new RecordedLlmProvider([
+        { when: /AB12CD/, steps: [[call("1", "draft_call", { target: "place-cs", purpose: "취소한 항공권 환불", questions: ["환불 처리 상황"], shareableFields: ["name", "reservationNumber", "birthDate", "phone"], shareableValues: { reservationNumber: "AB12CD", birthDate: "1990-04-05" } }), done], [text("카드를 띄웠어용"), done]] },
+      ]);
+      const events = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "제주 항공권 환불 받아 줘. 예약번호는 AB12CD야" }, []));
+      const [card] = cardsOf(events);
+      expect(card).toMatchObject({
+        action: "call",
+        say: "항공사 고객센터에 전화해서 환불 받아 볼게용. 이렇게 걸어도 될까용?",
+        lines: [{ label: "받는 곳", value: "항공사 고객센터" }, { label: "부탁할 것", value: "취소한 항공권 환불" }],
+        shareable: [{ key: "name", label: "이름", on: true }, { key: "reservationNumber", label: "예약번호", on: true }],
+      });
+      expect(JSON.stringify(card)).not.toContain("AB12CD");
+      const result = toolResults(llm.requests.at(-1))[0]?.content ?? "";
+      expect(result).toContain("이름");
+      expect(result).toContain("생년월일"); // 사용자 말에 없는 값이라 뺐다고 알린다
+      expect(result).not.toContain("1990-04-05");
+      const { rows } = await t.pool.query("select kind, quote_json from errands where id = $1", [card?.errandId]);
+      const stored = JSON.stringify(rows[0]);
+      expect(stored).toContain("call_refund");
+      expect(stored).not.toContain("AB12CD");
+      expect(stored).not.toContain("1990-04-05");
+      expect(bridge.requests).toHaveLength(0);
     });
 
     it("멈춘 사용자, 질문 없음은 카드가 없다", async () => {
