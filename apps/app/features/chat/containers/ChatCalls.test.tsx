@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { AccessibilityInfo } from "react-native";
 import type { ConfirmCard, LiveCardView, StoredChatEvent } from "@yongi/shared";
 import { renderChatHarness, item } from "../../../testing/chat";
 import { mockRouter, resetRouter } from "../../../testing/router";
@@ -452,5 +453,155 @@ describe("통화 중 입력창 (CallInterject)", () => {
   it("기록에서 다시 열어도 끼어든 말풍선에 전했어요 줄 (via interject)", async () => {
     await renderChatHarness(<Screen />, { history: [item("e00", { type: "user", text: "와인 두 병이라고 전해 줘", clientMessageId: "m1", via: "interject" })] });
     await waitFor(() => expect(screen.getByText("통화 중인 꽃용이에게 전했어요")).toBeTruthy());
+  });
+});
+
+describe("같은 키와 읽어 주기 (검토 반영)", () => {
+  /** 앞 시험에서 늦게 끝난 요청의 알림이 섞이지 않게, 그 글만 센다 */
+  const said = (spy: jest.SpyInstance, text: string): number => spy.mock.calls.filter((args) => args[0] === text).length;
+  const keyOf = (headers: Record<string, string>): string => headers["Idempotency-Key"] ?? "";
+  const failTwiceThen = (ok: () => { status?: number; body?: unknown }, seen: string[]) => {
+    let attempts = 0;
+    return ({ headers }: { headers: Record<string, string> }) => {
+      attempts += 1;
+      seen.push(keyOf(headers));
+      if (attempts <= 2) throw new TypeError("network lost"); // 응답을 두 번 못 받는다
+      return ok();
+    };
+  };
+
+  it("handoff: 응답을 못 받고 다시 누르면 같은 Idempotency-Key", async () => {
+    const seen: string[] = [];
+    const { app } = await renderChatHarness(<Screen />, {
+      history: base(liveEvent({ callRef: "c1", handoff: { label: "상담원이 본인을 찾으면", button: { label: "내가 받을래", action: { do: "handoff" } } } })),
+      handlers: { "POST /api/calls/c1/handoff": failTwiceThen(() => ({ body: { status: "handoff" } }), seen) },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "내가 받을래" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "내가 받을래" }));
+    await waitFor(() => expect(seen).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "내가 받을래" })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("button", { name: "내가 받을래" }));
+    await waitFor(() => expect(seen).toHaveLength(3));
+    expect(new Set(seen).size).toBe(1);
+    expect(seen[0]).not.toBe("");
+    expect(app.mockApi.count("POST /api/calls/c1/handoff")).toBe(3);
+  });
+
+  it("hangup, answer도 같은 키", async () => {
+    const hang: string[] = [];
+    const ans: string[] = [];
+    const ask = card({ say: "물어용", primary: { label: "말해 줘", action: { do: "answer", optionId: "allow" } }, secondary: { label: "말하지 마", action: { do: "answer", optionId: "deny" } } });
+    await renderChatHarness(<Screen />, {
+      history: base(liveEvent({ state: "waiting", callRef: "c1", actions: [{ label: "그만 기다릴래", action: { do: "hangup" } }] }), confirmEvent(ask)),
+      handlers: {
+        "POST /api/calls/c1/hangup": failTwiceThen(() => ({ status: 204 }), hang),
+        "POST /api/errands/e1/answer": failTwiceThen(() => ({ body: { errand: {} } }), ans),
+      },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "그만 기다릴래" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "그만 기다릴래" }));
+    await waitFor(() => expect(hang).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "그만 기다릴래" })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("button", { name: "그만 기다릴래" }));
+    await waitFor(() => expect(hang).toHaveLength(3));
+    expect(new Set(hang).size).toBe(1);
+    await fireEvent.press(screen.getByRole("button", { name: "말해 줘" }));
+    await waitFor(() => expect(ans).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "말해 줘" })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("button", { name: "말해 줘" }));
+    await waitFor(() => expect(ans).toHaveLength(3));
+    expect(new Set(ans).size).toBe(1);
+  });
+
+  it("환불 확인: 응답을 못 받은 뒤에는 토글을 못 바꾸고, 다시 누르면 같은 키와 같은 shared", async () => {
+    const seen: string[] = [];
+    const bodies: unknown[] = [];
+    const refund = card({
+      action: "call",
+      variant: "call",
+      say: "걸어도 될까용?",
+      shareable: [{ key: "a", label: "예약번호", on: true }, { key: "b", label: "이름", on: true }],
+      primary: { label: "걸어 줘", action: { do: "confirm" } },
+      secondary: { label: "안 할래", action: { do: "decline" } },
+      consentToken: "rtok",
+      expiresAtMs: 1,
+    });
+    let attempts = 0;
+    await renderChatHarness(<Screen />, {
+      history: base(confirmEvent(refund)),
+      handlers: {
+        "POST /api/errands/e1/confirm": ({ headers, body }) => {
+          attempts += 1;
+          seen.push(keyOf(headers));
+          bodies.push(body);
+          if (attempts <= 2) throw new TypeError("network lost");
+          return { body: { next: "call_started", callRef: "c1" } };
+        },
+      },
+    });
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "이름" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "걸어 줘" }));
+    await waitFor(() => expect(attempts).toBe(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "걸어 줘" })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("checkbox", { name: "이름" })); // 키가 남아 있어 바꾸지 못한다
+    expect(screen.getByRole("checkbox", { name: "이름" })).toBeChecked();
+    await fireEvent.press(screen.getByRole("button", { name: "걸어 줘" }));
+    await waitFor(() => expect(attempts).toBe(3));
+    expect(new Set(seen).size).toBe(1);
+    expect(new Set(bodies.map((b) => JSON.stringify(b))).size).toBe(1);
+  });
+
+  it("pick: 실패하면 말풍선에 실패 표시, 다시 누르면 말풍선은 하나", async () => {
+    const options = card({
+      action: "none",
+      variant: "result",
+      say: "어디로 할까용?",
+      options: [{ id: "s1", title: "강남 화로", button: { label: "강남 화로", action: { do: "pick", optionId: "s1", text: "강남 화로로 해 줘" } } }],
+    });
+    let attempts = 0;
+    await renderChatHarness(<Screen />, {
+      history: base(confirmEvent(options)),
+      handlers: { "POST /api/errands/e1/answer": () => (++attempts === 1 ? { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } : { body: { errand: {} } }) },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "강남 화로" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "강남 화로" }));
+    await waitFor(() => expect(attempts).toBe(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "강남 화로" })).not.toBeDisabled());
+    expect(screen.getAllByText("강남 화로로 해 줘")).toHaveLength(1);
+    await fireEvent.press(screen.getByRole("button", { name: "강남 화로" }));
+    await waitFor(() => expect(attempts).toBe(2));
+    expect(screen.getAllByText("강남 화로로 해 줘")).toHaveLength(1);
+  });
+
+  it("전했어요 줄은 나타날 때 한 번 읽어 주고, 기록을 다시 여는 것은 읽지 않는다", async () => {
+    const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
+    await renderChatHarness(<Screen />, { history: [item("e00", { type: "user", text: "옛 말", clientMessageId: "m0", via: "interject" })] });
+    await waitFor(() => expect(screen.getByText("통화 중인 꽃용이에게 전했어요")).toBeTruthy());
+    await act(async () => undefined);
+    const before = said(announce, "통화 중인 꽃용이에게 전했어요");
+    await act(async () => undefined);
+    expect(said(announce, "통화 중인 꽃용이에게 전했어요")).toBe(before); // 다시 연 기록은 새로 읽지 않는다
+    announce.mockRestore();
+  });
+
+  it("끼어들기가 전해지면 전했어요 줄을 한 번 읽어 준다", async () => {
+    const spy = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
+    await renderChatHarness(<Screen />, { history: base(liveEvent({ callRef: "c1", interject: { callRef: "c1" } })), handlers: { "POST /api/calls/c1/interject": { status: 204 } } });
+    await waitFor(() => expect(screen.getByPlaceholderText("통화 중인 꽃용이에게 전하기")).toBeTruthy());
+    await act(async () => undefined);
+    const before = said(spy, "통화 중인 꽃용이에게 전했어요");
+    await fireEvent.changeText(screen.getByPlaceholderText("통화 중인 꽃용이에게 전하기"), "두 병");
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(said(spy, "통화 중인 꽃용이에게 전했어요")).toBe(before + 1));
+    spy.mockRestore();
+  });
+
+  it("넘기는 중 안내는 카드가 넘기는 중으로 바뀔 때 한 번 읽어 준다", async () => {
+    const spy = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
+    const { push } = await renderChatHarness(<Screen />, { history: base(liveEvent({ callRef: "c1" })) });
+    await waitFor(() => expect(screen.getByText("강남 화로와 통화 중")).toBeTruthy());
+    await push(liveEvent({ state: "handoff", title: "내 폰으로 넘기는 중" }), "e60");
+    await waitFor(() => expect(said(spy, "곧 전화가 와요. 받으면 꽃용이는 빠질게요")).toBe(1));
+    spy.mockRestore();
   });
 });

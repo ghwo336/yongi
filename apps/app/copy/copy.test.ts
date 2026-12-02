@@ -1,5 +1,7 @@
 import { cardStates } from "./CardStates";
 import { call } from "./Call";
+import { callInterject } from "./CallInterject";
+import { refundHandoff } from "./RefundHandoff";
 import { common } from "./common";
 import { detail } from "./Detail";
 import { errands } from "./Errands";
@@ -31,7 +33,7 @@ function strings(value: unknown): string[] {
 
 describe("copy", () => {
   it("글에 em dash, en dash가 없다 (CLAUDE.md 1)", () => {
-    for (const text of strings([common, home, login, notify, pick, start, verify, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, refundReceipt, offline, call, topUp, wallet])) {
+    for (const text of strings([common, home, login, notify, pick, start, verify, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, refundReceipt, offline, call, callInterject, refundHandoff, topUp, wallet])) {
       expect(text).not.toContain(EM);
       expect(text).not.toContain(EN);
     }

@@ -173,13 +173,17 @@ export function useCardAction(errandId: string) {
         }
         case "answer":
         case "pick": {
-          // 고르는 줄: 고른 글을 내 말풍선으로 바로 그리고 answer로 보낸다 (돈이 나가지 않는 고르기라 진동 없음)
-          if (action.do === "pick") dispatch({ type: "localSay", text: action.text });
+          // 고르는 줄: 고른 글을 내 말풍선으로 바로 그리고 answer로 보낸다 (돈이 나가지 않는 고르기라 진동 없음).
+          // 말풍선은 보내기와 같은 길: 같은 줄을 다시 누르면 같은 clientMessageId라 새 말풍선 없이 다시 보내는 중이 되고, 실패하면 실패 표시
+          const pickId = action.do === "pick" ? "pick:" + errandId + ":" + action.optionId : undefined;
+          if (action.do === "pick" && pickId !== undefined) dispatch({ type: "userSent", clientMessageId: pickId, text: action.text });
           dispatch({ type: "pressed", ...base, busy: true });
           try {
             await answer(errandId, action.optionId);
+            if (pickId !== undefined) dispatch({ type: "sentOk", clientMessageId: pickId });
             end("used");
           } catch {
+            if (pickId !== undefined) dispatch({ type: "sendFailed", clientMessageId: pickId });
             end("live");
           }
           return;

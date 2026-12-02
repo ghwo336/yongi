@@ -14,6 +14,8 @@ type SignResultBody = RequestBody<typeof API_ROUTES.errandsConfirmComplete>["res
  * 같은 일을 같은 키로: 사람이 다시 누르면 같은 `Idempotency-Key`, 서버가 답하면(성공이든 오류든) 키를 지운다.
  * 응답을 네트워크 오류로 못 받았을 때만 한 번 자동으로 다시 묻는다 (CLAUDE.md 9의 예외). 그 밖의 자동 재시도는 없다.
  */
+export const confirmOperation = (errandId: string, consentToken: string): string => "confirm:" + errandId + ":" + consentToken;
+
 function useKeyed() {
   return useCallback(async <T>(operation: string, run: (key: string) => Promise<T>): Promise<T> => {
     const key = idempotencyKeyFor(operation);
@@ -34,7 +36,7 @@ export function useConfirm() {
   const keyed = useKeyed();
   return useCallback(
     (input: { errandId: string; consentToken: string; shared?: string[] }): Promise<ConfirmResult> =>
-      keyed("confirm:" + input.errandId + ":" + input.consentToken + (input.shared ? ":" + [...input.shared].sort().join(",") : ""), (key) =>
+      keyed(confirmOperation(input.errandId, input.consentToken), (key) =>
         api.call(API_ROUTES.errandsConfirm, {
           params: { id: input.errandId },
           body: { consentToken: input.consentToken, ...(input.shared ? { shared: input.shared } : {}) },
@@ -131,26 +133,32 @@ export function useCancelPrepare() {
 export function useAnswer() {
   const { api } = useServices();
   const queryClient = useQueryClient();
+  const keyed = useKeyed();
   return useCallback(
     async (errandId: string, optionId: string) => {
-      const result = await api.call(API_ROUTES.errandsAnswer, { params: { id: errandId }, body: { optionId } });
+      // 같은 답을 사람이 다시 누르면 같은 키 (waiting-and-failure.md "다시 시도")
+      const result = await keyed("answer:" + errandId + ":" + optionId, (key) =>
+        api.call(API_ROUTES.errandsAnswer, { params: { id: errandId }, body: { optionId }, idempotencyKey: key }),
+      );
       void queryClient.invalidateQueries({ queryKey: ["errands"] });
       return result;
     },
-    [api, queryClient],
+    [api, queryClient, keyed],
   );
 }
 
 /** `POST /calls/:callRef/hangup` ("그만 기다릴래", 204. 확인 창 없음). 끊음 확인은 서버가 스트림으로 알린다. */
 export function useHangup() {
   const { api } = useServices();
-  return useCallback((callRef: string) => api.call(API_ROUTES.callsHangup, { params: { callRef } }), [api]);
+  const keyed = useKeyed();
+  return useCallback((callRef: string) => keyed("hangup:" + callRef, (key) => api.call(API_ROUTES.callsHangup, { params: { callRef }, idempotencyKey: key })), [api, keyed]);
 }
 
 /** `POST /calls/:callRef/handoff` ("내가 받을래"). 응답 `status`는 화면에 쓰지 않는다 (모양은 서버가 보낸 진행 카드). */
 export function useHandoff() {
   const { api } = useServices();
-  return useCallback((callRef: string) => api.call(API_ROUTES.callsHandoff, { params: { callRef } }), [api]);
+  const keyed = useKeyed();
+  return useCallback((callRef: string) => keyed("handoff:" + callRef, (key) => api.call(API_ROUTES.callsHandoff, { params: { callRef }, idempotencyKey: key })), [api, keyed]);
 }
 
 /** `POST /calls/:callRef/interject { text, clientMessageId }` (통화 중인 용이에게 전하기, 204). 같은 글을 다시 보내면 같은 clientMessageId. */

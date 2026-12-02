@@ -1,6 +1,6 @@
 import { Composer } from "@yongi/ui";
 import { StyleSheet, View } from "react-native";
-import { call } from "../../../copy/Call";
+import { callInterject } from "../../../copy/CallInterject";
 import { home } from "../../../copy/Home";
 import { fill } from "../../../lib/fill";
 import { useMe } from "../../me/hooks/use-me";
@@ -43,7 +43,7 @@ export function ComposerContainer() {
         value={draft}
         onChange={setDraft}
         onSubmit={submit}
-        placeholder={fill(callRef !== undefined ? call.interjectPlaceholderTemplate : home.placeholderTemplate, callRef !== undefined ? { name: yongiName } : { yongiName })}
+        placeholder={fill(callRef !== undefined ? callInterject.placeholderTemplate : home.placeholderTemplate, callRef !== undefined ? { name: yongiName } : { yongiName })}
         micLabel={home.micLabel}
         sendLabel={home.sendLabel}
         submitBlocked={!online}

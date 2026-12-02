@@ -6,6 +6,8 @@ import { Fragment, useState } from "react";
 import { useOnline } from "../../net/use-online";
 import { useCardAction } from "../hooks/use-card-action";
 import { useCardProps } from "../hooks/use-card-props";
+import { hasPendingIdempotencyKey } from "../../../lib/idempotency";
+import { confirmOperation } from "../../errands/hooks/use-errand-actions";
 import { chatKey, useChatState } from "../hooks/use-chat-state";
 import { cardLife, emptyChatState } from "../store/chat-state";
 import { cardBody, cardNote } from "./CardBody";
@@ -26,7 +28,9 @@ export function CardView({ itemKey, card }: { itemKey: string; card: ConfirmCard
   // 진행 중이거나 이미 눌렀거나 지나면 토글은 바꾸지 않는다 (누른 순간을 놓치지 않게 누를 때의 최신 상태로 본다)
   const isLocked = (): boolean => {
     const now = cardLife(queryClient.getQueryData<typeof state>(chatKey) ?? emptyChatState, itemKey);
-    return now.life !== "live" || now.busyButton !== undefined || now.otherBusy;
+    // 응답을 못 받아 키가 남아 있으면 다시 누를 때 같은 키로 같은 내용이 가야 하므로 바꾸지 못한다
+    const outstanding = card.consentToken !== undefined && hasPendingIdempotencyKey(confirmOperation(card.errandId, card.consentToken));
+    return now.life !== "live" || now.busyButton !== undefined || now.otherBusy || outstanding;
   };
   const toggles = card.shareable ? (
     <>

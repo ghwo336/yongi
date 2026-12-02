@@ -49,8 +49,8 @@ export type ChatAction =
   | { type: "history"; messages: ChatHistoryItem[] }
   | { type: "event"; eventId: string; event: StoredChatEvent }
   | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string; interjected?: boolean }
-  /** 고르는 줄(`pick`)을 눌러 앱이 먼저 그리는 내 말풍선 (서버에 따로 보내지 않는다. 고른 것은 answer로 간다) */
-  | { type: "localSay"; text: string }
+  /** 고르는 줄(`pick`)의 answer가 닿았다: 보내는 중 표시를 푼다 */
+  | { type: "sentOk"; clientMessageId: string }
   /** 통화 중인 용이에게 전했다 (204): 그 말풍선 아래 "전했어요" 줄 */
   | { type: "interjected"; clientMessageId: string }
   | { type: "userSent"; clientMessageId: string; text: string }
@@ -135,17 +135,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         action.clientMessageId,
         action.interjected,
       );
-    case "localSay": {
-      const item: ChatItem = {
-        kind: "user",
-        key: "local-say:" + String(state.localSeq + 1),
-        text: action.text,
-        pending: false,
-        failed: false,
-        ...(state.lastEventId !== undefined ? { anchor: state.lastEventId } : {}),
-      };
-      return { ...state, localSeq: state.localSeq + 1, items: normalize([...state.items, item]) };
-    }
+    case "sentOk":
+      return { ...state, items: state.items.map((item) => (item.kind === "user" && item.clientMessageId === action.clientMessageId && item.eventId === undefined ? { ...item, pending: false, failed: false } : item)) };
     case "interjected":
       return {
         ...state,

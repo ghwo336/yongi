@@ -22,3 +22,8 @@ export function forgetIdempotencyKey(operation: string): void {
 export function resetIdempotencyKeys(): void {
   pending.clear();
 }
+
+/** 응답을 못 받아 아직 끝나지 않은 같은 일인가 (다시 누르면 같은 키로 간다. 그 사이 보낼 내용을 바꾸지 못하게 쓴다). */
+export function hasPendingIdempotencyKey(operation: string): boolean {
+  return pending.has(operation);
+}

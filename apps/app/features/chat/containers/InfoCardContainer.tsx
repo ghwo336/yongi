@@ -7,5 +7,5 @@ import { CardView } from "./CardView";
  * 버튼 동작은 `useCardAction` (open, decline, resume, unpause 등).
  */
 export function InfoCardContainer({ itemKey, card }: { itemKey: string; card: ConfirmCard }) {
-  return <CardView itemKey={itemKey} card={card} />;
+  return <CardView key={card.consentToken ?? itemKey} itemKey={itemKey} card={card} />;
 }
