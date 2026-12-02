@@ -56,6 +56,7 @@ export function toRecord(row: ErrandRow): ErrandRecord {
     quote: row.quoteJson,
     errorCode: row.errorCode,
     createdAtMs: row.createdAt.getTime(),
+    parentId: row.parentId,
     signRequestId: row.signRequestId,
     signRequestIds: Array.isArray(row.signRequestIds) ? (row.signRequestIds as string[]) : [],
     lastCard: row.lastCardJson,

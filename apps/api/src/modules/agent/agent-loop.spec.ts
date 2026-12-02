@@ -78,7 +78,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
   const users = { get: async (): Promise<typeof user> => user, isServerPaused: async (): Promise<boolean> => user.serverPaused, getPhoneForHandoff: async (): Promise<string | null> => null };
 
   function service(llm: LlmProvider, reg: AgentToolRegistry = registry): AgentService {
-    return new AgentService(connectors, errands, forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), cards, clock, testConfig(), reg, llm);
+    return new AgentService(connectors, errands, forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), cards, clock, testConfig(), reg, llm, new EventEmitter2());
   }
 
   function freshRegistry(extra: AgentTool[] = []): AgentToolRegistry {
@@ -445,7 +445,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       const reg = new AgentToolRegistry();
       reg.register(counting);
       const llm = new ScriptedLlm((req) => (req.tools.length > 0 ? [call("c" + req.messages.length, "get_context", {}), done] : [text("끝"), done]));
-      const small = new AgentService(connectors, errands, forbid("a"), forbid("p"), users as never, forbid("c"), forbid("m"), forbid("e"), cards, clock, testConfig({ agent: { cardCooldownSec: 1, maxToolCalls: 3 } }), reg, llm);
+      const small = new AgentService(connectors, errands, forbid("a"), forbid("p"), users as never, forbid("c"), forbid("m"), forbid("e"), cards, clock, testConfig({ agent: { cardCooldownSec: 1, maxToolCalls: 3 } }), reg, llm, new EventEmitter2());
       await drain(small.runTurn(userId, { kind: "user_message", text: "계속" }, []));
       expect(runs).toBe(3);
     });

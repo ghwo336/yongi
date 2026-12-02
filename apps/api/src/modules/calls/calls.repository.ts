@@ -104,6 +104,23 @@ export class CallsRepository {
     });
   }
 
+  /**
+   * 통화에 한 번만 보낼 요청(넘기기, 끊기)의 표시를 원자적으로 잡는다. 잡았으면 true, 이미 잡혀 있으면 false (두 번째 요청은 보내지 않는다).
+   * 보내기가 실패하면 `releaseFlag`로 풀어 다시 보낼 수 있게 한다. 표시는 통화 요약 칸(`summary_json`)에 둔다.
+   */
+  async claimFlag(callRef: string, flag: "handoffRequested" | "hangupRequested"): Promise<boolean> {
+    const rows = await this.db
+      .update(calls)
+      .set({ summaryJson: sql`jsonb_set(coalesce(${calls.summaryJson}, '{}'::jsonb), ${"{" + flag + "}"}, 'true'::jsonb)` })
+      .where(and(eq(calls.id, callRef), sql`coalesce(${calls.summaryJson}->>${flag}, 'false') <> 'true'`))
+      .returning({ id: calls.id });
+    return rows.length > 0;
+  }
+
+  async releaseFlag(callRef: string, flag: "handoffRequested" | "hangupRequested"): Promise<void> {
+    await this.db.update(calls).set({ summaryJson: sql`coalesce(${calls.summaryJson}, '{}'::jsonb) - ${flag}::text` }).where(eq(calls.id, callRef));
+  }
+
   async updateCall(callRef: string, patch: Partial<typeof calls.$inferInsert>): Promise<void> {
     await this.db.update(calls).set(patch).where(eq(calls.id, callRef));
   }

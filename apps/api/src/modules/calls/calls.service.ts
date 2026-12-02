@@ -456,10 +456,15 @@ export class CallsService implements OnModuleInit {
 
   /** 브리지에 끊기를 보낸다. 브리지가 그 통화를 모르면(처음부터 안 걸렸다) 통화를 닫고 심부름을 failed로 한다. */
   private async hangupRow(row: CallRow): Promise<void> {
+    // 끊기도 한 번만 보낸다 (두 번 눌러도 같은 요청이 두 번 가지 않는다). 못 보내면 풀어서 다시 보낼 수 있다
+    if (!(await this.repo.claimFlag(row.id, "hangupRequested"))) return;
     try {
       await this.bridge.post("/calls/" + encodeURIComponent(row.id) + "/hangup");
     } catch (e) {
-      if (!(e instanceof AppError) || e.code !== "NOT_FOUND") throw e;
+      if (!(e instanceof AppError) || e.code !== "NOT_FOUND") {
+        await this.repo.releaseFlag(row.id, "hangupRequested");
+        throw e;
+      }
       await this.repo.updateCall(row.id, { status: "ended", endedAt: new Date(this.clock.nowMs()), endReason: "error", durationSec: 0 });
       const errand = await this.errands.find(row.errandId);
       if (errand !== null && errand.status === "running") await this.errands.applyEvent(errand.id, { type: "failed", source: "server", code: "SERVICE_UNAVAILABLE" }).catch(() => undefined);
@@ -470,7 +475,14 @@ export class CallsService implements OnModuleInit {
   async handoff(userId: string, callRef: string): Promise<{ status: "handoff" }> {
     const row = await this.mine(userId, callRef);
     if (row.endedAt !== null) throw new AppError("NOT_FOUND", "통화가 이미 끝났다");
-    await this.bridge.post("/calls/" + encodeURIComponent(callRef) + "/handoff");
+    // 넘기기는 한 번만: 이미 진행 중이거나 끝났으면 사용자 폰을 또 울리지 않는다 (표시를 원자적으로 잡은 쪽만 보낸다)
+    if (row.status === "handoff" || !(await this.repo.claimFlag(callRef, "handoffRequested"))) return { status: "handoff" };
+    try {
+      await this.bridge.post("/calls/" + encodeURIComponent(callRef) + "/handoff");
+    } catch (e) {
+      await this.repo.releaseFlag(callRef, "handoffRequested");
+      throw e;
+    }
     return { status: "handoff" };
   }
 

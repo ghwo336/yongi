@@ -3,6 +3,10 @@ import { AppError } from "@yongi/shared";
 import type { ConfirmCard } from "@yongi/shared";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import { EVENTS } from "../../common/events";
+import type { ChatPublishEvent } from "../../common/events";
+import { uuidv7 } from "../../common/ids";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
 import { CardsService } from "../cards/cards.service";
@@ -55,6 +59,7 @@ export class AgentService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(AgentToolRegistry) private readonly registry: AgentToolRegistry,
     @Inject(LLM_PROVIDER) protected readonly llm: LlmProvider,
+    @Inject(EventEmitter2) private readonly events: EventEmitter2,
   ) {}
 
   /**
@@ -128,6 +133,24 @@ export class AgentService {
     // 카드는 떴는데 모델이 말을 안 했으면 카드의 용이 말(서버가 쓴 글)을 쓴다. 새 문구를 만들지 않는다
     const first = cards[0];
     if (!spoke && first !== undefined) yield { type: "token", text: first.say };
+  }
+
+  /**
+   * 사용자 말 없이 에이전트 차례를 돌려야 할 때(후보 대신 글로 답함, 용이끼리 이야기의 차례): 차례를 돌려 나온 카드와 글을 대화 사건으로 싣는다.
+   * 글은 모아 하나의 말(say)로, 카드는 그 자리에서 confirm_card로. 실패는 던지지 않고 적는다 (사건 처리기가 터지지 않게).
+   */
+  async runAndPublish(userId: string, trigger: AgentTrigger, history: readonly LlmMessage[]): Promise<void> {
+    let text = "";
+    try {
+      for await (const e of this.runTurn(userId, trigger, history)) {
+        if (e.type === "token") text += e.text;
+        else await this.events.emitAsync(EVENTS.chatPublish, { userId, event: { type: "confirm_card", card: e.card } } satisfies ChatPublishEvent);
+      }
+    } catch (e) {
+      this.logger.warn("차례를 돌리지 못했다 " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
+      return;
+    }
+    if (text.trim() !== "") await this.events.emitAsync(EVENTS.chatPublish, { userId, event: { type: "say", messageId: uuidv7(), text } } satisfies ChatPublishEvent);
   }
 
   /** 도구 호출 하나: 허용 목록과 등록부, 상한, 입력 검사 순서로 거르고 실행한다. 어떤 실패도 모델에게 오류 결과로 돌려주고 차례는 계속된다. */

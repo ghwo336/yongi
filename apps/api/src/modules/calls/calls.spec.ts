@@ -796,6 +796,45 @@ describe("calls 모듈 (실제 Postgres, 가짜 브리지)", () => {
       }
     });
 
+    it("넘기기는 한 번만: 두 번 눌러도(동시에도) 브리지에는 한 번만 가서 사용자 폰이 또 울리지 않는다. 진행 중이어도 같은 답. 보내기가 실패하면 다시 보낼 수 있다", async () => {
+      const { errandId, token } = await draft();
+      const started = await calls.confirmAndStart(userId, errandId, { consentToken: token });
+      if (started.next !== "call_started") throw new Error("걸리지 않았다");
+      bridge.requests.length = 0;
+      const results = await Promise.all([calls.handoff(userId, started.callRef), calls.handoff(userId, started.callRef), calls.handoff(userId, started.callRef)]);
+      expect(results).toEqual([{ status: "handoff" }, { status: "handoff" }, { status: "handoff" }]);
+      expect(bridge.requests.filter((r) => r.path.endsWith("/handoff"))).toHaveLength(1);
+      await calls.ingest([{ callRef: started.callRef, seq: 1, atMs: NOON, type: "status", status: "handoff" }]);
+      expect(await calls.handoff(userId, started.callRef)).toEqual({ status: "handoff" });
+      expect(bridge.requests.filter((r) => r.path.endsWith("/handoff"))).toHaveLength(1);
+
+      // 실패하면 표시를 풀어 다시 보낼 수 있다
+      const b = await draft();
+      clock.now = NOON + CALL_LIMITS.sameNumberGapMs + 1000;
+      await calls.ingest([{ callRef: started.callRef, seq: 2, atMs: NOON, type: "ended", reason: "handed_off", durationSec: 10 }]);
+      const second = await calls.confirmAndStart(userId, b.errandId, { consentToken: b.token });
+      if (second.next !== "call_started") throw new Error("걸리지 않았다");
+      bridge.status = 503;
+      await expect(calls.handoff(userId, second.callRef)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+      bridge.status = 204;
+      bridge.requests.length = 0;
+      expect(await calls.handoff(userId, second.callRef)).toEqual({ status: "handoff" });
+      expect(bridge.requests.filter((r) => r.path.endsWith("/handoff"))).toHaveLength(1);
+    });
+
+    it("끊기도 한 번만 보낸다 (두 번 눌러도 한 번). 보내기가 실패하면 다시 보낼 수 있다", async () => {
+      const { errandId, token } = await draft();
+      const started = await calls.confirmAndStart(userId, errandId, { consentToken: token });
+      if (started.next !== "call_started") throw new Error("걸리지 않았다");
+      bridge.requests.length = 0;
+      bridge.status = 503;
+      await expect(calls.hangup(userId, started.callRef)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+      bridge.status = 204;
+      await Promise.all([calls.hangup(userId, started.callRef), calls.hangup(userId, started.callRef)]);
+      await calls.hangup(userId, started.callRef);
+      expect(bridge.requests.filter((r) => r.path.endsWith("/hangup") && r.signatureOk)).toHaveLength(2); // 실패한 한 번 + 성공한 한 번
+    });
+
     it("hangupAll: 이 사용자의 진행 중 통화만 모두 끊는다 (끝난 통화와 남의 통화는 건드리지 않는다)", async () => {
       const a = await draft();
       const ca = await calls.confirmAndStart(userId, a.errandId, { consentToken: a.token });

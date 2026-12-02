@@ -1,3 +1,4 @@
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Logger } from "@nestjs/common";
 import { beforeAll, describe, expect, it } from "vitest";
 import { testConfig } from "../../../test/config";
@@ -42,7 +43,7 @@ describe("OpenAI 요청 모양 (도구 호출 기록이 있는 대화, 뒤 요�
     for (const tool of buildAgentTools({ connectors: { list: () => [] } as never, errands: forbid, errandActions: forbid, calls: forbid, cards: forbid, users: users as never, clock: { nowMs: () => 0 }, limits: unknownLimits, cardCooldownMs: 30_000 })) {
       if (tool.name === "get_context" || tool.name === "get_limits") registry.register(tool);
     }
-    const agent = new AgentService(forbid, forbid, forbid, forbid, users as never, forbid, forbid, forbid, forbid, { nowMs: () => 0 }, testConfig({ agent: { cardCooldownSec: 30, maxToolCalls: 4 } }), registry, llm);
+    const agent = new AgentService(forbid, forbid, forbid, forbid, users as never, forbid, forbid, forbid, forbid, { nowMs: () => 0 }, testConfig({ agent: { cardCooldownSec: 30, maxToolCalls: 4 } }), registry, llm, new EventEmitter2());
     // 앞선 차례의 도구 기록은 chat이 글만 넘기므로 history에는 글뿐이다
     const events: AgentTurnEvent[] = [];
     for await (const e of agent.runTurn("u", { kind: "user_message", text: "계속 찾아" }, [{ role: "user", content: "앞 말" }, { role: "assistant", content: "앞 답" }])) events.push(e);

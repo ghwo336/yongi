@@ -1,11 +1,9 @@
 import { z } from "zod";
 import { appearsInUserTexts, isShareKey, SHARE_FIELDS, SHARE_KEYS } from "../../calls/share-catalog";
 import type { ShareKey } from "../../calls/share-catalog";
+import { createCallErrand } from "./call-draft";
 import { defineTool, refString } from "./tool";
 import type { ToolDeps } from "./tool";
-
-/** 한 줄 글로 (줄바꿈, 따옴표, 꺾쇠 없애고 길이 줄임). 이 글은 확인 카드와 통화 계획에 들어간다. */
-const oneLine = (text: string, max: number): string => text.replace(/[\r\n\t"'`<>{}\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 
 /**
  * 전화 심부름의 계획과 확인 카드 (★). 걸지는 않는다: 걸기는 사용자가 카드의 "걸어 줘"를 누른 뒤 서버가 확인 토큰을 검사하고서만 일어난다 (calls.confirmAndStart).
@@ -47,27 +45,11 @@ export function draftCallTool(deps: ToolDeps) {
         if (value === undefined || (SHARE_FIELDS[key].source === "user" && !appearsInUserTexts(value, ctx.userTexts))) ignored.push(SHARE_FIELDS[key].label);
         else share.push({ key, value });
       }
-      const questions = args.questions.map((text, i) => ({ id: "q" + (i + 1), text: oneLine(text, 100) })).filter((q) => q.text !== "");
-      const stored = {
-        call: {
-          placeRef: args.target,
-          numberId: target.numberId,
-          label: target.label,
-          numberDisplay: target.numberDisplay,
-          mode: target.purpose === "refund" ? ("support" as const) : ("shop" as const),
-          purpose: oneLine(args.purpose, 100),
-          questions,
-          ...(share.length === 0 ? {} : { share: deps.calls.sealShare(share) }),
-          handoff: await deps.calls.handoffAvailable(ctx.userId),
-        },
-      };
-      const created = await deps.errands.create({ userId: ctx.userId, kind: target.purpose === "refund" ? "call_refund" : "call_shop", quote: stored, source: "server" });
-      await deps.errands.applyEvent(created.id, { type: "card_issued", source: "server" });
-      const card = await deps.cards.callConfirm(await deps.errands.get(ctx.userId, created.id));
+      const { errandId, card } = await createCallErrand(deps, ctx, target, { placeRef: args.target, purpose: args.purpose, questions: args.questions, share });
       return {
         result: {
           ok: true,
-          errandId: created.id,
+          errandId,
           status: "awaiting_confirm",
           ...(share.length === 0 ? {} : { shareable: share.map((x) => SHARE_FIELDS[x.key].label) }),
           ...(ignored.length === 0 ? {} : { ignored: "사용자 자료에 없거나 목록 밖이라 뺐다: " + ignored.join(", ") }),

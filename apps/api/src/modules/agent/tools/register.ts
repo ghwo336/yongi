@@ -13,7 +13,7 @@ import { UsersService } from "../../users/users.service";
 import { buildAgentTools } from "./index";
 import { AgentToolRegistry } from "./registry";
 import { unknownLimits } from "./get-limits.tool";
-import type { LimitsSource } from "./tool";
+import type { LimitsSource, ToolDeps } from "./tool";
 
 /** 한도 읽기 길 (perms가 읽기 함수를 주면 그것으로 바꾼다). 지금은 모른다고만 한다. */
 export const LIMITS_SOURCE = "AGENT_LIMITS_SOURCE";
@@ -35,7 +35,12 @@ export class AgentToolsRegistrar implements OnModuleInit {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
+  /** 도구와 이어가기(follow-ups)가 같이 쓰는 서버 모듈들. */
+  get deps(): ToolDeps {
+    return { connectors: this.connectors, errands: this.errands, errandActions: this.errandActions, calls: this.calls, cards: this.cards, users: this.users, clock: this.clock, limits: this.limits, cardCooldownMs: this.config.agent.cardCooldownSec * 1000 };
+  }
+
   onModuleInit(): void {
-    for (const tool of buildAgentTools({ connectors: this.connectors, errands: this.errands, errandActions: this.errandActions, calls: this.calls, cards: this.cards, users: this.users, clock: this.clock, limits: this.limits, cardCooldownMs: this.config.agent.cardCooldownSec * 1000 })) this.registry.register(tool);
+    for (const tool of buildAgentTools(this.deps)) this.registry.register(tool);
   }
 }
