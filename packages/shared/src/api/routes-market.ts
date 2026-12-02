@@ -99,6 +99,11 @@ export const ADMIN_ROUTES = {
     server: "api", method: "POST", path: "/admin/market/deals/:id/resolve", auth: "admin", params: IdParamsSchema,
     body: z.object({ toSeller: z.boolean(), note: z.string().min(1) }), response: noContent,
   },
+  /** 열기 결과를 알 수 없어(openUnknown) 멈춘 거래를, 체인에 아직 없음을 확인한 사람이 다시 열게 한다. audit_log에 남긴다. */
+  adminMarketForceOpen: {
+    server: "api", method: "POST", path: "/admin/market/deals/:id/force-open", auth: "admin", params: IdParamsSchema,
+    body: z.object({ note: z.string().min(1) }), response: noContent,
+  },
   /** 인증 없음. 버전, 주소, 키 이름을 내보내지 않는다. */
   health: { server: "api", method: "GET", path: "/health", auth: "none", response: json(z.object({ ok: z.boolean() })) },
   healthDeep: { server: "api", method: "GET", path: "/health/deep", auth: "admin", response: json(HealthDeepSchema) },

@@ -215,7 +215,7 @@ describe("POST /chat/messages (실제 Postgres, 가짜 모델)", () => {
     await post(app, "tok", { text: "이어서 말해 줘", clientMessageId: cid() });
     const req = llm.requests.at(-1);
     if (req === undefined) throw new Error("요청이 없다");
-    expect(req.tools.map((t) => t.name).sort()).toEqual(["ask_user", "draft_call", "draft_errand", "draft_listing", "draft_subscription", "draft_want", "get_context", "get_limits", "get_offer", "list_errands", "search_services"]);
+    expect(req.tools.map((t) => t.name).sort()).toEqual(["ask_user", "cancel_subscription_card", "draft_call", "draft_errand", "draft_listing", "draft_subscription", "draft_want", "get_context", "get_limits", "get_offer", "list_errands", "search_services"]);
     expect(req.system).toContain("꽃순이");
     const all = JSON.stringify(req);
     for (const secret of [WALLET, WALLET.toLowerCase(), PHONE, "1012345678", "김실명", "시험 사용자", me]) expect(all, secret).not.toContain(secret);

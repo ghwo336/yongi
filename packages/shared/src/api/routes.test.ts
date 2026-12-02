@@ -6,8 +6,8 @@ import type { RouteDef } from "./route";
 describe("api.md 표의 경로마다 스키마가 있다", () => {
   const defs: RouteDef[] = Object.values(API_ROUTES);
 
-  it("사용자 66(로그인 한 개는 인증 없음) + 운영과 헬스 7 + 내부 5 = 78", () => {
-    expect(defs).toHaveLength(78);
+  it("사용자 66(로그인 한 개는 인증 없음) + 운영과 헬스 8 + 내부 5 = 79", () => {
+    expect(defs).toHaveLength(79);
     expect(defs.filter((d) => d.server === "api" && d.auth === "session")).toHaveLength(65);
   });
 

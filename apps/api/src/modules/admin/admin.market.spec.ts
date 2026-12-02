@@ -13,6 +13,7 @@ import { AdminService } from "./admin.service";
 describe("POST /admin/market/deals/:id/resolve", () => {
   let app: TestApp;
   const resolved: unknown[][] = [];
+  const opened: string[] = [];
   let failNext = false;
   const audits: Array<{ actor: string; action: string; target: string; detailJson: unknown }> = [];
 
@@ -23,7 +24,7 @@ describe("POST /admin/market/deals/:id/resolve", () => {
         AdminService,
         { provide: CallsService, useValue: {} },
         { provide: MocksService, useValue: {} },
-        { provide: MarketService, useValue: { resolve: async (...a: unknown[]) => { if (failNext) { failNext = false; throw new AppError("VALIDATION", "이의가 걸린 거래만 판정한다"); } resolved.push(a); } } },
+        { provide: MarketService, useValue: { forceOpen: async (id: string) => void opened.push(id), resolve: async (...a: unknown[]) => { if (failNext) { failNext = false; throw new AppError("VALIDATION", "이의가 걸린 거래만 판정한다"); } resolved.push(a); } } },
         { provide: AdminRepository, useValue: { insertAudit: async (row: (typeof audits)[number]) => void audits.push(row) } },
       ],
     })
@@ -72,5 +73,15 @@ describe("POST /admin/market/deals/:id/resolve", () => {
     const res = await app.call(route.method, "/admin/market/deals/d2/resolve", { headers: admin, body: { toSeller: true, note: "x", amount: "1", to: "0x1" } });
     expect(res.status).toBe(204);
     expect(resolved.slice(before)).toEqual([["d2", true, "admin"]]);
+  });
+
+  it("force-open: 운영자 키 필요, 시도와 성공이 audit_log에 남는다", async () => {
+    const noKey = await app.call("POST", "/admin/market/deals/d9/force-open", { body: { note: "x" } });
+    expect([401, 403]).toContain(noKey.status);
+    audits.length = 0;
+    const res = await app.call("POST", "/admin/market/deals/d9/force-open", { headers: admin, body: { note: "체인에 없음 확인" } });
+    expect(res.status).toBe(204);
+    expect(opened).toEqual(["d9"]);
+    expect(audits.map((a) => a.action)).toEqual(["market.force_open.attempt", "market.force_open"]);
   });
 });

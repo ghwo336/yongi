@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { OnModuleInit } from "@nestjs/common";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
-import { AppError, aokrwToString, errandRefToBytes32 } from "@yongi/shared";
+import { AppError, aokrwToString, errandRefToBytes32, explorer } from "@yongi/shared";
 import type { ChatEvent, DealStatus, DealView, ErrandEvent, ListingView, MarketTerms, PhotoRef, Reputation, WantView } from "@yongi/shared";
 import type { Hex } from "viem";
 import { CLOCK } from "../../common/clock";
@@ -815,12 +815,17 @@ export class MarketService implements OnModuleInit {
   async fund(dealId: string): Promise<void> {
     const deal = await this.align(dealId);
     if (deal.status !== "seller_agreed") return;
+    const ctx = await this.ctx(deal);
     if (deal.openUnknownAt !== null) {
-      // 앞서 열기 결과를 알 수 없었다: 다시 보내지 않고 체인만 읽는다 (align이 읽었다). 체인에 없으면 사람이 확인한 뒤 forceOpen.
+      // 앞서 열기 결과를 알 수 없었다: 다시 보내지 않고 체인만 읽는다 (align이 읽었다, 체인은 아직 0).
+      // 건넬 기한이 가깝거나 지났으면 열 수 없다: 돈이 갇히지 않게 접고 열지 않은 돈 환불 길로 보낸다 (failPaid가 refundUnopened를 건다).
+      if (deal.shipBy === null || deal.shipBy.getTime() < this.clock.nowMs() + FUND_MARGIN_MS) {
+        await this.failPaid(ctx);
+        return;
+      }
       this.alertOnce("open-unknown:" + dealId, "에스크로 열기 결과를 알 수 없었고 체인에 아직 없다 deal=" + dealId + ": 사람이 확인한 뒤 forceOpen");
       return;
     }
-    const ctx = await this.ctx(deal);
     if (deal.shipBy === null || deal.shipBy.getTime() < this.clock.nowMs() + FUND_MARGIN_MS) {
       await this.failPaid(ctx);
       return;
@@ -835,6 +840,8 @@ export class MarketService implements OnModuleInit {
 
   /** 운영자 손: 열기 결과를 알 수 없었던 거래를 체인에서 확인한 뒤(아직 없을 때만) 다시 열어 본다. */
   async forceOpen(dealId: string): Promise<void> {
+    const deal = await this.align(dealId);
+    if (deal.status !== "seller_agreed" || deal.openUnknownAt === null) throw new AppError("VALIDATION", "열기 결과를 알 수 없어 멈춘 거래만 다시 연다");
     await this.repo.setDeal(dealId, { openUnknownAt: null });
     await this.fund(dealId);
   }
@@ -877,6 +884,10 @@ export class MarketService implements OnModuleInit {
     if ((await this.chain.escrow.deal(ref)).status !== 0) return;
     // 이 결제(같은 errandRef)로는 다른 거래를 만들 수 없다 (라우터가 같은 errandRef를 다시 받지 않는다): 구하기를 내려 다시 맞추지 않는다.
     await this.repo.setWantStatus(ctx.want.id, ["draft", "wanting", "matched"], "withdrawn");
+    // 같은 구하기로 이미 새로 맞춘 거래가 있으면 접는다: 같은 구매자 심부름(같은 errandRef)은 이미 쓰였으니 그 거래는 결제될 수 없다.
+    for (const other of await this.repo.openDealsOfWant(ctx.want.id, ctx.deal.id)) {
+      await this.failDeal(await this.ctx(other), [other.status], PUSH.failedExpired);
+    }
     if (ctx.deal.latePaymentAt === null) {
       await this.repo.setDeal(ctx.deal.id, { latePaymentAt: new Date(this.clock.nowMs()) });
       this.alert("접힌 거래에 결제가 들어왔다 deal=" + ctx.deal.id + ": 열지 않은 돈을 결제 7일 뒤 구매자에게 돌려보낸다");
@@ -1045,7 +1056,14 @@ export class MarketService implements OnModuleInit {
     const ctx = await this.ctx(deal);
     // 우리가 노쇼 환불을 보낸다는 표시: 이 표시 없이 체인 환불이 오면(합의 환불 등) 노쇼가 아니다
     if (deal.shipRefundAttemptedAt === null) await this.repo.setDeal(dealId, { shipRefundAttemptedAt: new Date(this.clock.nowMs()) });
-    const sent = await this.sendCall(ctx, { fn: "refundUnshipped", ref: errandRefToBytes32(ctx.buyer.id) });
+    let sent;
+    try {
+      sent = await this.sendCall(ctx, { fn: "refundUnshipped", ref: errandRefToBytes32(ctx.buyer.id) });
+    } catch (error) {
+      // 체인이 거절했다(되돌려짐): 노쇼 환불은 일어나지 않았으니 표시를 지운다
+      await this.repo.setDeal(dealId, { shipRefundAttemptedAt: null });
+      throw error;
+    }
     if (sent.result === "sent") await this.settleRefunded(ctx, true, PUSH.refundedNoShow);
   }
 
@@ -1070,10 +1088,10 @@ export class MarketService implements OnModuleInit {
     if (deal.status !== "received" || deal.holdEndsAt === null || this.clock.nowMs() < deal.holdEndsAt.getTime()) return;
     const ctx = await this.ctx(deal);
     const sent = await this.sendCall(ctx, { fn: "release", ref: errandRefToBytes32(ctx.buyer.id) });
-    if (sent.result === "sent") await this.finishReleased(ctx, ["received"], PUSH.released);
+    if (sent.result === "sent") await this.finishReleased(ctx, ["received"], PUSH.released, sent.hash);
   }
 
-  private async finishReleased(ctx: Ctx, from: readonly string[], push: string): Promise<void> {
+  private async finishReleased(ctx: Ctx, from: readonly string[], push: string, txHash?: Hex): Promise<void> {
     const moved = await this.repo.transition(ctx.deal.id, from, { status: "released" });
     if (moved === undefined) return;
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "sold");
@@ -1082,15 +1100,39 @@ export class MarketService implements OnModuleInit {
     await this.apply(ctx.buyer.id, { type: "external_done", source: "job" });
     await this.push(ctx.seller.userId, "deal_released", "deal:" + ctx.deal.id + ":released:seller", push, ctx.seller.id);
     await this.push(ctx.buyer.userId, "deal_released", "deal:" + ctx.deal.id + ":released:buyer", push, ctx.buyer.id);
+    await this.publishDone(ctx, txHash);
+  }
+
+  /** 정산 끝 카드를 양쪽 대화에 낸다 (별점 물음과 dealId 포함). 카드를 못 만들어도 정산은 끝난 것이다. */
+  private async publishDone(ctx: Ctx, txHash: Hex | undefined): Promise<void> {
+    try {
+      const price = ctx.deal.price;
+      if (price === null) return;
+      const receiptUrl = txHash === undefined ? undefined : explorer.tx(txHash);
+      for (const [side, errand, other] of [["seller", ctx.seller, ctx.buyer], ["buyer", ctx.buyer, ctx.seller]] as const) {
+        const peer = await this.peer.peerView(other.userId, "market");
+        const card = this.cards.dealDoneCard(await this.mustErrand(errand.id), { side, dealId: ctx.deal.id, title: ctx.listing.title, priceAokrw: price, peerName: peer.yongiName, ...(receiptUrl === undefined ? {} : { receiptUrl }) });
+        this.publish(errand.userId, { type: "confirm_card", card });
+      }
+    } catch (error) {
+      this.logger.warn("정산 끝 카드 실패 deal=" + ctx.deal.id + ": " + (error instanceof Error ? error.message : String(error)));
+    }
   }
 
   /** 운영자 판정 (admin 경로). 방향만 고른다: 판매자에게 정산 또는 구매자에게 환불. 금액 나누기 없음. */
   async resolve(dealId: string, toSeller: boolean, resolvedBy: string): Promise<void> {
     const ctx = await this.ctx(await this.align(dealId));
     if (ctx.deal.status !== "disputed") throw new AppError("VALIDATION", "이의가 걸린 거래만 판정한다");
-    const sent = await this.sendCall(ctx, { fn: "resolve", ref: errandRefToBytes32(ctx.buyer.id), toSeller });
-    if (sent.result === "unknown") throw new AppError("INTERNAL", "판정 결과를 아직 알 수 없다. 잠시 뒤 거래를 다시 확인해 달라");
+    // 누가 어느 쪽으로 판정했는지는 보내기 전에 남긴다: 보낸 뒤 DB가 실패해도, 결과를 알 수 없어도 기록은 있다 (체인이 확정되면 reconcile이 상태를 맞춘다).
     await this.repo.resolveDispute(dealId, toSeller ? "seller" : "buyer", resolvedBy);
+    let sent;
+    try {
+      sent = await this.sendCall(ctx, { fn: "resolve", ref: errandRefToBytes32(ctx.buyer.id), toSeller });
+    } catch (error) {
+      await this.repo.clearResolution(dealId); // 체인이 거절했다: 판정은 일어나지 않았다
+      throw error;
+    }
+    if (sent.result === "unknown") throw new AppError("INTERNAL", "판정 결과를 아직 알 수 없다. 잠시 뒤 거래를 다시 확인해 달라");
     if (toSeller) await this.finishReleased(ctx, ["disputed"], PUSH.settledResolved);
     else await this.settleRefunded(ctx, false, PUSH.refundedResolved);
   }

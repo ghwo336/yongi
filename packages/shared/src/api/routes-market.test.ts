@@ -91,11 +91,11 @@ describe("운영 요청", () => {
 describe("중고, 용이끼리, 운영 경로 목록 (api.md)", () => {
   const market: RouteDef[] = Object.values(MARKET_ROUTES);
   const admin: RouteDef[] = Object.values(ADMIN_ROUTES);
-  it("중고와 용이끼리 열여섯, 운영과 헬스 일곱", () => {
+  it("중고와 용이끼리 열여섯, 운영과 헬스 여덟", () => {
     expect(market).toHaveLength(16);
     expect(admin.map(routeKey).sort()).toEqual(
       [
-        "api POST /admin/market/deals/:id/resolve", "api GET /health", "api GET /health/deep", "api GET /admin/numbers",
+        "api POST /admin/market/deals/:id/resolve", "api POST /admin/market/deals/:id/force-open", "api GET /health", "api GET /health/deep", "api GET /admin/numbers",
         "api POST /admin/numbers", "api PATCH /admin/numbers/:id", "api POST /admin/mocks/:serviceId",
       ].sort(),
     );
