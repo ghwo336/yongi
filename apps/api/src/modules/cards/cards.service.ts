@@ -10,7 +10,8 @@ import { UsersService } from "../users/users.service";
 import { buildBlockedCard } from "./blocked-card";
 import { buildSteps } from "./detail-steps";
 import type { StepEvent } from "./detail-steps";
-import { buildLiveCard, buildRating, buildResult, refundedText } from "./live-card";
+import { buildLiveCard, buildRating, buildResult, refundedText, shopNameOf } from "./live-card";
+import { reservationPayCard, reserveNoSeatCard, reserveOptionsCard } from "./reserve-cards";
 import type { LiveExtras, LiveMode } from "./live-card";
 import type { BlockedContext } from "./blocked-card";
 import { callConfirmCard, callOutsideHoursCard } from "./call-cards";
@@ -115,7 +116,7 @@ export class CardsService {
    * 확인 카드와 확인 토큰 (카드 안 토큰은 consent.issue가 발급한 것). 서버 멈춤이면 카드를 만들지 않는 것은 errand-actions 몫이다.
    * `withinPermission`: 호출한 쪽이 한도 안(dry run 통과)임을 확인했을 때만 방패 문장을 붙인다 (체인이 실제로 막는 경우에만 방패, CLAUDE.md 11).
    */
-  async confirm(errand: ErrandRecord, action: "pay" | "cancel", options: { withinPermission?: boolean } = {}): Promise<ConfirmCard> {
+  async confirm(errand: ErrandRecord, action: "pay" | "cancel", options: { withinPermission?: boolean; noRefund?: boolean } = {}): Promise<ConfirmCard> {
     const quote = this.quoteOf(errand);
     const { token, expiresAtMs } = await this.consent.issue({
       userId: errand.userId,
@@ -123,7 +124,26 @@ export class CardsService {
       action,
       payloadHash: this.payloadHash(errand, action),
     });
-    return action === "pay" ? this.payCard(errand, quote, token, expiresAtMs, options.withinPermission === true) : this.cancelCard(errand, quote, token, expiresAtMs);
+    if (action === "pay") return this.payCard(errand, quote, token, expiresAtMs, options.withinPermission === true);
+    return options.noRefund === true ? this.lateCancelCard(errand, token, expiresAtMs) : this.cancelCard(errand, quote, token, expiresAtMs);
+  }
+
+  /** 후보 목록 카드 (ReserveOptions 보드, 토큰 없음). agent가 후보 검색 결과로 부른다. */
+  reserveOptions(input: Parameters<typeof reserveOptionsCard>[0]): ConfirmCard {
+    return reserveOptionsCard(input);
+  }
+
+  /**
+   * 자리 없음 대안 카드 (ReserveNoSeat 보드): 대안 시간으로 만든 예약 심부름(견적의 시각이 대안 시각)의 확인 카드다. 이 카드가 이 결제의 한 번 확인이라 토큰이 붙는다.
+   * 원한 시간, 대안 시간 글("7시", "7시 반")은 호출한 쪽이 검색 결과에서 만들어 준다.
+   */
+  async reserveNoSeat(errand: ErrandRecord, text: { wantedHourText: string; altHourText: string }, options: { withinPermission?: boolean } = {}): Promise<ConfirmCard> {
+    const quote = this.quoteOf(errand);
+    const when = quote.quoteParams?.["startAtMs"];
+    const party = quote.quoteParams?.["partySize"];
+    if (errand.kind !== "reservation" || typeof when !== "number" || typeof party !== "number") throw new AppError("INTERNAL", "예약 견적이 아니라 자리 없음 카드를 만들 수 없다");
+    const { token, expiresAtMs } = await this.consent.issue({ userId: errand.userId, errandId: errand.id, action: "pay", payloadHash: this.payloadHash(errand, "pay") });
+    return reserveNoSeatCard({ errandId: errand.id, ...text, altStartAtMs: when, partySize: party, depositAokrw: BigInt(quote.amountAokrw), token, expiresAtMs, serviceName: quote.serviceName, withinPermission: options.withinPermission === true });
   }
 
   /**
@@ -160,7 +180,7 @@ export class CardsService {
   view(errand: ErrandRecord, options: { detail?: boolean; events?: readonly StepEvent[] } = {}): ErrandView {
     const quote = StoredQuoteSchema.safeParse(errand.quote);
     const call = this.callOf(errand);
-    const title = quote.success ? quote.data.title : call !== undefined ? withParticle(call.label, "과/와") + " 통화" : "심부름";
+    const title = quote.success ? quote.data.title : call !== undefined ? call.label : "심부름";
     const sub = quote.success ? (quote.data.sub ?? "") : call !== undefined ? call.numberDisplay : "";
     const icon = KIND_ICON[errand.kind];
     const view: ErrandView = {
@@ -185,6 +205,11 @@ export class CardsService {
 
   private payCard(errand: ErrandRecord, quote: StoredQuote, token: string, expiresAtMs: number, withinPermission: boolean): ConfirmCard {
     const total = BigInt(quote.amountAokrw);
+    const when = quote.quoteParams?.["startAtMs"];
+    const party = quote.quoteParams?.["partySize"];
+    if (errand.kind === "reservation" && typeof when === "number" && typeof party === "number") {
+      return reservationPayCard({ errandId: errand.id, shopName: shopNameOf(quote), startAtMs: when, partySize: party, depositAokrw: total, token, expiresAtMs, serviceName: quote.serviceName, withinPermission });
+    }
     const lines: FactLine[] = [
       ...quote.lines.map((l) => ({ label: l.label, value: formatWon(BigInt(l.amountAokrw)) })),
       { label: "합계", value: formatWon(total), tone: "strong" as const, divider: true },
@@ -198,6 +223,26 @@ export class CardsService {
       notes: withinPermission ? [{ icon: "shield", text: quote.serviceName + " 권한 안이에요", chain: true }] : [],
       primary: { label: "다녀와", action: { do: "confirm" } },
       secondary: { label: "바꿀래", action: { do: "focus" } },
+      consentToken: token,
+      expiresAtMs,
+    };
+  }
+
+  /**
+   * 환불 기한이 지난 취소 시트 카드: 시안은 없고 reservation.md 예외 표의 글("기한이 지나서 보증금은 못 돌려받아용", "그래도 취소", "그만")만 쓴다.
+   * 돌려받는 돈 줄과 방패 문장은 없다 (돌려받지 않고, 체인이 막는 일도 아니다).
+   */
+  private lateCancelCard(errand: ErrandRecord, token: string, expiresAtMs: number): ConfirmCard {
+    return {
+      errandId: errand.id,
+      action: "cancel",
+      variant: "pay",
+      title: withParticle(CANCEL_NOUN[errand.kind] ?? "심부름", "을/를") + " 취소할까요?",
+      say: "기한이 지나서 보증금은 못 돌려받아용",
+      lines: [],
+      notes: [],
+      primary: { label: "그래도 취소", action: { do: "cancel" } },
+      secondary: { label: "그만", action: { do: "dismiss" } },
       consentToken: token,
       expiresAtMs,
     };

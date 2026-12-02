@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, asc, count, desc, eq, gte, isNull, lt } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, isNull, lt, ne, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { allowedNumbers, callLines, calls } from "../../db/schema";
@@ -63,19 +63,63 @@ export class CallsRepository {
     return this.db.select().from(calls).where(and(eq(calls.userId, userId), isNull(calls.endedAt)));
   }
 
-  /** seq가 지금 것보다 클 때만 올린다 (이미 받은 seq는 false: 멱등). */
-  async claimSeq(callRef: string, seq: number): Promise<boolean> {
-    const rows = await this.db.update(calls).set({ lastSeq: seq }).where(and(eq(calls.id, callRef), lt(calls.lastSeq, seq))).returning({ id: calls.id });
-    return rows.length > 0;
+  /**
+   * 사건 하나를 처리하는 동안 그 통화에 잠금을 걸고(같은 사건이 동시에 두 번 와도 하나씩), 아직 처리하지 않은 seq일 때만 `apply`를 돌리고,
+   * `apply`가 끝난 **뒤에** seq를 받은 것으로 센다. `apply`가 던지면 seq는 그대로라 같은 사건이 다시 오면 다시 처리된다 (끝났다는 사건이 사라지지 않는다).
+   * 처리했으면 true, 이미 처리한 seq면 false.
+   */
+  async withSeq(callRef: string, seq: number, apply: () => Promise<void>): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"calls:seq:" + callRef}))`);
+      const [row] = await tx.select({ last: calls.lastSeq }).from(calls).where(eq(calls.id, callRef));
+      if (row === undefined || seq <= row.last) return false;
+      await apply();
+      await tx.update(calls).set({ lastSeq: seq }).where(eq(calls.id, callRef));
+      return true;
+    });
+  }
+
+  /**
+   * 통화 행을 검사와 함께 한 번에 만든다: 사용자와 번호에 거는 advisory lock 아래에서 진행 중 통화(사용자, 같은 번호), 하루 상한, 같은 곳 간격을 다시 보고
+   * 통과할 때만 넣는다. 동시에 온 두 요청이 둘 다 통과하지 못한다. 막히면 코드를 돌려준다 (같은 번호 진행 중, 사용자 진행 중, 간격은 CALL_COOLDOWN).
+   */
+  async insertCallGuarded(
+    row: typeof calls.$inferInsert,
+    guard: { dayFrom: Date; dayTo: Date; dailyCap: number; gapMs: number; now: Date; activeAfter: Date },
+  ): Promise<"CALL_DAILY_CAP" | "CALL_COOLDOWN" | null> {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"calls:user:" + row.userId}))`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"calls:number:" + row.numberId}))`);
+      const active = (cond: ReturnType<typeof and>) => tx.select({ n: count() }).from(calls).where(and(isNull(calls.endedAt), gte(calls.startedAt, guard.activeAfter), cond));
+      const [mine] = await active(eq(calls.userId, row.userId));
+      if ((mine?.n ?? 0) > 0) return "CALL_COOLDOWN";
+      const [same] = await active(eq(calls.numberId, row.numberId));
+      if ((same?.n ?? 0) > 0) return "CALL_COOLDOWN";
+      const [day] = await tx.select({ n: count() }).from(calls).where(and(eq(calls.userId, row.userId), gte(calls.startedAt, guard.dayFrom), lt(calls.startedAt, guard.dayTo)));
+      if ((day?.n ?? 0) >= guard.dailyCap) return "CALL_DAILY_CAP";
+      const [last] = await tx.select().from(calls).where(and(eq(calls.userId, row.userId), eq(calls.numberId, row.numberId), ne(calls.id, row.id))).orderBy(desc(calls.startedAt)).limit(1);
+      if (last !== undefined && guard.now.getTime() - last.startedAt.getTime() < guard.gapMs) return "CALL_COOLDOWN";
+      await tx.insert(calls).values(row);
+      return null;
+    });
   }
 
   async updateCall(callRef: string, patch: Partial<typeof calls.$inferInsert>): Promise<void> {
     await this.db.update(calls).set(patch).where(eq(calls.id, callRef));
   }
 
-  /** 이 사용자가 이 시각 이후 시작한 통화 수 (하루 상한). 시작 못 한(error로 바로 끝난) 것도 센다. */
-  async countSince(userId: string, since: Date): Promise<number> {
-    const [row] = await this.db.select({ n: count() }).from(calls).where(and(eq(calls.userId, userId), gte(calls.startedAt, since)));
+  /** 이 사용자가 [from, to) 사이에 시작한 통화 수 (하루 상한). 시작 못 한(error로 바로 끝난) 것도 센다. */
+  async countBetween(userId: string, from: Date, to: Date): Promise<number> {
+    const [row] = await this.db.select({ n: count() }).from(calls).where(and(eq(calls.userId, userId), gte(calls.startedAt, from), lt(calls.startedAt, to)));
+    return row?.n ?? 0;
+  }
+
+  /** 끝났다는 사건이 없고 `after` 이후 시작한 통화 (진행 중으로 센다). 사용자 전체 또는 번호 하나. */
+  async countActive(filter: { userId?: string; numberId?: string }, after: Date): Promise<number> {
+    const conds = [isNull(calls.endedAt), gte(calls.startedAt, after)];
+    if (filter.userId !== undefined) conds.push(eq(calls.userId, filter.userId));
+    if (filter.numberId !== undefined) conds.push(eq(calls.numberId, filter.numberId));
+    const [row] = await this.db.select({ n: count() }).from(calls).where(and(...conds));
     return row?.n ?? 0;
   }
 
@@ -85,8 +129,9 @@ export class CallsRepository {
   }
 
   // ---- 줄
+  /** 같은 (통화, seq)는 한 번만 (사건을 다시 처리해도 줄이 늘지 않는다). */
   async insertLine(row: typeof callLines.$inferInsert): Promise<void> {
-    await this.db.insert(callLines).values(row);
+    await this.db.insert(callLines).values(row).onConflictDoNothing();
   }
 
   async recentLines(callRef: string, limit: number): Promise<CallLineRow[]> {

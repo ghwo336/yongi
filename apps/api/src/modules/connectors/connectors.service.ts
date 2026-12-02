@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { ConnectorError, googleCalendar, orderMock, reservationMock, subscriptionMock, transportMock, transportTimetable } from "@yongi/connectors";
 import type {
-  BaseConnector, CancelResult, Candidate, ConnectorCtx, ExternalStatus, Offer, PaidProof, PayableConnector, Placement, Quote, QuoteParams,
+  BaseConnector, CancelResult, Candidate, ConnectorCtx, ExternalStatus, Hold, Offer, PaidProof, PayableConnector, Placement, Quote, QuoteParams,
   SearchableConnector, SearchInput,
 } from "@yongi/connectors";
 import { AppError, MockServiceId, codeForConnectorError } from "@yongi/shared";
@@ -92,6 +92,14 @@ export class ConnectorsService {
   async quote(userId: string, serviceId: ServiceId, offerRef: string, params: QuoteParams): Promise<Quote> {
     const connector = this.payable(serviceId);
     return this.call(userId, (ctx) => connector.quote(offerRef, params, ctx));
+  }
+
+  /** 결제 전 자리 보류 (예약). 같은 `errandRef`와 견적은 연결이 같은 보류를 돌려준다. 보류가 없는 서비스는 SERVICE_UNAVAILABLE. */
+  async hold(userId: string, serviceId: ServiceId, errandRef: string, quote: Quote): Promise<Hold> {
+    const connector = this.payable(serviceId);
+    if (connector.hold === undefined) throw new AppError("SERVICE_UNAVAILABLE", serviceId + "는 자리 보류가 없다");
+    const hold = connector.hold.bind(connector);
+    return this.call(userId, (ctx) => hold(errandRef, quote, ctx));
   }
 
   /** 결제 판정 뒤의 접수. 같은 `errandRef`로 다시 불러도 연결이 첫 결과를 돌려준다 (멱등). */

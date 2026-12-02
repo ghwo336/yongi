@@ -87,7 +87,8 @@ export function callSingleButtonCard(errand: ErrandRecord, code: "CALL_DAILY_CAP
     say,
     lines: [],
     notes: [],
-    secondary: { label: "알겠어", action: { do: "send", text: "알겠어" } },
+    // 버튼 하나는 primary로 (call-blocked.md: secondary 없이 primary만 있으면 앱이 보조 모양으로 꽉 채워 그린다)
+    primary: { label: "알겠어", action: { do: "send", text: "알겠어" } },
   });
 }
 
@@ -104,7 +105,6 @@ export function callLiveCard(errand: ErrandRecord, call: StoredCall, input: { ca
     callRef: input.callRef,
     ...(talking ? { interject: { callRef: input.callRef } } : {}),
     transcript: input.transcript.slice(-4),
-    actions: [{ label: "끊기", action: { do: "hangup" } }],
   };
 }
 

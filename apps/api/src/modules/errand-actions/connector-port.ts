@@ -14,7 +14,13 @@ export type PortQuote = {
   lines: Array<{ label: string; qty: number; unitAokrw: bigint; amountAokrw: bigint }>;
   expiresAtMs: number;
   quoteHash: Hex;
+  /** 연결이 준 취소 정책 (예약의 환불 기한). 없으면 없다. */
+  cancelPolicy?: PortCancelPolicy;
 };
+
+/** 견적의 취소 정책 (예약: 환불 기한). 연결의 `Quote.cancelPolicy` 중 서버가 쓰는 것만. */
+export type PortCancelPolicy = { cancellableUntilMs: number | null; refundableUntilMs: number | null };
+export type PortHold = { holdRef: string; expiresAtMs: number };
 
 export type PortPaidProof = {
   errandRef: string;
@@ -43,4 +49,6 @@ export interface ConnectorCalls {
   cancel(userId: string, serviceId: string, errandRef: string): Promise<PortCancel>;
   /** 접수 상태가 없는 결제의 환불 (접수 실패, 결제 뒤 그만둠). 목 서비스만, 실제 서비스는 SERVICE_UNAVAILABLE. */
   refundUnplaced(serviceId: string, errandRef: string): Promise<void>;
+  /** 자리 보류 (예약, 10분). 같은 errandRef와 견적은 같은 보류. 보류를 지원하지 않는 연결은 SERVICE_UNAVAILABLE. */
+  hold(userId: string, serviceId: string, errandRef: string, quote: PortQuote): Promise<PortHold>;
 }
