@@ -37,6 +37,8 @@ export const JOB_REFUND_WATCH = "errand.refund_watch";
 export const JOB_SIGN_WATCH = "errand.sign_watch";
 /** 접수 중(placing)에서 멈춘 심부름을 이어서 접수한다 (접수는 같은 errandRef로 다시 불러도 연결이 첫 결과를 준다). */
 export const JOB_PLACE_RECOVER = "errand.place_recover";
+/** 예약 보류 시각(10분)이 지난 뒤 결제 전이면 보류를 놓는다. */
+export const JOB_HOLD_EXPIRE = "errand.hold_expire";
 const SIGN_WATCH_EVERY_MS = 30_000;
 const SIGN_WATCH_MAX = 20;
 const PLACE_RECOVER_AFTER_MS = 60_000;
@@ -53,9 +55,12 @@ type RefundReason = "user" | "shop_rejected" | "place_failed" | "orphan";
 type RefundWatchPayload = { errandId: string; attempt: number; reason: RefundReason; requested?: boolean };
 type SignWatchPayload = { errandId: string; attempt: number };
 type PlaceRecoverPayload = { errandId: string };
+type HoldExpirePayload = { errandId: string; expiresAtMs: number };
 
 /** 가격이 바뀌었을 때 말 (errors.md QUOTE_CHANGED, order.md 예외 표). */
 const PRICE_CHANGED_TEXT = "가격이 바뀌었어용";
+/** 보류가 끝나 다시 잡을 때 말 (reservation.md 예외 표). */
+const RESERVATION_RECHECK_TEXT = "자리를 다시 확인할게용";
 
 export type DraftInput = {
   userId: string;
@@ -105,6 +110,7 @@ export class ErrandActionsService implements OnModuleInit {
     this.jobs.register<RefundWatchPayload>(JOB_REFUND_WATCH, once(JOB_REFUND_WATCH, (p) => this.watchRefund(p.errandId, p.attempt, p.reason, p.requested ?? true)), opts);
     this.jobs.register<SignWatchPayload>(JOB_SIGN_WATCH, once(JOB_SIGN_WATCH, (p) => this.watchSigning(p.errandId, p.attempt)), opts);
     this.jobs.register<PlaceRecoverPayload>(JOB_PLACE_RECOVER, once(JOB_PLACE_RECOVER, (p) => this.recoverPlacing(p.errandId)), opts);
+    this.jobs.register<HoldExpirePayload>(JOB_HOLD_EXPIRE, once(JOB_HOLD_EXPIRE, (p) => this.expireHold(p.errandId, p.expiresAtMs)), opts);
   }
 
   // ---------------------------------------------------------------- 초안
@@ -113,15 +119,28 @@ export class ErrandActionsService implements OnModuleInit {
   async draft(input: DraftInput): Promise<{ errand: ErrandRecord; card: ConfirmCard }> {
     if (!PAYMENT_KINDS.includes(input.kind)) throw new AppError("VALIDATION", "이 종류의 초안은 아직 이 길이 없다: " + input.kind);
     if (await this.users.isServerPaused(input.userId)) throw new AppError("SERVICE_UNAVAILABLE", "서버 멈춤이라 카드를 만들지 않는다");
+    // 0원은 결제하지 않는다: ErrandRouter가 0원 pay를 되돌린다 (BadAmount). 보증금 0원 예약은 호재 님 결정(Q-69) 전까지 거절한다
+    if (BigInt(input.quote.amountAokrw) <= 0n) throw new AppError("VALIDATION", "0원은 결제할 수 없다 (보증금 0원 예약은 아직 열리지 않았다, Q-69)", { field: "amountAokrw" });
+    let quote = input.quote;
+    if (input.kind === "reservation") quote = await this.withRefundDeadline(input.userId, input.serviceId, quote);
     const created = await this.errands.create({
       userId: input.userId,
       kind: input.kind,
       serviceId: input.serviceId,
-      amountAokrw: BigInt(input.quote.amountAokrw),
-      quote: input.quote,
+      amountAokrw: BigInt(quote.amountAokrw),
+      quote,
       ...(input.parentId === undefined ? {} : { parentId: input.parentId }),
     });
     await this.errands.applyEvent(created.id, { type: "planning_started", source: "server" });
+    if (input.kind === "reservation") {
+      // 카드를 내기 전에 자리를 잡아 둔다 (10분 보류). 자리가 없거나 전화로 확인해야 하는 곳이면 카드를 내지 않고 실패로 둔다
+      try {
+        await this.holdSeat(await this.mustGet(created.id), quote);
+      } catch (e) {
+        await this.errands.applyEvent(created.id, { type: "failed", source: "server", code: codeOf(e) });
+        throw e;
+      }
+    }
     const card = await this.issueCard(created.id);
     return { errand: await this.mustGet(created.id), card };
   }
@@ -181,6 +200,12 @@ export class ErrandActionsService implements OnModuleInit {
       return this.quoteFailed(errand, stored, e);
     }
     if (!sameOffer(fresh, stored)) return this.freshCard(errand, stored, fresh, "price");
+    // 예약은 자리가 잡혀 있어야 한다: 보류가 끝났으면 다시 잡는다 (사람이 다시 누른 때). 자리가 없으면 막힘
+    try {
+      await this.holdSeat(errand, stored);
+    } catch (e) {
+      return this.quoteFailed(errand, stored, e);
+    }
     // 3, 4. 잔액, dry run
     const wallet = await this.users.walletOf(errand.userId);
     const pay = this.payInput(errand, stored, wallet);
@@ -276,8 +301,7 @@ export class ErrandActionsService implements OnModuleInit {
       // 기한이 지나도록 아무도 승인하지 않으면 판정이 실패로 옮긴다 (이 작업이 없으면 앱이 사라진 심부름이 서명 중으로 남는다)
       await this.jobs.enqueue(JOB_SIGN_WATCH, errand.id + ":" + step.sign.expiresAtMs, { errandId: errand.id, attempt: 0 } satisfies SignWatchPayload, new Date(step.sign.expiresAtMs + 1_000));
     }
-    const perTx = errand.kind === "reservation" ? await this.payment.perTxLimit(wallet, errand.serviceId ?? "") : 0n;
-    await this.publish(errand.userId, { type: "live_card", live: this.cards.live(await this.mustGet(errand.id), "paying", null, perTx > 0n ? { perTxLimitAokrw: perTx } : {}) });
+    await this.publish(errand.userId, { type: "live_card", live: this.cards.live(await this.mustGet(errand.id), "paying", null, await this.liveExtras(errand, wallet)) });
     return step;
   }
 
@@ -286,6 +310,59 @@ export class ErrandActionsService implements OnModuleInit {
     const walletId = await this.users.pouchiWalletIdOf(userId);
     const appId = await (this.users as Partial<Pick<UsersService, "pouchiAppIdOf">>).pouchiAppIdOf?.(userId);
     return { walletId, ...(appId === undefined ? {} : { appId }) };
+  }
+
+  // ---------------------------------------------------------------- 예약: 자리 보류, 환불 기한
+
+  /**
+   * 예약 견적에 환불 기한을 붙인다 (연결의 견적 취소 정책, 방문 24시간 전). 견적을 한 번 더 불러 읽기만 한다 (해시와 금액은 카드의 것 그대로).
+   * 못 읽으면 기한 없이 둔다 (취소 시트가 기한 안내를 못 할 뿐 돈의 규칙은 연결과 컨트랙트가 정한다).
+   */
+  private async withRefundDeadline(userId: string, serviceId: string, stored: StoredQuote): Promise<StoredQuote> {
+    if (stored.refundDeadlineMs !== undefined || stored.quoteParams === undefined) return stored;
+    try {
+      const q = await this.connectorCalls().quote(userId, serviceId, stored.searchOfferRef ?? stored.offerRef ?? "", stored.quoteParams);
+      const until = q.cancelPolicy?.refundableUntilMs;
+      return until === null || until === undefined ? stored : { ...stored, refundDeadlineMs: until };
+    } catch {
+      return stored;
+    }
+  }
+
+  /**
+   * 예약 자리를 잡아 둔다 (결제 전, 10분). 같은 심부름과 견적은 같은 보류고, 놓은 보류는 새로 잡는다 (사람이 다시 누를 때).
+   * 보류가 끝나는 시각에 `errand.hold_expire`가 건다: 아직 결제 전이면 보류를 놓는다.
+   */
+  private async holdSeat(errand: ErrandRecord, stored: StoredQuote): Promise<void> {
+    if (errand.kind !== "reservation") return;
+    const hold = await this.connectorCalls().hold(errand.userId, errand.serviceId ?? "", errand.id, this.portQuote(stored));
+    await this.jobs.enqueue(JOB_HOLD_EXPIRE, errand.id + ":" + hold.expiresAtMs, { errandId: errand.id, expiresAtMs: hold.expiresAtMs } satisfies HoldExpirePayload, new Date(hold.expiresAtMs));
+  }
+
+  /**
+   * `errand.hold_expire` 작업: 보류 시각이 지났는데 결제 전이면(카드를 안 누름, 막힘, 서명 전 실패) 보류를 놓는다 (연결 `cancel`, 돌려줄 돈 없음).
+   * 결제 중이거나 결제된 심부름은 건드리지 않는다. 그 사이 다시 잡은 보류(더 늦은 만료)도 놓지 않는다. 사람이 다시 누르면 새로 잡는다 (confirm, 새 카드).
+   */
+  async expireHold(errandId: string, expiresAtMs: number): Promise<void> {
+    const errand = await this.errands.find(errandId);
+    if (errand === null || errand.kind !== "reservation") return;
+    if (errand.status !== "awaiting_confirm" && errand.status !== "blocked" && errand.status !== "failed" && errand.status !== "planning") return;
+    const calls = this.connectorCalls();
+    const now = await calls.status(errand.userId, errand.serviceId ?? "", errand.id).catch(() => undefined);
+    if (now === undefined || now.substep === undefined) return; // 이미 놓였다
+    if (now.nextStepAtMs !== undefined && now.nextStepAtMs > expiresAtMs) return; // 더 늦게 다시 잡은 보류다
+    try {
+      await calls.cancel(errand.userId, errand.serviceId ?? "", errand.id);
+    } catch (e) {
+      this.alert("자리 보류를 놓지 못했다 (심부름 " + errand.id + "): " + codeOf(e));
+    }
+  }
+
+  /** 예약 진행 카드의 "마루 체인: 한 번에 쓸 돈 ... 안이에요" 줄에 쓰는 체인 값 (읽은 것만). */
+  private async liveExtras(errand: ErrandRecord, wallet?: Address): Promise<{ perTxLimitAokrw?: bigint }> {
+    if (errand.kind !== "reservation") return {};
+    const perTx = await this.payment.perTxLimit(wallet ?? (await this.users.walletOf(errand.userId)), errand.serviceId ?? "");
+    return perTx > 0n ? { perTxLimitAokrw: perTx } : {};
   }
 
   /** 서명 지시로 넘어가는 사건 (`consent_used`): 확인 기다림, 또는 실패한 카드를 다시 누름. 이미 running이면 그대로. */
@@ -426,7 +503,7 @@ export class ErrandActionsService implements OnModuleInit {
       await this.finish(await this.mustGet(errand.id));
       return;
     }
-    await this.publish(errand.userId, { type: "live_card", live: this.cards.live(errand, "waiting") });
+    await this.publish(errand.userId, { type: "live_card", live: this.cards.live(errand, "waiting", errand.substep, await this.liveExtras(errand)) });
     if (status.nextStepAtMs !== undefined) await this.jobs.enqueue(JOB_STATUS_POLL, errand.id + ":" + status.nextStepAtMs, { errandId: errand.id }, new Date(status.nextStepAtMs));
   }
 
@@ -664,7 +741,19 @@ export class ErrandActionsService implements OnModuleInit {
   async cancelPrepare(userId: string, errandId: string): Promise<{ card: ConfirmCard }> {
     const detail = await this.errands.getDetail(userId, errandId);
     if (!detail.cancellable) throw new AppError("VALIDATION", "지금은 취소할 수 없다");
-    return { card: await this.cards.confirm(detail.errand, "cancel") };
+    return { card: await this.cards.confirm(detail.errand, "cancel", { noRefund: await this.pastRefundDeadline(detail.errand) }) };
+  }
+
+  /**
+   * 환불 기한이 지났나 (예약, 견적의 기한). 가게가 거절한 예약은 기한과 상관없이 환불이라 아니다. 기한을 모르면 아니다 (연결이 취소 결과로 정한다).
+   * 지났으면 취소 시트가 "못 돌려받아용"을 먼저 알린다 (연결도 같은 기준으로 환불 없이 취소한다).
+   */
+  private async pastRefundDeadline(errand: ErrandRecord): Promise<boolean> {
+    if (errand.kind !== "reservation") return false;
+    const stored = StoredQuoteSchema.safeParse(errand.quote);
+    if (!stored.success || stored.data.refundDeadlineMs === undefined || this.clock.nowMs() <= stored.data.refundDeadlineMs) return false;
+    const status = await this.connectorCalls().status(errand.userId, errand.serviceId ?? "", errand.id).catch(() => undefined);
+    return status?.outcome !== "rejected";
   }
 
   /** `POST /errands/:id/cancel`: 취소 토큰 검사 -> 연결에 취소 -> 환불을 기다린다 (환불할 것이 없으면 바로 취소됨). */
@@ -764,8 +853,17 @@ export class ErrandActionsService implements OnModuleInit {
       };
       await this.errands.replaceQuote(errand.id, next, fresh.amountAokrw);
     }
+    if (errand.kind === "reservation") {
+      // 새 카드에는 새 보류가 따른다 (옛 보류는 놓였거나 가격이 달라졌다). 자리가 없으면 카드 대신 막힘
+      try {
+        await this.holdSeat(errand, fresh === null ? stored : { ...stored, amountAokrw: fresh.amountAokrw.toString(), offerRef: fresh.offerRef, quoteHash: fresh.quoteHash, expiresAtMs: fresh.expiresAtMs, lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(), amountAokrw: l.amountAokrw.toString() })) });
+      } catch (e) {
+        return this.quoteFailed(errand, stored, e);
+      }
+    }
     const card = await this.issueCard(errand.id);
     if (why === "price") await this.publish(errand.userId, { type: "say", messageId: uuidv7(), text: PRICE_CHANGED_TEXT, errandId: errand.id });
+    else if (errand.kind === "reservation") await this.publish(errand.userId, { type: "say", messageId: uuidv7(), text: RESERVATION_RECHECK_TEXT, errandId: errand.id });
     await this.publish(errand.userId, { type: "confirm_card", card });
     return { next: "new_card", card };
   }
@@ -831,7 +929,8 @@ export class ErrandActionsService implements OnModuleInit {
       throw new AppError("SERVICE_UNAVAILABLE", "연결 모듈에 quote, place, status, cancel 호출이 아직 없다");
     }
     const refundUnplaced = c.refundUnplaced?.bind(c) ?? ((): Promise<void> => Promise.reject(new AppError("SERVICE_UNAVAILABLE", "접수 없는 결제를 환불하는 호출이 없다")));
-    return { quote: c.quote.bind(c), place: c.place.bind(c), status: c.status.bind(c), cancel: c.cancel.bind(c), refundUnplaced };
+    const hold = c.hold?.bind(c) ?? ((): Promise<never> => Promise.reject(new AppError("SERVICE_UNAVAILABLE", "자리 보류 호출이 없다")));
+    return { quote: c.quote.bind(c), place: c.place.bind(c), status: c.status.bind(c), cancel: c.cancel.bind(c), refundUnplaced, hold };
   }
 
   private async mustGet(errandId: string): Promise<ErrandRecord> {
