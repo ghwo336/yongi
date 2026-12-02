@@ -1,4 +1,4 @@
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { API_ROUTES } from "@yongi/shared";
 import type { ServiceId } from "@yongi/shared";
 import { useCallback } from "react";
@@ -33,4 +33,22 @@ export function usePermsPrepare() {
     },
     [api],
   );
+}
+
+/** `GET /perms` (내 권한 탭). 화면에 올 때마다 다시 읽는 것은 화면이 한다. 결제 사건이 오면 `useErrandSync`가 무효화한다. */
+export const permsKey = ["perms"] as const;
+export function usePerms() {
+  const { api } = useServices();
+  return useQuery({ queryKey: permsKey, queryFn: () => api.call(API_ROUTES.permsList) });
+}
+
+/** `POST /perms/pause/cancel` (서버만 걸린 멈춤을 서명 없이 푼다: PausedHalf "다시 켜기"). 끝나면 내 권한을 다시 읽는다. */
+export function useServerUnpause() {
+  const { api } = useServices();
+  const queryClient = useQueryClient();
+  return useCallback(async () => {
+    const result = await api.call(API_ROUTES.permsPauseCancel);
+    void queryClient.invalidateQueries({ queryKey: permsKey });
+    return result;
+  }, [api, queryClient]);
 }

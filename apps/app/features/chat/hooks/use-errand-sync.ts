@@ -15,6 +15,7 @@ export function useErrandSync(): void {
           void queryClient.invalidateQueries({ queryKey: ["errands"] });
           void queryClient.invalidateQueries({ queryKey: ["errand", event.errand.id] });
           void queryClient.invalidateQueries({ queryKey: ["wallet"] });
+          void queryClient.invalidateQueries({ queryKey: ["perms"] }); // 사용 막대 (perms.md "실시간")
         } else if (event.type === "result" || event.type === "blocked") {
           void queryClient.invalidateQueries({ queryKey: ["errands"] });
           void queryClient.invalidateQueries({ queryKey: ["wallet"] });
