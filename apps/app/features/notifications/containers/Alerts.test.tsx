@@ -38,7 +38,7 @@ describe("알림 설정 (Alerts)", () => {
     const { app } = await renderAlerts({ "PATCH /api/notifications/settings": { body: { ...settings, subscriptionReminder: true } } });
     await waitFor(() => expect(screen.getByRole("switch", { name: /정기 결제 하루 전/ })).toBeTruthy());
     await fireEvent.press(screen.getByRole("switch", { name: /정기 결제 하루 전/ }));
-    expect(screen.getByRole("switch", { name: /정기 결제 하루 전/ })).toBeChecked();
+    await waitFor(() => expect(screen.getByRole("switch", { name: /정기 결제 하루 전/ })).toBeChecked()); // 캐시 알림은 다음 틱
     await waitFor(() => expect(app.mockApi.count("PATCH /api/notifications/settings")).toBe(1));
     expect(app.mockApi.requests.find((r) => r.key === "PATCH /api/notifications/settings")?.body).toEqual({ subscriptionReminder: true });
     expect(app.haptics.selection).toHaveBeenCalledTimes(1);
@@ -61,7 +61,7 @@ describe("알림 설정 (Alerts)", () => {
     await fireEvent.press(screen.getByRole("switch", { name: /못 갔을 때/ })); // 성공할 줄
     await waitFor(() => expect(app.mockApi.count("PATCH /api/notifications/settings")).toBe(2));
     await waitFor(() => expect(screen.getByRole("switch", { name: /다녀왔을 때/ })).toBeChecked());
-    expect(screen.getByRole("switch", { name: /못 갔을 때/ })).not.toBeChecked();
+    await waitFor(() => expect(screen.getByRole("switch", { name: /못 갔을 때/ })).not.toBeChecked());
   });
 
   it("같은 줄을 빨리 두 번 누르면 진행 중이 끝난 뒤 마지막 값만 한 번 더", async () => {

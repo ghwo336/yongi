@@ -1,4 +1,5 @@
 import { Divider, FactNote, KvRow, MarketRow, Panel, SectionLabel, SegmentTabs, TopBar, VerifiedMark, YongiNotice, color } from "@yongi/ui";
+import { formatWon } from "@yongi/shared";
 import type { DealView, ListingView, WantView } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { Fragment, useState } from "react";
@@ -11,24 +12,39 @@ import { useMe } from "../../me/hooks/use-me";
 import { useMarketMine, useReputation } from "../hooks/use-market";
 
 type TabKey = (typeof copy.tabs)[number]["key"];
-type Row = { key: string; errandId: string; photo?: { url: string }; title: string; sub: string; status: { label: string; tone: "muted" | "accent" | "danger" } };
+type Row = { key: string; errandId?: string; photo?: { url: string }; title: string; sub: string; status: { label: string; tone: "muted" | "accent" | "danger" } };
+
+/** 서버 금액은 aokrw 10진 문자열이다: 원 글로만 바꿔 보인다 (number로 세지 않는다). 모양이 아니면 그대로. */
+const won = (aokrw: string): string => {
+  try {
+    return formatWon(BigInt(aokrw));
+  } catch {
+    return aokrw;
+  }
+};
 
 const listingRow = (listing: ListingView): Row => ({
   key: "l" + listing.id,
   errandId: listing.errandId,
   ...(listing.photos[0] ? { photo: { url: listing.photos[0].url } } : {}),
   title: listing.title,
-  sub: fill(copy.priceTemplate, { price: listing.priceShown }),
+  sub: fill(copy.priceTemplate, { price: won(listing.priceShown) }),
   status: { label: copy.status[listing.status], tone: listing.status === "matched" ? "accent" : "muted" },
 });
 const wantRow = (want: WantView): Row => ({ key: "w" + want.id, errandId: want.errandId, title: want.summary, sub: want.conditions.join(", "), status: { label: copy.status[want.status], tone: want.status === "matched" ? "accent" : "muted" } });
+
+/**
+ * 끝난 거래 행. 파는 쪽은 매물의 심부름으로 상세를 열 수 있다. 사는 쪽은 `DealView`에 구매자 쪽 심부름 번호가 없어
+ * (`listing.errandId`는 판매자 것) 상세를 열 수 없다: 서버가 구매자 심부름 번호를 주면 연결한다 (보고, Y-25).
+ * 상태 글은 매물 상태가 아니라 거래 상태를 내 쪽에서 읽는다.
+ */
 const dealRow = (deal: DealView): Row => ({
   key: "d" + deal.id,
-  errandId: deal.listing.errandId,
+  ...(deal.role === "seller" ? { errandId: deal.listing.errandId } : {}),
   ...(deal.listing.photos[0] ? { photo: { url: deal.listing.photos[0].url } } : {}),
   title: deal.listing.title,
-  sub: deal.price !== undefined ? fill(copy.priceTemplate, { price: deal.price }) : "",
-  status: { label: copy.status[deal.listing.status], tone: "muted" },
+  sub: deal.price !== undefined ? fill(copy.priceTemplate, { price: won(deal.price) }) : "",
+  status: { label: deal.status === "released" || deal.status === "refunded" || deal.status === "failed" ? copy.dealStatus[deal.role][deal.status] : "", tone: "muted" },
 });
 
 /**
@@ -55,7 +71,8 @@ export function MyMarketContainer() {
     if (!data) return [];
     if (tab === "selling") return data.listings.filter((l) => l.status === "listed" || l.status === "matched" || l.status === "draft").map(listingRow);
     if (tab === "wanting") return data.wants.filter((w) => w.status === "wanting" || w.status === "matched" || w.status === "draft").map(wantRow);
-    return [...data.deals.filter((d) => d.status === "released" || d.status === "refunded" || d.status === "failed").map(dealRow), ...data.listings.filter((l) => l.status === "withdrawn" || l.status === "sold").map(listingRow), ...data.wants.filter((w) => w.status === "withdrawn" || w.status === "bought").map(wantRow)];
+    // 끝난 거래는 거래 행으로 (팔림, 샀어요 매물 행은 거래와 겹치므로 내린 것만 더한다)
+    return [...data.deals.filter((d) => d.status === "released" || d.status === "refunded" || d.status === "failed").map(dealRow), ...data.listings.filter((l) => l.status === "withdrawn").map(listingRow), ...data.wants.filter((w) => w.status === "withdrawn").map(wantRow)];
   };
 
   const list = rows();
@@ -67,7 +84,9 @@ export function MyMarketContainer() {
         list.map((row, index) => (
           <Fragment key={row.key}>
             {index > 0 ? <Divider /> : null}
-            <MarketRow {...(row.photo ? { photo: row.photo } : {})} title={row.title} sub={row.sub} status={row.status} onPress={() => router.push({ pathname: "/errands/[id]", params: { id: row.errandId } })} />
+            <MarketRow {...(row.photo ? { photo: row.photo } : {})} title={row.title} sub={row.sub} status={row.status} onPress={() => {
+                if (row.errandId !== undefined) router.push({ pathname: "/errands/[id]", params: { id: row.errandId } });
+              }} />
           </Fragment>
         ))
       )}

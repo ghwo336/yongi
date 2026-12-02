@@ -15,8 +15,8 @@ beforeEach(() => {
 });
 
 const photo = (id: string) => ({ id, url: "https://img.test/" + id + ".jpg", w: 10, h: 10 });
-const listing = (id: string, status: string, title = "에어팟 프로 2세대") => ({ id, errandId: "e" + id, title, body: "b", photos: [photo("p" + id)], priceShown: "95,000원", area: "합정", slots: [], status });
-const deal = (status = "received") => ({ id: "d1", role: "buyer", status, listing: listing("l1", "sold"), peer: { yongiName: "꽃용이", species: "flower", reputation: { deals: 12, stars: 4.9, noShows: 0, verified: true } }, lines: [] });
+const listing = (id: string, status: string, title = "에어팟 프로 2세대") => ({ id, errandId: "e" + id, title, body: "b", photos: [photo("p" + id)], priceShown: "95000" + "0".repeat(18), area: "합정", slots: [], status });
+const deal = (status = "received", role = "buyer") => ({ id: "d1", role, status, listing: listing("l1", "sold"), peer: { yongiName: "꽃용이", species: "flower", reputation: { deals: 12, stars: 4.9, noShows: 0, verified: true } }, lines: [] });
 
 describe("이의 걸기 시트 (DisputeSheet)", () => {
   async function renderIt(extra: Record<string, MockHandler> = {}) {
@@ -39,7 +39,7 @@ describe("이의 걸기 시트 (DisputeSheet)", () => {
     await waitFor(() => expect(screen.getByRole("radio", { name: "고장 났어요" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("radio", { name: "고장 났어요" }));
     await fireEvent.changeText(screen.getByPlaceholderText("자세히 적어 주세요 (안 적어도 돼요)"), "전원이 안 켜져요");
-    await fireEvent.press(screen.getByRole("button", { name: "사진 더하기" }));
+    await fireEvent.press(screen.getByRole("button", { name: "사진 넣기" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "사진 1" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "이의 걸기" }));
     await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
@@ -62,6 +62,30 @@ describe("이의 걸기 시트 (DisputeSheet)", () => {
     await fireEvent.press(screen.getByRole("button", { name: "이의 걸기" }));
     await waitFor(() => expect(app.mockApi.count("POST /api/market/deals/d1/dispute")).toBe(1));
     await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+  });
+
+  it("응답을 못 받고 다시 누르면 같은 키, 내용이 바뀌면 다른 키 (이의 내용에 키가 묶인다)", async () => {
+    const keys: string[] = [];
+    const { app } = await renderIt({
+      "POST /api/market/deals/d1/dispute": ({ headers }) => {
+        keys.push(headers["Idempotency-Key"] ?? "");
+        throw new TypeError("network lost");
+      },
+    });
+    await waitFor(() => expect(screen.getByRole("radio", { name: "고장 났어요" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("radio", { name: "고장 났어요" }));
+    await fireEvent.press(screen.getByRole("button", { name: "이의 걸기" }));
+    await waitFor(() => expect(keys).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "이의 걸기" })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("button", { name: "이의 걸기" }));
+    await waitFor(() => expect(keys).toHaveLength(2));
+    expect(keys[0]).toBe(keys[1]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "이의 걸기" })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("radio", { name: "다른 문제예요" }));
+    await fireEvent.press(screen.getByRole("button", { name: "이의 걸기" }));
+    await waitFor(() => expect(keys).toHaveLength(3));
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(app.mockApi.count("POST /api/market/deals/d1/dispute")).toBe(3);
   });
 
   it("서버 오류는 시트 그대로 (다시 보내지 않는다)", async () => {
@@ -109,7 +133,7 @@ describe("내 중고 거래 (MyMarket)", () => {
     const view = await renderWithApp(<MyMarketContainer />, app, { me: ME });
     return { app, ...view };
   }
-  const mine = { listings: [listing("1", "matched"), listing("2", "listed", "게임기"), listing("3", "withdrawn", "내린 물건")], wants: [{ id: "w1", errandId: "ew1", summary: "에어팟 구함", conditions: ["정품"], area: "합정", status: "wanting" }], deals: [deal("released")] };
+  const mine = { listings: [listing("1", "matched"), listing("2", "listed", "게임기"), listing("3", "withdrawn", "내린 물건")], wants: [{ id: "w1", errandId: "ew1", summary: "에어팟 구함", conditions: ["정품"], area: "합정", status: "wanting" }], deals: [{ ...deal("released", "buyer"), price: "85000" + "0".repeat(18) }, { ...deal("released", "seller"), id: "d2", listing: listing("9", "sold", "팔린 물건"), price: "70000" + "0".repeat(18) }] };
 
   it("파는 중 탭: 행(제목, 보여 줄 가격, 상태), 내 평판, 자물쇠 문장", async () => {
     await renderIt(mine);
@@ -130,6 +154,14 @@ describe("내 중고 거래 (MyMarket)", () => {
     expect(screen.getByText("에어팟 구함")).toBeTruthy();
     await fireEvent.press(screen.getByText("끝난 거래"));
     expect(screen.getByText("내린 물건")).toBeTruthy();
+    // 사는 쪽 행은 상세를 열 수 없다 (구매자 심부름 번호가 없다), 파는 쪽 행은 매물 심부름으로 연다. 가격은 원 글
+    expect(screen.getByText("보여 줄 가격 85,000원")).toBeTruthy();
+    expect(screen.getByText("보여 줄 가격 70,000원")).toBeTruthy();
+    mockRouter.push.mockClear();
+    await fireEvent.press(screen.getByRole("button", { name: /^에어팟 프로 2세대, 보여 줄 가격 85,000원/ }));
+    expect(mockRouter.push).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: /팔린 물건/ }));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/errands/[id]", params: { id: "e9" } });
   });
 
   it("비었으면 아직 없어요 안내, 거래 0번이면 별점은 아직 없어요", async () => {

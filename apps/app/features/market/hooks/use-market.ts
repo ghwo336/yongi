@@ -56,7 +56,7 @@ export function useDealAction() {
     received: (dealId: string) => run("deal-received:" + dealId, (key) => api.call(API_ROUTES.marketDealReceived, { params: { id: dealId }, idempotencyKey: key })),
     notReceived: (dealId: string) => run("deal-not-received:" + dealId, (key) => api.call(API_ROUTES.marketDealNotReceived, { params: { id: dealId }, idempotencyKey: key })),
     dispute: (dealId: string, body: { reason: DisputeReason; note?: string; photoIds?: string[] }) =>
-      run("deal-dispute:" + dealId, (key) => api.call(API_ROUTES.marketDealDispute, { params: { id: dealId }, body, idempotencyKey: key })),
+      run("deal-dispute:" + dealId + ":" + JSON.stringify(body), (key) => api.call(API_ROUTES.marketDealDispute, { params: { id: dealId }, body, idempotencyKey: key })),
     rate: (dealId: string, stars: 1 | 2 | 3 | 4 | 5) => run("deal-rate:" + dealId, (key) => api.call(API_ROUTES.marketDealRate, { params: { id: dealId }, body: { stars }, idempotencyKey: key })),
     withdrawListing: (id: string) => run("listing-withdraw:" + id, (key) => api.call(API_ROUTES.marketListingWithdraw, { params: { id }, idempotencyKey: key })),
     withdrawWant: (id: string) => run("want-withdraw:" + id, (key) => api.call(API_ROUTES.marketWantWithdraw, { params: { id }, idempotencyKey: key })),
