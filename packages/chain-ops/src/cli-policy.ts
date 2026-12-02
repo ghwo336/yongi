@@ -6,7 +6,8 @@ import { publicClientFor, senderFor } from "./clients";
 import { OPERATOR_KEY_ENV, resolveProfile } from "./cli-deploy";
 import type { Io } from "./cli-deploy";
 import { defaultDeploymentsDir, readDeployment, writeDeployment } from "./deployments-file";
-import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, SecretRedactor, redactingIo, resolveRpc } from "./guards";
+import type { Prompts } from "./guards";
+import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, SecretRedactor, assertKeySourceAllowed, redactingIo, resolveRpc, ttyPrompts } from "./guards";
 import { iPclAbi } from "./pcl-abi";
 import { desiredConfig, describePayPolicy, diffPolicies, formatDiff, hasChanges, payPolicySet, policyHash } from "./policy";
 import type { PolicySet } from "./policy";
@@ -18,7 +19,7 @@ type Stored = { _contract: Address; admin: Address; policies: readonly PolicySet
  * --run은 정책 admin(= 처음 바인딩한 운영자) 키가 있어야 하고, 전체 교체라 현재 값 + 우리 pay 정책으로 전체 배열을 다시 만든다.
  * 종료 코드: 0 = 차이 없음(또는 적용 끝), 3 = --check에서 차이 있음, 2 = 거절, 1 = 오류.
  */
-export async function runPolicyCli(argv: readonly string[], env: Readonly<Record<string, string | undefined>>, io: Io): Promise<number> {
+export async function runPolicyCli(argv: readonly string[], env: Readonly<Record<string, string | undefined>>, io: Io, prompts: Prompts = ttyPrompts()): Promise<number> {
   const redactor = new SecretRedactor();
   const rio = redactingIo(io, redactor);
   const log = (line: string): void => rio.out(line);
@@ -27,6 +28,7 @@ export async function runPolicyCli(argv: readonly string[], env: Readonly<Record
     const config = getChainConfig(resolveProfile(flags.profile));
     if (flags.mode === "run") assertRunConfirmed("policy", config, env);
     const rpc = resolveRpc(flags.rpc, config);
+    assertKeySourceAllowed(flags.keyFromEnv, rpc.local);
     const dir = flags.rest["deployment-dir"] ?? defaultDeploymentsDir();
     const deployment = readDeployment(dir, config.chainId, config.profile);
     const proxy = deployment.contracts.errandRouter;
@@ -63,7 +65,7 @@ export async function runPolicyCli(argv: readonly string[], env: Readonly<Record
       log("차이가 없어 보낼 것이 없다.");
       return 0;
     }
-    const account = await acquireAccount({ keyFromEnv: flags.keyFromEnv, env, envName: OPERATOR_KEY_ENV, redactor, prompt: "정책 admin 키(숨김 입력, 화면에 나오지 않는다): " });
+    const account = await acquireAccount({ keyFromEnv: flags.keyFromEnv, env, envName: OPERATOR_KEY_ENV, redactor, localRpc: rpc.local, prompts, prompt: "정책 admin 키(숨김 입력, 화면에 나오지 않는다): " });
     if (account.address !== admin) throw new GuardError("입력한 키의 주소(" + account.address + ")가 정책 admin(" + admin + ")이 아니다");
     const sender = senderFor(config, rpc.url, account);
     const data = encodeFunctionData({ abi: iPclAbi, functionName: "changeContractPolicies", args: [wanted] });

@@ -8,7 +8,7 @@ import { publicClientFor, senderFor } from "./clients";
 import { OPERATOR_KEY_ENV } from "./cli-deploy";
 import { runPolicyCli } from "./cli-policy";
 import { readDeployment } from "./deployments-file";
-import { confirmationValue } from "./guards";
+import { GuardError, confirmationValue } from "./guards";
 import { iPclAbi } from "./pcl-abi";
 import { policyHash } from "./policy";
 import { rpcCall } from "./testing/anvil";
@@ -115,6 +115,32 @@ describe.skipIf(!canRun)("policy:apply (로컬 anvil, 테스트넷 RPC 없음)",
     expect(policyHash(stored)).toBe(deployment.policyHash);
     const again = collect();
     expect(await runPolicyCli(args([]), {}, again.io)).toBe(0);
+  });
+
+  it("--run을 숨김 입력(가짜 TTY 대신 주입)으로 받은 키로 하고, 입력이 끝나면 아무것도 보내지 않는다", async () => {
+    await wipePolicies();
+    const pub = publicClientFor(TESTNET, f.anvil.url);
+    const before = await pub.getBlockNumber();
+    const eof = collect();
+    const noInput = { readKey: () => Promise.reject(new GuardError("키 입력이 끝났다 (EOF)")), ask: () => Promise.resolve("") };
+    expect(await runPolicyCli(args(["--run"]), confirm, eof.io, noInput)).toBe(2);
+    expect(eof.errText()).toContain("EOF");
+    expect(await pub.getBlockNumber()).toBe(before);
+
+    const c = collect();
+    const typed = { readKey: () => Promise.resolve(f.operatorKey.slice(2).toUpperCase()), ask: () => Promise.resolve("") };
+    expect(await runPolicyCli(args(["--run"]), confirm, c.io, typed)).toBe(0);
+    expect(c.errText()).toBe("");
+    expect(c.text().toLowerCase()).not.toContain(f.operatorKey.slice(2).toLowerCase());
+    expect(c.text()).toMatch(/-> 거래 0x[0-9a-f]{64} 블록/);
+  });
+
+  it("--key-from-env는 로컬 --rpc 없이는 거절한다 (실제 체인에서는 숨김 입력만)", async () => {
+    const c = collect();
+    const code = await runPolicyCli(["--run", "--key-from-env", "--deployment-dir", f.deployDir], { ...confirm, [OPERATOR_KEY_ENV]: f.operatorKey }, c.io);
+    expect(code).toBe(2);
+    expect(c.errText()).toContain("숨김 입력");
+    expect(c.text()).toBe("");
   });
 
   it("--run과 --check를 같이 줄 수 없고, 로컬이 아닌 --rpc는 거절한다", async () => {

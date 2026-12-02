@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { privateKeyToAccount } from "viem/accounts";
 import type { PrivateKeyAccount } from "viem/accounts";
@@ -109,40 +110,107 @@ export function accountFromKey(raw: string): PrivateKeyAccount {
   return privateKeyToAccount(normalized as `0x${string}`);
 }
 
-/** 숨김 입력: 화면에 되돌려 보여 주지 않는다. TTY가 아니면 거절 (파이프로 키를 흘려 넣지 않는다). */
-export async function readHiddenLine(prompt: string, input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stderr): Promise<string> {
+export type SignalSource = {
+  once(signal: NodeJS.Signals, listener: () => void): unknown;
+  off(signal: NodeJS.Signals, listener: () => void): unknown;
+};
+const STOP_SIGNALS: readonly NodeJS.Signals[] = ["SIGTERM", "SIGINT", "SIGHUP"];
+
+/**
+ * 숨김 입력: 화면에 되돌려 보여 주지 않는다. TTY가 아니면 거절 (파이프로 키를 흘려 넣지 않는다).
+ * 입력이 끝나거나(EOF, Ctrl-D) Ctrl-C가 오거나 SIGTERM, SIGINT, SIGHUP이 오면 터미널 모드를 되돌리고 깨끗하게 거절한다.
+ */
+export async function readHiddenLine(
+  prompt: string,
+  input: NodeJS.ReadStream = process.stdin,
+  output: NodeJS.WriteStream = process.stderr,
+  signals: SignalSource = process,
+): Promise<string> {
   if (!input.isTTY) throw new GuardError("키는 터미널의 숨김 입력으로만 받는다 (TTY가 아니다)");
   output.write(prompt);
   return await new Promise<string>((resolve, reject) => {
     let value = "";
-    input.setRawMode(true);
-    input.resume();
-    input.setEncoding("utf8");
-    const onData = (chunk: string): void => {
-      for (const ch of chunk) {
-        if (ch === "\r" || ch === "\n") {
-          cleanup();
-          output.write("\n");
-          resolve(value);
-          return;
-        }
-        if (ch === "\u0003") {
-          cleanup();
-          output.write("\n");
-          reject(new GuardError("취소했다"));
-          return;
-        }
+    let finished = false;
+    const wasRaw = input.isRaw === true;
+    const finish = (result: { ok: true; value: string } | { ok: false; reason: string }): void => {
+      if (finished) return;
+      finished = true;
+      input.off("data", onData);
+      input.off("end", onEnd);
+      input.off("close", onEnd);
+      input.off("error", onEnd);
+      for (const sig of STOP_SIGNALS) signals.off(sig, onSignal);
+      try {
+        input.setRawMode(wasRaw);
+      } finally {
+        input.pause();
+      }
+      output.write("\n");
+      if (result.ok) resolve(result.value);
+      else reject(new GuardError(result.reason));
+    };
+    const onEnd = (): void => finish({ ok: false, reason: "키 입력이 끝났다 (EOF). 아무것도 보내지 않았다" });
+    const onSignal = (): void => finish({ ok: false, reason: "신호를 받아 멈췄다. 터미널 모드를 되돌렸다. 아무것도 보내지 않았다" });
+    const onData = (chunk: string | Buffer): void => {
+      for (const ch of String(chunk)) {
+        if (ch === "\r" || ch === "\n") return finish({ ok: true, value });
+        if (ch === "\u0003") return finish({ ok: false, reason: "취소했다" });
+        if (ch === "\u0004") return finish({ ok: false, reason: "키 입력이 끝났다 (Ctrl-D). 아무것도 보내지 않았다" });
         if (ch === "\u007f" || ch === "\b") value = value.slice(0, -1);
         else value += ch;
       }
     };
-    const cleanup = (): void => {
-      input.off("data", onData);
-      input.setRawMode(false);
-      input.pause();
-    };
+    for (const sig of STOP_SIGNALS) signals.once(sig, onSignal);
+    input.on("end", onEnd);
+    input.on("close", onEnd);
+    input.on("error", onEnd);
     input.on("data", onData);
+    try {
+      input.setRawMode(true);
+      input.resume();
+      input.setEncoding("utf8");
+    } catch (error) {
+      finish({ ok: false, reason: "터미널을 숨김 입력 모드로 바꾸지 못했다: " + (error instanceof Error ? error.message : String(error)) });
+    }
   });
+}
+
+/** 눈에 보이는 한 줄 입력 (yes 확인용). TTY가 아니면 거절한다. */
+export async function readVisibleLine(
+  question: string,
+  input: NodeJS.ReadStream = process.stdin,
+  output: NodeJS.WriteStream = process.stderr,
+): Promise<string> {
+  if (!input.isTTY) throw new GuardError("확인은 터미널에서 직접 입력해야 한다 (TTY가 아니다)");
+  output.write(question);
+  return await new Promise<string>((resolve, reject) => {
+    const rl = createInterface({ input, terminal: false });
+    rl.once("line", (line) => {
+      rl.close();
+      resolve(line);
+    });
+    rl.once("close", () => reject(new GuardError("입력이 끝났다 (EOF). 아무것도 보내지 않았다")));
+  });
+}
+
+/** CLI가 사람에게 묻는 두 가지. 시험은 이 모양을 대신 넣는다. */
+export type Prompts = {
+  readKey(prompt: string): Promise<string>;
+  ask(question: string): Promise<string>;
+};
+
+export function ttyPrompts(input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stderr): Prompts {
+  return { readKey: (p) => readHiddenLine(p, input, output), ask: (q) => readVisibleLine(q, input, output) };
+}
+
+/**
+ * 키 출처: `--key-from-env`는 로컬 노드(--rpc 127.0.0.1)와 같이 쓸 때만 (시험, anvil).
+ * 실제 체인에서는 숨김 입력창만 받는다. 운영자 키를 환경 변수에 두지 않는다 (docs/wiki/ops/secrets.md).
+ */
+export function assertKeySourceAllowed(keyFromEnv: boolean, localRpc: boolean): void {
+  if (keyFromEnv && !localRpc) {
+    throw new GuardError("--key-from-env는 로컬 노드(--rpc http://127.0.0.1:...)에서만 쓴다. 실제 체인에서는 키를 숨김 입력창으로만 받는다");
+  }
 }
 
 /**
@@ -156,16 +224,18 @@ export async function acquireAccount(
     envName: string;
     prompt: string;
     redactor: SecretRedactor;
-    readKey?: (prompt: string) => Promise<string>;
+    localRpc: boolean;
+    prompts: Prompts;
   },
 ): Promise<PrivateKeyAccount> {
+  assertKeySourceAllowed(opts.keyFromEnv, opts.localRpc);
   if (opts.keyFromEnv) {
     const fromEnv = opts.env[opts.envName];
     if (fromEnv === undefined || fromEnv === "") throw new GuardError(opts.envName + " 가 비어 있다 (--key-from-env)");
     opts.redactor.add(fromEnv);
     return accountFromKey(fromEnv);
   }
-  const typed = await (opts.readKey ?? ((p) => readHiddenLine(p)))(opts.prompt);
+  const typed = await opts.prompts.readKey(opts.prompt);
   opts.redactor.add(typed);
   return accountFromKey(typed);
 }

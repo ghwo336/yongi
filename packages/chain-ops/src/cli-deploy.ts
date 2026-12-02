@@ -8,7 +8,8 @@ import { loadArtifact, repoRoot } from "./artifacts";
 import { publicClientFor, senderFor } from "./clients";
 import { defaultDeploymentsDir, writeDeployment } from "./deployments-file";
 import { executeDeploy, planLines, preflight } from "./deploy";
-import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, SecretRedactor, redactingIo, resolveRpc } from "./guards";
+import type { Prompts } from "./guards";
+import { GuardError, acquireAccount, assertRunConfirmed, parseCommonFlags, SecretRedactor, assertKeySourceAllowed, redactingIo, resolveRpc, ttyPrompts } from "./guards";
 import { withLocalSnapshot } from "./local-node";
 import { readServicesFile } from "./services-file";
 
@@ -31,7 +32,7 @@ export function resolveProfile(raw: string | undefined): ChainProfile {
  * `pnpm contracts:deploy:testnet -- --dry-run|--run`.
  * 기본은 --dry-run (보내지 않는다). --run은 확인 환경 변수와 숨김 키 입력이 있어야 한다.
  */
-export async function runDeployCli(argv: readonly string[], env: Readonly<Record<string, string | undefined>>, io: Io): Promise<number> {
+export async function runDeployCli(argv: readonly string[], env: Readonly<Record<string, string | undefined>>, io: Io, prompts: Prompts = ttyPrompts()): Promise<number> {
   const redactor = new SecretRedactor();
   const rio = redactingIo(io, redactor);
   const log = (line: string): void => rio.out(line);
@@ -40,6 +41,7 @@ export async function runDeployCli(argv: readonly string[], env: Readonly<Record
     const config = getChainConfig(resolveProfile(flags.profile));
     if (flags.mode === "run") assertRunConfirmed("deploy", config, env);
     const rpc = resolveRpc(flags.rpc, config);
+    assertKeySourceAllowed(flags.keyFromEnv, rpc.local);
     const escrowOperator = requireAddress(flags.rest["escrow-operator"], "escrow-operator");
     const resolver = flags.rest.resolver === undefined ? escrowOperator : requireAddress(flags.rest.resolver, "resolver");
     const servicesPath = flags.rest["services-file"] ?? join(repoRoot(), "seed", ".keys", "services.json");
@@ -52,7 +54,7 @@ export async function runDeployCli(argv: readonly string[], env: Readonly<Record
     }
 
     const account = flags.mode === "run"
-      ? await acquireAccount({ keyFromEnv: flags.keyFromEnv, env, envName: OPERATOR_KEY_ENV, redactor, prompt: "운영자 키(숨김 입력, 화면에 나오지 않는다): " })
+      ? await acquireAccount({ keyFromEnv: flags.keyFromEnv, env, envName: OPERATOR_KEY_ENV, redactor, localRpc: rpc.local, prompts, prompt: "운영자 키(숨김 입력, 화면에 나오지 않는다): " })
       : undefined;
     const operator = account?.address ?? requireAddress(flags.operator, "operator");
     if (account !== undefined && flags.operator !== undefined && requireAddress(flags.operator, "operator") !== account.address) {
