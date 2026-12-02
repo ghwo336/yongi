@@ -1,0 +1,71 @@
+import type { ConfirmCard } from "@yongi/shared";
+import { ConfirmCard as ConfirmCardView, Divider, OptionRow, ShareToggle, TrainLeg } from "@yongi/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { Fragment, useState } from "react";
+import { useOnline } from "../../net/use-online";
+import { useCardAction } from "../hooks/use-card-action";
+import { useCardProps } from "../hooks/use-card-props";
+import { chatKey, useChatState } from "../hooks/use-chat-state";
+import { cardLife, emptyChatState } from "../store/chat-state";
+import { cardBody, cardNote } from "./CardBody";
+
+/**
+ * 대화 카드 하나의 그림 (확인 토큰이 있든 없든 같은 모양, 종류를 모른다): 서버 글 그대로의 줄, 말해도 되는 것(ShareToggle),
+ * 고르는 줄(OptionRow), 판 밖 메모, 버튼. 토글은 화면 안 상태이고 서버에는 confirm 때만 켠 key 목록으로 간다 (카드가 바뀌면 다시 시작).
+ */
+export function CardView({ itemKey, card }: { itemKey: string; card: ConfirmCard }) {
+  const online = useOnline();
+  const state = useChatState() ?? emptyChatState;
+  const life = cardLife(state, itemKey);
+  const run = useCardAction(card.errandId);
+  const queryClient = useQueryClient();
+  const [on, setOn] = useState<Record<string, boolean>>(() => Object.fromEntries((card.shareable ?? []).map((item) => [item.key, item.on])));
+  const props = useCardProps(itemKey, card, card.shareable !== undefined ? { shared: card.shareable.filter((item) => on[item.key] === true).map((item) => item.key) } : {});
+
+  // 진행 중이거나 이미 눌렀거나 지나면 토글은 바꾸지 않는다 (누른 순간을 놓치지 않게 누를 때의 최신 상태로 본다)
+  const isLocked = (): boolean => {
+    const now = cardLife(queryClient.getQueryData<typeof state>(chatKey) ?? emptyChatState, itemKey);
+    return now.life !== "live" || now.busyButton !== undefined || now.otherBusy;
+  };
+  const toggles = card.shareable ? (
+    <>
+      {card.shareable.map((item) => (
+        <ShareToggle key={item.key} label={item.label} value={on[item.key] === true} onChange={(value) => !isLocked() && setOn((before) => ({ ...before, [item.key]: value }))} />
+      ))}
+    </>
+  ) : undefined;
+
+  const options = card.options ? (
+    <>
+      {card.options.map((option, index) => {
+        const button = "opt:" + option.id;
+        const busy = life.busyButton === button;
+        const inactive = life.life !== "live" || !online || life.otherBusy || (life.busyButton !== undefined && !busy);
+        return (
+          <Fragment key={option.id}>
+            {index > 0 ? <Divider /> : null}
+            <OptionRow
+              {...(option.icon !== undefined ? { icon: option.icon } : {})}
+              {...(option.title !== undefined ? { title: option.title } : {})}
+              {...(option.sub !== undefined ? { sub: option.sub } : {})}
+              {...(option.strong !== undefined ? { strong: option.strong } : {})}
+              accessibilityLabel={[option.title, option.sub, option.strong].filter(Boolean).join(", ") || option.button.label}
+              busy={busy}
+              disabled={inactive}
+              onPress={() => void run(option.button.action, { cardKey: itemKey, button, label: option.title ?? option.button.label, card })}
+            >
+              {option.train ? <TrainLeg dep={option.train.dep} arr={option.train.arr} trainType={option.train.trainType} /> : null}
+            </OptionRow>
+          </Fragment>
+        );
+      })}
+    </>
+  ) : undefined;
+
+  const note = cardNote(card);
+  return (
+    <ConfirmCardView {...props} {...(note ? { note } : {})}>
+      {cardBody(card, { ...(toggles ? { toggles } : {}), ...(options ? { options } : {}) })}
+    </ConfirmCardView>
+  );
+}

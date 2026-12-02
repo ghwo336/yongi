@@ -7,6 +7,7 @@ import { StatusBar } from "expo-status-bar";
 import { useMemo, useRef } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { resetInterjectState } from "../features/chat/hooks/use-interject";
 import { resetSendMessageState } from "../features/chat/hooks/use-send-message";
 import { AppRoot } from "../features/onboarding/containers/AppRoot";
 import { createAppServices } from "../lib/app-services";
@@ -29,6 +30,7 @@ export default function RootLayout() {
     void services.session.clear();
     queryClient.clear();
     resetSendMessageState();
+    resetInterjectState();
     router.replace("/start");
   };
   const services = useMemo(() => {

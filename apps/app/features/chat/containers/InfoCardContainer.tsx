@@ -1,7 +1,5 @@
 import type { ConfirmCard } from "@yongi/shared";
-import { ConfirmCard as ConfirmCardView } from "@yongi/ui";
-import { useCardProps } from "../hooks/use-card-props";
-import { cardBody } from "./CardBody";
+import { CardView } from "./CardView";
 
 /**
  * 확인 토큰이 없는 카드 (`action: 'none'`): 막힘 카드 전부(체인 막힘 코드 모두, 잔액 부족 포함), 결과 카드 (blocked.md,
@@ -9,6 +7,5 @@ import { cardBody } from "./CardBody";
  * 버튼 동작은 `useCardAction` (open, decline, resume, unpause 등).
  */
 export function InfoCardContainer({ itemKey, card }: { itemKey: string; card: ConfirmCard }) {
-  const props = useCardProps(itemKey, card);
-  return <ConfirmCardView {...props}>{cardBody(card)}</ConfirmCardView>;
+  return <CardView itemKey={itemKey} card={card} />;
 }

@@ -1,6 +1,7 @@
 import { Bubble, MessageList, PromptChip, SectionLabel } from "@yongi/ui";
 import type { StoredChatEvent } from "@yongi/shared";
 import type { ReactNode } from "react";
+import { call } from "../../../copy/Call";
 import { home } from "../../../copy/Home";
 import { fill } from "../../../lib/fill";
 import { useMe } from "../../me/hooks/use-me";
@@ -53,7 +54,7 @@ function emptyRows(greeting: string, yongiName: string, onPrompt: (text: string)
 function threadRows(state: ChatState, yongiName: string): Row[] {
   const rows: Row[] = [];
   for (const item of state.items) {
-    if (item.kind === "user") rows.push({ key: item.key, node: <Bubble from="me" text={item.text} speakerLabel={home.speakerMe} /> });
+    if (item.kind === "user") rows.push({ key: item.key, node: <Bubble from="me" text={item.text} speakerLabel={home.speakerMe} {...(item.interjected === true ? { footnote: fill(call.interjectedTemplate, { name: yongiName }) } : {})} /> });
     else {
       const node = eventNode(item.key, item.event, yongiName);
       if (node) rows.push({ key: item.key, node });

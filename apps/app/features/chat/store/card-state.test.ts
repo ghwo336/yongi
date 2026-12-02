@@ -122,3 +122,18 @@ describe("진행 카드는 그 자리에서 바뀐다", () => {
     expect(state.items).toHaveLength(2);
   });
 });
+
+describe("내 말풍선 (고르기, 끼어들기)", () => {
+  it("localSay는 서버 사건 없이 내 말풍선 하나를 마지막 eventId 뒤에 둔다", () => {
+    const state = run([ev("e1", { type: "say", messageId: "m", text: "a" }), { type: "localSay", text: "강남 화로로 해 줘" }, ev("e2", { type: "say", messageId: "n", text: "b" })]);
+    expect(state.items.map((i) => (i.kind === "user" ? "user:" + i.text : i.key))).toEqual(["e1", "user:강남 화로로 해 줘", "e2"]);
+  });
+
+  it("interjected는 보낸 말풍선에 전했어요 표시, 기록으로 확정돼도 남는다", () => {
+    let state = run([{ type: "userSent", clientMessageId: "m1", text: "두 병" }, { type: "interjected", clientMessageId: "m1" }]);
+    expect(state.items[0]).toMatchObject({ kind: "user", interjected: true, pending: false });
+    state = chatReducer(state, { type: "userConfirmed", eventId: "e9", text: "두 병", clientMessageId: "m1" });
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]).toMatchObject({ eventId: "e9", interjected: true });
+  });
+});
