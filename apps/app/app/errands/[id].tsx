@@ -1,4 +1,5 @@
 // design: Detail.dc.html 2026-11-30b
+// design: TrainTicket.dc.html 2026-11-30b
 import { useLocalSearchParams } from "expo-router";
 import { ErrandDetailContainer } from "../../features/errands/containers/ErrandDetailContainer";
 

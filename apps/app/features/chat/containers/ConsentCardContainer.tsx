@@ -6,5 +6,5 @@ import { CardView } from "./CardView";
  * 한 컨테이너가 카드 하나. 버튼은 서버가 준 `CardAction`을 `useCardAction`이 실행한다 (confirm이면 확인 토큰을 그대로 돌려보낸다).
  */
 export function ConsentCardContainer({ itemKey, card }: { itemKey: string; card: ConfirmCard }) {
-  return <CardView itemKey={itemKey} card={card} />;
+  return <CardView key={card.consentToken ?? itemKey} itemKey={itemKey} card={card} />;
 }

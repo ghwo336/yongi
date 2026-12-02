@@ -1,6 +1,10 @@
 import { AppError } from "@yongi/shared";
 import { useCallback } from "react";
+import { announce } from "../../../lib/announce";
+import { callInterject } from "../../../copy/CallInterject";
+import { fill } from "../../../lib/fill";
 import { newClientMessageId } from "../../../lib/ids";
+import { useMe } from "../../me/hooks/use-me";
 import { useInterject } from "../../errands/hooks/use-errand-actions";
 import { useDraftStore } from "../store/draft-store";
 import { emptyChatState } from "../store/chat-state";
@@ -34,6 +38,7 @@ export function useInterjectTarget(): string | undefined {
 export function useSendInterject() {
   const interject = useInterject();
   const dispatch = useChatDispatch();
+  const yongiName = useMe().data?.user.yongiName;
   return useCallback(
     async (callRef: string, text: string): Promise<boolean> => {
       const clientMessageId = lastNetworkFailure?.text === text ? lastNetworkFailure.clientMessageId : newClientMessageId();
@@ -42,6 +47,8 @@ export function useSendInterject() {
       try {
         await interject(callRef, { text, clientMessageId });
         dispatch({ type: "interjected", clientMessageId });
+        // "전했어요" 줄이 생기는 순간 한 번 읽어 준다 (call-interject.md "읽는 순서", 기록을 다시 열 때는 읽지 않는다)
+        if (yongiName !== undefined) announce(fill(callInterject.interjectedTemplate, { name: yongiName }));
         return true;
       } catch (error) {
         dispatch({ type: "sendFailed", clientMessageId });
@@ -51,6 +58,6 @@ export function useSendInterject() {
         return false;
       }
     },
-    [interject, dispatch],
+    [interject, dispatch, yongiName],
   );
 }

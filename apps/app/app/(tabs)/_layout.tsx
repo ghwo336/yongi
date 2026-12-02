@@ -24,6 +24,8 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="index" />
       <Tabs.Screen name="errands" />
+      <Tabs.Screen name="perms" />
+      <Tabs.Screen name="me" />
     </Tabs>
   );
 }

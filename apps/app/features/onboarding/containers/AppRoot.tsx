@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import { usePushOpen } from "../../notifications/hooks/use-push-open";
 import { useConnectivityWatch } from "../../net/use-online";
 import { ServicesProvider, useServices } from "../../../lib/services";
 import type { AppServices } from "../../../lib/services";
@@ -30,6 +31,12 @@ function SessionReady({ children }: { children: ReactNode }) {
   return ready ? <>{children}</> : null;
 }
 
+/** 푸시를 눌러 열린 앱은 그 링크의 화면으로 (세션을 읽은 뒤, 서비스 묶음 안에서). 그리는 것은 없다. */
+function PushOpenWatch() {
+  usePushOpen();
+  return null;
+}
+
 /** 루트 틀의 알맹이: 서비스, 쿼리 캐시, 세션 읽기, 테마, 문지기. `_layout.tsx`가 `<Stack />`을 children으로 넣는다. */
 export function AppRoot({ services, queryClient, children }: { services: AppServices; queryClient: QueryClient; children: ReactNode }) {
   useConnectivityWatch();
@@ -40,6 +47,7 @@ export function AppRoot({ services, queryClient, children }: { services: AppServ
           <ThemeFromMe>
             {children}
             <GateContainer />
+            <PushOpenWatch />
           </ThemeFromMe>
         </SessionReady>
       </QueryClientProvider>

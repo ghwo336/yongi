@@ -1,7 +1,7 @@
 import { Bubble, MessageList, PromptChip, SectionLabel } from "@yongi/ui";
 import type { StoredChatEvent } from "@yongi/shared";
 import type { ReactNode } from "react";
-import { call } from "../../../copy/Call";
+import { callInterject } from "../../../copy/CallInterject";
 import { home } from "../../../copy/Home";
 import { fill } from "../../../lib/fill";
 import { useMe } from "../../me/hooks/use-me";
@@ -9,6 +9,7 @@ import { useChatItems } from "../hooks/use-chat-state";
 import { useSendMessage } from "../hooks/use-send-message";
 import type { ChatState } from "../store/chat-state";
 import { ConsentCardContainer } from "./ConsentCardContainer";
+import { SuggestionCardContainer } from "./SuggestionCardContainer";
 import { InfoCardContainer } from "./InfoCardContainer";
 import { LiveCardContainer } from "./LiveCardContainer";
 import { RatingContainer, ResultBubbleContainer } from "./ResultBubbleContainer";
@@ -54,7 +55,7 @@ function emptyRows(greeting: string, yongiName: string, onPrompt: (text: string)
 function threadRows(state: ChatState, yongiName: string): Row[] {
   const rows: Row[] = [];
   for (const item of state.items) {
-    if (item.kind === "user") rows.push({ key: item.key, node: <Bubble from="me" text={item.text} speakerLabel={home.speakerMe} {...(item.interjected === true ? { footnote: fill(call.interjectedTemplate, { name: yongiName }) } : {})} /> });
+    if (item.kind === "user") rows.push({ key: item.key, node: <MyBubble text={item.text} {...(item.interjected === true ? { footnote: fill(callInterject.interjectedTemplate, { name: yongiName }) } : {})} /> });
     else {
       const node = eventNode(item.key, item.event, yongiName);
       if (node) rows.push({ key: item.key, node });
@@ -72,6 +73,8 @@ function eventNode(key: string, event: StoredChatEvent, yongiName: string): Reac
       return event.card.consentToken !== undefined ? <ConsentCardContainer itemKey={key} card={event.card} /> : <InfoCardContainer itemKey={key} card={event.card} />;
     case "blocked":
       return <InfoCardContainer itemKey={key} card={event.card} />;
+    case "suggestion":
+      return <SuggestionCardContainer itemKey={key} suggestion={event.suggestion} />;
     case "live_card":
       return <LiveCardContainer live={event.live} />;
     case "result":
@@ -81,4 +84,9 @@ function eventNode(key: string, event: StoredChatEvent, yongiName: string): Reac
     default:
       return null; // errand(상태 사건)는 대화에 그리지 않는다. 먼저 제안은 단계 후반
   }
+}
+
+/** 내 말풍선 ("전했어요" 줄은 전해진 순간 한 번 읽어 준다: `useSendInterject`). */
+function MyBubble({ text, footnote }: { text: string; footnote?: string }) {
+  return <Bubble from="me" text={text} speakerLabel={home.speakerMe} {...(footnote !== undefined ? { footnote } : {})} />;
 }

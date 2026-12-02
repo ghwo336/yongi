@@ -1,9 +1,10 @@
-import { Divider, FactNote, KvRow, OfferRow, SectionLabel } from "@yongi/ui";
+import { Divider, FactNote, KvRow, OfferRow, SectionLabel, TrainLeg } from "@yongi/ui";
 import type { ConfirmCard } from "@yongi/shared";
 import type { ReactNode } from "react";
 import { call } from "../../../copy/Call";
+import { common } from "../../../copy/common";
 
-type CardParts = Pick<ConfirmCard, "offer" | "lines" | "notes" | "shareable">;
+type CardParts = Pick<ConfirmCard, "offer" | "lines" | "notes" | "shareable"> & Partial<Pick<ConfirmCard, "train" | "mockNote">>;
 
 /** 판 밖에 그리는 메모: 환불 전화 확인(말해도 되는 것이 있는 카드)의 방패 아닌 줄은 아이콘 없이, 종 아이콘 줄(RefundDone)은 종과 ink 13 */
 const isOutsideNote = (card: CardParts, note: ConfirmCard["notes"][number]): boolean =>
@@ -17,6 +18,12 @@ const isOutsideNote = (card: CardParts, note: ConfirmCard["notes"][number]): boo
  */
 export function cardBody(card: CardParts, extras: { toggles?: ReactNode; options?: ReactNode } = {}): ReactNode {
   const parts: ReactNode[] = [];
+  // 연습 예매 표시: 흰 판 맨 위 회색 한 줄 (서버 mockNote가 있을 때만, train.md, train-pick.md)
+  if (card.mockNote !== undefined) parts.push(<FactNote key="mock" icon="info" tone="muted" size={12} text={card.mockNote} />);
+  if (card.train) {
+    parts.push(<TrainLeg key="train" size="lg" dep={card.train.dep} arr={card.train.arr} trainType={card.train.trainType} depLabel={common.trainDep} arrLabel={common.trainArr} />);
+    if (card.lines.length > 0 && card.lines[0]?.divider !== true) parts.push(<Divider key="train-divider" />);
+  }
   if (card.offer) {
     const { icon, title, sub, price, note } = card.offer;
     parts.push(<OfferRow key="offer" icon={icon} title={title} {...(sub !== undefined ? { sub } : {})} {...(price !== undefined ? { price } : {})} {...(note !== undefined ? { note } : {})} />);

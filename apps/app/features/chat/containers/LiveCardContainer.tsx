@@ -3,6 +3,8 @@ import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, Panel, TextButton, Tra
 import { useRouter } from "expo-router";
 import { StyleSheet, View } from "react-native";
 import { call } from "../../../copy/Call";
+import { refundHandoff } from "../../../copy/RefundHandoff";
+import { useAnnounceWhenShown } from "../../../lib/announce";
 import { common } from "../../../copy/common";
 import { fill } from "../../../lib/fill";
 import { useMe } from "../../me/hooks/use-me";
@@ -84,7 +86,8 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
   );
 
   const handoff = live.handoff;
-  const handoffNote = live.state === "handoff" && user?.yongiNameForms ? fill(call.handoffNoteTemplate, { topic: user.yongiNameForms.topic }) : undefined;
+  const handoffNote = live.state === "handoff" && user?.yongiNameForms ? fill(refundHandoff.noteTemplate, { topic: user.yongiNameForms.topic }) : undefined;
+  useAnnounceWhenShown(handoffNote); // 넘기는 중 안내는 나타날 때 한 번 읽어 준다 (refund-handoff.md)
   if (!handoff && handoffNote === undefined) return card;
   return (
     <View style={styles.column}>

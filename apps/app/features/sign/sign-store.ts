@@ -5,7 +5,9 @@ import { create } from "zustand";
 export type SignComplete =
   | { kind: "errand"; errandId: string }
   | { kind: "perms"; serviceId: ServiceId }
-  | { kind: "pause"; errandId?: string };
+  | { kind: "pause"; errandId?: string }
+  /** 계정 지우기: 체인 멈춤 서명 뒤 `DELETE /me` (delete-account.md) */
+  | { kind: "deleteAccount" };
 
 export type SignCurrent = { step: SignStep; complete: SignComplete };
 

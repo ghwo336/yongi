@@ -124,9 +124,12 @@ describe("진행 카드는 그 자리에서 바뀐다", () => {
 });
 
 describe("내 말풍선 (고르기, 끼어들기)", () => {
-  it("localSay는 서버 사건 없이 내 말풍선 하나를 마지막 eventId 뒤에 둔다", () => {
-    const state = run([ev("e1", { type: "say", messageId: "m", text: "a" }), { type: "localSay", text: "강남 화로로 해 줘" }, ev("e2", { type: "say", messageId: "n", text: "b" })]);
-    expect(state.items.map((i) => (i.kind === "user" ? "user:" + i.text : i.key))).toEqual(["e1", "user:강남 화로로 해 줘", "e2"]);
+  it("pick의 말풍선은 보내기와 같은 길: 같은 clientMessageId로 다시 누르면 하나, 닿으면 보내는 중 표시를 푼다", () => {
+    let state = run([{ type: "userSent", clientMessageId: "pick:e1:s1", text: "강남 화로로 해 줘" }, { type: "sendFailed", clientMessageId: "pick:e1:s1" }]);
+    expect(state.items[0]).toMatchObject({ kind: "user", failed: true });
+    state = run([{ type: "userSent", clientMessageId: "pick:e1:s1", text: "강남 화로로 해 줘" }, { type: "sentOk", clientMessageId: "pick:e1:s1" }], state);
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]).toMatchObject({ pending: false, failed: false });
   });
 
   it("interjected는 보낸 말풍선에 전했어요 표시, 기록으로 확정돼도 남는다", () => {

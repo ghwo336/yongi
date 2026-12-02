@@ -49,8 +49,10 @@ export type ChatAction =
   | { type: "history"; messages: ChatHistoryItem[] }
   | { type: "event"; eventId: string; event: StoredChatEvent }
   | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string; interjected?: boolean }
-  /** 고르는 줄(`pick`)을 눌러 앱이 먼저 그리는 내 말풍선 (서버에 따로 보내지 않는다. 고른 것은 answer로 간다) */
-  | { type: "localSay"; text: string }
+  /** 고르는 줄(`pick`)의 answer가 닿았다: 보내는 중 표시를 푼다 */
+  | { type: "sentOk"; clientMessageId: string }
+  /** 먼저 제안을 치웠다 ("괜찮아" 204): 그 카드를 목록에서 뺀다 */
+  | { type: "removeSuggestion"; id: string }
   /** 통화 중인 용이에게 전했다 (204): 그 말풍선 아래 "전했어요" 줄 */
   | { type: "interjected"; clientMessageId: string }
   | { type: "userSent"; clientMessageId: string; text: string }
@@ -135,17 +137,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         action.clientMessageId,
         action.interjected,
       );
-    case "localSay": {
-      const item: ChatItem = {
-        kind: "user",
-        key: "local-say:" + String(state.localSeq + 1),
-        text: action.text,
-        pending: false,
-        failed: false,
-        ...(state.lastEventId !== undefined ? { anchor: state.lastEventId } : {}),
-      };
-      return { ...state, localSeq: state.localSeq + 1, items: normalize([...state.items, item]) };
+    case "removeSuggestion": {
+      const gone = state.items.filter((item) => item.kind !== "user" && item.event.type === "suggestion" && item.event.suggestion.id === action.id);
+      if (gone.length === 0) return state;
+      return { ...state, items: state.items.filter((item) => !gone.includes(item)) };
     }
+    case "sentOk":
+      return { ...state, items: state.items.map((item) => (item.kind === "user" && item.clientMessageId === action.clientMessageId && item.eventId === undefined ? { ...item, pending: false, failed: false } : item)) };
     case "interjected":
       return {
         ...state,
@@ -227,6 +225,18 @@ function addEvent(state: ChatState, eventId: string, event: StoredChatEvent): Ch
       items[index] = same.kind === "event" ? { ...same, event, latestEventId: eventId } : { kind: "event", key: eventId, eventId, event };
       return { ...state, items: normalize(items), lastEventId: bigger(state.lastEventId, eventId) };
     }
+  }
+  // 심부름이 취소로 끝났다(예: 회차를 안 눌러 저절로 건너뜀): 그 심부름의 아직 안 쓴 카드는 지남 (서버가 정한 만료, CardStates 보드)
+  if (event.type === "errand" && event.errand.status === "cancelled") {
+    const cards = { ...state.cards };
+    for (const item of state.items) {
+      if (item.kind === "user" || !isCardEvent(item.event) || errandIdOf(item.event) !== event.errand.id) continue;
+      if (cards[item.key]?.used === true) continue;
+      cards[item.key] = { ...cards[item.key], expired: true };
+      const use = cards[item.key];
+      if (use) delete use.pressedLabel;
+    }
+    return addConfirmed({ ...state, cards }, eventId, () => ({ kind: "event", key: eventId, eventId, event }));
   }
   let base = state;
   if (isCardEvent(event)) {
