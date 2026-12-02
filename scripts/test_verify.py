@@ -470,14 +470,26 @@ class R2Test(unittest.TestCase):
 
     def test_viem_accounts_import_with_allow_marker_passes(self) -> None:
         # 목 가게 환불 서명이 쓰는 모양: import 줄 바로 위에 사유와 함께 허용
-        ok = make_repo({"apps/api/src/m.ts": "// verify-allow: R2 목 가게 환불 서명 (호재 확인)\nimport { privateKeyToAccount } from \"viem/accounts\";\n"})
+        ok = make_repo({"apps/api/src/modules/mocks/refund-sender.ts": "// verify-allow: R2 목 가게 환불 서명 (호재 확인)\nimport { privateKeyToAccount } from \"viem/accounts\";\n"})
         self.assertEqual(verify.rule_r2(ok), [])
 
     def test_allow_marker_with_reason_passes(self) -> None:
-        ok = make_repo({"apps/api/src/m.ts": "// verify-allow: R2 중고 에스크로 운영자 키 (Y-17)\nconst k = privateKeyToAccount(op);\n"})
+        ok = make_repo({"apps/api/src/modules/market/escrow-operator.ts": "// verify-allow: R2 중고 에스크로 운영자 키 (Y-17)\nconst k = privateKeyToAccount(op);\n"})
         self.assertEqual(verify.rule_r2(ok), [])
-        no_reason = make_repo({"apps/api/src/m.ts": "// verify-allow: R2\nconst k = privateKeyToAccount(op);\n"})
+        no_reason = make_repo({"apps/api/src/modules/market/escrow-operator.ts": "// verify-allow: R2\nconst k = privateKeyToAccount(op);\n"})
         self.assertEqual(len(verify.rule_r2(no_reason)), 1)
+
+    def test_allow_marker_is_not_honored_outside_the_allowed_files(self) -> None:
+        marker = "// verify-allow: R2 사유가 있어도 허용 파일이 아니면 안 된다\nconst k = privateKeyToAccount(op);\n"
+        for path in ["apps/api/src/m.ts", "apps/api/src/modules/market/market.service.ts", "apps/api/src/modules/agent/x.ts", "apps/api/src/modules/market/other-sender.ts"]:
+            self.assertEqual(len(verify.rule_r2(make_repo({path: marker}))), 1, path)
+        for path in [
+            "apps/api/src/modules/market/escrow-operator.ts",
+            "apps/api/src/modules/mocks/refund-sender.ts",
+            "apps/api/src/config/env.ts",
+            "apps/api/src/config/config.ts",
+        ]:
+            self.assertEqual(verify.rule_r2(make_repo({path: marker})), [], path)
 
 
 class R3Test(unittest.TestCase):

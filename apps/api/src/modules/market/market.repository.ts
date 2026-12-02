@@ -145,6 +145,16 @@ export class MarketRepository {
     return await this.db.select().from(deals).where(or(inArray(deals.sellerErrandId, [...errandIds]), inArray(deals.buyerErrandId, [...errandIds])));
   }
 
+  /** 에스크로와 맞춰야 하는 진행 중 거래 (열기 전 seller_agreed부터 이의까지). */
+  async openDeals(): Promise<DealRow[]> {
+    return await this.db.select().from(deals).where(inArray(deals.status, ["seller_agreed", "funded", "handed", "received", "disputed"]));
+  }
+
+  /** 접힌 거래 중 성사 조건(가격)까지 갔던 것 (늦은 결제를 찾는다). */
+  async failedDealsSince(since: Date): Promise<DealRow[]> {
+    return await this.db.select().from(deals).where(and(eq(deals.status, "failed"), sql`${deals.price} is not null`, sql`${deals.updatedAt} >= ${since}`));
+  }
+
   /** 상태가 `from` 중 하나일 때만 `patch`로 바꾼다. 한 번만 이긴다 (두 번 눌러도, 작업이 두 번 돌아도). */
   async transition(id: string, from: readonly string[], patch: Partial<typeof deals.$inferInsert>): Promise<DealRow | undefined> {
     const [row] = await this.db
@@ -169,6 +179,46 @@ export class MarketRepository {
         and d.status not in ('failed', 'released', 'refunded')
       limit 1`);
     return rows.rows.length > 0;
+  }
+
+  /** 이 짝(매물, 구하기)으로 거래를 시도한 적이 있는가 (접힌 것 포함). 접힌 짝은 다시 맞추지 않는다 (market.md "성사 실패면 다음"). */
+  async pairExists(listingId: string, wantId: string): Promise<boolean> {
+    const rows = await this.db.select({ id: deals.id }).from(deals).where(and(eq(deals.listingId, listingId), eq(deals.wantId, wantId))).limit(1);
+    return rows.length > 0;
+  }
+
+  async countDealsOfListingSince(listingId: string, since: Date): Promise<number> {
+    const r = await this.db.execute(sql`select count(*)::int as n from deals where listing_id = ${listingId} and created_at >= ${since}`);
+    return (r.rows[0] as { n: number }).n;
+  }
+
+  async countListingsSince(userId: string, since: Date): Promise<number> {
+    const r = await this.db.execute(sql`select count(*)::int as n from listings where user_id = ${userId} and created_at >= ${since}`);
+    return (r.rows[0] as { n: number }).n;
+  }
+
+  async countWantsSince(userId: string, since: Date): Promise<number> {
+    const r = await this.db.execute(sql`select count(*)::int as n from wants where user_id = ${userId} and created_at >= ${since}`);
+    return (r.rows[0] as { n: number }).n;
+  }
+
+  async countPhotosSince(userId: string, since: Date): Promise<number> {
+    const r = await this.db.execute(sql`select count(*)::int as n from market_photos where user_id = ${userId} and created_at >= ${since}`);
+    return (r.rows[0] as { n: number }).n;
+  }
+
+  /** 올린 지 오래됐는데 어떤 매물, 이의에도 붙지 않은 사진 (고아). */
+  async orphanPhotos(before: Date): Promise<PhotoRow[]> {
+    const r = await this.db.execute(sql`
+      select p.* from market_photos p
+      where p.created_at < ${before}
+        and not exists (select 1 from listings l where l.photo_ids @> to_jsonb(p.id::text))
+        and not exists (select 1 from deal_disputes d where d.photo_ids @> to_jsonb(p.id::text))`);
+    return (r.rows as Array<Record<string, unknown>>).map((x) => ({ id: x["id"] as string, userId: x["user_id"] as string, objectKey: x["object_key"] as string, w: x["w"] as number, h: x["h"] as number, createdAt: x["created_at"] as Date }));
+  }
+
+  async deletePhoto(id: string): Promise<void> {
+    await this.db.delete(marketPhotos).where(eq(marketPhotos.id, id));
   }
 
   // ---- 분쟁, 평점, 평판

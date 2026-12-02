@@ -1,5 +1,5 @@
 import { Module } from "@nestjs/common";
-import { API_ROUTES } from "@yongi/shared";
+import { API_ROUTES, AppError } from "@yongi/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startApp } from "../../../test/harness";
 import type { TestApp } from "../../../test/harness";
@@ -13,6 +13,7 @@ import { AdminService } from "./admin.service";
 describe("POST /admin/market/deals/:id/resolve", () => {
   let app: TestApp;
   const resolved: unknown[][] = [];
+  let failNext = false;
   const audits: Array<{ actor: string; action: string; target: string; detailJson: unknown }> = [];
 
   beforeAll(async () => {
@@ -22,7 +23,7 @@ describe("POST /admin/market/deals/:id/resolve", () => {
         AdminService,
         { provide: CallsService, useValue: {} },
         { provide: MocksService, useValue: {} },
-        { provide: MarketService, useValue: { resolve: async (...a: unknown[]) => void resolved.push(a) } },
+        { provide: MarketService, useValue: { resolve: async (...a: unknown[]) => { if (failNext) { failNext = false; throw new AppError("VALIDATION", "이의가 걸린 거래만 판정한다"); } resolved.push(a); } } },
         { provide: AdminRepository, useValue: { insertAudit: async (row: (typeof audits)[number]) => void audits.push(row) } },
       ],
     })
@@ -46,8 +47,17 @@ describe("POST /admin/market/deals/:id/resolve", () => {
     const res = await app.call(route.method, "/admin/market/deals/d1/resolve", { headers: admin, body: { toSeller: false, note: "사진과 달라서 환불" } });
     expect(res.status).toBe(204);
     expect(resolved).toEqual([["d1", false, "admin"]]);
-    expect(audits).toHaveLength(1);
-    expect(audits[0]).toMatchObject({ actor: "admin", action: "market.resolve", target: "d1", detailJson: { toSeller: false, note: "사진과 달라서 환불" } });
+    expect(audits.map((a) => a.action)).toEqual(["market.resolve.attempt", "market.resolve"]);
+    expect(audits[1]).toMatchObject({ actor: "admin", action: "market.resolve", target: "d1", detailJson: { toSeller: false, note: "사진과 달라서 환불" } });
+  });
+
+  it("판정이 실패해도 시도와 실패가 audit_log에 남는다 (오류 코드와 함께, 판정 사유는 그대로)", async () => {
+    const before = audits.length;
+    failNext = true;
+    const res = await app.call(route.method, "/admin/market/deals/d3/resolve", { headers: admin, body: { toSeller: true, note: "정산" } });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(audits.slice(before).map((a) => [a.action, a.target])).toEqual([["market.resolve.attempt", "d3"], ["market.resolve.failed", "d3"]]);
+    expect(audits.at(-1)?.detailJson).toMatchObject({ toSeller: true, note: "정산", code: "VALIDATION" });
   });
 
   it("사유가 없거나 방향이 없으면 400, 판정 호출은 늘지 않는다", async () => {

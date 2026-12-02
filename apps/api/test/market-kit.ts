@@ -1,9 +1,12 @@
+import { AppError } from "@yongi/shared";
 import type { ConfirmCard } from "@yongi/shared";
 import type { Hex } from "viem";
 import type { ErrandRecord } from "../src/modules/cards/errand-record";
 import { buildDealSellerCard, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "../src/modules/cards/market-cards";
 import type { CardsService } from "../src/modules/cards/cards.service";
+import { EscrowUnknownError } from "../src/modules/market/escrow-port";
 import type { EscrowCall, EscrowPort } from "../src/modules/market/escrow-port";
+import type { ChainReader } from "../src/modules/chain/chain-reader";
 import type { NotificationsService } from "../src/modules/notifications/notifications.service";
 import type { JobsService } from "../src/modules/jobs/jobs.service";
 import type { PhotoStore } from "../src/modules/market/photo-store";
@@ -73,19 +76,96 @@ export function fakeNotifications(): { notifications: NotificationsService; sent
   return { notifications, sent };
 }
 
-/** 에스크로 가짜: 호출을 기록하고 거래 해시를 돌려준다. `failNext`가 있으면 그 호출은 던진다. */
+/**
+ * 에스크로 가짜: 컨트랙트 상태 기계를 흉내 내 호출을 기록한다 (상태 0 없음, 1 Funded, 2 Shipped, 3 Received, 4 Disputed, 5 Released, 6 Refunded).
+ * `failNext`가 있으면 그 호출은 던진다. `unknownNext`가 있으면 EscrowUnknownError를 던지는데 `applied`면 체인에는 이미 올라간 것이다.
+ */
 export class FakeEscrow implements EscrowPort {
   readonly calls: EscrowCall[] = [];
+  readonly state = new Map<string, number>();
+  readonly unopenedRefunded = new Set<string>();
   failNext: Error | null = null;
+  unknownNext: { applied: boolean } | null = null;
+  /** 보낸 호출 수(실패와 알 수 없음 포함). */
+  attempts = 0;
+
+  private apply(call: EscrowCall): void {
+    const ref = call.fn === "open" ? call.terms.errandRef : call.ref;
+    const s = this.state.get(ref) ?? 0;
+    const bad = (): never => {
+      throw new AppError("INTERNAL", "에스크로 WrongState");
+    };
+    switch (call.fn) {
+      case "open":
+        if (s !== 0) bad();
+        this.state.set(ref, 1);
+        break;
+      case "markShipped":
+        if (s !== 1) bad();
+        this.state.set(ref, 2);
+        break;
+      case "markReceived":
+        if (s !== 2) bad();
+        this.state.set(ref, 3);
+        break;
+      case "dispute":
+        if (s !== 2 && s !== 3) bad();
+        this.state.set(ref, 4);
+        break;
+      case "release":
+        if (s !== 3) bad();
+        this.state.set(ref, 5);
+        break;
+      case "refundUnshipped":
+        if (s !== 1) bad();
+        this.state.set(ref, 6);
+        break;
+      case "refundUnopened":
+        if (s !== 0) bad();
+        this.unopenedRefunded.add(ref);
+        break;
+      case "resolve":
+        if (s !== 4) bad();
+        this.state.set(ref, call.toSeller ? 5 : 6);
+        break;
+    }
+  }
+
   async send(call: EscrowCall): Promise<Hex> {
+    this.attempts += 1;
     if (this.failNext !== null) {
       const e = this.failNext;
       this.failNext = null;
       throw e;
     }
+    if (this.unknownNext !== null) {
+      const u = this.unknownNext;
+      this.unknownNext = null;
+      if (u.applied) this.apply(call);
+      throw new EscrowUnknownError(call.fn);
+    }
+    this.apply(call);
     this.calls.push(call);
     return ("0x" + this.calls.length.toString(16).padStart(64, "0")) as Hex;
   }
+}
+
+export type FakePayment = { status: "none" | "paid" | "refunded"; paidAtMs: number; quoteHash: Hex };
+
+/** 체인 읽기 가짜 (ChainReader의 escrow.deal, router.payment만). */
+export function fakeChain(escrow: FakeEscrow): { chain: ChainReader; payments: Map<string, FakePayment> } {
+  const payments = new Map<string, FakePayment>();
+  const chain = {
+    escrow: { deal: async (ref: Hex) => ({ status: escrow.state.get(ref) ?? 0, seller: "0x" as Hex, amount: 0n, shipByMs: 0 }) },
+    router: {
+      payment: async (ref: Hex) => {
+        const p = payments.get(ref);
+        if (p === undefined) return { payer: "0x", serviceId: "0x", payee: "0x", amount: 0n, paidAtMs: 0, status: "none", quoteHash: "0x" };
+        return { payer: "0x", serviceId: "0x", payee: "0x", amount: 0n, paidAtMs: p.paidAtMs, status: p.status, quoteHash: p.quoteHash };
+      },
+    },
+  } as unknown as ChainReader;
+  return { chain, payments };
 }
 
 export class FakePhotoStore implements PhotoStore {

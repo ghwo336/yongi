@@ -553,9 +553,21 @@ R2_PATTERNS = [
 ]
 
 
+# `verify-allow: R2`를 받아 주는 파일. 서버가 서명하는 곳은 이 둘뿐이고(목 가게 환불 서명, 중고 에스크로 운영자),
+# 설정 파일 둘은 에스크로 운영자 키의 환경 변수 이름이 개인 키 이름 검사에 걸려서 이름만 허용한다.
+R2_ALLOW_PATHS = frozenset(
+    {
+        "apps/api/src/modules/market/escrow-operator.ts",
+        "apps/api/src/modules/mocks/refund-sender.ts",
+        "apps/api/src/config/env.ts",
+        "apps/api/src/config/config.ts",
+    }
+)
+
+
 def rule_r2(root: Path) -> List[Violation]:
-    """서버 지갑 키, 서명, 전송 함수 (CLAUDE.md 2). 서버는 읽기만 한다 (Y-04). 중고 에스크로 운영자 키(Y-17, 단계 7)는
-    그 줄에 `verify-allow: R2 사유`로만 허용한다."""
+    """서버 지갑 키, 서명, 전송 함수 (CLAUDE.md 2). 서버는 읽기만 한다 (Y-04). 중고 에스크로 운영자 키(Y-17, 단계 7)와
+    목 가게 환불 서명은 그 줄에 `verify-allow: R2 사유`로 허용하되, 표시는 R2_ALLOW_PATHS의 파일에서만 받아 준다."""
     found: List[Violation] = []
     for rel in api_source_files(root):
         text = read_text(root, rel)
@@ -565,7 +577,7 @@ def rule_r2(root: Path) -> List[Violation]:
         for i, line in enumerate(lines):
             code = line.split("//", 1)[0]
             for pattern, message in R2_PATTERNS:
-                if pattern.search(code) and not allowed(lines, i, "R2"):
+                if pattern.search(code) and not (rel in R2_ALLOW_PATHS and allowed(lines, i, "R2")):
                     found.append(("R2", rel, i + 1, message))
                     break
     return found

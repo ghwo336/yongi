@@ -9,7 +9,7 @@ import { MARKET_ESCROW_ABI } from "../chain/abi";
  */
 export type EscrowCall =
   | { fn: "open"; terms: MarketTerms }
-  | { fn: "markShipped" | "markReceived" | "dispute" | "release" | "refundUnshipped"; ref: Hex }
+  | { fn: "markShipped" | "markReceived" | "dispute" | "release" | "refundUnshipped" | "refundUnopened"; ref: Hex }
   | { fn: "resolve"; ref: Hex; toSeller: boolean };
 
 export function encodeEscrowCall(call: EscrowCall): Hex {
@@ -24,6 +24,17 @@ export function encodeEscrowCall(call: EscrowCall): Hex {
       return encodeFunctionData({ abi: MARKET_ESCROW_ABI, functionName: "resolve", args: [call.ref, call.toSeller] });
     default:
       return encodeFunctionData({ abi: MARKET_ESCROW_ABI, functionName: call.fn, args: [call.ref] });
+  }
+}
+
+/**
+ * 보냈는지 알 수 없다 (영수증을 기다리다 시간이 지났거나, 보내는 도중 연결이 끊겼다). 거래가 체인에 올라갔을 수도 있다.
+ * 받은 쪽은 DB를 바꾸지도, 같은 호출을 다시 보내지도 않고 체인 상태를 다시 읽어 맞춘다 (market.reconcile).
+ */
+export class EscrowUnknownError extends Error {
+  constructor(readonly fn: string, readonly txHash?: string) {
+    super("에스크로 " + fn + " 결과를 알 수 없다 (체인을 다시 읽어 맞춘다)");
+    this.name = "EscrowUnknownError";
   }
 }
 

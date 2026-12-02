@@ -6,9 +6,9 @@ import type { ChatEvent, DealStatus, DealView, ErrandEvent, ListingView, MarketT
 import type { Hex } from "viem";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
-import { decryptText, encryptText } from "../../common/crypto";
+import { decryptText, encryptText, keyedHash } from "../../common/crypto";
 import { EVENTS } from "../../common/events";
-import type { AccountDeletedEvent, ErrandChangedEvent } from "../../common/events";
+import type { AccountDeletedEvent, ErrandChangedEvent, PeerTurnEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
@@ -20,11 +20,13 @@ import { ErrandsService } from "../errands/errands.service";
 import { JobsService } from "../jobs/jobs.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import type { NotificationKind } from "../notifications/notification-kinds";
+import { MASKED } from "../peer/filter-line";
 import { PeerService } from "../peer/peer.service";
 import { UsersService } from "../users/users.service";
-import { ESCROW_PORT } from "./escrow-port";
+import { ESCROW_PORT, EscrowUnknownError } from "./escrow-port";
 import type { EscrowCall, EscrowPort } from "./escrow-port";
-import { PUSH, SYSTEM_LINES } from "./market-copy";
+import { PUSH } from "./market-copy";
+import { mentionsAmount } from "./amount-mentions";
 import { priceFor } from "./market-pricing";
 import { listingHash, marketQuoteHash } from "./market-terms";
 import { MarketRepository } from "./market.repository";
@@ -40,16 +42,41 @@ export const JOBS = {
   shipBy: "deal.shipBy",
   autoReceive: "deal.autoReceive",
   release: "deal.release",
+  refundUnopened: "deal.refundUnopened",
+  reconcile: "market.reconcile",
+  photoCleanup: "market.photoCleanup",
 } as const;
 
 const HOUR = 3_600_000;
+const DAY_MS = 24 * HOUR;
+/** 한계 가격이 새어 가린 줄 (peer 거르기와 같은 글). */
+const MASKED_LINE = MASKED;
 export const CONFIRM_WINDOW_MS = 2 * HOUR; // 판매자 확인 2시간, 구매자 결제 2시간 (market.md)
 export const SHIP_GRACE_MS = HOUR; // 건넬 기한 = 약속 시각 + 1시간
 export const AUTO_RECEIVE_MS = HOUR; // 건넸어 뒤 1시간 동안 구매자가 아무것도 안 누르면 받음
 export const HOLD_MS = 3 * 24 * HOUR; // 받은 뒤 3일 이의 기간
 export const MEET_REMIND_MS = 30 * 60_000; // 약속 30분 전 푸시
-const MAX_SHIP_AHEAD_MS = 30 * 24 * HOUR; // 에스크로 open이 받는 shipBy 상한 (30일)
+/** 에스크로를 열 때 건넬 기한이 이만큼은 남아 있어야 한다 (모자라면 열지 않고 접는다). */
+export const FUND_MARGIN_MS = 30 * 60_000;
+/** 약속 시각은 지금부터 이 뒤여야 한다: 판매자 확인 2시간 + 구매자 결제 2시간이 다 지나도 건넬 기한(약속 + 1시간)이 남게. */
+export const MIN_LEAD_MS = 2 * CONFIRM_WINDOW_MS + SHIP_GRACE_MS;
+/** 열지 않은 결제를 구매자에게 돌릴 수 있게 되는 때 (escrow.md refundUnopened: 결제 7일 뒤). */
+export const REFUND_UNOPENED_AFTER_MS = 7 * 24 * HOUR;
+const RECENT_FAILED_MS = 9 * 24 * HOUR; // 접힌 거래의 늦은 결제를 이 기간 동안 찾는다
+const MAX_SHIP_AHEAD_MS = 30 * 24 * HOUR;
+/** 거래 상태의 순서: 체인(에스크로) 상태 숫자와 같다 (0 열기 전, 1 Funded, 2 Shipped, 3 Received, 4 Disputed, 5 Released, 6 Refunded). */
+const RANK: Readonly<Record<string, number>> = { seller_agreed: 0, funded: 1, handed: 2, received: 3, disputed: 4, released: 5, refunded: 6 }; // 에스크로 open이 받는 shipBy 상한 (30일)
 const MAX_PHOTOS = 10;
+/** 하루에 새로 만들 수 있는 매물, 구하기 수 (한계 가격을 바꿔 가며 떠보는 길을 좁힌다, Q-43). */
+export const MAX_DRAFTS_PER_DAY = 10;
+/** 한 매물이 하루에 시도할 수 있는 거래 수. */
+export const MAX_DEALS_PER_LISTING_PER_DAY = 5;
+/** 한 사람이 한 시간에 올릴 수 있는 사진 수. */
+export const MAX_PHOTOS_PER_HOUR = 30;
+/** 올린 지 이 시간이 지나도 어디에도 안 붙은 사진은 지운다. */
+export const ORPHAN_PHOTO_AFTER_MS = 24 * 3_600_000;
+/** 가격 상한: 에스크로 금액은 uint128이다. 1조원(10^30 aokrw)이면 충분하다. */
+export const MAX_PRICE_AOKRW = 10n ** 30n;
 const PHOTO_URL_TTL_SEC = 300;
 
 type Side = "seller" | "buyer";
@@ -58,7 +85,8 @@ type Ctx = { deal: DealRow; listing: ListingRow; want: WantRow; seller: ErrandRe
 export type ListingDraftInput = { title: string; body: string; photoIds: string[]; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slots: string[]; category: string };
 export type WantDraftInput = { summary: string; conditions: string[]; ceilingAokrw: bigint; area: string; category: string };
 
-const sealKey = (config: AppConfig): string => "market-limit:" + config.phoneEncKey;
+/** 한계 가격을 봉하는 키: 서버 비밀에서 쓰임 이름으로 따로 뽑는다 (HMAC 도메인 분리, 다른 암호화 값과 키가 겹치지 않는다). */
+const sealKey = (config: AppConfig): string => keyedHash(config.phoneEncKey, "market-limit", "seal");
 const tokens = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2);
 
 /**
@@ -104,6 +132,9 @@ export class MarketService implements OnModuleInit {
     this.jobs.register(JOBS.shipBy, async (p: { dealId: string }) => this.onShipBy(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.autoReceive, async (p: { dealId: string }) => this.onAutoReceive(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.release, async (p: { dealId: string }) => this.onRelease(p.dealId), { retryLimit: 0 });
+    this.jobs.register(JOBS.refundUnopened, async (p: { dealId: string }) => this.onRefundUnopened(p.dealId), { retryLimit: 0 });
+    this.jobs.register(JOBS.reconcile, async () => this.runReconcile(), { cron: "*/5 * * * *" });
+    this.jobs.register(JOBS.photoCleanup, async () => void (await this.cleanOrphanPhotos()), { cron: "17 * * * *" });
   }
 
   // ============================================================ 평판, 보기
@@ -176,7 +207,7 @@ export class MarketService implements OnModuleInit {
     const mine = await this.repo.wantsOfUser(userId);
     for (const w of mine) {
       const deal = await this.repo.dealsOfErrands([w.errandId]);
-      if (deal.some((d) => d.listingId === listingId)) return true;
+      if (deal.some((d) => d.listingId === listingId && d.status !== "failed" && d.status !== "refunded")) return true;
     }
     return false;
   }
@@ -229,11 +260,12 @@ export class MarketService implements OnModuleInit {
       this.logger.error("사진 저장소 설정 없음: PHOTO_STORE_ENDPOINT, PHOTO_STORE_BUCKET, PHOTO_STORE_ACCESS_KEY, PHOTO_STORE_SECRET_KEY");
       throw new AppError("INTERNAL", "사진 저장소 설정이 없다 (PHOTO_STORE_*)");
     }
+    if ((await this.repo.countPhotosSince(userId, new Date(this.clock.nowMs() - HOUR))) >= MAX_PHOTOS_PER_HOUR) throw new AppError("MARKET_PHOTO_INVALID", "한 시간에 올릴 수 있는 사진 수를 넘었다");
     const clean = cleanPhoto(file);
     const id = uuidv7();
     const objectKey = "market/" + userId + "/" + id + (clean.type === "jpeg" ? ".jpg" : ".png");
     await this.photos.put(objectKey, clean.bytes, clean.contentType);
-    await this.repo.insertPhoto({ id, userId, objectKey, w: clean.width, h: clean.height });
+    await this.repo.insertPhoto({ id, userId, objectKey, w: clean.width, h: clean.height, createdAt: new Date(this.clock.nowMs()) });
     return { id, url: this.photos.signedUrl(objectKey, PHOTO_URL_TTL_SEC, this.clock.nowMs()), w: clean.width, h: clean.height };
   }
 
@@ -243,6 +275,16 @@ export class MarketService implements OnModuleInit {
     if (new Set(ids).size !== ids.length) throw new AppError("MARKET_PHOTO_INVALID", "같은 사진이 두 번 있다");
     const rows = await this.repo.photosByIds(ids);
     if (rows.length !== ids.length || rows.some((r) => r.userId !== userId)) throw new AppError("MARKET_PHOTO_INVALID", "내가 올린 사진이 아니다");
+  }
+
+  /** 올린 지 오래됐는데 어느 매물, 이의에도 안 붙은 사진을 저장소와 DB에서 지운다 (올리다 만 초안의 찌꺼기). 지운 수를 돌려준다. */
+  async cleanOrphanPhotos(): Promise<number> {
+    const orphans = await this.repo.orphanPhotos(new Date(this.clock.nowMs() - ORPHAN_PHOTO_AFTER_MS));
+    for (const p of orphans) {
+      if (this.photos !== null) await this.photos.delete(p.objectKey);
+      await this.repo.deletePhoto(p.id);
+    }
+    return orphans.length;
   }
 
   // ============================================================ 초안, 열기, 내리기 (에이전트 도구와 errand-actions가 부른다)
@@ -260,12 +302,26 @@ export class MarketService implements OnModuleInit {
     return BigInt(decryptText(sealKey(this.config), sealed));
   }
 
+  /** 상대 사람과 상대 용이(LLM)에게 보여 줄 글에 연락처, 링크, 계좌가 없어야 한다. 있으면 초안을 받지 않는다. */
+  private assertNoContact(fields: readonly string[]): void {
+    if (fields.some((f) => this.peer.filterLine(f).filtered)) throw new AppError("VALIDATION", "전화번호, 링크, 계좌, 메신저 아이디는 글에 넣을 수 없다");
+  }
+
+  /** 만날 시각은 날짜 글(ISO-8601)만 받는다 (자유 글에 연락처를 숨기지 못하게). */
+  private assertSlots(slots: readonly string[]): void {
+    if (slots.some((s) => s.length > 40 || !Number.isFinite(Date.parse(s)))) throw new AppError("VALIDATION", "만날 시각은 날짜 글이어야 한다");
+  }
+
   async createListingDraft(userId: string, errandId: string, input: ListingDraftInput): Promise<ListingRow> {
     const errand = await this.mustErrand(errandId);
     if (errand.userId !== userId || errand.kind !== "sell") throw new AppError("FORBIDDEN", "내 판매 심부름이 아니다");
     if (input.title.trim() === "") throw new AppError("VALIDATION", "제목이 비었다");
     if (input.priceShownAokrw <= 0n || input.floorAokrw <= 0n) throw new AppError("VALIDATION", "가격은 0보다 커야 한다");
     if (input.floorAokrw > input.priceShownAokrw) throw new AppError("VALIDATION", "최저가가 보여 줄 가격보다 높다");
+    if (input.priceShownAokrw > MAX_PRICE_AOKRW) throw new AppError("VALIDATION", "가격이 너무 크다");
+    this.assertNoContact([input.title, input.body, input.area, input.category]);
+    this.assertSlots(input.slots);
+    if ((await this.repo.countListingsSince(userId, new Date(this.clock.nowMs() - DAY_MS))) >= MAX_DRAFTS_PER_DAY) throw new AppError("VALIDATION", "하루에 올릴 수 있는 매물 수를 넘었다");
     await this.assertOwnPhotos(userId, input.photoIds, 1);
     return await this.repo.insertListing({
       id: uuidv7(),
@@ -280,6 +336,7 @@ export class MarketService implements OnModuleInit {
       slotsJson: input.slots,
       category: input.category.trim(),
       status: "draft",
+      createdAt: new Date(this.clock.nowMs()),
     });
   }
 
@@ -288,6 +345,9 @@ export class MarketService implements OnModuleInit {
     if (errand.userId !== userId || errand.kind !== "buy") throw new AppError("FORBIDDEN", "내 구매 심부름이 아니다");
     if (input.summary.trim() === "") throw new AppError("VALIDATION", "찾는 것이 비었다");
     if (input.ceilingAokrw <= 0n) throw new AppError("VALIDATION", "최고가는 0보다 커야 한다");
+    if (input.ceilingAokrw > MAX_PRICE_AOKRW) throw new AppError("VALIDATION", "가격이 너무 크다");
+    this.assertNoContact([input.summary, ...input.conditions, input.area, input.category]);
+    if ((await this.repo.countWantsSince(userId, new Date(this.clock.nowMs() - DAY_MS))) >= MAX_DRAFTS_PER_DAY) throw new AppError("VALIDATION", "하루에 걸 수 있는 구하기 수를 넘었다");
     return await this.repo.insertWant({
       id: uuidv7(),
       userId,
@@ -298,6 +358,7 @@ export class MarketService implements OnModuleInit {
       area: input.area.trim(),
       category: input.category.trim(),
       status: "draft",
+      createdAt: new Date(this.clock.nowMs()),
     });
   }
 
@@ -390,6 +451,12 @@ export class MarketService implements OnModuleInit {
     const l = await this.repo.listing(listingId);
     if (l === undefined || l.userId !== userId) throw new AppError("NOT_FOUND", "매물이 없다");
     if (l.status !== "draft" && l.status !== "listed") throw new AppError("MARKET_LISTING_CLOSED", "지금은 고칠 수 없다");
+    // 열린 뒤에는 가격(공개 가격, 최저가)을 고치지 못한다: 값을 바꿔 가며 상대 한계를 떠보는 길을 막는다. 바꾸려면 내리고 새로 올린다.
+    if (l.status === "listed" && (patch.priceShown !== undefined || patch.floor !== undefined)) throw new AppError("VALIDATION", "열린 매물은 가격을 고칠 수 없다. 내리고 새로 올려 달라");
+    if (patch.priceShown !== undefined && (patch.priceShown <= 0n || patch.priceShown > MAX_PRICE_AOKRW)) throw new AppError("VALIDATION", "가격이 맞지 않는다");
+    if (patch.floor !== undefined && patch.floor <= 0n) throw new AppError("VALIDATION", "최저가는 0보다 커야 한다");
+    this.assertNoContact([patch.title, patch.body, patch.area].filter((x): x is string => x !== undefined));
+    if (patch.slots !== undefined) this.assertSlots(patch.slots);
     const price = patch.priceShown ?? l.priceShown;
     const floor = patch.floor ?? this.unseal(l.floorEnc);
     if (floor > price) throw new AppError("VALIDATION", "최저가가 보여 줄 가격보다 높다");
@@ -419,6 +486,9 @@ export class MarketService implements OnModuleInit {
         if (listing.userId === want.userId) continue;
         if (!this.fits(want, listing, wantTokens)) continue;
         if (await this.peer.isBlocked(want.userId, listing.userId)) continue;
+        // 한 번 시도한 짝(접힌 것 포함)은 다시 맞추지 않는다. 한 매물이 하루에 시도하는 거래 수도 제한한다.
+        if (await this.repo.pairExists(listing.id, want.id)) continue;
+        if ((await this.repo.countDealsOfListingSince(listing.id, new Date(this.clock.nowMs() - DAY_MS))) >= MAX_DEALS_PER_LISTING_PER_DAY) continue;
         if (await this.createDeal(listing, want)) {
           made += 1;
           break;
@@ -446,7 +516,7 @@ export class MarketService implements OnModuleInit {
       return false;
     }
     const dealId = uuidv7();
-    const inserted = await this.repo.insertDeal({ id: dealId, listingId: listing.id, wantId: want.id, sellerErrandId: listing.errandId, buyerErrandId: want.errandId, status: "matched" });
+    const inserted = await this.repo.insertDeal({ id: dealId, listingId: listing.id, wantId: want.id, sellerErrandId: listing.errandId, buyerErrandId: want.errandId, status: "matched", createdAt: new Date(this.clock.nowMs()) });
     if (!inserted) {
       await this.repo.setListingStatus(listing.id, ["matched"], "listed");
       await this.repo.setWantStatus(want.id, ["matched"], "wanting");
@@ -455,20 +525,37 @@ export class MarketService implements OnModuleInit {
     await this.apply(listing.errandId, { type: "progressed", source: "server", substep: "matched" });
     await this.apply(want.errandId, { type: "progressed", source: "server", substep: "matched" });
     const thread = await this.peer.openThread({ template: "market", refId: dealId, errandIds: [listing.errandId, want.errandId] });
-    // 구매자 용이가 조건에서 나온 질문을 한다. 판매자 쪽 차례는 peer.turn 사건으로 agent가 연다.
-    const conditions = want.conditionsJson as string[];
-    const questions = conditions.length === 0 ? [listing.title + " 아직 있나요?"] : conditions.map((c) => c + " 맞나요?");
-    for (const q of questions) await this.peer.say(thread.id, { errandId: want.errandId, role: "yongi" }, q);
+    // 질문은 서버가 짓지 않는다: 구매자 용이(agent)의 차례를 peer.turn 사건으로 열면 구매자 용이가 조건으로 물어 `ask`로 적는다.
+    this.events.emit(EVENTS.peerTurn, { threadId: thread.id, template: "market", refId: dealId, toErrandId: want.errandId } satisfies PeerTurnEvent);
     await this.propose(dealId);
     return true;
   }
 
-  /** 판매자 쪽 용이의 답 (agent 도구). 상대 한계 가격은 이 길로 지나가지 않는다. */
-  async answer(dealId: string, text: string): Promise<{ text: string; filtered: boolean }> {
+  /**
+   * 용이끼리 말에 자기 쪽 한계 가격(최저가, 최고가)이 그대로 나오면 줄을 가린다. 용이가 실수로 말하지 못하게 서버가 마지막으로 거른다.
+   * 한계 가격 두 값을 다 보는 것은 priceFor와 이 검사뿐이다.
+   */
+  private async sayChecked(dealId: string, side: Side, text: string): Promise<{ text: string; filtered: boolean }> {
     const ctx = await this.ctx(await this.mustDeal(dealId));
     const thread = await this.peer.threadByRef("market", dealId);
     if (thread === undefined) throw new AppError("NOT_FOUND", "이야기가 없다");
-    return await this.peer.say(thread.id, { errandId: ctx.seller.id, role: "yongi" }, text);
+    const leaks = mentionsAmount(text, this.unseal(ctx.listing.floorEnc)) || mentionsAmount(text, this.unseal(ctx.want.ceilingEnc));
+    if (leaks) {
+      this.logger.warn("용이 말에 한계 가격이 나와 가렸다 deal=" + dealId);
+      const masked = await this.peer.say(thread.id, { errandId: side === "seller" ? ctx.seller.id : ctx.buyer.id, role: "yongi" }, MASKED_LINE);
+      return { text: masked.text, filtered: true };
+    }
+    return await this.peer.say(thread.id, { errandId: side === "seller" ? ctx.seller.id : ctx.buyer.id, role: "yongi" }, text);
+  }
+
+  /** 구매자 쪽 용이의 질문 (agent 도구). 걸러서 적고, 판매자 쪽 차례를 연다. */
+  async ask(dealId: string, text: string): Promise<{ text: string; filtered: boolean }> {
+    return await this.sayChecked(dealId, "buyer", text);
+  }
+
+  /** 판매자 쪽 용이의 답 (agent 도구). 상대 한계 가격은 이 길로 지나가지 않는다. */
+  async answer(dealId: string, text: string): Promise<{ text: string; filtered: boolean }> {
+    return await this.sayChecked(dealId, "seller", text);
   }
 
   /** 판매자 용이가 모르는 질문을 판매자에게 한 번 묻는다 (푸시). */
@@ -484,15 +571,13 @@ export class MarketService implements OnModuleInit {
     const floor = this.unseal(ctx.listing.floorEnc);
     const ceiling = this.unseal(ctx.want.ceilingEnc);
     const result = priceFor(floor, ceiling, ctx.listing.priceShown);
-    if (!result.overlap) return await this.failDeal(ctx, ["matched"], SYSTEM_LINES.priceMismatch, PUSH.failedPrice);
+    if (!result.overlap) return await this.failDeal(ctx, ["matched"], PUSH.failedPrice);
     const meetAt = this.pickSlot(ctx.listing.slotsJson as string[]);
-    if (meetAt === null) return await this.failDeal(ctx, ["matched"], SYSTEM_LINES.noSlot, PUSH.failedTime);
+    if (meetAt === null) return await this.failDeal(ctx, ["matched"], PUSH.failedTime);
     const shipBy = new Date(meetAt.getTime() + SHIP_GRACE_MS);
-    if (shipBy.getTime() > this.clock.nowMs() + MAX_SHIP_AHEAD_MS) return await this.failDeal(ctx, ["matched"], SYSTEM_LINES.noSlot, PUSH.failedTime);
+    if (shipBy.getTime() > this.clock.nowMs() + MAX_SHIP_AHEAD_MS) return await this.failDeal(ctx, ["matched"], PUSH.failedTime);
     const moved = await this.repo.transition(dealId, ["matched"], { status: "proposed", price: result.price, meetAt, place: ctx.listing.area, shipBy });
     if (moved === undefined) return;
-    const thread = await this.peer.threadByRef("market", dealId);
-    if (thread !== undefined) await this.peer.say(thread.id, { errandId: null, role: "system" }, SYSTEM_LINES.matched, { turn: false });
     await this.apply(ctx.seller.id, { type: "card_issued", source: "server" });
     const seller = await this.mustErrand(ctx.seller.id);
     const peerSummary = await this.peerSummary(ctx.buyer.userId);
@@ -510,9 +595,9 @@ export class MarketService implements OnModuleInit {
     await this.jobs.enqueue(JOBS.confirmTimeout, "deal:" + dealId + ":seller", { dealId, stage: "seller" }, new Date(this.clock.nowMs() + CONFIRM_WINDOW_MS));
   }
 
-  /** 판매자가 가진 만날 시각 중 지금부터 1시간 뒤 이후 가장 이른 것 (ISO-8601 문자열). */
+  /** 판매자가 가진 만날 시각 중 지금부터 5시간(확인 2시간 + 결제 2시간 + 건넬 말미 1시간) 뒤 이후 가장 이른 것 (ISO-8601 문자열). */
   private pickSlot(slots: readonly string[]): Date | null {
-    const earliest = this.clock.nowMs() + HOUR;
+    const earliest = this.clock.nowMs() + MIN_LEAD_MS;
     const times = slots.map((s) => Date.parse(s)).filter((t) => Number.isFinite(t) && t >= earliest).sort((a, b) => a - b);
     const first = times[0];
     return first === undefined ? null : new Date(first);
@@ -567,17 +652,15 @@ export class MarketService implements OnModuleInit {
     const deal = (await this.repo.dealBySellerErrand(errandId)) ?? (await this.repo.dealByBuyerErrand(errandId));
     if (deal === undefined) return;
     if (!["proposed", "seller_agreed"].includes(deal.status)) return;
-    await this.failDeal(await this.ctx(deal), ["proposed", "seller_agreed"], null, PUSH.failedExpired);
+    await this.failDeal(await this.ctx(deal), ["proposed", "seller_agreed"], PUSH.failedExpired);
   }
 
-  /** 거래를 접고(failed) 양쪽 매물, 구하기, 심부름을 다시 연다. `line`이 있으면 이야기에 시스템 줄을 남긴다. */
-  private async failDeal(ctx: Ctx, from: readonly string[], line: string | null, push: { title: string; body: string }): Promise<void> {
+  /** 거래를 접고(failed) 양쪽 매물, 구하기, 심부름을 다시 연다. */
+  private async failDeal(ctx: Ctx, from: readonly string[], push: string): Promise<void> {
     const moved = await this.repo.transition(ctx.deal.id, from, { status: "failed" });
     if (moved === undefined) return;
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "listed");
     await this.repo.setWantStatus(ctx.want.id, ["matched"], "wanting");
-    const thread = await this.peer.threadByRef("market", ctx.deal.id);
-    if (thread !== undefined && line !== null) await this.peer.say(thread.id, { errandId: null, role: "system" }, line, { turn: false });
     await this.apply(ctx.seller.id, { type: "market_reopened", source: "server" });
     await this.apply(ctx.buyer.id, { type: "market_reopened", source: "server" });
     const kind: NotificationKind = "deal_failed";
@@ -591,7 +674,7 @@ export class MarketService implements OnModuleInit {
     if (deal === undefined) return;
     const waiting = stage === "seller" ? "proposed" : "seller_agreed";
     if (deal.status !== waiting) return;
-    await this.failDeal(await this.ctx(deal), [waiting], SYSTEM_LINES.expired, PUSH.failedExpired);
+    await this.failDeal(await this.ctx(deal), [waiting], PUSH.failedExpired);
   }
 
   private async termsOf(ctx: Ctx): Promise<MarketTerms> {
@@ -607,52 +690,217 @@ export class MarketService implements OnModuleInit {
     };
   }
 
-  // ============================================================ 결제 뒤: 에스크로 열기
-  /** 구매자 결제가 판정되어 심부름이 `paid`가 되면 에스크로를 연다 (errand.changed). */
+  // ============================================================ 체인이 원본: 맞추기, 결제 뒤 열기
+  private alert(message: string): void {
+    this.logger.error("운영 알림: " + message);
+  }
+
+  private async escrowStatus(ctx: Ctx): Promise<number> {
+    return (await this.chain.escrow.deal(errandRefToBytes32(ctx.buyer.id))).status;
+  }
+
+  /**
+   * 에스크로 호출을 보낸다. 확실히 올라갔으면 sent, 알 수 없으면 unknown(같은 호출을 다시 보내지 않고 체인을 다시 읽는 reconcile을 건다),
+   * 체인이 이름 있는 오류로 거절했으면 던진다. 호출은 운영자 계정 하나의 줄(EscrowOperator)로 차례대로 나간다.
+   */
+  private async sendCall(ctx: Ctx, call: EscrowCall): Promise<{ result: "sent"; hash: Hex } | { result: "unknown" }> {
+    try {
+      return { result: "sent", hash: await this.send(call) };
+    } catch (error) {
+      if (!(error instanceof EscrowUnknownError)) throw error;
+      this.alert("에스크로 " + call.fn + " 결과를 알 수 없다 deal=" + ctx.deal.id + " (체인을 다시 읽어 맞춘다)");
+      await this.jobs.enqueue(JOBS.reconcile, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(this.clock.nowMs() + 60_000));
+      return { result: "unknown" };
+    }
+  }
+
+  /**
+   * DB를 체인에 맞춘다. 체인이 앞서 있으면(호출은 올라갔는데 DB를 못 옮김) DB가 따라가고 운영 알림을 남긴다.
+   * DB가 앞서 있으면(체인에 없는 상태) 알림만 남기고 건드리지 않는다. 사용자 동작과 기한 작업은 먼저 이것을 부른다.
+   */
+  async align(dealId: string): Promise<DealRow> {
+    const deal = await this.mustDeal(dealId);
+    const db = RANK[deal.status];
+    if (db === undefined) return deal;
+    const ctx = await this.ctx(deal);
+    const chain = await this.escrowStatus(ctx);
+    if (chain === db) return deal;
+    if (chain < db) {
+      this.alert("DB가 체인보다 앞서 있다 deal=" + dealId + " db=" + deal.status + " chain=" + String(chain));
+      return deal;
+    }
+    this.alert("체인이 DB보다 앞서 있어 DB를 맞춘다 deal=" + dealId + " db=" + deal.status + " chain=" + String(chain));
+    await this.catchUp(ctx, chain);
+    return await this.mustDeal(dealId);
+  }
+
+  private async catchUp(ctx: Ctx, chain: number): Promise<void> {
+    for (let guard = 0; guard < 8; guard += 1) {
+      const deal = await this.mustDeal(ctx.deal.id);
+      const rank = RANK[deal.status];
+      if (rank === undefined || rank >= chain) return;
+      const c: Ctx = { ...ctx, deal };
+      switch (deal.status) {
+        case "seller_agreed":
+          await this.settleFunded(c, null);
+          break;
+        case "funded":
+          if (chain === 6) await this.settleRefunded(c, true, PUSH.refundedNoShow);
+          else await this.settleHanded(c);
+          break;
+        case "handed":
+          if (chain === 4 || chain === 6) await this.settleDisputed(c, "other", "체인 기록에 맞춤", []);
+          else await this.settleReceived(c, null);
+          break;
+        case "received":
+          if (chain === 5) await this.finishReleased(c, ["received"], PUSH.released);
+          else await this.settleDisputed(c, "other", "체인 기록에 맞춤", []);
+          break;
+        case "disputed":
+          if (chain === 5) await this.finishReleased(c, ["disputed"], PUSH.settledResolved);
+          else await this.settleRefunded(c, false, PUSH.refundedResolved);
+          break;
+        default:
+          return;
+      }
+    }
+  }
+
+  /** 구매자 결제가 판정되어 심부름이 `paid`가 되면 에스크로를 연다 (errand.changed). 접힌 거래에 들어온 결제는 환불 길로 보낸다. */
   @OnEvent(EVENTS.errandChanged)
   async onErrandChanged(event: ErrandChangedEvent): Promise<void> {
     if (event.eventType !== "paid") return;
     try {
       const deal = await this.repo.dealByBuyerErrand(event.errandId);
-      if (deal === undefined || deal.status !== "seller_agreed") return;
-      await this.fund(deal.id);
+      if (deal === undefined) return;
+      if (deal.status === "seller_agreed") await this.fund(deal.id);
+      else if (deal.status === "failed") await this.handleLatePayment(await this.ctx(deal));
     } catch (error) {
-      this.logger.error("에스크로 열기 실패 (운영 알림): " + (error instanceof Error ? error.message : String(error)));
+      this.alert("결제 뒤 처리 실패 errand=" + event.errandId + ": " + (error instanceof Error ? error.message : String(error)));
     }
   }
 
+  /**
+   * 에스크로 열기. 체인이 이미 열렸으면 호출하지 않고 DB만 맞춘다. 건넬 기한이 너무 가까우면 열지 않고 거래를 접고 환불 길로 보낸다.
+   * 열기가 실패하면 오류를 올리고 reconcile이 다시 시도한다 (닫힌 반복 없이 5분 간격).
+   */
   async fund(dealId: string): Promise<void> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
-    if (ctx.deal.status !== "seller_agreed") return;
-    const terms = await this.termsOf(ctx);
-    const txHash = await this.send({ fn: "open", terms });
-    const moved = await this.repo.transition(dealId, ["seller_agreed"], { status: "funded", escrowTx: txHash });
+    const deal = await this.align(dealId);
+    if (deal.status !== "seller_agreed") return;
+    const ctx = await this.ctx(deal);
+    if (deal.shipBy === null || deal.shipBy.getTime() < this.clock.nowMs() + FUND_MARGIN_MS) {
+      await this.failPaid(ctx);
+      return;
+    }
+    const sent = await this.sendCall(ctx, { fn: "open", terms: await this.termsOf(ctx) });
+    if (sent.result === "unknown") return;
+    await this.settleFunded(ctx, sent.hash);
+  }
+
+  private async settleFunded(ctx: Ctx, txHash: Hex | null): Promise<void> {
+    const moved = await this.repo.transition(ctx.deal.id, ["seller_agreed"], { status: "funded", escrowTx: txHash });
     if (moved === undefined) return;
     await this.apply(ctx.seller.id, { type: "progressed", source: "server", substep: "handoff" });
     await this.apply(ctx.buyer.id, { type: "progressed", source: "server", substep: "handoff" });
     const meetAt = (moved.meetAt as Date).getTime();
-    await this.jobs.enqueue(JOBS.remind, "deal:" + dealId, { dealId }, new Date(Math.max(this.clock.nowMs(), meetAt - MEET_REMIND_MS)));
-    await this.jobs.enqueue(JOBS.shipBy, "deal:" + dealId, { dealId }, new Date((moved.shipBy as Date).getTime() + 1000));
+    await this.jobs.enqueue(JOBS.remind, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(Math.max(this.clock.nowMs(), meetAt - MEET_REMIND_MS)));
+    await this.jobs.enqueue(JOBS.shipBy, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date((moved.shipBy as Date).getTime() + 1000));
+  }
+
+  /** 결제는 됐는데 안전하게 열 수 없다(건넬 기한이 가깝거나 지났다): 거래를 접고 판매자 매물은 다시 열고, 돈은 열지 않은 결제 환불 길로. */
+  private async failPaid(ctx: Ctx): Promise<void> {
+    const moved = await this.repo.transition(ctx.deal.id, ["seller_agreed"], { status: "failed" });
+    if (moved === undefined) return;
+    this.alert("결제 뒤 건넬 기한이 가까워 열지 않고 접는다 deal=" + ctx.deal.id);
+    await this.repo.setListingStatus(ctx.listing.id, ["matched"], "listed");
+    await this.repo.setWantStatus(ctx.want.id, ["matched"], "withdrawn");
+    await this.apply(ctx.seller.id, { type: "market_reopened", source: "server" });
+    await this.handleLatePayment(await this.ctx(moved));
+  }
+
+  /**
+   * 접힌 거래에 결제가 들어왔다(결제는 조건 해시로 이 거래 것임을 확인). 열지 않은 돈은 결제 7일 뒤 누구나 구매자에게 돌려보낼 수 있다
+   * (escrow.md refundUnopened): 그 시각에 환불 작업을 건다. 운영 알림을 남긴다.
+   */
+  private async handleLatePayment(ctx: Ctx): Promise<void> {
+    if (ctx.deal.price === null || ctx.deal.shipBy === null) return;
+    const ref = errandRefToBytes32(ctx.buyer.id);
+    const payment = await this.chain.router.payment(ref);
+    if (payment.status !== "paid") return;
+    if (payment.quoteHash.toLowerCase() !== marketQuoteHash(await this.termsOf(ctx)).toLowerCase()) return;
+    if ((await this.chain.escrow.deal(ref)).status !== 0) return;
+    this.alert("접힌 거래에 결제가 들어왔다 deal=" + ctx.deal.id + ": 열지 않은 돈을 결제 7일 뒤 구매자에게 돌려보낸다");
+    await this.jobs.enqueue(JOBS.refundUnopened, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(payment.paidAtMs + REFUND_UNOPENED_AFTER_MS + 60_000));
+  }
+
+  private async onRefundUnopened(dealId: string): Promise<void> {
+    const deal = await this.repo.deal(dealId);
+    if (deal === undefined || deal.status !== "failed") return;
+    const ctx = await this.ctx(deal);
+    const ref = errandRefToBytes32(ctx.buyer.id);
+    const payment = await this.chain.router.payment(ref);
+    if (payment.status !== "paid" || (await this.chain.escrow.deal(ref)).status !== 0) return;
+    if (this.clock.nowMs() <= payment.paidAtMs + REFUND_UNOPENED_AFTER_MS) return; // 아직 이르다: reconcile이 다시 건다
+    const sent = await this.sendCall(ctx, { fn: "refundUnopened", ref });
+    if (sent.result === "sent") this.alert("열지 않은 돈을 구매자에게 돌려보냈다 deal=" + dealId);
+  }
+
+  /** 주기 작업: 열린 거래를 체인에 맞추고 기한이 지난 일을 마저 한다 (실패한 자동 받음, 정산, 노쇼 환불, 못 연 에스크로). 접힌 거래의 늦은 결제도 찾는다. */
+  async runReconcile(): Promise<void> {
+    for (const deal of await this.repo.openDeals()) {
+      try {
+        await this.sweepDeal(deal.id);
+      } catch (error) {
+        this.alert("맞추기 실패 deal=" + deal.id + ": " + (error instanceof Error ? error.message : String(error)));
+      }
+    }
+    for (const deal of await this.repo.failedDealsSince(new Date(this.clock.nowMs() - RECENT_FAILED_MS))) {
+      try {
+        await this.handleLatePayment(await this.ctx(deal));
+      } catch (error) {
+        this.alert("늦은 결제 확인 실패 deal=" + deal.id + ": " + (error instanceof Error ? error.message : String(error)));
+      }
+    }
+  }
+
+  private async sweepDeal(dealId: string): Promise<void> {
+    const deal = await this.align(dealId);
+    const now = this.clock.nowMs();
+    if (deal.status === "seller_agreed") {
+      const buyer = await this.errands.find(deal.buyerErrandId);
+      if (buyer !== null && buyer.status === "waiting_external") await this.fund(dealId); // 결제가 끝났는데 아직 못 열었다
+    } else if (deal.status === "funded" && deal.shipBy !== null && now > deal.shipBy.getTime()) {
+      await this.onShipBy(dealId);
+    } else if (deal.status === "handed" && deal.handedAt !== null && now >= deal.handedAt.getTime() + AUTO_RECEIVE_MS) {
+      await this.onAutoReceive(dealId);
+    } else if (deal.status === "received" && deal.holdEndsAt !== null && now >= deal.holdEndsAt.getTime()) {
+      await this.onRelease(dealId);
+    }
   }
 
   // ============================================================ 건넸어, 받았어, 이의
   async handed(userId: string, dealId: string): Promise<DealView> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const ctx = await this.ctx(await this.align(dealId));
     if (ctx.seller.userId !== userId) throw new AppError("FORBIDDEN", "판매자만 누를 수 있다");
     if (ctx.deal.status === "handed") return await this.dealView(userId, ctx.deal);
     if (ctx.deal.status !== "funded") throw new AppError("MARKET_DEAL_EXPIRED", "지금은 건넸어를 누를 수 없다");
-    await this.send({ fn: "markShipped", ref: errandRefToBytes32(ctx.buyer.id) });
-    const moved = await this.repo.transition(dealId, ["funded"], { status: "handed", handedAt: new Date(this.clock.nowMs()) });
-    if (moved === undefined) return await this.dealView(userId, await this.mustDeal(dealId));
-    await this.push(ctx.buyer.userId, "deal_handed", "deal:" + dealId + ":handed", PUSH.handed, ctx.buyer.id);
-    await this.jobs.enqueue(JOBS.autoReceive, "deal:" + dealId, { dealId }, new Date(this.clock.nowMs() + AUTO_RECEIVE_MS));
-    // "못 받았어"가 먼저 와 있었으면 건넸어 직후 이의로 이어진다
-    if (moved.notReceivedAt !== null) await this.openDispute(await this.ctx(moved), "other", "못 받았어요", []);
+    const sent = await this.sendCall(ctx, { fn: "markShipped", ref: errandRefToBytes32(ctx.buyer.id) });
+    if (sent.result === "sent") await this.settleHanded(ctx);
     return await this.dealView(userId, await this.mustDeal(dealId));
   }
 
+  private async settleHanded(ctx: Ctx): Promise<void> {
+    const now = this.clock.nowMs();
+    const moved = await this.repo.transition(ctx.deal.id, ["funded"], { status: "handed", handedAt: new Date(now) });
+    if (moved === undefined) return;
+    await this.push(ctx.buyer.userId, "deal_handed", "deal:" + ctx.deal.id + ":handed", PUSH.handed, ctx.buyer.id);
+    await this.jobs.enqueue(JOBS.autoReceive, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(now + AUTO_RECEIVE_MS));
+    // "못 받았어"가 먼저 와 있었으면 건넸어 직후 이의로 이어진다
+    if (moved.notReceivedAt !== null) await this.openDispute({ ...ctx, deal: moved }, "other", "못 받았어요", []);
+  }
+
   async received(userId: string, dealId: string): Promise<DealView> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const ctx = await this.ctx(await this.align(dealId));
     if (ctx.buyer.userId !== userId) throw new AppError("FORBIDDEN", "구매자만 누를 수 있다");
     await this.markReceived(ctx, userId);
     return await this.dealView(userId, await this.mustDeal(dealId));
@@ -661,7 +909,11 @@ export class MarketService implements OnModuleInit {
   private async markReceived(ctx: Ctx, actor: string | null): Promise<void> {
     if (ctx.deal.status === "received") return;
     if (ctx.deal.status !== "handed") throw new AppError("MARKET_DEAL_EXPIRED", "지금은 받았어를 누를 수 없다");
-    await this.send({ fn: "markReceived", ref: errandRefToBytes32(ctx.buyer.id) });
+    const sent = await this.sendCall(ctx, { fn: "markReceived", ref: errandRefToBytes32(ctx.buyer.id) });
+    if (sent.result === "sent") await this.settleReceived(ctx, actor);
+  }
+
+  private async settleReceived(ctx: Ctx, actor: string | null): Promise<void> {
     const now = this.clock.nowMs();
     const moved = await this.repo.transition(ctx.deal.id, ["handed"], { status: "received", receivedAt: new Date(now), holdEndsAt: new Date(now + HOLD_MS) });
     if (moved === undefined) return;
@@ -672,7 +924,7 @@ export class MarketService implements OnModuleInit {
 
   /** "못 받았어": 건넸어 뒤면 바로 이의, 건넸어 전이면 표시만 해 두고 건넸어 직후 이의로 잇는다. */
   async notReceived(userId: string, dealId: string): Promise<DealView> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const ctx = await this.ctx(await this.align(dealId));
     if (ctx.buyer.userId !== userId) throw new AppError("FORBIDDEN", "구매자만 누를 수 있다");
     if (ctx.deal.status === "funded") {
       if (ctx.deal.notReceivedAt === null) await this.repo.setDeal(dealId, { notReceivedAt: new Date(this.clock.nowMs()) });
@@ -685,7 +937,7 @@ export class MarketService implements OnModuleInit {
   }
 
   async dispute(userId: string, dealId: string, body: { reason: "not_as_described" | "broken" | "missing_parts" | "other"; note?: string; photoIds?: string[] }): Promise<DealView> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const ctx = await this.ctx(await this.align(dealId));
     if (ctx.buyer.userId !== userId) throw new AppError("FORBIDDEN", "구매자만 이의를 걸 수 있다");
     if (ctx.deal.status === "disputed") return await this.dealView(userId, ctx.deal);
     if (ctx.deal.status !== "handed" && ctx.deal.status !== "received") throw new AppError("MARKET_DISPUTE_CLOSED", "지금은 이의를 걸 수 없다");
@@ -699,7 +951,11 @@ export class MarketService implements OnModuleInit {
   }
 
   private async openDispute(ctx: Ctx, reason: string, note: string | null, photoIds: string[]): Promise<void> {
-    await this.send({ fn: "dispute", ref: errandRefToBytes32(ctx.buyer.id) });
+    const sent = await this.sendCall(ctx, { fn: "dispute", ref: errandRefToBytes32(ctx.buyer.id) });
+    if (sent.result === "sent") await this.settleDisputed(ctx, reason, note, photoIds);
+  }
+
+  private async settleDisputed(ctx: Ctx, reason: string, note: string | null, photoIds: string[]): Promise<void> {
     const moved = await this.repo.transition(ctx.deal.id, ["handed", "received"], { status: "disputed" });
     if (moved === undefined) return;
     await this.repo.insertDispute({ dealId: ctx.deal.id, reason, note, photoIds });
@@ -725,36 +981,40 @@ export class MarketService implements OnModuleInit {
     await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + dealId + ":soon:buyer", PUSH.meetSoon, ctx.buyer.id);
   }
 
-  /** 건넬 기한(약속 + 1시간)이 지났는데 건넸어가 없다: 누구나 부를 수 있는 환불 → 구매자에게 돌아가고 판매자는 노쇼. */
+  /** 건넬 기한(약속 + 1시간)이 지났는데 건넸어가 없다: 누구나 부르는 환불 → 구매자에게 돌아가고 판매자는 노쇼. 구매자 구하기는 다시 열지 않는다. */
   private async onShipBy(dealId: string): Promise<void> {
-    const deal = await this.repo.deal(dealId);
-    if (deal === undefined || deal.status !== "funded" || deal.shipBy === null || this.clock.nowMs() <= deal.shipBy.getTime()) return;
+    const deal = await this.align(dealId);
+    if (deal.status !== "funded" || deal.shipBy === null || this.clock.nowMs() <= deal.shipBy.getTime()) return;
     const ctx = await this.ctx(deal);
-    await this.send({ fn: "refundUnshipped", ref: errandRefToBytes32(ctx.buyer.id) });
-    const moved = await this.repo.transition(dealId, ["funded"], { status: "refunded", noShow: true });
+    const sent = await this.sendCall(ctx, { fn: "refundUnshipped", ref: errandRefToBytes32(ctx.buyer.id) });
+    if (sent.result === "sent") await this.settleRefunded(ctx, true, PUSH.refundedNoShow);
+  }
+
+  private async settleRefunded(ctx: Ctx, noShow: boolean, push: string): Promise<void> {
+    const moved = await this.repo.transition(ctx.deal.id, ["funded", "disputed"], { status: "refunded", noShow });
     if (moved === undefined) return;
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "withdrawn");
-    await this.repo.setWantStatus(ctx.want.id, ["matched"], "wanting");
+    // 구매자 구하기는 다시 열지 않는다 (구매자 심부름은 환불 확정 뒤 cancelled, market.md). 환불 확정은 인덱서가 체인 로그로 판정한다.
+    await this.repo.setWantStatus(ctx.want.id, ["matched"], "withdrawn");
     await this.apply(ctx.seller.id, { type: "market_closed", source: "job" });
-    // 구매자 심부름의 환불 확정(refunded)은 인덱서가 체인 로그로 판정한다 (체인이 원본)
-    await this.push(ctx.buyer.userId, "deal_refunded", "deal:" + dealId + ":refunded", PUSH.refundedNoShow, ctx.buyer.id);
+    await this.push(ctx.buyer.userId, "deal_refunded", "deal:" + ctx.deal.id + ":refunded", push, ctx.buyer.id);
   }
 
   private async onAutoReceive(dealId: string): Promise<void> {
-    const deal = await this.repo.deal(dealId);
-    if (deal === undefined || deal.status !== "handed") return;
+    const deal = await this.align(dealId);
+    if (deal.status !== "handed") return;
     await this.markReceived(await this.ctx(deal), null);
   }
 
   private async onRelease(dealId: string): Promise<void> {
-    const deal = await this.repo.deal(dealId);
-    if (deal === undefined || deal.status !== "received" || deal.holdEndsAt === null || this.clock.nowMs() < deal.holdEndsAt.getTime()) return;
+    const deal = await this.align(dealId);
+    if (deal.status !== "received" || deal.holdEndsAt === null || this.clock.nowMs() < deal.holdEndsAt.getTime()) return;
     const ctx = await this.ctx(deal);
-    await this.send({ fn: "release", ref: errandRefToBytes32(ctx.buyer.id) });
-    await this.finishReleased(ctx, ["received"], PUSH.released);
+    const sent = await this.sendCall(ctx, { fn: "release", ref: errandRefToBytes32(ctx.buyer.id) });
+    if (sent.result === "sent") await this.finishReleased(ctx, ["received"], PUSH.released);
   }
 
-  private async finishReleased(ctx: Ctx, from: readonly string[], push: { title: string; body: string }): Promise<void> {
+  private async finishReleased(ctx: Ctx, from: readonly string[], push: string): Promise<void> {
     const moved = await this.repo.transition(ctx.deal.id, from, { status: "released" });
     if (moved === undefined) return;
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "sold");
@@ -767,21 +1027,13 @@ export class MarketService implements OnModuleInit {
 
   /** 운영자 판정 (admin 경로). 방향만 고른다: 판매자에게 정산 또는 구매자에게 환불. 금액 나누기 없음. */
   async resolve(dealId: string, toSeller: boolean, resolvedBy: string): Promise<void> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const ctx = await this.ctx(await this.align(dealId));
     if (ctx.deal.status !== "disputed") throw new AppError("VALIDATION", "이의가 걸린 거래만 판정한다");
-    await this.send({ fn: "resolve", ref: errandRefToBytes32(ctx.buyer.id), toSeller });
+    const sent = await this.sendCall(ctx, { fn: "resolve", ref: errandRefToBytes32(ctx.buyer.id), toSeller });
+    if (sent.result === "unknown") throw new AppError("INTERNAL", "판정 결과를 아직 알 수 없다. 잠시 뒤 거래를 다시 확인해 달라");
     await this.repo.resolveDispute(dealId, toSeller ? "seller" : "buyer", resolvedBy);
-    if (toSeller) {
-      await this.finishReleased(ctx, ["disputed"], PUSH.settledResolved);
-      return;
-    }
-    const moved = await this.repo.transition(dealId, ["disputed"], { status: "refunded" });
-    if (moved === undefined) return;
-    await this.repo.setListingStatus(ctx.listing.id, ["matched"], "withdrawn");
-    await this.repo.setWantStatus(ctx.want.id, ["matched"], "wanting");
-    await this.apply(ctx.seller.id, { type: "market_closed", source: "server" });
-    await this.push(ctx.buyer.userId, "deal_refunded", "deal:" + dealId + ":refunded", PUSH.refundedResolved, ctx.buyer.id);
-    await this.push(ctx.seller.userId, "deal_disputed", "deal:" + dealId + ":resolved", PUSH.refundedResolved, ctx.seller.id);
+    if (toSeller) await this.finishReleased(ctx, ["disputed"], PUSH.settledResolved);
+    else await this.settleRefunded(ctx, false, PUSH.refundedResolved);
   }
 
   // ============================================================ 안쪽
@@ -815,9 +1067,11 @@ export class MarketService implements OnModuleInit {
     this.events.emit(EVENTS.chatPublish, { userId, event });
   }
 
-  private async push(userId: string, kind: NotificationKind, key: string, text: { title: string; body: string }, errandId: string): Promise<void> {
+  private async push(userId: string, kind: NotificationKind, key: string, body: string, errandId: string): Promise<void> {
     try {
-      await this.notifications.send(userId, kind, key, { title: text.title, body: text.body, deepLink: "errands/" + errandId });
+      // 제목은 받는 사람의 용이 이름 (글을 새로 짓지 않는다)
+      const title = (await this.users.getMe(userId)).user.yongiName ?? "용이";
+      await this.notifications.send(userId, kind, key, { title, body, deepLink: "errands/" + errandId });
     } catch (error) {
       this.logger.warn("푸시 실패 " + kind + ": " + (error instanceof Error ? error.message : String(error)));
     }

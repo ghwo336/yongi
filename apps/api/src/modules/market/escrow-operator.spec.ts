@@ -9,6 +9,7 @@ import { mockRpc, revertError } from "../../../test/mock-rpc";
 import { MARKET_ESCROW_ABI } from "../chain/abi";
 import type { ChainSettings } from "../chain/chain.tokens";
 import { EscrowOperator } from "./escrow-operator";
+import { EscrowUnknownError } from "./escrow-port";
 import { encodeEscrowCall } from "./escrow-port";
 import type { EscrowCall } from "./escrow-port";
 
@@ -24,12 +25,13 @@ const ALL_CALLS: EscrowCall[] = [
   { fn: "dispute", ref: REF },
   { fn: "release", ref: REF },
   { fn: "refundUnshipped", ref: REF },
+  { fn: "refundUnopened", ref: REF },
   { fn: "resolve", ref: REF, toSeller: true },
   { fn: "resolve", ref: REF, toSeller: false },
 ];
 
 /** 서명한 거래를 받아 적는 가짜 노드. */
-function node(overrides: Record<string, () => unknown> = {}) {
+function node(overrides: Record<string, (params: unknown[]) => unknown> = {}) {
   const raws: Hex[] = [];
   const calls: Array<{ method: string; params: unknown[] }> = [];
   const transport = mockRpc(
@@ -59,7 +61,7 @@ describe("EscrowOperator (서버의 유일한 체인 전송)", () => {
   const key = generatePrivateKey(); // 시험 안에서만 만든 일회용 키
   const operatorAddress = privateKeyToAddress(key);
 
-  it("일곱 가지 호출 모두: 설정한 에스크로 주소로만, 에스크로 함수 데이터만, 운영자 키로 서명해 보낸다", async () => {
+  it("여덟 가지 호출 모두: 설정한 에스크로 주소로만, 에스크로 함수 데이터만, 운영자 키로 서명해 보낸다", async () => {
     for (const call of ALL_CALLS) {
       const n = node();
       const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
@@ -108,6 +110,59 @@ describe("EscrowOperator (서버의 유일한 체인 전송)", () => {
     });
     const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
     await expect(op.send({ fn: "release", ref: REF })).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("release") });
+  });
+});
+
+describe("EscrowOperator: 줄 세우기와 알 수 없음", () => {
+  const key = generatePrivateKey();
+
+  it("동시에 보내도 한 줄로 차례대로 나간다 (nonce가 겹치지 않는다)", async () => {
+    const nonces: number[] = [];
+    const n = node({
+      eth_getTransactionCount: () => "0x" + nonces.length.toString(16),
+      eth_sendRawTransaction: (p: unknown[]) => {
+        nonces.push(Number(parseTransaction(p[0] as Hex).nonce));
+        return keccak256(p[0] as Hex);
+      },
+    });
+    const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
+    await Promise.all([op.send({ fn: "markShipped", ref: REF }), op.send({ fn: "markReceived", ref: REF }), op.send({ fn: "release", ref: REF })]);
+    expect(nonces).toEqual([0, 1, 2]);
+  });
+
+  it("앞 호출이 실패해도 다음 호출은 이어서 나간다", async () => {
+    const data = encodeErrorResult({ abi: MARKET_ESCROW_ABI, errorName: "WrongState" });
+    const disputeData = encodeEscrowCall({ fn: "dispute", ref: REF });
+    const n = node({
+      eth_estimateGas: (p) => {
+        if ((p[0] as { data?: string }).data === disputeData) throw revertError(data);
+        return "0x30000";
+      },
+    });
+    const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
+    const results = await Promise.allSettled([op.send({ fn: "dispute", ref: REF }), op.send({ fn: "release", ref: REF })]);
+    expect(results[0]?.status).toBe("rejected");
+    expect(results[1]?.status).toBe("fulfilled");
+  });
+
+  it("영수증을 못 받고 시간이 지나면 EscrowUnknownError (다시 보내지 않는다)", async () => {
+    const previous = EscrowOperator.receiptTimeoutMs;
+    EscrowOperator.receiptTimeoutMs = 80;
+    try {
+      const n = node({ eth_getTransactionReceipt: () => null });
+      const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
+      const error = await op.send({ fn: "release", ref: REF }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(EscrowUnknownError);
+      expect(n.raws).toHaveLength(1); // 한 번만 보냈다
+    } finally {
+      EscrowOperator.receiptTimeoutMs = previous;
+    }
+  });
+
+  it("체인 오류 이름이 없는 연결 오류는 확실한 실패가 아니라 알 수 없음이다", async () => {
+    const n = node({ eth_estimateGas: () => { throw new Error("socket hang up"); } });
+    const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
+    await expect(op.send({ fn: "release", ref: REF })).rejects.toBeInstanceOf(EscrowUnknownError);
   });
 });
 

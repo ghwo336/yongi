@@ -3,7 +3,7 @@ import type { Address, ServiceId } from "@yongi/shared";
 import { AppError, onchainServiceId } from "@yongi/shared";
 import type { AbiEvent, Hex, Log, PublicClient, TransactionReceipt } from "viem";
 import { decodeEventLog, decodeAbiParameters, defineChain, createPublicClient, TransactionReceiptNotFoundError } from "viem";
-import { EAS_ABI, ERRAND_ROUTER_ABI, IDENTITY_REGISTRY_ABI, REGISTERED_EVENT } from "./abi";
+import { EAS_ABI, ERRAND_ROUTER_ABI, IDENTITY_REGISTRY_ABI, MARKET_ESCROW_ABI, REGISTERED_EVENT } from "./abi";
 import { decodeChainError } from "./decode-chain-error";
 import type { DecodedChainError } from "./decode-chain-error";
 import { CHAIN_SETTINGS, CHAIN_TRANSPORT } from "./chain.tokens";
@@ -123,6 +123,26 @@ export class ChainReader {
       throw e;
     }
   }
+
+  /** 중고 에스크로 주소 (배포 결과 파일). 없으면 설정 없음 오류. */
+  marketEscrowAddress(): Address {
+    const address = this.settings.marketEscrow;
+    if (address === undefined) throw new AppError("INTERNAL", "에스크로 배포 주소가 없다 (배포 결과 파일)");
+    return address;
+  }
+
+  /** MarketEscrow 읽기. 상태 숫자: 0 없음, 1 Funded, 2 Shipped, 3 Received, 4 Disputed, 5 Released, 6 Refunded (escrow.md). */
+  readonly escrow = {
+    deal: async (errandRef: Hex): Promise<{ status: number; seller: Address; amount: bigint; shipByMs: number }> => {
+      const [seller, amount, shipBy, , , status] = await this.client.readContract({
+        address: this.marketEscrowAddress(),
+        abi: MARKET_ESCROW_ABI,
+        functionName: "deals",
+        args: [errandRef],
+      });
+      return { status, seller, amount, shipByMs: secToMs(shipBy) };
+    },
+  };
 
   readonly router = {
     serviceStatus: async (wallet: Address, serviceId: ServiceId): Promise<RouterServiceStatus> => {
