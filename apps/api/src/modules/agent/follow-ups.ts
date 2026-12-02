@@ -76,9 +76,18 @@ export class AgentFollowUps {
   async onPeerTurn(event: PeerTurnEvent): Promise<void> {
     if (event.template !== "market") return;
     const errand = await this.deps.errands.find(event.toErrandId);
-    if (errand === null || errand.kind !== "sell") return;
+    if (errand === null || (errand.kind !== "sell" && errand.kind !== "buy")) return;
     try {
-      for await (const _ of this.agent.runTurn(errand.userId, { kind: "peer_turn", threadId: event.threadId, dealId: event.refId }, [])) void _;
+      if (errand.kind === "sell") {
+        for await (const _ of this.agent.runTurn(errand.userId, { kind: "peer_turn", side: "seller", threadId: event.threadId, dealId: event.refId }, [])) void _;
+        return;
+      }
+      // 구매자 용이의 차례: 모델이 쓴 질문 글 하나를 market.ask로 적는다 (거르기를 거친다, 구매자의 최고가는 이 길에 없다).
+      // 허용 목록에 구매자 쪽 도구가 없어 도구가 아니라 이 처리기가 적는다 (모델 글만 쓴다)
+      let question = "";
+      for await (const e of this.agent.runTurn(errand.userId, { kind: "peer_turn", side: "buyer", threadId: event.threadId, dealId: event.refId }, [])) if (e.type === "token") question += e.text;
+      const trimmed = question.replace(/\s+/g, " ").trim().slice(0, 300);
+      if (trimmed !== "") await this.deps.market.ask(event.refId, trimmed);
     } catch (e) {
       this.logger.warn("판매자 용이의 차례를 돌리지 못했다 thread=" + event.threadId + " " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
     }

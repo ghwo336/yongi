@@ -212,6 +212,18 @@ export class MarketService implements OnModuleInit {
     return false;
   }
 
+  /**
+   * 사용자가 직접 올렸고 아직 어느 매물에도 쓰지 않은 사진 id (올린 순서). agent가 매물 초안의 사진을 모델이 준 id가 아니라 이 목록에서만 고르게 한다.
+   * 내린(withdrawn) 매물의 사진은 다시 쓸 수 있다.
+   */
+  async unusedPhotoIds(userId: string): Promise<string[]> {
+    const used = new Set((await this.repo.listingsOfUser(userId)).filter((l) => l.status !== "withdrawn").flatMap((l) => l.photoIds as string[]));
+    return (await this.repo.photosOfUser(userId))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((p) => p.id)
+      .filter((id) => !used.has(id));
+  }
+
   async mine(userId: string): Promise<{ listings: ListingView[]; wants: WantView[]; deals: DealView[] }> {
     const ls = await this.repo.listingsOfUser(userId);
     const ws = await this.repo.wantsOfUser(userId);

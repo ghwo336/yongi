@@ -148,6 +148,19 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       await expect(w.market.uploadPhoto(w.sellerUser, Buffer.from("not an image"))).rejects.toMatchObject({ code: "MARKET_PHOTO_INVALID" });
     });
 
+    it("unusedPhotoIds: 내가 올렸고 아직 매물에 안 쓴 사진만 올린 순서로 (남의 사진, 쓴 사진은 빠지고, 내린 매물의 사진은 다시 쓸 수 있다)", async () => {
+      const w = await makeWorld({ open: false });
+      const second = await w.market.uploadPhoto(w.sellerUser, jpegWithGps());
+      const theirs = await w.market.uploadPhoto(w.buyerUser, jpegWithGps());
+      // 만든 매물 초안이 첫 사진을 쓴다
+      expect(await w.market.unusedPhotoIds(w.sellerUser)).toEqual([second.id]);
+      expect(await w.market.unusedPhotoIds(w.buyerUser)).toEqual([theirs.id]);
+      await w.market.withdrawListing(w.sellerUser, w.listing.id);
+      expect(await w.market.unusedPhotoIds(w.sellerUser)).toEqual([w.photo?.id, second.id]);
+      // 이 시험이 올린 어디에도 안 붙은 사진은 지운다 (다른 시험의 고아 사진 정리 숫자를 흔들지 않게)
+      await t.pool.query("delete from market_photos where id = any($1)", [[second.id, theirs.id]]);
+    });
+
     it("초안 검사: 최저가가 공개 가격보다 높거나, 사진이 없거나, 남의 사진이면 거절", async () => {
       const w = await makeWorld({ open: false });
       const e2 = await insertErrand(t.db, w.sellerUser, { kind: "sell", status: "awaiting_confirm" });

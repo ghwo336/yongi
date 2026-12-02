@@ -82,7 +82,10 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     }),
     draftCard: vi.fn(),
     answer: vi.fn(async (_deal: string, t: string) => ({ text: t, filtered: false })),
+    ask: vi.fn(async (_deal: string, t: string) => ({ text: t, filtered: false })),
     getDeal: vi.fn(),
+    mine: vi.fn(),
+    unusedPhotoIds: vi.fn(async () => ["p1"]),
   };
 
   beforeAll(async () => {
@@ -118,7 +121,10 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     drafts.listing.length = 0;
     drafts.want.length = 0;
     market.answer.mockClear();
+    market.ask.mockClear();
     market.getDeal.mockReset();
+    market.mine.mockReset();
+    market.unusedPhotoIds.mockReset().mockResolvedValue(["p1"]);
     await t.pool.query("delete from consents where user_id = $1", [userId]);
     await t.pool.query("delete from errand_events where errand_id in (select id from errands where user_id = $1)", [userId]);
     await t.pool.query("delete from errands where user_id = $1", [userId]);
@@ -155,6 +161,23 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     expect(results(llm2)[0]).toContain("LIMIT_ABOVE_PRICE");
   });
 
+  it("draft_listing 사진: 사용자가 올린 아직 안 쓴 사진에서만 고른다. 모델이 준 모르는 id는 버리고, 안 주면 올린 사진을 쓴다. 쓸 사진이 없으면 사진을 올려 달라고 한다", async () => {
+    market.unusedPhotoIds.mockResolvedValue(["p1", "p2"]);
+    const llm = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, photoIds: ["p2", "남의-사진", "지어낸-id"] }), done], [text("초안이에용"), done]] }]);
+    await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "아이폰 팔아 줘. 8만 원 밑으로는 안 팔아" }, []));
+    expect(market.createListingDraft).toHaveBeenLastCalledWith(userId, expect.any(String), expect.objectContaining({ photoIds: ["p2"] }));
+    const noIds = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, photoIds: undefined }), done], [text("ok"), done]] }]);
+    await drain(service(noIds as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "아이폰 팔아 줘. 8만 원 밑으로는 안 팔아" }, []));
+    expect(market.createListingDraft).toHaveBeenLastCalledWith(userId, expect.any(String), expect.objectContaining({ photoIds: ["p1", "p2"] }));
+    market.unusedPhotoIds.mockResolvedValue([]);
+    market.createListingDraft.mockClear();
+    const none = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, photoIds: ["p1"] }), done], [text("사진을 올려 주세용"), done]] }]);
+    const out = await drain(service(none as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "아이폰 팔아 줘. 8만 원 밑으로는 안 팔아" }, []));
+    expect(cardsOf(out)).toHaveLength(0);
+    expect(results(none)[0]).toContain("NEEDS_PHOTO");
+    expect(market.createListingDraft).not.toHaveBeenCalled();
+  });
+
   it("draft_want: 최고가도 사용자 말에서만 읽는다", async () => {
     const llm = new RecordedLlmProvider([{ when: /구해 줘/, steps: [[call("1", "draft_want", { title: "아이폰 13", body: "256GB", area: "강남역", ceilingWon: "999999" }), done], [text("걸어 둘까용"), done]] }]);
     const [card] = cardsOf(await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "아이폰 13 구해 줘. 9만 원까지만 살게" }, [])));
@@ -180,6 +203,61 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     const { rows } = await t.pool.query("select kind, status, amount::text from errands where id = $1", [card?.errandId]);
     expect(rows).toEqual([{ kind: "subscription_charge", status: "awaiting_confirm", amount: wonToAokrw(4_500n).toString() }]);
     expect(results(llm)[1]).toContain("MISSING_PARAMS");
+  });
+
+  describe("용이끼리 차례 (구매자 용이)", () => {
+    const buyDeal = (lines: { from: "mine" | "theirs" | "system"; text: string }[]) => ({
+      role: "buyer",
+      listing: { title: "아이폰 13", body: "상태 좋아요", priceShown: wonToAokrw(100_000n).toString(), area: "강남역", slots: ["평일 저녁"] },
+      lines,
+    });
+    let buyErrand: string;
+    let sellErrand: string;
+    beforeEach(async () => {
+      buyErrand = (await errands.create({ userId, kind: "buy", source: "server" })).id;
+      sellErrand = (await errands.create({ userId, kind: "sell", source: "server" })).id;
+      market.mine.mockResolvedValue({ listings: [], deals: [], wants: [{ id: "w1", errandId: buyErrand, summary: "아이폰 13", conditions: ["256GB", "배터리 90% 이상"], area: "강남역", status: "matched" }] });
+    });
+    const followUps = (llm: RecordedLlmProvider) => new AgentFollowUps({ get deps(): ToolDeps { return deps; } } as never, service(llm as unknown as LlmProvider), events);
+
+    it("매칭 직후 구매자 용이의 차례: 도구 없이 질문 글 하나를 쓰고 market.ask로 적는다. 입력에는 구하는 조건과 매물 공개 정보만 있고 최고가는 없다", async () => {
+      market.getDeal.mockResolvedValue(buyDeal([{ from: "system", text: "매칭됐어요" }]));
+      const llm = new RecordedLlmProvider([{ when: /질문을 써 줘/, chunks: [text("배터리 효율이 90% 이상인가요?"), done] }]);
+      await followUps(llm).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: buyErrand });
+      expect(llm.requests[0]?.tools).toEqual([]);
+      expect(llm.requests[0]?.system).toContain("배터리 90% 이상");
+      expect(llm.requests[0]?.system).toContain("아이폰 13");
+      expect(llm.requests[0]?.system).not.toMatch(/최고가는 [0-9]|9만|90,?000/);
+      expect(market.ask).toHaveBeenCalledWith("deal-1", "배터리 효율이 90% 이상인가요?");
+    });
+
+    it("한 번만 묻는다: 내가 이미 말한 이야기, 판매자 쪽 차례, 중고 아닌 이야기는 모델도 market.ask도 안 부른다. 모델 글이 비면 적지 않는다", async () => {
+      const idle = new RecordedLlmProvider([]);
+      market.getDeal.mockResolvedValue(buyDeal([{ from: "mine", text: "질문했어요" }, { from: "theirs", text: "답이에요" }]));
+      await followUps(idle).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: buyErrand });
+      await followUps(idle).onPeerTurn({ threadId: "th-1", template: "other", refId: "deal-1", toErrandId: buyErrand });
+      expect(idle.requests).toHaveLength(0);
+      expect(market.ask).not.toHaveBeenCalled();
+      market.getDeal.mockResolvedValue(buyDeal([{ from: "system", text: "매칭됐어요" }]));
+      const empty = new RecordedLlmProvider([{ when: /질문을 써 줘/, chunks: [done] }]);
+      await followUps(empty).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: buyErrand });
+      expect(market.ask).not.toHaveBeenCalled();
+      // 판매자 쪽 차례는 판매자 길 (peer_answer)로 간다: market.ask가 아니다
+      market.getDeal.mockResolvedValue({ ...buyDeal([{ from: "theirs", text: "질문" }]), role: "seller" });
+      const seller = new RecordedLlmProvider([{ when: /질문/, steps: [[call("1", "peer_answer", { threadId: "th-1", text: "답" }), done], [done]] }]);
+      await followUps(seller).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: sellErrand });
+      expect(market.ask).not.toHaveBeenCalled();
+      expect(market.answer).toHaveBeenCalledWith("deal-1", "답");
+    });
+
+    it("모델이 도구를 부르려 해도(도구가 없다) 아무 일도 일어나지 않는다: 글만 쓴다", async () => {
+      market.getDeal.mockResolvedValue(buyDeal([{ from: "system", text: "매칭됐어요" }]));
+      const llm = new RecordedLlmProvider([{ when: /질문을 써 줘/, steps: [[call("1", "draft_errand", { kind: "order", serviceId: "order-mock", offerRef: "x" }), done], [text("상태는 어때요?"), done]] }]);
+      await followUps(llm).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: buyErrand });
+      expect((llm.requests.at(-1)?.messages ?? []).filter((m) => m.role === "tool")[0]?.content).toContain("UNKNOWN_TOOL");
+      expect(market.ask).toHaveBeenCalledWith("deal-1", "상태는 어때요?");
+      expect((await t.pool.query("select 1 from errands where user_id = $1 and kind = 'order'", [userId])).rowCount).toBe(0);
+    });
   });
 
   describe("용이끼리 차례 (판매자 용이)", () => {
