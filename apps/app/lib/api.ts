@@ -14,7 +14,7 @@ export type PlainRoute = RouteDef & { response: { status: 200; schema: z.ZodType
 type Params<R> = R extends { params: infer P extends z.ZodType } ? { params: z.infer<P> } : unknown;
 type Query<R> = R extends { query: infer Q extends z.ZodType } ? { query?: z.infer<Q> } : unknown;
 type Body<R> = R extends { body: infer B extends z.ZodType } ? { body: z.infer<B> } : unknown;
-type Extras = { idempotencyKey?: string; signal?: AbortSignal };
+type Extras = { idempotencyKey?: string; signal?: AbortSignal; /** multipart 경로(사진)의 본문 */ formData?: FormData };
 
 export type RouteInput<R> = Params<R> & Query<R> & Body<R> & Extras;
 type CallArgs<R> = Record<never, never> extends RouteInput<R> ? [input?: RouteInput<R>] : [input: RouteInput<R>];
@@ -46,7 +46,7 @@ export type ApiClient = {
   ): { url: string; method: "GET" | "POST"; headers: Record<string, string>; body?: string };
 };
 
-type CallInput = { params?: Record<string, string>; query?: Record<string, string | undefined>; body?: unknown; /** multipart 경로(사진)의 본문 */ formData?: FormData } & Extras;
+type CallInput = { params?: Record<string, string>; query?: Record<string, string | undefined>; body?: unknown } & Extras;
 
 export function buildPath(route: Pick<RouteDef, "path">, params: Record<string, string> = {}): string {
   let path: string = route.path;

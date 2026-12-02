@@ -1,0 +1,284 @@
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import type { ConfirmCard, LiveCardView, StoredChatEvent } from "@yongi/shared";
+import { renderChatHarness, item } from "../../../testing/chat";
+import { mockRouter, resetRouter } from "../../../testing/router";
+import { useOnlineStore } from "../../net/use-online";
+import { useSignStore } from "../../sign/sign-store";
+import { ChatThreadContainer } from "./ChatThreadContainer";
+
+jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
+
+beforeEach(() => {
+  resetRouter();
+  useSignStore.setState({ current: undefined });
+  useOnlineStore.setState({ online: true });
+});
+
+const card = (patch: Partial<ConfirmCard>): ConfirmCard => ({ errandId: "e1", action: "peer", variant: "result", say: "안내", lines: [], notes: [], ...patch });
+const confirmEvent = (c: ConfirmCard): StoredChatEvent => ({ type: "confirm_card", card: c });
+const base = (event: StoredChatEvent) => [item("e00", { type: "user", text: "시킴" }), item("e01", event)];
+const photo = (id: string) => ({ id, url: "https://img.test/" + id + ".jpg", w: 100, h: 100 });
+const deal = (patch: Record<string, unknown> = {}) => ({
+  id: "d1",
+  role: "seller",
+  status: "funded",
+  listing: { id: "l1", errandId: "e1", title: "에어팟 프로 2세대", body: "b", photos: [photo("p1")], priceShown: "95,000원", area: "합정", slots: [], status: "sold" },
+  peer: { yongiName: "별용이", species: "star", reputation: { deals: 3, stars: 4.7, noShows: 0, verified: true } },
+  lines: [],
+  ...patch,
+});
+
+describe("매물 초안과 구하기 (SellDraft, WantDraft)", () => {
+  const sell = card({
+    say: "사진 고마워용. 글은 제가 썼어용. 이대로 올릴까용?",
+    lines: [{ label: "보여 줄 가격", value: "95,000원", tone: "strong" }, { label: "최저가", value: "80,000원" }, { label: "만나는 곳", value: "합정역 근처" }],
+    notes: [{ icon: "lock", text: "최저가는 나만 봐요. 상대 용이에게는 안 보여요", chain: false }],
+    primary: { label: "올려 줘", action: { do: "confirm" } },
+    secondary: { label: "고칠래", action: { do: "focus" } },
+    market: { photos: [photo("p1"), photo("p2")], canAddPhoto: true, title: "에어팟 프로 2세대", body: "작년 3월에 산 정품이에요." },
+    consentToken: "tk",
+    expiresAtMs: 1,
+  });
+
+  it("사진 줄, 제목과 설명, 줄(최저가는 서버가 본인 카드에 준 것), 자물쇠 문장, 두 버튼", async () => {
+    await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(sell)) });
+    await waitFor(() => expect(screen.getByText("에어팟 프로 2세대")).toBeTruthy());
+    for (const text of ["작년 3월에 산 정품이에요.", "보여 줄 가격", "최저가", "80,000원", "최저가는 나만 봐요. 상대 용이에게는 안 보여요"]) expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "사진 1" })).toBeTruthy(); // 크게 보기
+    expect(screen.getByRole("button", { name: "사진 더하기" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "올려 줘" })).toBeTruthy();
+  });
+
+  it("올려 줘는 확인 토큰 그대로 (돈 없음, 응답 done이면 씀), 진동 impact light", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(sell)), handlers: { "POST /api/errands/e1/confirm": { body: { next: "done" } } } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "올려 줘" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "올려 줘" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm")).toBe(1));
+    expect(app.mockApi.requests.find((r) => r.key === "POST /api/errands/e1/confirm")?.body).toEqual({ consentToken: "tk" });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "올려 줘" })).toBeNull());
+  });
+
+  it("사진 더하기: 고른 사진(JPEG)을 올리는 동안 그 칸은 올리는 중, 올려 줘는 busy. 올리기가 끝나면 풀린다", async () => {
+    let release: () => void = () => undefined;
+    const { app } = await renderChatHarness(<ChatThreadContainer />, {
+      history: base(confirmEvent(sell)),
+      handlers: { "POST /api/market/photos": () => new Promise((resolve) => (release = () => resolve({ body: photo("p3") }))) },
+    });
+    app.photos.pick.mockResolvedValue([{ uri: "file:///a.jpg", name: "a.jpg", type: "image/jpeg" }]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "사진 더하기" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "사진 더하기" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/market/photos")).toBe(1));
+    expect(app.photos.pick).toHaveBeenCalledWith(8); // 10장까지, 이미 2장
+    expect(screen.getByRole("image", { name: "사진 3, 올리는 중" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "올려 줘" })).toBeDisabled();
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByRole("button", { name: "사진 3" })).toBeTruthy());
+    expect(screen.getByRole("button", { name: "올려 줘" })).not.toBeDisabled();
+  });
+
+  it("사진 올리기 실패는 그 칸만 실패 표시, 자동으로 다시 올리지 않는다", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(sell)), handlers: { "POST /api/market/photos": { status: 400, body: { error: { code: "MARKET_PHOTO_INVALID", message: "x" } } } } });
+    app.photos.pick.mockResolvedValue([{ uri: "file:///a.jpg", name: "a.jpg", type: "image/jpeg" }]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "사진 더하기" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "사진 더하기" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "사진 3, 못 올렸어용" })).toBeTruthy());
+    expect(app.mockApi.count("POST /api/market/photos")).toBe(1);
+  });
+
+  const want = card({
+    say: "이렇게 찾아볼게용. 걸어 둘까용?",
+    lines: [{ label: "찾는 것", value: "에어팟 프로 2세대", tone: "strong" }, { label: "최고가", value: "90,000원", divider: true }, { label: "만나는 곳", value: "합정, 망원" }],
+    notes: [{ icon: "lock", text: "최고가는 나만 봐요. 상대 용이에게는 안 보여요", chain: false }, { icon: "info", text: "맞는 물건이 나오면 제가 먼저 물어보고 알려 드려용", chain: false }],
+    primary: { label: "걸어 둬", action: { do: "confirm" } },
+    secondary: { label: "고칠래", action: { do: "focus" } },
+    market: { conditions: ["정품", "케이스 포함", "배터리 문제 없음"] },
+    consentToken: "tw",
+    expiresAtMs: 1,
+  });
+
+  it("구하기: 조건 알약 셋(누름 없음), 자물쇠 문장, 안내 문장", async () => {
+    await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(want)) });
+    await waitFor(() => expect(screen.getByText("에어팟 프로 2세대")).toBeTruthy());
+    expect(screen.getAllByTestId("tag-chip")).toHaveLength(3);
+    for (const text of ["정품", "케이스 포함", "배터리 문제 없음", "최고가는 나만 봐요. 상대 용이에게는 안 보여요", "맞는 물건이 나오면 제가 먼저 물어보고 알려 드려용"]) expect(screen.getByText(text)).toBeTruthy();
+  });
+
+  it("조건이 없으면 알약 줄이 없다", async () => {
+    await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent({ ...want, market: { conditions: [] } })) });
+    await waitFor(() => expect(screen.getByText("에어팟 프로 2세대")).toBeTruthy());
+    expect(screen.queryByTestId("tag-chip")).toBeNull();
+  });
+});
+
+describe("성사 확인과 거래 진행 (DealSeller, DealBuyer, DealHandoff, DealHold, DealDone)", () => {
+  it("판매자 성사: 사진 한 장 상품 줄, 본인 인증됨, 방패 문장. 이대로 팔래는 확인(돈 없음)", async () => {
+    const seller = card({
+      say: "살 사람 찾았어용! 이대로 팔까용?",
+      offer: { title: "에어팟 프로 2세대", sub: "별용이와 이야기 끝", icon: "tag" },
+      lines: [{ label: "파는 가격", value: "85,000원", tone: "strong" }, { label: "사는 사람", value: "별용이, 거래 3번, 별점 4.7" }],
+      notes: [{ icon: "shield", text: "돈은 건네고 3일이 지나면 들어와요", chain: true }],
+      primary: { label: "이대로 팔래", action: { do: "confirm" } },
+      secondary: { label: "안 팔래", action: { do: "decline" } },
+      market: { thumb: photo("t1"), peerVerified: true },
+      consentToken: "ts",
+      expiresAtMs: 1,
+    });
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(seller)), handlers: { "POST /api/errands/e1/confirm": { body: { next: "done" } } } });
+    await waitFor(() => expect(screen.getByTestId("offer-row-photo")).toBeTruthy());
+    expect(screen.getByText("본인 인증됨")).toBeTruthy();
+    expect(screen.getByText("돈은 건네고 3일이 지나면 들어와요")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "이대로 팔래" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm")).toBe(1));
+    expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+
+  it("구매자 성사(결제): 이걸로 살래는 다른 결제와 같은 길 (확인 뒤 서명 화면)", async () => {
+    const buyer = card({
+      action: "pay",
+      variant: "pay",
+      say: "이걸로 살까용?",
+      lines: [{ label: "사는 가격", value: "85,000원", tone: "strong" }],
+      primary: { label: "이걸로 살래", action: { do: "confirm" } },
+      secondary: { label: "안 살래", action: { do: "decline" } },
+      market: { photos: [photo("p1")], title: "에어팟 프로 2세대", peerVerified: true },
+      consentToken: "tb",
+      expiresAtMs: 1,
+    });
+    await renderChatHarness(<ChatThreadContainer />, {
+      history: base(confirmEvent(buyer)),
+      handlers: { "POST /api/errands/e1/confirm": { body: { next: "sign", step: { sign: { mode: "request", requestId: "r1", title: "t", expiresAtMs: Date.now() + 600000 }, summary: [{ label: "받는 곳", value: "중고" }] } } } },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "이걸로 살래" })).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "사진 더하기" })).toBeNull(); // 구매자 카드는 사진을 더하지 못한다
+    await fireEvent.press(screen.getByRole("button", { name: "이걸로 살래" }));
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/sign"));
+  });
+
+  it("DealHold: 남은 날, 줄, 방패 문장, 문제 있어요는 이의 시트로 (보조 버튼 하나)", async () => {
+    const now = Date.now();
+    const hold = card({
+      action: "none",
+      say: "받았어용! 3일 동안은 문제 있으면 말해 주세요.",
+      lines: [{ label: "받은 때", value: "12월 4일 저녁 7시 12분" }],
+      notes: [{ icon: "shield", text: "그동안 돈은 마루 체인에 묶여 있어요", chain: true }],
+      secondary: { label: "문제 있어요", action: { do: "open", to: "market/dispute/[id]", id: "d1" } },
+      market: { hold: { startedAtMs: now - 86_400_000, endsAtMs: now + 2 * 86_400_000 - 60_000 } },
+    });
+    await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(hold)) });
+    await waitFor(() => expect(screen.getByText("2일 남았어요")).toBeTruthy());
+    expect(screen.getByText("판매자에게 가기까지")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "문제 있어요" }));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/market/dispute/[id]", params: { id: "d1" } });
+  });
+
+  it("DealHold: 하루 안이면 시간으로", async () => {
+    const now = Date.now();
+    const hold = card({ action: "none", say: "받았어용!", market: { hold: { startedAtMs: now - 2 * 86_400_000, endsAtMs: now + 5 * 3_600_000 } } });
+    await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(hold)) });
+    await waitFor(() => expect(screen.getByText("5시간 남았어요")).toBeTruthy());
+  });
+
+  const dealLive = (patch: Partial<LiveCardView>): StoredChatEvent => ({ type: "live_card", live: { errandId: "e1", state: "waiting", icon: "tag", title: "오늘 저녁 7시, 합정역 3번 출구", sub: "에어팟 프로 2세대, 85,000원", market: { dealId: "d1", statusLabel: "진행 중" }, ...patch } });
+
+  it("DealHandoff(구매자): 확인 줄과 받았어, 못 받았어. 받았어는 POST received (같은 키)", async () => {
+    const seen: string[] = [];
+    const { app } = await renderChatHarness(<ChatThreadContainer />, {
+      history: base(
+        dealLive({
+          checks: [{ state: "pass", text: "돈 묶어 둠 (마루 체인)" }, { state: "pass", text: "판매자가 건넸어요" }, { state: "todo", text: "받으면 알려 주세요" }],
+          actions: [{ label: "받았어", action: { do: "market", op: "received", dealId: "d1" } }, { label: "못 받았어", action: { do: "market", op: "not_received", dealId: "d1" } }],
+        }),
+      ),
+      handlers: {
+        "GET /api/market/deals/d1": { body: deal() },
+        "POST /api/market/deals/d1/received": ({ headers }) => (seen.push(headers["Idempotency-Key"] ?? ""), { body: deal({ status: "received" }) }),
+        "POST /api/market/deals/d1/not-received": { body: deal() },
+      },
+    });
+    await waitFor(() => expect(screen.getByText("판매자가 건넸어요")).toBeTruthy());
+    expect(screen.getByText("진행 중")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "받았어" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/market/deals/d1/received")).toBe(1));
+    expect(seen[0]).not.toBe("");
+    expect(app.haptics.impactLight).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "못 받았어" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/market/deals/d1/not-received")).toBe(1));
+  });
+
+  it("DealHandoff(판매자): 건넸어 하나", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, {
+      history: base(dealLive({ actions: [{ label: "건넸어", action: { do: "market", op: "handed", dealId: "d1" } }] })),
+      handlers: { "GET /api/market/deals/d1": { body: deal() }, "POST /api/market/deals/d1/handed": { body: deal({ status: "handed" }) } },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "건넸어" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "건넸어" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/market/deals/d1/handed")).toBe(1));
+  });
+
+  it("끊김이면 거래 버튼은 비활성", async () => {
+    useOnlineStore.setState({ online: false });
+    await renderChatHarness(<ChatThreadContainer />, { history: base(dealLive({ actions: [{ label: "건넸어", action: { do: "market", op: "handed", dealId: "d1" } }] })), handlers: { "GET /api/market/deals/d1": { body: deal() } } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "건넸어" })).toBeDisabled());
+  });
+
+  const done = card({
+    action: "none",
+    say: "85,000원 들어왔어용!",
+    lines: [{ label: "판 물건", value: "에어팟 프로 2세대" }, { label: "받은 돈", value: "85,000원", tone: "strong" }],
+    notes: [{ icon: "info", text: "별점은 상대 용이의 평판에 남아요", chain: false }],
+    market: { receiptUrl: "https://explorer.test/tx/0xabc", rateFor: "별용이" },
+  });
+
+  it("DealDone: 영수증 링크는 외부 브라우저, 별점 물음과 별 다섯, 안내는 판 밖", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(done)), handlers: { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [deal()] } } } });
+    await waitFor(() => expect(screen.getByText("별용이와 거래는 어땠어요?")).toBeTruthy());
+    expect(screen.getByText("별점은 상대 용이의 평판에 남아요")).toBeTruthy();
+    expect(screen.getAllByRole("radio")).toHaveLength(5);
+    await fireEvent.press(screen.getByRole("button", { name: "마루 체인 영수증" }));
+    expect(app.links.openExternal).toHaveBeenCalledWith("https://explorer.test/tx/0xabc");
+  });
+
+  it("별 하나를 누르면 그 별까지 바로 보낸다 (POST rate { stars })", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, {
+      history: base(confirmEvent(done)),
+      handlers: { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [deal()] } }, "POST /api/market/deals/d1/rate": { status: 204 } },
+    });
+    await waitFor(() => expect(screen.getByRole("radio", { name: "별 4개" })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("radio", { name: "별 4개" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/market/deals/d1/rate")).toBe(1));
+    expect(app.mockApi.requests.find((r) => r.key === "POST /api/market/deals/d1/rate")?.body).toEqual({ stars: 4 });
+  });
+
+  it("환불로 끝난 카드(rateFor 없음)는 별점 물음이 없다", async () => {
+    await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent({ ...done, market: { receiptUrl: "https://explorer.test/tx/0xabc" } })) });
+    await waitFor(() => expect(screen.getByText("85,000원 들어왔어용!")).toBeTruthy());
+    expect(screen.queryByTestId("star-rating")).toBeNull();
+  });
+});
+
+describe("용이끼리 이야기 (PeerTalk)", () => {
+  const lines = Array.from({ length: 8 }, (_, i) => ({ from: (i % 2 === 0 ? "theirs" : "mine") as "theirs" | "mine", text: "말 " + String(i + 1), at: i }));
+  const talk = (extra: Record<string, unknown> = {}): StoredChatEvent => ({
+    type: "live_card",
+    live: { errandId: "e1", state: "waiting", icon: "tag", title: "별용이와 이야기 중", sub: "에어팟 프로 2세대", market: { dealId: "d1", statusLabel: "진행 중", peerName: "별용이", lines, ...extra } },
+  });
+
+  it("마지막 6줄만, 위에 앞의 말 n개로 펼친다. 이름은 쪽이 바뀔 때만, 가격 안내는 자물쇠", async () => {
+    await renderChatHarness(<ChatThreadContainer />, { history: base(talk()), handlers: { "GET /api/market/deals/d1": { body: deal() } } });
+    await waitFor(() => expect(screen.getByText("별용이와 이야기 중")).toBeTruthy());
+    expect(screen.getByText("진행 중")).toBeTruthy();
+    expect(screen.queryByText("말 1")).toBeNull();
+    expect(screen.getAllByTestId("peer-message")).toHaveLength(6);
+    expect(screen.getByLabelText("별용이: 말 3")).toBeTruthy();
+    expect(screen.getByLabelText("꽃용이: 말 4")).toBeTruthy();
+    expect(screen.getByText("가격은 서로 정한 범위 안에서만 맞춰요")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "앞의 말 2개" }));
+    expect(screen.getAllByTestId("peer-message")).toHaveLength(8);
+  });
+
+  it("system 줄은 가운데 작은 글, 말이 없으면 안내만", async () => {
+    await renderChatHarness(<ChatThreadContainer />, { history: base(talk({ lines: [{ from: "system", text: "짝이 생겼어요", at: 1 }] })), handlers: { "GET /api/market/deals/d1": { body: deal() } } });
+    await waitFor(() => expect(screen.getByText("짝이 생겼어요")).toBeTruthy());
+    expect(screen.queryByTestId("peer-message")).toBeNull();
+  });
+});

@@ -1,12 +1,15 @@
 import type { CardAction, LiveCardView } from "@yongi/shared";
-import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, Panel, TextButton, TranscriptBubble } from "@yongi/ui";
+import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, Panel, PeerMessage, PillButton, TextButton, TranscriptBubble } from "@yongi/ui";
 import { useRouter } from "expo-router";
+import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { call } from "../../../copy/Call";
+import { market as marketCopy } from "../../../copy/Market";
 import { refundHandoff } from "../../../copy/RefundHandoff";
 import { useAnnounceWhenShown } from "../../../lib/announce";
 import { common } from "../../../copy/common";
 import { fill } from "../../../lib/fill";
+import { useDeal } from "../../market/hooks/use-market";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
 import { callsServer, useCardAction } from "../hooks/use-card-action";
@@ -15,6 +18,8 @@ import { cardLife, emptyChatState } from "../store/chat-state";
 
 /** 카드 안 자막은 마지막 4줄만 (calls.md, 시안 줄 수). 전체는 상세 */
 const TRANSCRIPT_LINES = 4;
+/** 용이끼리 이야기는 마지막 6줄만 (peer-talk.md), 위에 "앞의 말 n개"로 펼친다 */
+const PEER_LINES = 6;
 /** 시안 목록 간격 (카드와 그 아래 띠, 안내 줄 사이) */
 const GAP = 10;
 
@@ -34,11 +39,19 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
   /** 버튼마다 따로 씀을 센다 (끊기를 눌러도 "통화 내용 보기"는 눌린다) */
   const keyOf = (button: string): string => "live:" + live.errandId + ":" + button;
   const user = me.data?.user;
+  const market = live.market;
+  const [expanded, setExpanded] = useState(false);
+  // 상대 용이 종은 거래에서 읽는다 (진행 카드에는 이름만 있다). 읽기 전에는 내 종으로 둔다
+  const deal = useDeal(market?.dealId);
+  const theirsSpecies = deal.data?.peer.species ?? user?.species;
   const checks = live.checks ?? [];
   const transcript = (live.transcript ?? []).slice(-TRANSCRIPT_LINES);
   const lines = live.lines ?? [];
   const actions = live.actions ?? [];
-  const inside = transcript.length + checks.length + lines.length + actions.length > 0;
+  const peerLines = market?.lines ?? [];
+  const shownPeer = expanded ? peerLines : peerLines.slice(-PEER_LINES);
+  const olderCount = peerLines.length - shownPeer.length;
+  const inside = transcript.length + checks.length + lines.length + actions.length + (market?.lines !== undefined ? 1 : 0) > 0;
 
   const lifeOf = (button: string) => cardLife(state, keyOf(button));
   const inactive = (action: CardAction, button: string): boolean => {
@@ -52,12 +65,20 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
       icon={live.icon}
       title={live.title}
       {...(live.sub !== undefined ? { sub: live.sub } : {})}
-      {...(live.startedAtMs !== undefined ? { startedAtMs: live.startedAtMs } : {})}
+      {...(market === undefined && live.startedAtMs !== undefined ? { startedAtMs: live.startedAtMs } : {})}
+      {...(market !== undefined ? { statusLabel: market.statusLabel } : {})}
       {...(live.doneText !== undefined ? { doneLabel: live.doneText } : {})}
       onPress={() => router.push({ pathname: "/errands/[id]", params: { id: live.errandId } })}
     >
       {inside ? (
         <Panel tone="white">
+          {olderCount > 0 ? <TextButton tone="muted" label={fill(marketCopy.olderTemplate, { n: String(olderCount) })} onPress={() => setExpanded(true)} /> : null}
+          {shownPeer.map((line, index) => {
+            if (line.from === "system") return <FactNote key={"p" + String(index)} tone="muted" size={12} text={line.text} />;
+            const before = shownPeer[index - 1];
+            const name = before?.from === line.from ? undefined : line.from === "mine" ? user?.yongiName : market?.peerName;
+            return user?.species && theirsSpecies ? <PeerMessage key={"p" + String(index)} from={line.from} text={line.text} mineSpecies={user.species} theirsSpecies={theirsSpecies} {...(name !== undefined ? { name } : {})} /> : null;
+          })}
           {transcript.map((line, index) => (
             <TranscriptBubble key={"t" + String(index)} side={line.side} text={line.text} speakerLabel={line.side === "yongi" ? (user?.yongiName ?? "") : call.otherSide} />
           ))}
@@ -67,8 +88,22 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
           {lines.map((line, index) => (
             <KvRow key={"l" + String(index)} label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />
           ))}
+          {market?.lines !== undefined ? <FactNote icon="lock" tone="muted" size={12} text={marketCopy.priceNote} /> : null}
           {actions.map((button, index) => {
             const id = "a" + String(index);
+            // 중고 거래 진행 카드의 버튼 줄: 첫째는 주 버튼, 둘째는 글자 버튼 (deal-handoff.md)
+            if (market !== undefined && index === 0)
+              return (
+                <PillButton
+                  key={id}
+                  kind="primary"
+                  size="md"
+                  label={button.label}
+                  busy={lifeOf(id).busyButton === id}
+                  disabled={inactive(button.action, id)}
+                  onPress={() => void run(button.action, { cardKey: keyOf(id), button: id, label: button.label })}
+                />
+              );
             return (
               <TextButton
                 key={id}

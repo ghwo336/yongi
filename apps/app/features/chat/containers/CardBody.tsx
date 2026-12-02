@@ -1,14 +1,15 @@
-import { Divider, FactNote, KvRow, OfferRow, SectionLabel, TrainLeg } from "@yongi/ui";
+import { Divider, FactNote, KvRow, OfferRow, SectionLabel, TrainLeg, color, fontFamily, fontSize } from "@yongi/ui";
+import { StyleSheet, Text } from "react-native";
 import type { ConfirmCard } from "@yongi/shared";
 import type { ReactNode } from "react";
 import { call } from "../../../copy/Call";
 import { common } from "../../../copy/common";
 
-type CardParts = Pick<ConfirmCard, "offer" | "lines" | "notes" | "shareable"> & Partial<Pick<ConfirmCard, "train" | "mockNote">>;
+type CardParts = Pick<ConfirmCard, "offer" | "lines" | "notes" | "shareable"> & Partial<Pick<ConfirmCard, "train" | "mockNote" | "market">>;
 
 /** 판 밖에 그리는 메모: 환불 전화 확인(말해도 되는 것이 있는 카드)의 방패 아닌 줄은 아이콘 없이, 종 아이콘 줄(RefundDone)은 종과 ink 13 */
 const isOutsideNote = (card: CardParts, note: ConfirmCard["notes"][number]): boolean =>
-  !note.chain && (card.shareable !== undefined || note.icon === "bell");
+  !note.chain && (card.shareable !== undefined || note.icon === "bell" || (card.market !== undefined && note.icon === "info")); // 중고: info 안내(WantDraft, DealDone)는 판 밖
 
 /**
  * 확인 카드와 막힘 카드의 흰 판 안 (confirm.md, over-limit.md, blocked.md, refund-confirm.md, reserve-options.md):
@@ -16,7 +17,19 @@ const isOutsideNote = (card: CardParts, note: ConfirmCard["notes"][number]): boo
  * 고르는 줄(`options`), 판 끝 메모 (`chain: true`만 방패, 나머지는 방패 없이). 판 밖 메모는 `cardNote`.
  * 문장, 금액은 서버가 쓴 그대로다. 줄도 메모도 없으면 판을 그리지 않는다 (null).
  */
-export function cardBody(card: CardParts, extras: { toggles?: ReactNode; options?: ReactNode } = {}): ReactNode {
+export function cardBody(
+  card: CardParts,
+  extras: {
+    toggles?: ReactNode;
+    options?: ReactNode;
+    /** 판 맨 위 (남은 날 칸, 사진 줄) */
+    top?: ReactNode;
+    /** 첫 줄 바로 뒤 (구하기 조건 알약) */
+    afterFirst?: ReactNode;
+    /** 줄 뒤 (본인 인증 표시, 영수증 링크) */
+    afterLines?: ReactNode;
+  } = {},
+): ReactNode {
   const parts: ReactNode[] = [];
   // 연습 예매 표시: 흰 판 맨 위 회색 한 줄 (서버 mockNote가 있을 때만, train.md, train-pick.md)
   if (card.mockNote !== undefined) parts.push(<FactNote key="mock" icon="info" tone="muted" size={12} text={card.mockNote} />);
@@ -24,15 +37,33 @@ export function cardBody(card: CardParts, extras: { toggles?: ReactNode; options
     parts.push(<TrainLeg key="train" size="lg" dep={card.train.dep} arr={card.train.arr} trainType={card.train.trainType} depLabel={common.trainDep} arrLabel={common.trainArr} />);
     if (card.lines.length > 0 && card.lines[0]?.divider !== true) parts.push(<Divider key="train-divider" />);
   }
+  if (extras.top) parts.push(extras.top);
+  // 중고 매물 초안: 제목과 설명이 판 첫 두 줄 (서버 글)
+  if (card.market?.title !== undefined) {
+    parts.push(
+      <Text key="m-title" style={styles.title}>
+        {card.market.title}
+      </Text>,
+    );
+    if (card.market.body !== undefined)
+      parts.push(
+        <Text key="m-body" style={styles.body}>
+          {card.market.body}
+        </Text>,
+      );
+    if (card.lines.length > 0 && card.lines[0]?.divider !== true) parts.push(<Divider key="m-divider" />);
+  }
   if (card.offer) {
     const { icon, title, sub, price, note } = card.offer;
-    parts.push(<OfferRow key="offer" icon={icon} title={title} {...(sub !== undefined ? { sub } : {})} {...(price !== undefined ? { price } : {})} {...(note !== undefined ? { note } : {})} />);
+    parts.push(<OfferRow key="offer" icon={icon} title={title} {...(sub !== undefined ? { sub } : {})} {...(price !== undefined ? { price } : {})} {...(note !== undefined ? { note } : {})} {...(card.market?.thumb !== undefined ? { photo: { url: card.market.thumb.url } } : {})} />);
     if (card.lines.length > 0 && card.lines[0]?.divider !== true) parts.push(<Divider key="offer-divider" />);
   }
   card.lines.forEach((line, index) => {
     if (line.divider === true) parts.push(<Divider key={"d" + String(index)} />);
     parts.push(<KvRow key={"l" + String(index)} label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />);
+    if (index === 0 && extras.afterFirst) parts.push(extras.afterFirst);
   });
+  if (extras.afterLines) parts.push(extras.afterLines);
   if (extras.toggles) {
     if (parts.length > 0) parts.push(<Divider key="share-divider" />);
     parts.push(<SectionLabel key="share-header" tone="ink" text={call.shareHeader} />);
@@ -64,3 +95,9 @@ export function cardNote(card: CardParts): ReactNode {
     </>
   );
 }
+
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 SellDraft, DealBuyer 값 그대로: 제목 15/700, 설명 13).
+const styles = StyleSheet.create({
+  title: { fontFamily, fontSize: fontSize.body, fontWeight: "700", color: color.ink },
+  body: { fontFamily, fontSize: fontSize.sub2, lineHeight: 19, color: color.muted },
+});

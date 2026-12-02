@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import { useCallback } from "react";
 import { Keyboard } from "react-native";
 import { useServices } from "../../../lib/services";
+import { useDealAction } from "../../market/hooks/use-market";
 import { useAcceptSuggestion, useAnswer, useCancel, useConfirm, useDecline, useDismissSuggestion, useHandoff, useHangup, usePausePrepare, useRate, useResume } from "../../errands/hooks/use-errand-actions";
 import { useOnlineStore } from "../../net/use-online";
 import { useSignStore } from "../../sign/sign-store";
@@ -27,7 +28,7 @@ export type CardPress = {
 };
 
 /** 서버나 파우치를 부르는 종류 (끊김이면 못 누른다). `focus`, `open`, `dial`은 서버를 부르지 않는다 (conversation.md "보내기"). */
-const CALLS_SERVER: ReadonlySet<CardAction["do"]> = new Set(["confirm", "decline", "send", "resume", "rate", "cancel", "unpause", "answer", "pick", "hangup", "handoff", "accept", "dismiss"]);
+const CALLS_SERVER: ReadonlySet<CardAction["do"]> = new Set(["confirm", "decline", "send", "resume", "rate", "cancel", "unpause", "answer", "pick", "hangup", "handoff", "accept", "dismiss", "market"]);
 
 export const callsServer = (action: CardAction): boolean => CALLS_SERVER.has(action.do);
 
@@ -47,7 +48,7 @@ export function routeFor(to: AppRoute, id: string | undefined): { pathname: stri
  * 카드 버튼의 `CardAction` 실행 한 곳 (structure.md "대화 카드" 표). 화면마다 버튼 동작을 따로 정하지 않는다.
  * 눌린 버튼 하나만 busy, 결과가 오면 푼다. 결제와 전화는 자동으로 다시 하지 않는다 (CLAUDE.md 9): 서버가 오류로 답했거나
  * 네트워크 오류가 두 번이면 카드는 살아 있는 채로 busy만 풀고, 사람이 다시 누르면 같은 키로 다시 한다.
- * 만든 종류: confirm, decline, focus, send, open, resume, rate, cancel, unpause. answer, pick, hangup, handoff, dial, accept, dismiss. 나머지(connect: 기기 구글 로그인 모듈이 없다, market)는 그 단계의 화면과 함께 만든다.
+ * 만든 종류: confirm, decline, focus, send, open, resume, rate, cancel, unpause. answer, pick, hangup, handoff, dial, accept, dismiss. 나머지(connect: 기기 구글 로그인 모듈이 없다)는 그 단계의 화면과 함께 만든다.
  */
 export function useCardAction(errandId: string) {
   const { haptics, links } = useServices();
@@ -63,6 +64,7 @@ export function useCardAction(errandId: string) {
   const answer = useAnswer();
   const hangup = useHangup();
   const handoff = useHandoff();
+  const deal = useDealAction();
   const acceptSuggestion = useAcceptSuggestion();
   const dismissSuggestion = useDismissSuggestion();
   const send = useSendMessage();
@@ -240,6 +242,27 @@ export function useCardAction(errandId: string) {
           }
           return;
         }
+        case "market": {
+          // 중고 거래 버튼 (건넸어, 받았어, 못 받았어, 별점, 내리기): 서명 없이 서버를 부르고 서버가 상태를 바꾼다. 돈이 나가는 누름은 "이걸로 살래"(confirm) 하나뿐
+          if (action.op === "photos") return; // 사진 고르기는 카드의 사진 줄이 한다
+          dispatch({ type: "pressed", ...base, busy: true });
+          try {
+            if (action.op === "handed" && action.dealId !== undefined) await deal.handed(action.dealId);
+            else if (action.op === "received" && action.dealId !== undefined) await deal.received(action.dealId);
+            else if (action.op === "not_received" && action.dealId !== undefined) await deal.notReceived(action.dealId);
+            else if (action.op === "rate" && action.dealId !== undefined && action.stars !== undefined) await deal.rate(action.dealId, action.stars);
+            else if (action.op === "withdraw" && action.listingId !== undefined) await deal.withdrawListing(action.listingId);
+            else if (action.op === "withdraw" && action.wantId !== undefined) await deal.withdrawWant(action.wantId);
+            else {
+              end("live"); // 필요한 값이 없다: 보내지 않는다
+              return;
+            }
+            end("used");
+          } catch {
+            end("live");
+          }
+          return;
+        }
         case "dial": {
           // 전화 앱으로 걸기: 앱이 거는 것이 아니다. 번호는 서버가 준 가게 번호이고 OS 전화 앱이 연다. 카드는 살아 있다 (다시 걸 수 있게)
           void links.openTel(action.number).catch(() => undefined);
@@ -259,9 +282,9 @@ export function useCardAction(errandId: string) {
           return;
         }
         default:
-          return; // 이 단계에서 만들지 않은 종류 (connect, market)
+          return; // 이 단계에서 만들지 않은 종류 (connect)
       }
     },
-    [queryClient, dispatch, router, haptics, links, confirm, decline, resume, rate, cancel, pausePrepare, answer, hangup, handoff, acceptSuggestion, dismissSuggestion, send, errandId],
+    [queryClient, dispatch, router, haptics, links, confirm, decline, resume, rate, cancel, pausePrepare, answer, hangup, handoff, acceptSuggestion, dismissSuggestion, deal, send, errandId],
   );
 }

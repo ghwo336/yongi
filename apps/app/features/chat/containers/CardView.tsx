@@ -11,6 +11,7 @@ import { confirmOperation } from "../../errands/hooks/use-errand-actions";
 import { chatKey, useChatState } from "../hooks/use-chat-state";
 import { cardLife, emptyChatState } from "../store/chat-state";
 import { cardBody, cardNote } from "./CardBody";
+import { ConditionChips, HoldPart, RatePart, ReceiptButton, usePhotoStrip, verifiedMark } from "./MarketParts";
 
 /**
  * 대화 카드 하나의 그림 (확인 토큰이 있든 없든 같은 모양, 종류를 모른다): 서버 글 그대로의 줄, 말해도 되는 것(ShareToggle),
@@ -73,10 +74,41 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
     </>
   ) : undefined;
 
-  const note = cardNote(card);
+  // 중고 카드 (sell-draft.md ~ deal-done.md): 사진 줄, 남은 날, 조건 알약, 본인 인증 표시, 영수증 링크, 별점 물음. 모두 서버 글과 값 그대로
+  const strip = usePhotoStrip(card);
+  const part = card.market;
+  const top = part?.hold !== undefined || strip.node ? (
+    <Fragment key="m-top">
+      {part?.hold !== undefined ? <HoldPart hold={part.hold} /> : null}
+      {strip.node}
+    </Fragment>
+  ) : undefined;
+  const afterLines =
+    part?.peerVerified === true || part?.receiptUrl !== undefined ? (
+      <Fragment key="m-after">
+        {part.peerVerified === true ? verifiedMark() : null}
+        {part.receiptUrl !== undefined ? <ReceiptButton url={part.receiptUrl} /> : null}
+      </Fragment>
+    ) : undefined;
+  const outside = cardNote(card);
+  const note =
+    outside || part?.rateFor !== undefined ? (
+      <>
+        {outside}
+        {part?.rateFor !== undefined ? <RatePart itemKey={itemKey} card={card} name={part.rateFor} /> : null}
+      </>
+    ) : undefined;
+  // 올리는 중인 사진이 있으면 주 버튼은 올리기가 끝날 때까지 busy
+  const view = strip.uploading && props.primary ? { ...props, primary: { ...props.primary, busy: true } } : props;
   return (
-    <ConfirmCardView {...props} {...(note ? { note } : {})}>
-      {cardBody(card, { ...(toggles ? { toggles } : {}), ...(options ? { options } : {}) })}
+    <ConfirmCardView {...view} {...(note ? { note } : {})}>
+      {cardBody(card, {
+        ...(toggles ? { toggles } : {}),
+        ...(options ? { options } : {}),
+        ...(top ? { top } : {}),
+        ...(part?.conditions !== undefined ? { afterFirst: <ConditionChips key="m-chips" conditions={part.conditions} /> } : {}),
+        ...(afterLines ? { afterLines } : {}),
+      })}
     </ConfirmCardView>
   );
 }
