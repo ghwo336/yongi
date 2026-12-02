@@ -30,6 +30,11 @@ describe("도구 허용 목록 (agent-runtime.md 표의 사본과 자동 비교)
     "draft_call",
     "propose_limit_change",
     "propose_cancel",
+    "draft_subscription",
+    "cancel_subscription_card",
+    "draft_listing",
+    "draft_want",
+    "peer_answer",
   ];
 
   it("코드의 목록이 표와 정확히 같다 (순서와 개수 포함)", () => {
@@ -43,7 +48,7 @@ describe("도구 허용 목록 (agent-runtime.md 표의 사본과 자동 비교)
 
   it("목록 밖 이름은 허용되지 않는다", () => {
     expect(isAllowedTool("draft_errand")).toBe(true);
-    for (const name of ["pay", "send_money", "dial_phone", "transfer", "set_limit", "draft_listing", ""]) expect(isAllowedTool(name), name).toBe(false);
+    for (const name of ["pay", "send_money", "dial_phone", "transfer", "set_limit", "release_escrow", ""]) expect(isAllowedTool(name), name).toBe(false);
   });
 });
 

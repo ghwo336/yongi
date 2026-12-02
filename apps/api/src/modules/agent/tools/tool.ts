@@ -32,6 +32,8 @@ export interface AgentTool<S extends z.ZodType = z.ZodType> {
   readonly description: string;
   readonly input: S;
   readonly emitsCard: boolean;
+  /** 늘은 아니지만 어떤 입력에서는 카드를 낼 수 있다 (예: 예약 후보 목록). 낸 카드는 카드 상한(한 메시지 둘)에 센다: 상한을 넘으면 카드는 버려진다. */
+  readonly mayEmitCard?: boolean;
   run(args: z.infer<S>, ctx: ToolContext): Promise<ToolOutput>;
 }
 

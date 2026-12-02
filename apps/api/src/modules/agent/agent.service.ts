@@ -150,6 +150,11 @@ export class AgentService {
     }
     try {
       const out = await tool.run(parsed.data, { userId, nowMs: this.clock.nowMs(), userTexts });
+      if (out.card !== undefined && !tool.emitsCard) {
+        // 카드를 낼 수도 있는 도구: 낸 카드가 카드 상한을 넘으면 버리고 모델에 알린다
+        if (counters.cardTools >= MAX_CARD_TOOLS) return { content: json({ error: "CARD_LIMIT", message: "카드는 한 메시지에 " + MAX_CARD_TOOLS + "장까지다" }) };
+        counters.cardTools += 1;
+      }
       return { content: json(out.result), ...(out.card === undefined ? {} : { card: out.card }) };
     } catch (error) {
       if (error instanceof AppError) return { content: json({ error: error.code, message: error.message }) };
