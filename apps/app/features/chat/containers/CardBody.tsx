@@ -96,8 +96,8 @@ export function cardNote(card: CardParts): ReactNode {
   );
 }
 
-// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 SellDraft, DealBuyer 값 그대로: 제목 15/700, 설명 13).
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 SellDraft, DealBuyer 값 그대로: 제목 15/600, 설명 13).
 const styles = StyleSheet.create({
-  title: { fontFamily, fontSize: fontSize.body, fontWeight: "700", color: color.ink },
+  title: { fontFamily, fontSize: fontSize.body, fontWeight: "600", color: color.ink },
   body: { fontFamily, fontSize: fontSize.sub2, lineHeight: 19, color: color.muted },
 });

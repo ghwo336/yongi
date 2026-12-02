@@ -6,10 +6,9 @@ import { StyleSheet, Text, View } from "react-native";
 import { market as copy } from "../../../copy/Market";
 import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
-import { useMarketMine } from "../../market/hooks/use-market";
+import { useDealAction, useMarketMine } from "../../market/hooks/use-market";
 import { MAX_PHOTOS, usePhotoUploads } from "../../market/hooks/use-photo-uploads";
 import { useOnline } from "../../net/use-online";
-import { useCardAction } from "../hooks/use-card-action";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -60,7 +59,7 @@ export function usePhotoStrip(card: ConfirmCard): { node: ReactNode; uploading: 
           if (online) uploads.retry(index - serverPhotos.length);
         }}
         addLabel={copy.addPhoto}
-        photoLabel={(n, state) => copy.photo + " " + String(n) + (state === "uploading" ? ", " + copy.photoUploading : state === "failed" ? ", " + copy.photoFailed : "")}
+        photoLabel={(n) => copy.photo + " " + String(n)}
       />
     ),
   };
@@ -77,13 +76,13 @@ export function HoldPart({ hold }: { hold: { startedAtMs: number; endsAtMs: numb
  * 별점 물음 (DealDone, 판 밖). 누른 별까지 바로 채우고 바로 보낸다 (확인 버튼 없음). 실패하면 빈 별로 돌아간다.
  * 거래 번호는 카드에 없어 내 거래 목록에서 이 심부름의 거래를 찾는다 (못 찾으면 누를 수 없다, 보고).
  */
-export function RatePart({ itemKey, card, name }: { itemKey: string; card: ConfirmCard; name: string }) {
+export function RatePart({ card, name }: { card: ConfirmCard; name: string }) {
   const mine = useMarketMine();
-  const run = useCardAction(card.errandId);
+  const deal = useDealAction();
   const online = useOnline();
   const [value, setValue] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
   const sending = useRef(false);
-  const dealId = mine.data?.deals.find((deal) => deal.listing.errandId === card.errandId)?.id;
+  const dealId = mine.data?.deals.find((entry) => entry.listing.errandId === card.errandId)?.id;
   return (
     <View style={styles.rate}>
       <Text style={styles.rateText}>{fill(copy.rateTemplate, { name })}</Text>
@@ -94,10 +93,13 @@ export function RatePart({ itemKey, card, name }: { itemKey: string; card: Confi
         onRate={(stars) => {
           if (sending.current || dealId === undefined) return;
           sending.current = true;
-          setValue(stars);
-          void run({ do: "market", op: "rate", dealId, stars }, { cardKey: itemKey, button: "rate", label: fill(copy.starTemplate, { n: String(stars) }) }).finally(() => {
-            sending.current = false;
-          });
+          setValue(stars); // 누른 별까지 바로 채운다
+          deal
+            .rate(dealId, stars)
+            .catch(() => setValue(0)) // 실패하면 빈 별로 돌아간다 (실패 알림은 보드에 없다, 보고)
+            .finally(() => {
+              sending.current = false;
+            });
         }}
       />
     </View>

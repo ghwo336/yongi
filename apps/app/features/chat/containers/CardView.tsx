@@ -94,8 +94,8 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
   const note =
     outside || part?.rateFor !== undefined ? (
       <>
+        {part?.rateFor !== undefined ? <RatePart card={card} name={part.rateFor} /> : null}
         {outside}
-        {part?.rateFor !== undefined ? <RatePart itemKey={itemKey} card={card} name={part.rateFor} /> : null}
       </>
     ) : undefined;
   // 올리는 중인 사진이 있으면 주 버튼은 올리기가 끝날 때까지 busy
