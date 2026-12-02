@@ -22,12 +22,12 @@ import { MAX_CARD_TOOLS } from "./limits";
 import { LLM_PROVIDER } from "./llm/llm-provider";
 import type { LlmMessage, LlmProvider, LlmToolCall } from "./llm/llm-provider";
 import { DashFilter } from "./output-filter";
-import { buildPeerSellerPrompt } from "./prompts/peer.ko";
+import { buildPeerBuyerPrompt, buildPeerSellerPrompt } from "./prompts/peer.ko";
 import { buildSystemPrompt } from "./prompts/system.ko";
 import { AgentToolRegistry } from "./tools/registry";
 
 /** 에이전트 차례를 여는 이유 (agent-runtime.md "확장 지점"). 지금은 사용자 말 하나. 사건 trigger는 뒤 단계가 더한다. */
-export type AgentTrigger = { kind: "user_message"; text: string } | { kind: "peer_turn"; threadId: string; dealId: string };
+export type AgentTrigger = { kind: "user_message"; text: string } | { kind: "peer_turn"; side: "seller" | "buyer"; threadId: string; dealId: string };
 /** 차례가 내보내는 것: 글 조각, 서버가 만든 확인 카드 (chat이 confirm_card 사건으로 저장하고 보낸다). */
 export type AgentTurnEvent = { type: "token"; text: string } | { type: "card"; card: ConfirmCard };
 
@@ -76,6 +76,25 @@ export class AgentService {
     if (trigger.kind === "peer_turn") {
       // 용이끼리 차례: 판매자 용이가 구매자 용이의 질문에 답한다. 입력은 매물 공개 정보와 이야기뿐이고 도구는 peer_answer 하나다 (한계 가격은 이 길에 없다)
       const deal = await this.market.getDeal(userId, trigger.dealId);
+      if (trigger.side === "buyer") {
+        // 구매자 용이의 차례: 이야기에서 내가 아직 말하지 않았을 때만 (한 번만 묻는다). 도구 없이 질문 글 하나를 쓰고, 적는 것은 호출한 쪽이 market.ask로 한다
+        if (deal.lines.some((l) => l.from === "mine")) return;
+        // 이 거래에 묶인 구하기 (맞춘 것이 먼저)
+        const wants = (await this.market.mine(userId)).wants;
+        const want = wants.find((w) => w.status === "matched") ?? wants.find((w) => w.status === "wanting");
+        system = buildPeerBuyerPrompt(user.yongiName ?? "용이", {
+          wantSummary: want?.summary ?? deal.listing.title,
+          wantConditions: want?.conditions ?? [],
+          title: deal.listing.title,
+          body: deal.listing.body,
+          priceShown: formatWon(BigInt(deal.listing.priceShown)),
+          area: deal.listing.area,
+          slots: deal.listing.slots,
+        });
+        messages = [{ role: "user", content: "판매자 용이에게 할 질문을 써 줘." }];
+        allowed = new Set();
+        peer = undefined;
+      } else {
       const turns: LlmMessage[] = deal.lines.filter((l) => l.from !== "system").map((l) => ({ role: l.from === "theirs" ? ("user" as const) : ("assistant" as const), content: l.text }));
       // 마지막이 상대의 말이 아니면 답할 것이 없다
       if (turns.at(-1)?.role !== "user") return;
@@ -83,6 +102,7 @@ export class AgentService {
       messages = turns;
       allowed = new Set(["peer_answer"]);
       peer = { threadId: trigger.threadId, dealId: trigger.dealId };
+      }
     } else {
       system = buildSystemPrompt({ yongiName: user.yongiName, species: user.species as "forest" | "water" | "flower" | "star" | null });
       messages = [...history, { role: "user", content: trigger.text }];
@@ -194,7 +214,12 @@ export class AgentService {
       const out = await tool.run(parsed.data, { userId, nowMs: this.clock.nowMs(), userTexts, ...(peer === undefined ? {} : { peer }) });
       if (out.card !== undefined && !tool.emitsCard) {
         // 카드를 낼 수도 있는 도구: 낸 카드가 카드 상한을 넘으면 버리고 모델에 알린다
-        if (counters.cardTools >= MAX_CARD_TOOLS) return { content: json({ error: "CARD_LIMIT", message: "카드는 한 메시지에 " + MAX_CARD_TOOLS + "장까지다" }) };
+        if (counters.cardTools >= MAX_CARD_TOOLS) {
+          // 결과(찾은 후보 등)는 모델에 그대로 주고 카드만 버린다. 카드에 딸린 심부름은 닫는다
+          await out.onDropped?.().catch(() => undefined);
+          const body = typeof out.result === "object" && out.result !== null ? { ...(out.result as object), cardDropped: true, cardNote: "카드는 한 메시지에 " + MAX_CARD_TOOLS + "장까지라 이 카드는 띄우지 않았다" } : { result: out.result, cardDropped: true };
+          return { content: json(body) };
+        }
         counters.cardTools += 1;
       }
       return { content: json(out.result), ...(out.card === undefined ? {} : { card: out.card }) };

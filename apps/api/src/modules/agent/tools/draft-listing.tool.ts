@@ -1,10 +1,11 @@
 import { AppError, wonToAokrw } from "@yongi/shared";
 import { z } from "zod";
-import { limitFromUserTexts } from "./limit-price";
+import { limitFromUserTexts, recentLimitTexts } from "./limit-price";
 import { defineTool } from "./tool";
 import type { ToolDeps } from "./tool";
 
 const oneLine = (text: string, max: number): string => text.replace(/[\r\n\t<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+const SLOT = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}$/;
 const WON = z.string().regex(/^[0-9]{1,9}$/);
 
 /**
@@ -16,20 +17,28 @@ export function draftListingTool(deps: ToolDeps) {
   return defineTool({
     name: "draft_listing",
     description:
-      "중고 매물 초안 카드를 띄운다. 사용자가 카드에서 올려 줘를 눌러야 매물이 열린다. 보여 줄 공개 가격(원, 숫자 글자)만 넘기고, 최저가는 넘기지 않는다(사용자가 쓴 말에서 서버가 읽는다). 사진 id는 사용자가 올린 사진의 것만.",
+      "중고 매물 초안 카드를 띄운다. 사용자가 카드에서 올려 줘를 눌러야 매물이 열린다. 보여 줄 공개 가격(원, 숫자 글자)만 넘기고, 최저가는 넘기지 않는다(사용자가 쓴 말에서 서버가 읽는다). 사진은 사용자가 올린 것만 서버가 쓴다.",
     input: z.object({
       title: z.string().min(1).max(60),
       body: z.string().max(500).optional(),
       priceShownWon: WON.describe("공개 가격(원), 숫자만 글자로"),
       area: z.string().min(1).max(40),
-      slots: z.array(z.string().min(1).max(40)).min(1).max(5).describe("만날 수 있는 시간대"),
-      photoIds: z.array(z.string().min(1).max(80)).min(1).max(10),
+      slots: z.array(z.string().regex(SLOT)).min(1).max(5).describe("만날 수 있는 시각들. 한국 시간 YYYY-MM-DDTHH:mm 글자로 (예: 2026-12-10T19:00). 자연어 시간(\"평일 저녁\")은 받지 않는다: 사용자에게 날짜와 시각을 묻는다"),
+      photoIds: z.array(z.string().min(1).max(80)).max(10).optional().describe("쓸 사진 id (사용자가 올린 사진 중에서만, 없으면 올린 사진을 다 쓴다)"),
     }),
     emitsCard: true,
     async run(args, ctx) {
       if ((await deps.users.get(ctx.userId)).serverPaused) return { result: { error: "PAUSED", message: "지금 용이가 멈춰 있어서 카드를 만들 수 없다. 사용자에게 멈춤 상태를 알린다" } };
-      const floorWon = limitFromUserTexts(ctx.userTexts, "floor");
+      const floorWon = limitFromUserTexts(recentLimitTexts(ctx.userTexts), "floor");
       if (floorWon === undefined) return { result: { error: "NEEDS_LIMIT", message: "최저가를 사용자가 아직 말하지 않았다. 그 밑으로는 안 파는 가격을 사용자에게 묻는다 (네가 정하지 않는다)" } };
+      // 사진은 사용자가 직접 올렸고 아직 안 쓴 것에서만 고른다 (모델이 준 id는 그 안에 있을 때만 받는다)
+      const unused = await deps.market.unusedPhotoIds(ctx.userId);
+      const wanted = args.photoIds === undefined ? undefined : new Set(args.photoIds);
+      const photoIds = (wanted === undefined ? unused : unused.filter((id) => wanted.has(id))).slice(0, 10);
+      if (photoIds.length === 0) return { result: { error: "NEEDS_PHOTO", message: "올린 사진이 없다 (또는 이미 다른 매물에 썼다). 사진을 올려 달라고 사용자에게 말한다" } };
+      const slots = args.slots.map((s) => s.replace(" ", "T") + ":00+09:00");
+      if (slots.some((s) => !Number.isFinite(Date.parse(s)))) return { result: { error: "BAD_ARGUMENTS", fields: ["slots"], message: "시각이 맞지 않는다. 한국 시간 YYYY-MM-DDTHH:mm로" } };
+      if (slots.every((s) => Date.parse(s) <= ctx.nowMs)) return { result: { error: "PAST_DATE", message: "만날 시각이 이미 지났다. 앞으로의 날짜와 시각을 사용자에게 묻는다" } };
       const priceWon = BigInt(args.priceShownWon);
       if (floorWon > priceWon) return { result: { error: "LIMIT_ABOVE_PRICE", message: "최저가가 공개 가격보다 높다. 공개 가격을 확인해 달라고 사용자에게 묻는다" } };
       const errand = await deps.errands.create({ userId: ctx.userId, kind: "sell", source: "server" });
@@ -37,11 +46,12 @@ export function draftListingTool(deps: ToolDeps) {
         await deps.market.createListingDraft(ctx.userId, errand.id, {
           title: oneLine(args.title, 60),
           body: oneLine(args.body ?? "", 500),
-          photoIds: args.photoIds,
+          photoIds,
           priceShownAokrw: wonToAokrw(priceWon),
           floorAokrw: wonToAokrw(floorWon),
           area: oneLine(args.area, 40),
-          slots: args.slots.map((s) => oneLine(s, 40)),
+          // 한국 시간 글자를 시각이 분명한 ISO로 (market이 이 글을 Date로 읽어 만날 시각을 고른다)
+          slots,
           category: "",
         });
       } catch (e) {
