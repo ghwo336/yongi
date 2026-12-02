@@ -64,7 +64,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       walletOf: async (id: string) => wallets.get(id),
       getMe: async (id: string) => ({ user: { yongiName: id === sellerUser ? "꽃용이" : "별용이", species: id === sellerUser ? "flower" : "star" }, identity: { verified: true } }),
     } as unknown as UsersService;
-    const peer = new PeerService(new PeerRepository(t.db), users, emitter);
+    const peer = new PeerService(new PeerRepository(t.db), users, emitter, testConfig());
     const jobs = fakeJobs();
     const push = fakeNotifications();
     const escrow = new FakeEscrow();
@@ -1069,6 +1069,21 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       for (const secret of [won(FLOOR_WON), won(CEILING_WON)]) expect(text).not.toContain(secret.toString());
       // 성사가는 보인다 (성사 뒤)
       expect(text).toContain(won(MIDDLE_WON).toString());
+    });
+
+    it("거래 보기에는 상대의 user id가 없고 peerRef만 있다 (거래마다 다르고 보는 사람마다 다르다). peerRef로 막으면 상대만 막힌다", async () => {
+      const w = await funded();
+      const deal = await w.dealOf();
+      const sellerView = await w.market.dealView(w.sellerUser, deal);
+      const buyerView = await w.market.dealView(w.buyerUser, deal);
+      for (const [view, other] of [[sellerView, w.buyerUser], [buyerView, w.sellerUser]] as const) {
+        expect(JSON.stringify(view)).not.toContain(other);
+        expect(view.peerRef).toMatch(/^pr_/);
+      }
+      expect(sellerView.peerRef).not.toBe(buyerView.peerRef);
+      expect(await w.peer.isBlocked(w.sellerUser, w.buyerUser)).toBe(false);
+      await w.peer.blockByRef(w.sellerUser, sellerView.peerRef as string);
+      expect(await w.peer.isBlocked(w.sellerUser, w.buyerUser)).toBe(true);
     });
 
     it("성사 전 거래 보기에는 가격, 약속이 없다", async () => {

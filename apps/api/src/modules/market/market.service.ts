@@ -252,6 +252,7 @@ export class MarketService implements OnModuleInit {
       status: this.dealStatus(deal.status),
       listing: await this.listingView(ctx.listing, userId),
       peer: await this.peer.peerView(otherUser, "market"),
+      peerRef: await this.peer.peerRefFor(userId, otherUser, deal.id),
       // 가격, 약속은 성사(proposed) 뒤에만
       ...(proposed && deal.price !== null ? { price: aokrwToString(deal.price) } : {}),
       ...(proposed && deal.meetAt !== null ? { meetAt: deal.meetAt.getTime() } : {}),
@@ -276,7 +277,7 @@ export class MarketService implements OnModuleInit {
     if ((await this.repo.countPhotosSince(userId, new Date(this.clock.nowMs() - HOUR))) >= MAX_PHOTOS_PER_HOUR) throw new AppError("MARKET_PHOTO_INVALID", "한 시간에 올릴 수 있는 사진 수를 넘었다");
     const clean = cleanPhoto(file);
     const id = uuidv7();
-    const objectKey = "market/" + userId + "/" + id + (clean.type === "jpeg" ? ".jpg" : ".png");
+    const objectKey = "market/" + id + (clean.type === "jpeg" ? ".jpg" : ".png");
     await this.photos.put(objectKey, clean.bytes, clean.contentType);
     await this.repo.insertPhoto({ id, userId, objectKey, w: clean.width, h: clean.height, createdAt: new Date(this.clock.nowMs()) });
     return { id, url: this.photos.signedUrl(objectKey, PHOTO_URL_TTL_SEC, this.clock.nowMs()), w: clean.width, h: clean.height };

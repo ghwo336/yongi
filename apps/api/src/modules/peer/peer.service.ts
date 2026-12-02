@@ -2,6 +2,9 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
 import { AppError } from "@yongi/shared";
 import type { PeerLine, PeerTemplateId, PeerView, Species } from "@yongi/shared";
+import { APP_CONFIG } from "../../config/config";
+import type { AppConfig } from "../../config/config";
+import { keyedHash } from "../../common/crypto";
 import { EVENTS } from "../../common/events";
 import type { AccountDeletedEvent, PeerTurnEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
@@ -29,6 +32,7 @@ export class PeerService {
     @Inject(PeerRepository) private readonly repo: PeerRepository,
     @Inject(UsersService) private readonly users: UsersService,
     @Inject(EventEmitter2) private readonly events: EventEmitter2,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   /** 템플릿 하나를 등록한다. 같은 이름을 두 번 등록하면 던진다. */
@@ -119,6 +123,32 @@ export class PeerService {
     return await this.repo.blockedBy(userId);
   }
 
+  /**
+   * 상대를 가리키는 불투명한 값 (Y-25). 보는 사람, 상대, 맥락(거래 id 등)마다 다르고 서버 키 없이는 만들 수도 거꾸로 풀 수도 없다.
+   * 만든 값은 저장해 두어 나중에 `blockByRef`가 되돌려 찾는다.
+   */
+  async peerRefFor(viewerUserId: string, peerUserId: string, context: string): Promise<string> {
+    const ref = "pr_" + keyedHash(this.config.phoneEncKey, "peer-ref", [viewerUserId, peerUserId, context].join(":")).slice(0, 40);
+    await this.repo.insertRef(ref, viewerUserId, peerUserId);
+    return ref;
+  }
+
+  /**
+   * peerRef로 막기 (앱 경로). 없는 값이든 남의 값이든 같게 조용히 끝난다: 이 사용자가 있는지 없는지 알아낼 길이 없다.
+   */
+  async blockByRef(viewerUserId: string, peerRef: string): Promise<void> {
+    const target = await this.repo.peerOfRef(peerRef, viewerUserId);
+    if (target === undefined || target === viewerUserId) return;
+    await this.repo.addBlock(viewerUserId, target);
+  }
+
+  async unblockByRef(viewerUserId: string, peerRef: string): Promise<void> {
+    const target = await this.repo.peerOfRef(peerRef, viewerUserId);
+    if (target === undefined) return;
+    await this.repo.removeBlock(viewerUserId, target);
+  }
+
+  /** 사용자 id로 막기 (서버 안에서만, 앱에는 길이 없다). */
   async block(userId: string, targetUserId: string): Promise<void> {
     if (userId === targetUserId) throw new AppError("VALIDATION", "자기 자신은 막을 수 없다");
     await this.users.get(targetUserId); // 없는 사용자면 NOT_FOUND
@@ -129,12 +159,12 @@ export class PeerService {
     await this.repo.removeBlock(userId, targetUserId);
   }
 
-  /** 막은 사람 목록 (GET /peer/blocks). 템플릿이 있으면 첫 템플릿의 평판을 쓴다. */
-  async blockedViews(userId: string): Promise<Array<PeerView & { userId: string }>> {
+  /** 막은 사람 목록 (GET /peer/blocks): peerRef와 공개 모습만. 템플릿이 있으면 첫 템플릿의 평판을 쓴다. */
+  async blockedViews(userId: string): Promise<Array<PeerView & { peerRef: string }>> {
     const first = this.registered()[0];
-    const out: Array<PeerView & { userId: string }> = [];
+    const out: Array<PeerView & { peerRef: string }> = [];
     for (const id of await this.repo.blockedBy(userId)) {
-      out.push({ userId: id, ...(first === undefined ? await this.bareView(id) : await this.peerView(id, first.id)) });
+      out.push({ peerRef: await this.peerRefFor(userId, id, "blocks"), ...(first === undefined ? await this.bareView(id) : await this.peerView(id, first.id)) });
     }
     return out;
   }

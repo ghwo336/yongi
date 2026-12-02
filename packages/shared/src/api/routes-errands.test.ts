@@ -120,7 +120,7 @@ describe("권한 요청: 금액은 aokrw 10진 문자열", () => {
 
 describe("심부름 경로 목록 (api.md)", () => {
   const defs: RouteDef[] = Object.values(ERRAND_ROUTES);
-  it("스물아홉 경로", () => {
+  it("서른하나 경로", () => {
     expect(defs.map(routeKey).sort()).toEqual(
       [
         "api POST /chat/messages", "api GET /chat/stream", "api GET /chat/history", "api GET /errands", "api GET /errands/stats",
@@ -131,14 +131,27 @@ describe("심부름 경로 목록 (api.md)", () => {
         "api POST /perms/pause/prepare", "api POST /perms/pause/complete", "api POST /perms/pause/cancel",
         "api POST /calls/:callRef/interject", "api POST /calls/:callRef/hangup", "api POST /calls/:callRef/handoff",
         "api GET /suggestions", "api POST /suggestions/:id/accept", "api POST /suggestions/:id/dismiss",
+        "api POST /subscriptions/:id/cancel/prepare", "api POST /subscriptions/:id/cancel",
       ].sort(),
     );
-    expect(defs).toHaveLength(29);
+    expect(defs).toHaveLength(31);
   });
   it("전부 세션 인증, 동적 칸마다 params", () => {
     for (const d of defs) {
       expect(d.auth).toBe("session");
       if (pathParamNames(d.path).length > 0) expect(d.params).toBeDefined();
     }
+  });
+});
+
+describe("구독 그만두기 (확인 카드 뒤에만)", () => {
+  it("준비는 카드를, 그만두기는 확인 토큰을 받고 구독 모양을 돌려준다 (금액 칸 없음)", () => {
+    expect(ERRAND_ROUTES.subscriptionsCancelPrepare.path).toBe("/subscriptions/:id/cancel/prepare");
+    expect(pathParamNames(ERRAND_ROUTES.subscriptionsCancel.path)).toEqual(["id"]);
+    expect(roundTrip(ERRAND_ROUTES.subscriptionsCancelPrepare.response.schema, { card: { ...infoCard, action: "cancel" as const } }).card.action).toBe("cancel");
+    expect(ERRAND_ROUTES.subscriptionsCancel.body.safeParse({}).success).toBe(false);
+    expect(ERRAND_ROUTES.subscriptionsCancel.body.safeParse({ consentToken: "t" }).success).toBe(true);
+    const view = { id: "s1", serviceId: "subscription-mock", status: "ended" as const, nextAtMs: null, remaining: null, label: "커피" };
+    expect(roundTrip(ERRAND_ROUTES.subscriptionsCancel.response.schema, view)).toEqual(view);
   });
 });

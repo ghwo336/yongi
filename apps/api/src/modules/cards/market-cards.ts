@@ -120,7 +120,7 @@ export function overlayDealBuyerCard(base: ConfirmCard, data: DealBuyerData): Co
   };
 }
 
-export type PeerTalkData = { dealId: string; peerName: string; listingTitle: string; lines: PeerLine[]; statusLabel?: string };
+export type PeerTalkData = { dealId: string; peerName: string; listingTitle: string; lines: PeerLine[]; statusLabel?: string; peerRef?: string };
 
 /** 용이끼리 이야기 진행 카드: 같은 errandId면 앱이 그 자리에서 바꾼다. */
 export function buildPeerTalkLive(errand: ErrandRecord, data: PeerTalkData): LiveCardView {
@@ -130,6 +130,6 @@ export function buildPeerTalkLive(errand: ErrandRecord, data: PeerTalkData): Liv
     icon: "tag",
     title: data.peerName + "와 이야기 중",
     sub: data.listingTitle,
-    market: { dealId: data.dealId, statusLabel: data.statusLabel ?? "진행 중", peerName: data.peerName, lines: data.lines },
+    market: { dealId: data.dealId, statusLabel: data.statusLabel ?? "진행 중", peerName: data.peerName, ...(data.peerRef === undefined ? {} : { peerRef: data.peerRef }), lines: data.lines },
   };
 }

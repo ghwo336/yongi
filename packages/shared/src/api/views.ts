@@ -40,11 +40,24 @@ export const LiveCardViewSchema = z.object({
       dealId: z.string().min(1),
       statusLabel: z.string(),
       peerName: z.string().optional(),
+      /** 상대를 막을 때 쓰는 불투명한 값 (Y-25). */
+      peerRef: z.string().min(1).optional(),
       lines: z.array(PeerLineSchema).optional(),
     })
     .optional(),
 });
 export type LiveCardView = z.infer<typeof LiveCardViewSchema>;
+
+/** 구독 한 건 (그만두기 응답). 서버가 갖는 구독 행의 모양이고 금액이 없다. */
+export const SubscriptionViewSchema = z.object({
+  id: z.string().min(1),
+  serviceId: z.string().min(1),
+  status: z.enum(["active", "paused", "ended"]),
+  nextAtMs: z.number().int().nonnegative().nullable(),
+  remaining: z.number().int().nonnegative().nullable(),
+  label: z.string(),
+});
+export type SubscriptionView = z.infer<typeof SubscriptionViewSchema>;
 
 export const ErrandViewSchema = z.object({
   id: z.string().min(1),

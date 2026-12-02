@@ -11,6 +11,7 @@ import {
   PermsPrepareResultSchema,
   PermsViewSchema,
   ServicePermSchema,
+  SubscriptionViewSchema,
   SuggestionViewSchema,
   TranscriptLineSchema,
 } from "./views";
@@ -132,6 +133,16 @@ export const ERRAND_ROUTES = {
   errandsCancel: {
     server: "api", method: "POST", path: "/errands/:id/cancel", auth: "session", params: IdParamsSchema,
     body: z.object({ consentToken: z.string().min(1) }), response: errandOut,
+  },
+  /** 구독 그만두기 확인 카드 (action cancel, 구독을 시작한 심부름에 묶인 확인 토큰). 카드에는 구독 이름과 다음 회차만 있다. */
+  subscriptionsCancelPrepare: {
+    server: "api", method: "POST", path: "/subscriptions/:id/cancel/prepare", auth: "session", params: IdParamsSchema,
+    response: json(z.object({ card: ConfirmCardSchema })),
+  },
+  /** 카드의 확인 토큰을 내야 그만둔다. 두 번 불러도 같은 결과. */
+  subscriptionsCancel: {
+    server: "api", method: "POST", path: "/subscriptions/:id/cancel", auth: "session", params: IdParamsSchema,
+    body: z.object({ consentToken: z.string().min(1) }), response: json(SubscriptionViewSchema),
   },
   errandsRate: {
     server: "api", method: "POST", path: "/errands/:id/rate", auth: "session", params: IdParamsSchema,

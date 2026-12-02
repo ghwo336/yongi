@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MarketCardPartSchema } from "./market";
 import { ADMIN_ROUTES, AdminNumberCreateBodySchema, DisputeBodySchema, MARKET_ROUTES, PatchListingBodySchema, RateBodySchema } from "./routes-market";
 import { pathParamNames, routeKey } from "./route";
 import type { RouteDef } from "./route";
@@ -31,8 +32,8 @@ describe("중고, 용이끼리 요청", () => {
     expect(RateBodySchema.safeParse({ stars: 6 }).success).toBe(false);
   });
 
-  it("막은 사람 응답에는 용이 이름, 종, 평판, userId뿐", () => {
-    const res = { blocked: [{ userId: "u2", yongiName: "별똥", species: "star" as const, reputation: { deals: 1, stars: 4, noShows: 0, verified: false } }] };
+  it("막은 사람 응답에는 용이 이름, 종, 평판, peerRef뿐 (user id 칸이 없다)", () => {
+    const res = { blocked: [{ peerRef: "pr_u2", yongiName: "별똥", species: "star" as const, reputation: { deals: 1, stars: 4, noShows: 0, verified: false } }] };
     expect(roundTrip(MARKET_ROUTES.peerBlocksList.response.schema, res)).toEqual(res);
   });
 
@@ -103,5 +104,20 @@ describe("중고, 용이끼리, 운영 경로 목록 (api.md)", () => {
     for (const d of [...market, ...admin]) if (pathParamNames(d.path).length > 0) expect(d.params).toBeDefined();
     for (const d of market) expect(d.auth).toBe("session");
     for (const d of admin) if (d.path !== "/health") expect(d.auth).toBe("admin");
+  });
+});
+
+describe("Y-25 peerRef와 구독 그만두기", () => {
+  it("막기는 peerRef로 더하고 푼다 (user id는 받지 않는다)", () => {
+    expect(MARKET_ROUTES.peerBlocksAdd.body.safeParse({ peerRef: "pr_1" }).success).toBe(true);
+    expect(MARKET_ROUTES.peerBlocksAdd.body.safeParse({ userId: "u1" }).success).toBe(false);
+    expect(MARKET_ROUTES.peerBlocksRemove.path).toBe("/peer/blocks/:peerRef");
+    expect(pathParamNames(MARKET_ROUTES.peerBlocksRemove.path)).toEqual(["peerRef"]);
+  });
+
+  it("끝 카드의 market 덧붙임은 dealId와 별점 물음 글을 싣는다", () => {
+    const part = { receiptUrl: "https://x.test/tx/0x1", rateFor: "별용이와 거래는 어땠어요?", dealId: "d1" };
+    expect(MarketCardPartSchema.parse(part)).toEqual(part);
+    expect(MarketCardPartSchema.safeParse({ dealId: "" }).success).toBe(false);
   });
 });

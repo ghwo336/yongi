@@ -105,9 +105,9 @@ describe("서명 단계와 영수증", () => {
 
 describe("중고 타입", () => {
   it("상대에게 보이는 것은 용이 이름, 종, 평판뿐 (실명, 번호, 주소 칸이 없다)", () => {
-    const peer = { userId: "u2", yongiName: "별똥", species: "star" as const, reputation: { deals: 0, stars: null, noShows: 0, verified: true } };
+    const peer = { peerRef: "pr_abc", yongiName: "별똥", species: "star" as const, reputation: { deals: 0, stars: null, noShows: 0, verified: true } };
     const parsed = PeerCandidateSchema.parse({ ...peer, realName: "홍길동", phone: "010", wallet: "0x1" });
-    expect(Object.keys(parsed).sort()).toEqual(["reputation", "species", "userId", "yongiName"]);
+    expect(Object.keys(parsed).sort()).toEqual(["peerRef", "reputation", "species", "yongiName"]);
   });
 
   it("DealView 왕복", () => {
@@ -120,6 +120,7 @@ describe("중고 타입", () => {
         priceShown: "50,000원", area: "성수동", slots: ["토 오후"], status: "matched" as const,
       },
       peer: { yongiName: "별똥", species: "star" as const, reputation: { deals: 3, stars: 4.5, noShows: 0, verified: true } },
+      peerRef: "pr_abc",
       price: "45,000원",
       meetAt: 1_700_000_000_000,
       place: "성수역 1번 출구",
