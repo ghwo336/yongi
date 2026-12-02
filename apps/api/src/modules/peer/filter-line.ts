@@ -44,9 +44,17 @@ function lookalikeDigits(text: string): string {
   return text.replace(/(?<![a-z])[oli0-9]*[oli][oli0-9]*(?![a-z])/g, (w) => w.replace(/[oli]/g, (c) => (c === "o" ? "0" : "1")));
 }
 
-/** 금액 표기 (45,000원, 10,000,000원, 45000원)는 숫자 덩어리로 보지 않는다: 가격 줄이 전화번호로 오인되지 않게 "원"만 남긴다. */
+/**
+ * 금액 표기 (45,000원, 10,000,000원, 45000원)는 숫자 덩어리로 보지 않는다: 가격 줄이 전화번호로 오인되지 않게 "원"만 남긴다.
+ * 쉼표로 끊은 금액과 5자리 이하 금액은 늘 금액이다. 쉼표 없는 6자리 이상 숫자는 바로 앞에 숫자, 한글 숫자, 비슷한 글자(o, l, i)가 이어져 있으면
+ * 전화번호 뒷자리일 수 있어("010 12345678원", "olo 12345678원") 금액으로 빼지 않는다.
+ */
+const JOINED_BEFORE = /[0-9공영일이삼사오육칠팔구oli][\s\-./()_·~*|:;]*$/;
 function withoutMoney(text: string): string {
-  return text.replace(/(?<![\d,.-])(?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{0,7})\s*원/g, "원");
+  return text.replace(/(?<![\d,.-])([1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{0,7})\s*원/g, (whole, num: string, offset: number) => {
+    if (num.includes(",") || num.length <= 5) return "원";
+    return JOINED_BEFORE.test(text.slice(0, offset)) ? whole : "원";
+  });
 }
 
 /** 띄어 쓰거나 점을 찍어 쪼갠 메신저 이름 (k a k a o). */

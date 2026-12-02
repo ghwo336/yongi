@@ -1174,6 +1174,7 @@ export class MarketService implements OnModuleInit {
     // 앞서 판정이 기록됐는데 결과를 알 수 없었다면 그 호출이 먼저 닿을 수 있다: 반대 방향으로 덮어쓰지 않는다 (같은 방향은 다시 보낼 수 있다).
     // 기록은 조건부 한 문장이라 동시에 반대로 판정해도 하나만 통과한다.
     const recorded = await this.repo.resolveDispute(dealId, toSeller ? "seller" : "buyer", resolvedBy);
+    if (recorded === undefined && (await this.repo.dispute(dealId)) === undefined) throw new AppError("NOT_FOUND", "이의 기록이 없는 거래다");
     if (recorded === undefined) throw new AppError("VALIDATION", "이미 반대 방향으로 판정을 보낸 거래라 바꿀 수 없다. 체인에서 결과를 확인한 뒤 맞춘다");
     let sent;
     try {
