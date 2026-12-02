@@ -48,6 +48,22 @@ export class AdminService {
     await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "market.resolve", target: dealId, detailJson: { toSeller, note } });
   }
 
+  /**
+   * 열기 결과를 알 수 없어 멈춘 거래를 다시 열어 본다 (체인에 아직 없음을 확인한 뒤에만). 시도, 성공, 실패를 audit_log에 남긴다.
+   * 에스크로에는 같은 errandRef로 한 번만 열 수 있어 (컨트랙트가 막는다), 이미 올라갔다면 체인을 읽어 맞추기만 한다.
+   */
+  async forceOpenMarketDeal(dealId: string, note: string): Promise<void> {
+    await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "market.force_open.attempt", target: dealId, detailJson: { note } });
+    try {
+      await this.market.forceOpen(dealId);
+    } catch (error) {
+      const code = typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "UNKNOWN";
+      await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "market.force_open.failed", target: dealId, detailJson: { note, code } });
+      throw error;
+    }
+    await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "market.force_open", target: dealId, detailJson: { note } });
+  }
+
   async patchNumber(id: string, patch: { active?: boolean; label?: string; placeRef?: string | null }): Promise<AdminNumber> {
     const updated = await this.calls.patchNumber(id, patch);
     await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "number.patch", target: id, detailJson: { ...patch } });

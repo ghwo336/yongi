@@ -55,7 +55,8 @@ export const CardActionSchema = z.discriminatedUnion("do", [
   }),
   z.object({ do: z.literal("resume") }),
   z.object({ do: z.literal("unpause") }),
-  z.object({ do: z.literal("cancel") }),
+  // subscriptionId가 있으면 구독 그만두기 카드: POST /subscriptions/:id/cancel (심부름 취소 경로가 아니다)
+  z.object({ do: z.literal("cancel"), subscriptionId: z.string().min(1).optional() }),
 ]);
 export type CardAction = z.infer<typeof CardActionSchema>;
 

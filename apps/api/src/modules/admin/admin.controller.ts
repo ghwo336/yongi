@@ -24,6 +24,11 @@ export class AdminController {
     await this.admin.resolveMarketDeal(params.id, body.toSeller, body.note);
   }
 
+  @Api(API_ROUTES.adminMarketForceOpen)
+  async forceOpenMarket(@RouteParams(API_ROUTES.adminMarketForceOpen) params: { id: string }, @RouteBody(API_ROUTES.adminMarketForceOpen) body: { note: string }): Promise<void> {
+    await this.admin.forceOpenMarketDeal(params.id, body.note);
+  }
+
   @Api(API_ROUTES.adminNumbersPatch)
   async patch(@RouteParams(API_ROUTES.adminNumbersPatch) params: { id: string }, @RouteBody(API_ROUTES.adminNumbersPatch) body: { active?: boolean; label?: string; placeRef?: string | null }): Promise<{ number: AdminNumber }> {
     return { number: await this.admin.patchNumber(params.id, body) };

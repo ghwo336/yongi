@@ -37,7 +37,7 @@ export const RateBodySchema = z.object({
 });
 
 const dealOut = json(DealViewSchema);
-const UserIdParamsSchema = z.object({ userId: z.string().min(1) });
+const PeerRefParamsSchema = z.object({ peerRef: z.string().min(1) });
 
 export const MARKET_ROUTES = {
   /** multipart `file` (jpeg, heic, png, 10MB 이하). 서버가 긴 변 1600px로 줄이고 위치 정보를 지운다. MARKET_PHOTO_INVALID. */
@@ -68,8 +68,8 @@ export const MARKET_ROUTES = {
   marketDealRate: { server: "api", method: "POST", path: "/market/deals/:id/rate", auth: "session", params: IdParamsSchema, body: RateBodySchema, response: noContent },
   marketReputation: { server: "api", method: "GET", path: "/market/me/reputation", auth: "session", response: json(ReputationSchema) },
   peerBlocksList: { server: "api", method: "GET", path: "/peer/blocks", auth: "session", response: json(z.object({ blocked: z.array(PeerCandidateSchema) })) },
-  peerBlocksAdd: { server: "api", method: "POST", path: "/peer/blocks", auth: "session", body: z.object({ userId: z.string().min(1) }), response: noContent },
-  peerBlocksRemove: { server: "api", method: "DELETE", path: "/peer/blocks/:userId", auth: "session", params: UserIdParamsSchema, response: noContent },
+  peerBlocksAdd: { server: "api", method: "POST", path: "/peer/blocks", auth: "session", body: z.object({ peerRef: z.string().min(1) }), response: noContent },
+  peerBlocksRemove: { server: "api", method: "DELETE", path: "/peer/blocks/:peerRef", auth: "session", params: PeerRefParamsSchema, response: noContent },
 } as const satisfies Record<string, RouteDef>;
 
 export const AdminNumberCreateBodySchema = z.object({
@@ -98,6 +98,11 @@ export const ADMIN_ROUTES = {
   adminMarketResolve: {
     server: "api", method: "POST", path: "/admin/market/deals/:id/resolve", auth: "admin", params: IdParamsSchema,
     body: z.object({ toSeller: z.boolean(), note: z.string().min(1) }), response: noContent,
+  },
+  /** 열기 결과를 알 수 없어(openUnknown) 멈춘 거래를, 체인에 아직 없음을 확인한 사람이 다시 열게 한다. audit_log에 남긴다. */
+  adminMarketForceOpen: {
+    server: "api", method: "POST", path: "/admin/market/deals/:id/force-open", auth: "admin", params: IdParamsSchema,
+    body: z.object({ note: z.string().min(1) }), response: noContent,
   },
   /** 인증 없음. 버전, 주소, 키 이름을 내보내지 않는다. */
   health: { server: "api", method: "GET", path: "/health", auth: "none", response: json(z.object({ ok: z.boolean() })) },

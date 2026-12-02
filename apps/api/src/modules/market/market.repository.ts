@@ -236,6 +236,15 @@ export class MarketRepository {
     return row;
   }
 
+  async clearResolution(dealId: string): Promise<void> {
+    await this.db.update(dealDisputes).set({ resolvedTo: null, resolvedBy: null, resolvedAt: null }).where(eq(dealDisputes.dealId, dealId));
+  }
+
+  /** 같은 구하기로 만든 다른 거래 중 아직 진행 중인 것 (맞춤, 제안, 판매자 동의: 아직 결제 전). */
+  async openDealsOfWant(wantId: string, exceptDealId: string): Promise<DealRow[]> {
+    return await this.db.select().from(deals).where(and(eq(deals.wantId, wantId), inArray(deals.status, ["matched", "proposed", "seller_agreed"]), sql`${deals.id} <> ${exceptDealId}`));
+  }
+
   async resolveDispute(dealId: string, to: "seller" | "buyer", by: string): Promise<void> {
     await this.db.update(dealDisputes).set({ resolvedTo: to, resolvedBy: by, resolvedAt: new Date() }).where(eq(dealDisputes.dealId, dealId));
   }

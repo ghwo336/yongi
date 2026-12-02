@@ -16,12 +16,12 @@ export class PeerController {
   }
 
   @Api(API_ROUTES.peerBlocksAdd)
-  async add(@CurrentUser() user: AuthUser, @RouteBody(API_ROUTES.peerBlocksAdd) body: { userId: string }): Promise<void> {
-    await this.peer.block(user.userId, body.userId);
+  async add(@CurrentUser() user: AuthUser, @RouteBody(API_ROUTES.peerBlocksAdd) body: { peerRef: string }): Promise<void> {
+    await this.peer.blockByRef(user.userId, body.peerRef);
   }
 
   @Api(API_ROUTES.peerBlocksRemove)
-  async remove(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.peerBlocksRemove) params: { userId: string }): Promise<void> {
-    await this.peer.unblock(user.userId, params.userId);
+  async remove(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.peerBlocksRemove) params: { peerRef: string }): Promise<void> {
+    await this.peer.unblockByRef(user.userId, params.peerRef);
   }
 }

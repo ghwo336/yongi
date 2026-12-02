@@ -2,7 +2,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { and, asc, eq, or } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
-import { peerBlocks, peerLines, peerThreads } from "../../db/schema";
+import { peerBlocks, peerLines, peerRefs, peerThreads } from "../../db/schema";
 import type { FilteredText } from "./filter-line";
 
 export type ThreadRow = typeof peerThreads.$inferSelect;
@@ -66,5 +66,16 @@ export class PeerRepository {
 
   async deleteBlocksOf(userId: string): Promise<void> {
     await this.db.delete(peerBlocks).where(or(eq(peerBlocks.userId, userId), eq(peerBlocks.blockedUserId, userId)));
+    await this.db.delete(peerRefs).where(or(eq(peerRefs.viewerUserId, userId), eq(peerRefs.peerUserId, userId)));
+  }
+
+  async insertRef(ref: string, viewerUserId: string, peerUserId: string): Promise<void> {
+    await this.db.insert(peerRefs).values({ ref, viewerUserId, peerUserId }).onConflictDoNothing();
+  }
+
+  /** 보는 사람이 가진 ref가 가리키는 상대. 남의 ref나 없는 ref는 같은 undefined (있는지 알 수 없다). */
+  async peerOfRef(ref: string, viewerUserId: string): Promise<string | undefined> {
+    const rows = await this.db.select({ p: peerRefs.peerUserId }).from(peerRefs).where(and(eq(peerRefs.ref, ref), eq(peerRefs.viewerUserId, viewerUserId))).limit(1);
+    return rows[0]?.p;
   }
 }

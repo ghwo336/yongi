@@ -230,7 +230,7 @@ describe("EscrowOperator: 프로세스를 넘는 nonce 락과 교체 영수증",
     const data = encodeEscrowCall({ fn: "release", ref: REF });
     const n = node({ eth_getTransactionReceipt: () => receiptOf(REPLACEMENT), eth_getTransactionByHash: () => txOf(REPLACEMENT, data) });
     const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
-    await expect(op.send({ fn: "release", ref: REF })).resolves.toBeTypeOf("string");
+    await expect(op.send({ fn: "release", ref: REF })).resolves.toBe(REPLACEMENT); // 올라간 교체 거래의 해시
   });
 
   it("교체한 거래가 다른 호출이거나 다른 보낸이거나 다른 받는이거나 읽을 수 없으면 알 수 없음이다 (성공으로 세지 않는다)", async () => {
@@ -249,5 +249,23 @@ describe("EscrowOperator: 프로세스를 넘는 nonce 락과 교체 영수증",
       const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
       await expect(op.send({ fn: "release", ref: REF })).rejects.toBeInstanceOf(EscrowUnknownError);
     }
+  });
+
+  it("보낸 뒤 트랜잭션 끝내기(커밋)가 실패하면 일반 DB 오류가 아니라 알 수 없음이다 (이미 올라갔을 수 있어 다시 보내지 않는다)", async () => {
+    const n = node();
+    const failingDb = { transaction: async (fn: (tx: { execute: () => Promise<void> }) => Promise<unknown>) => { await fn({ execute: async () => undefined }); throw new Error("commit failed"); } };
+    const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport, failingDb as never);
+    const error = await op.send({ fn: "release", ref: REF }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(EscrowUnknownError);
+    expect((error as EscrowUnknownError).txHash).toBe(keccak256(n.raws[0] as Hex));
+    expect(n.raws).toHaveLength(1);
+  });
+
+  it("보내기 전에 락을 못 잡으면(DB 오류) 아무것도 보내지 않고 그 오류를 그대로 올린다", async () => {
+    const n = node();
+    const brokenDb = { transaction: async () => { throw new Error("db down"); } };
+    const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport, brokenDb as never);
+    await expect(op.send({ fn: "release", ref: REF })).rejects.toThrow("db down");
+    expect(n.raws).toHaveLength(0);
   });
 });

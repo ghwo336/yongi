@@ -23,8 +23,11 @@ export const PeerViewSchema = z.object({
 });
 export type PeerView = z.infer<typeof PeerViewSchema>;
 
-/** 막은 사람 한 명 (GET /peer/blocks). 막기를 풀 때 userId를 쓴다. 상대에게 보이는 것은 PeerView뿐. */
-export const PeerCandidateSchema = PeerViewSchema.extend({ userId: z.string().min(1) });
+/**
+ * 막은 사람 한 명 (GET /peer/blocks). 막기를 풀 때 peerRef를 쓴다. 앱은 다른 사용자의 user id를 받지 않는다 (Y-25):
+ * peerRef는 서버가 HMAC으로 만든 불투명한 값이고 거래마다 다르다. 상대에게 보이는 것은 PeerView뿐.
+ */
+export const PeerCandidateSchema = PeerViewSchema.extend({ peerRef: z.string().min(1) });
 export type PeerCandidate = z.infer<typeof PeerCandidateSchema>;
 
 /** url은 서명된 짧은 주소. */
@@ -76,6 +79,11 @@ export const DealViewSchema = z.object({
   status: DealStatus,
   listing: ListingViewSchema,
   peer: PeerViewSchema,
+  /**
+   * 이 거래의 상대를 가리키는 불투명한 값 (막기에 쓴다, Y-25). 상대의 user id가 아니다. 서버는 항상 싣는다.
+   * 앱이 새 모양에 맞출 때까지 시험용 응답이 깨지지 않게 선택으로 둔다 (앱 쪽이 끝나면 필수로 바꾼다).
+   */
+  peerRef: z.string().min(1).optional(),
   price: z.string().optional(),
   meetAt: z.number().int().nonnegative().optional(),
   place: z.string().optional(),
@@ -97,9 +105,12 @@ export const MarketCardPartSchema = z.object({
   peerVerified: z.boolean().optional(),
   /** 3일 남음 카드: 앱이 남은 날을 센다. */
   hold: z.object({ startedAtMs: z.number().int(), endsAtMs: z.number().int() }).optional(),
-  /** 끝 카드: 마루 체인 영수증(explorer), 별점 물음의 상대 이름. */
+  /** 끝 카드: 마루 체인 영수증(explorer). */
   receiptUrl: z.string().optional(),
+  /** 별점 물음 글 전체 ("별용이와 거래는 어땠어요?"). 서버가 조사까지 맞춰 쓴다. 환불로 끝난 카드에는 없다. */
   rateFor: z.string().optional(),
+  /** 끝 카드: 별점을 보낼 거래 (구매자 쪽에서도 거래를 찾게, Y-25). */
+  dealId: z.string().min(1).optional(),
 });
 export type MarketCardPart = z.infer<typeof MarketCardPartSchema>;
 

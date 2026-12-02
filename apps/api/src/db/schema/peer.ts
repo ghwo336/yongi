@@ -29,6 +29,24 @@ export const peerLines = pgTable("peer_lines", {
   at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * 상대를 가리키는 불투명한 값 (Y-25). 앱은 다른 사용자의 user id를 받지 않고 이 값으로 막고 푼다.
+ * ref는 서버 HMAC(보는 사람, 상대, 거래)이라 거래마다 다르고, 보는 사람 밖에서는 아무 뜻이 없다.
+ */
+export const peerRefs = pgTable(
+  "peer_refs",
+  {
+    ref: text("ref").primaryKey(),
+    viewerUserId: uuid("viewer_user_id")
+      .notNull()
+      .references(() => users.id),
+    peerUserId: uuid("peer_user_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+);
+
 /** 용이끼리 막기. 모든 템플릿 공통 (Y-18). */
 export const peerBlocks = pgTable(
   "peer_blocks",

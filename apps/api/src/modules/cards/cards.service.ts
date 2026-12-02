@@ -12,12 +12,12 @@ import { buildSteps } from "./detail-steps";
 import type { StepEvent } from "./detail-steps";
 import { buildLiveCard, buildRating, buildResult, refundedText, shopNameOf } from "./live-card";
 import { reservationPayCard, reserveNoSeatCard, reserveOptionsCard } from "./reserve-cards";
-import { subscriptionRoundCard, subscriptionStartCard } from "./subscription-cards";
+import { subscriptionCancelCard, subscriptionRoundCard, subscriptionStartCard } from "./subscription-cards";
 import type { LiveExtras, LiveMode } from "./live-card";
 import type { BlockedContext } from "./blocked-card";
 import { callConfirmCard, callOutsideHoursCard } from "./call-cards";
-import { buildDealSellerCard, buildPeerTalkLive, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "./market-cards";
-import type { DealBuyerData, DealSellerData, PeerTalkData, SellDraftData, WantDraftData } from "./market-cards";
+import { buildDealDoneCard, buildDealSellerCard, buildPeerTalkLive, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "./market-cards";
+import type { DealBuyerData, DealDoneData, DealSellerData, PeerTalkData, SellDraftData, WantDraftData } from "./market-cards";
 import { KIND_ICON, StoredCallSchema, StoredQuoteSchema } from "./errand-record";
 import type { StoredCall } from "./errand-record";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
@@ -140,6 +140,22 @@ export class CardsService {
     return options.noRefund === true ? this.lateCancelCard(errand, token, expiresAtMs) : this.cancelCard(errand, quote, token, expiresAtMs);
   }
 
+  /** 구독 그만두기 카드의 내용 해시: 구독과 시작 심부름에 묶인다 (심부름 취소 토큰으로는 못 그만두고, 이 토큰으로는 심부름을 못 취소한다). */
+  subscriptionCancelPayloadHash(startErrandId: string, subscriptionId: string): string {
+    return sha256Hex(JSON.stringify({ action: "cancel", kind: "subscription", errandId: startErrandId, subscriptionId }));
+  }
+
+  /** 구독 그만두기 확인 카드와 확인 토큰 (action cancel, 시작 심부름에 묶임). */
+  async subscriptionCancel(input: { userId: string; startErrandId: string; subscriptionId: string; label: string; nextAtMs: number | null }): Promise<ConfirmCard> {
+    const { token, expiresAtMs } = await this.consent.issue({
+      userId: input.userId,
+      errandId: input.startErrandId,
+      action: "cancel",
+      payloadHash: this.subscriptionCancelPayloadHash(input.startErrandId, input.subscriptionId),
+    });
+    return subscriptionCancelCard({ errandId: input.startErrandId, subscriptionId: input.subscriptionId, label: input.label, nextAtMs: input.nextAtMs, token, expiresAtMs });
+  }
+
   /** 후보 목록 카드 (ReserveOptions 보드, 토큰 없음). agent가 후보 검색 결과로 부른다. */
   reserveOptions(input: Parameters<typeof reserveOptionsCard>[0]): ConfirmCard {
     return reserveOptionsCard(input);
@@ -176,6 +192,11 @@ export class CardsService {
   /** 구매자 결제 카드: 바탕은 보통 결제 카드(토큰은 pay, 해시는 견적의 quoteHash = MarketTerms 해시)고 글만 시안대로. */
   async dealBuyerCard(errand: ErrandRecord, data: DealBuyerData): Promise<ConfirmCard> {
     return overlayDealBuyerCard(await this.confirm(errand, "pay"), data);
+  }
+
+  /** 정산 끝 카드 (토큰 없음). */
+  dealDoneCard(errand: ErrandRecord, data: DealDoneData): ConfirmCard {
+    return buildDealDoneCard(errand, data);
   }
 
   peerTalkLive(errand: ErrandRecord, data: PeerTalkData): LiveCardView {

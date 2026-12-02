@@ -61,14 +61,23 @@ export class EscrowOperator implements EscrowPort {
    */
   private async sendNow(call: EscrowCall): Promise<Hex> {
     const db = this.db;
-    if (db === undefined) return await this.sendLocked(call);
-    return await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('yongi.market.escrow-operator'))`);
-      return await this.sendLocked(call);
-    });
+    if (db === undefined) return await this.sendLocked(call, () => undefined);
+    let broadcast: Hex | undefined;
+    try {
+      return await db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext('yongi.market.escrow-operator'))`);
+        return await this.sendLocked(call, (hash) => {
+          broadcast = hash;
+        });
+      });
+    } catch (error) {
+      // 보낸 뒤에 트랜잭션을 끝내다(커밋) 실패했다: 거래는 이미 올라갔을 수 있다. 일반 DB 오류로 두면 호출한 쪽이 실패로 알고 다시 보낸다. 알 수 없음으로 올린다.
+      if (broadcast !== undefined && !(error instanceof AppError) && !(error instanceof EscrowUnknownError)) throw new EscrowUnknownError(call.fn, broadcast);
+      throw error;
+    }
   }
 
-  private async sendLocked(call: EscrowCall): Promise<Hex> {
+  private async sendLocked(call: EscrowCall, onBroadcast: (hash: Hex) => void): Promise<Hex> {
     const to = this.settings.marketEscrow;
     if (to === undefined) throw new AppError("INTERNAL", "에스크로 배포 주소가 없다 (배포 결과 파일)");
     const keyValue = this.config.escrowOperatorKey;
@@ -82,6 +91,7 @@ export class EscrowOperator implements EscrowPort {
     } catch (error) {
       throw this.asFailure(error, call.fn);
     }
+    onBroadcast(hash);
     let receipt;
     try {
       receipt = await this.publicClient.waitForTransactionReceipt({ hash, timeout: EscrowOperator.receiptTimeoutMs });
@@ -94,7 +104,7 @@ export class EscrowOperator implements EscrowPort {
       if (!(await this.isSameCall(receipt.transactionHash, to, data))) throw new EscrowUnknownError(call.fn, hash);
     }
     if (receipt.status !== "success") throw new AppError("INTERNAL", "에스크로 거래가 되돌려졌다: " + call.fn);
-    return hash;
+    return receipt.transactionHash; // 교체 거래가 같은 호출로 올라갔으면 올라간 거래의 해시
   }
 
   private async isSameCall(replacement: Hex, to: Hex, data: Hex): Promise<boolean> {

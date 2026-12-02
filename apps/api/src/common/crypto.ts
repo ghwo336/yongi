@@ -2,7 +2,7 @@ import { bridgeSignatureMessage } from "@yongi/shared";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 /** 해시를 쓰는 곳마다 다른 키를 쓴다 (한 곳에서 만든 해시를 다른 곳에 내밀 수 없게). */
-export type HashDomain = "session" | "consent" | "phone" | "market-limit";
+export type HashDomain = "session" | "consent" | "phone" | "market-limit" | "peer-ref";
 
 /**
  * 서버 키로 묶은 해시 (세션 토큰, 확인 토큰). 원문 토큰은 저장하지 않는다.

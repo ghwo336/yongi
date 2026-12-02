@@ -6,9 +6,9 @@ import type { RouteDef } from "./route";
 describe("api.md 표의 경로마다 스키마가 있다", () => {
   const defs: RouteDef[] = Object.values(API_ROUTES);
 
-  it("사용자 64(로그인 한 개는 인증 없음) + 운영과 헬스 7 + 내부 5 = 76", () => {
-    expect(defs).toHaveLength(76);
-    expect(defs.filter((d) => d.server === "api" && d.auth === "session")).toHaveLength(63);
+  it("사용자 66(로그인 한 개는 인증 없음) + 운영과 헬스 8 + 내부 5 = 79", () => {
+    expect(defs).toHaveLength(79);
+    expect(defs.filter((d) => d.server === "api" && d.auth === "session")).toHaveLength(65);
   });
 
   it("(서버, 메서드, 경로)가 겹치지 않는다", () => {
@@ -24,7 +24,7 @@ describe("api.md 표의 경로마다 스키마가 있다", () => {
     expect(noBody).toEqual(
       [
         "api POST /auth/logout", "api POST /me/delete/prepare", "api POST /identity/start", "api POST /wallet/faucet",
-        "api POST /errands/:id/decline", "api POST /errands/:id/cancel/prepare", "api POST /errands/:id/resume",
+        "api POST /errands/:id/decline", "api POST /errands/:id/cancel/prepare", "api POST /subscriptions/:id/cancel/prepare", "api POST /errands/:id/resume",
         "api POST /perms/pause/cancel", "api POST /calls/:callRef/hangup", "api POST /calls/:callRef/handoff",
         "api POST /suggestions/:id/accept", "api POST /suggestions/:id/dismiss",
         "api POST /market/listings/:id/withdraw", "api POST /market/wants/:id/withdraw",

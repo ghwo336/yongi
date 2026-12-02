@@ -164,7 +164,7 @@ describe("구독 (실제 Postgres, 실제 구독 연결과 목 모듈, 가짜 �
     svc = new ErrandActionsService(errands, cards, consent, new PaymentService(f.chain, pouchi), {} as never, connectors, users as never, {} as never, jobs as unknown as JobsService, {} as never, events, clock);
     pushes = [];
     const notifications = { send: vi.fn(async (_u: string, kind: string, key: string, p: { body: string; title: string }) => void pushes.push({ kind, key, body: p.body, title: p.title })) };
-    subs = new SubscriptionsService(svc, notifications as never, jobs as unknown as JobsService, users as never, new SubscriptionsRepository(t.db), events, clock);
+    subs = new SubscriptionsService(svc, notifications as never, jobs as unknown as JobsService, users as never, cards, consent, new SubscriptionsRepository(t.db), events, clock);
     events.on(EVENTS.errandConfirmed, (e) => subs.onConfirmed(e));
     events.on(EVENTS.errandChanged, (e) => subs.onErrandChanged(e));
   });
@@ -307,6 +307,33 @@ describe("구독 (실제 Postgres, 실제 구독 연결과 목 모듈, 가짜 �
     // 눌린 회차는 건너뛰기 작업이 건드리지 않는다
     expect(await svc.expireRound(errandId)).toBe(false);
     expect(pouchi.list()).toHaveLength(1);
+  });
+
+  it("그만두기는 확인 카드(토큰)를 거쳐서만: 준비는 아무것도 그만두지 않고, 토큰은 한 번만, 남의 구독이나 다른 심부름 토큰은 거절", async () => {
+    const { sub } = await started();
+    const { card } = await subs.cancelPrepare(userId, sub.id);
+    expect(ConfirmCardSchema.parse(card)).toEqual(card);
+    expect(card.action).toBe("cancel");
+    expect(card.primary?.action).toEqual({ do: "cancel", subscriptionId: sub.id });
+    expect((await subs.list(userId))[0]?.status).toBe("active"); // 카드만 냈다
+    // 토큰 없이, 엉뚱한 토큰으로는 그만둘 수 없다
+    await expect(subs.cancelConfirmed(userId, sub.id, "nope")).rejects.toMatchObject({ code: "CONSENT_INVALID" });
+    const other = await newUser();
+    await expect(subs.cancelPrepare(other, sub.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(subs.cancelConfirmed(other, sub.id, tokenOf(card))).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await subs.list(userId))[0]?.status).toBe("active");
+    // 토큰으로 그만두고, 같은 토큰은 다시 못 쓴다
+    expect((await subs.cancelConfirmed(userId, sub.id, tokenOf(card))).status).toBe("ended");
+    await expect(subs.cancelConfirmed(userId, sub.id, tokenOf(card))).rejects.toMatchObject({ code: "CONSENT_USED" });
+    await expect(subs.cancelPrepare(userId, sub.id)).rejects.toMatchObject({ code: "VALIDATION" }); // 이미 그만둔 구독
+  });
+
+  it("심부름 취소 토큰으로는 구독을 못 그만두고, 구독 그만두기 토큰으로는 심부름 확인이 안 된다 (해시가 다르다)", async () => {
+    const { sub, start } = await started();
+    const { card } = await subs.cancelPrepare(userId, sub.id);
+    const errandCancel = await cards.confirm(await errands.get(userId, start.errand.id).then((e) => ({ ...e }) as never), "cancel").catch(() => undefined);
+    if (errandCancel?.consentToken !== undefined) await expect(subs.cancelConfirmed(userId, sub.id, errandCancel.consentToken)).rejects.toMatchObject({ code: "CONSENT_INVALID" });
+    await expect(consent.consume(tokenOf(card), { userId, errandId: start.errand.id, payloadHash: "0".repeat(64), action: "cancel" })).rejects.toMatchObject({ code: "CONSENT_INVALID" });
   });
 
   it("안 누른 회차는 정한 시간 뒤 건너뛴다 (cancelled), 용이 말은 SubRound 보드 글. 직접 건너뛸래를 눌러도 같은 말", async () => {

@@ -35,13 +35,37 @@ function plainForm(raw: string): string {
  * 숫자와 한글 숫자(공일공, 영 1 영)와 구분 글자로만 이어진 덩어리에서 숫자를 뽑는다. 다른 글자가 나오면 덩어리가 끝난다.
  * 숫자 덩어리가 전화번호, 계좌 길이이면 연락처다.
  */
-/** 숫자로 둔갑한 글자 (o는 0, l과 i는 1). 한 덩어리 안에서만 의미가 있어서 따로 한 번 더 본다. */
+/**
+ * 숫자로 둔갑한 글자 (o는 0, l과 i는 1). 숫자 덩어리 안에서만 바꾼다: 숫자에 바로 붙어 있는(사이에 구분 글자가 없는) 글자만이고,
+ * 바뀐 글자에 바로 붙은 글자도 이어서 바꾼다 ("o1o", "oo1"). 일반 낱말(olive, line)은 숫자가 붙어 있지 않으면 그대로다.
+ */
 function lookalikeDigits(text: string): string {
-  return text.replace(/[o]/g, "0").replace(/[li]/g, "1");
+  let out = text;
+  for (let i = 0; i < 12; i += 1) {
+    const next = out.replace(/[oli](?=[0-9])|(?<=[0-9])[oli]/g, (c) => (c === "o" ? "0" : "1"));
+    if (next === out) break;
+    out = next;
+  }
+  return out;
 }
 
 /** 띄어 쓰거나 점을 찍어 쪼갠 메신저 이름 (k a k a o). */
 const SQUEEZED_WORDS = /(?:kakao|카카오톡|카톡|telegram|텔레그램|whatsapp|wechat|위챗|instagram|인스타그램)/;
+
+/** 한 글자씩 끊어 쓴 낱말들의 이어 붙인 글 (낱말 경계를 넘어 붙이지 않는다: "bank a kakao"의 앞 낱말은 섞이지 않는다). */
+function singleCharRuns(text: string): string[] {
+  const runs: string[] = [];
+  let current = "";
+  for (const token of text.split(/[\s.\-_,·ㆍ~*|:;]+/)) {
+    if (/^[a-z가-힣ㄱ-ㅣ]$/.test(token)) current += token;
+    else {
+      if (current.length >= 2) runs.push(current);
+      current = "";
+    }
+  }
+  if (current.length >= 2) runs.push(current);
+  return runs;
+}
 
 function numericRuns(text: string): Array<{ digits: string; spoken: boolean }> {
   const runs: Array<{ digits: string; spoken: boolean }> = [];
@@ -99,8 +123,7 @@ export function containsContact(raw: string): boolean {
   // 글자를 비슷한 글자로 바꿔 쓴 메신저 이름 (ㄱr톡, ㅋr톡)
   const respelled = plain.replace(/[ㄱㅋ]\s*r/g, "카");
   if (respelled !== plain && PATTERNS.some((p) => p.test(respelled))) return true;
-  const squeezed = text.replace(/[^a-z0-9가-힣ㄱ-ㅣ]/g, "");
-  if (SQUEEZED_WORDS.test(squeezed)) return true;
+  if (singleCharRuns(text).some((run) => SQUEEZED_WORDS.test(run))) return true;
   for (const form of [text, lookalikeDigits(text)]) {
     const runs = numericRuns(form);
     for (let i = 0; i < runs.length; i++) {

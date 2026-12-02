@@ -3,12 +3,14 @@ import { Module } from "@nestjs/common";
 import { API_ROUTES } from "@yongi/shared";
 import type { Address, PeerTemplateId } from "@yongi/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { testConfig } from "../../../test/config";
 import { createTestDb } from "../../../test/db";
 import type { TestDb } from "../../../test/db";
 import { insertErrand, insertUser } from "../../../test/fixtures";
 import { callRoute, startApp } from "../../../test/harness";
 import type { TestApp } from "../../../test/harness";
 import { authUser, fakeSessionModule } from "../../../test/session";
+import { APP_CONFIG } from "../../config/config";
 import { DB } from "../../db/db.module";
 import { EVENTS } from "../../common/events";
 import type { PeerTurnEvent } from "../../common/events";
@@ -105,7 +107,7 @@ describe("filterLine: 걸러야 하는 말", () => {
     });
   }
 
-  const ok = ["텔레비전 리모컨도 있어요", "라인업이 좋은 제품이에요", "오카리나 케이스예요", "3.5mm 단자가 있어요", "ver.2 모델이에요", "85,000원에 드릴게요", "1,200,000원짜리예요", "2026년 12월 4일 7시", "케이스 흠집은 어느 정도예요?", "배터리는 3개월 전에 교체했어요", "12월 4일 목요일 저녁 7시에 합정역에서 봐요", "4만 5천원에 팔게요", "구성품은 본체 하나, 케이블 둘이에요", "85% 정도 남았고 2번 떨어뜨렸어요", "사진 3장 올렸어요", "010 모델이고 85000원이에요", "olive 색상 1개 1월 3일"];
+  const ok = ["텔레비전 리모컨도 있어요", "라인업이 좋은 제품이에요", "오카리나 케이스예요", "3.5mm 단자가 있어요", "ver.2 모델이에요", "85,000원에 드릴게요", "1,200,000원짜리예요", "2026년 12월 4일 7시", "케이스 흠집은 어느 정도예요?", "배터리는 3개월 전에 교체했어요", "12월 4일 목요일 저녁 7시에 합정역에서 봐요", "4만 5천원에 팔게요", "구성품은 본체 하나, 케이블 둘이에요", "85% 정도 남았고 2번 떨어뜨렸어요", "사진 3장 올렸어요", "010 모델이고 85000원이에요", "olive 색상 1개 1월 3일", "oil 교체 1 line 2", "이거 a b 포함 3개", "k 와 a 는 다른 모델이에요 o l i"];
   for (const text of ok) {
     it("그대로 둔다: " + text, () => {
       const r = filterLine(text);
@@ -135,7 +137,7 @@ describe("PeerService (실제 Postgres)", () => {
     repo = new PeerRepository(t.db);
     events = new EventEmitter2();
     events.on(EVENTS.peerTurn, (e: PeerTurnEvent) => turns.push(e));
-    svc = new PeerService(repo, fakeUsers as unknown as UsersService, events);
+    svc = new PeerService(repo, fakeUsers as unknown as UsersService, events, testConfig());
     svc.register(fakeTemplate);
   });
   afterAll(async () => {
@@ -246,6 +248,7 @@ describe("막기 경로 (GET, POST, DELETE /peer/blocks)", () => {
   let t: TestDb;
   let app: TestApp;
   let users: string[];
+  let peerRefs: PeerService;
   const W = (n: number): Address => ("0x00000000000000000000000000000000000000" + String(10 + n)) as Address; // verify-allow: R10 시험용 가짜 주소
 
   beforeAll(async () => {
@@ -255,10 +258,12 @@ describe("막기 경로 (GET, POST, DELETE /peer/blocks)", () => {
       get: async (id: string) => ({ id }),
       getMe: async (id: string) => ({ user: { yongiName: "용이" + id.slice(0, 4), species: "water" }, identity: { verified: true } }),
     };
+    peerRefs = new PeerService(new PeerRepository(t.db), fakeUsers as unknown as UsersService, new EventEmitter2(), testConfig()); // 같은 설정이면 같은 값을 만든다
     @Module({
       controllers: [PeerController],
       providers: [
         { provide: DB, useValue: t.db },
+        { provide: APP_CONFIG, useValue: testConfig() },
         PeerRepository,
         PeerService,
         { provide: UsersService, useValue: fakeUsers },
@@ -275,20 +280,46 @@ describe("막기 경로 (GET, POST, DELETE /peer/blocks)", () => {
     await t.drop();
   });
 
-  it("추가, 목록, 해제. 목록에는 PeerView와 userId만 있다", async () => {
+  it("추가, 목록, 해제: peerRef로만. 목록에는 PeerView와 peerRef뿐이고 user id가 없다", async () => {
+    const me = users[0] as string;
     const other = users[1] as string;
-    await callRoute(app, API_ROUTES.peerBlocksAdd, { token: "t0", body: { userId: other } });
+    const ref = await peerRefs.peerRefFor(me, other, "deal-1");
+    await callRoute(app, API_ROUTES.peerBlocksAdd, { token: "t0", body: { peerRef: ref } });
     const list = await callRoute(app, API_ROUTES.peerBlocksList, { token: "t0" });
     const blocked = list.data.blocked;
     expect(blocked).toHaveLength(1);
-    expect(Object.keys(blocked[0] as object).sort()).toEqual(["reputation", "species", "userId", "yongiName"]);
-    await callRoute(app, API_ROUTES.peerBlocksRemove, { token: "t0", params: { userId: other } });
+    expect(Object.keys(blocked[0] as object).sort()).toEqual(["peerRef", "reputation", "species", "yongiName"]);
+    expect(JSON.stringify(list.data)).not.toContain(other);
+    // 목록의 peerRef(맥락이 다른 값)로도 풀린다
+    await callRoute(app, API_ROUTES.peerBlocksRemove, { token: "t0", params: { peerRef: (blocked[0] as { peerRef: string }).peerRef } });
     expect((await callRoute(app, API_ROUTES.peerBlocksList, { token: "t0" })).data.blocked).toHaveLength(0);
   });
 
-  it("세션이 없으면 401, 자기 자신을 막으면 400", async () => {
+  it("peerRef는 거래마다 다르고, 같은 거래에서는 같고, 보는 사람 밖에서는 쓸 수 없다", async () => {
+    const [a, b] = users as [string, string];
+    const r1 = await peerRefs.peerRefFor(a, b, "deal-1");
+    const r2 = await peerRefs.peerRefFor(a, b, "deal-2");
+    expect(r1).not.toBe(r2);
+    expect(await peerRefs.peerRefFor(a, b, "deal-1")).toBe(r1);
+    expect(r1).not.toContain(b);
+    // 다른 사람(b)이 a의 ref로 막아도 아무 일도 없다 (성공처럼 끝난다)
+    const res = await callRoute(app, API_ROUTES.peerBlocksAdd, { token: "t1", body: { peerRef: r1 } });
+    expect(res.status).toBe(204);
+    expect((await callRoute(app, API_ROUTES.peerBlocksList, { token: "t1" })).data.blocked).toHaveLength(0);
+    expect(await peerRefs.isBlocked(a, b)).toBe(false);
+  });
+
+  it("없는 peerRef와 남의 peerRef는 같게 끝난다 (사용자가 있는지 알아낼 길이 없다)", async () => {
+    const unknown = await app.call("POST", "/peer/blocks", { token: "t0", body: { peerRef: "pr_does_not_exist" } });
+    const foreign = await app.call("POST", "/peer/blocks", { token: "t0", body: { peerRef: await peerRefs.peerRefFor(users[1] as string, users[0] as string, "x") } });
+    expect(unknown.status).toBe(foreign.status);
+    expect(unknown.status).toBe(204);
+    expect((await app.call("DELETE", "/peer/blocks/pr_nothing", { token: "t0" })).status).toBe(204);
+  });
+
+  it("세션이 없으면 401, user id로는 막을 수 없다 (본문 검사 400)", async () => {
     expect((await app.call("GET", "/peer/blocks")).status).toBe(401);
-    const self = await app.call("POST", "/peer/blocks", { token: "t0", body: { userId: users[0] as string } });
-    expect(self.status).toBe(400);
+    const byUser = await app.call("POST", "/peer/blocks", { token: "t0", body: { userId: users[1] as string } });
+    expect(byUser.status).toBe(400);
   });
 });
