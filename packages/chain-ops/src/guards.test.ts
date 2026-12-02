@@ -25,6 +25,11 @@ describe("parseCommonFlags", () => {
     expect(() => parseCommonFlags(["--run", "--check"], { safeFlag: "check" })).toThrow(GuardError);
   });
 
+  it("앞에 붙은 -- 하나는 버린다 (pnpm 스크립트 뒤)", () => {
+    expect(parseCommonFlags(["--", "--run"], { safeFlag: "dry-run" }).mode).toBe("run");
+    expect(parseCommonFlags(["--"], { safeFlag: "dry-run" }).mode).toBe("dry-run");
+  });
+
   it("모르는 옵션은 거절한다 (오타로 보내는 일이 없게)", () => {
     expect(() => parseCommonFlags(["--rn"], { safeFlag: "dry-run" })).toThrow(GuardError);
     expect(() => parseCommonFlags(["--check"], { safeFlag: "dry-run" })).toThrow(GuardError);

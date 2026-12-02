@@ -15,7 +15,15 @@ export function publicClientFor(config: ChainConfig, rpcUrl: string): PublicClie
   return createPublicClient({ chain: chainFor(config, rpcUrl), transport: http(rpcUrl) });
 }
 
-export type TxRequest = { label: string; to?: Address; data: Hex; value?: bigint };
+export type TxRequest = {
+  label: string;
+  to?: Address;
+  data: Hex;
+  value?: bigint;
+  gas?: bigint;
+  maxFeePerGas?: bigint;
+  maxPriorityFeePerGas?: bigint;
+};
 
 /** 거래를 보내고 영수증을 기다리는 쪽. 서명 계정(실제 보내기)이나 anvil 가장 계정(시뮬레이션) 둘 다 이 모양이다. */
 export type Sender = {
@@ -38,6 +46,9 @@ export function senderFor(config: ChainConfig, rpcUrl: string, account: Account 
         ...(tx.to === undefined ? {} : { to: tx.to }),
         data: tx.data,
         ...(tx.value === undefined ? {} : { value: tx.value }),
+        ...(tx.gas === undefined ? {} : { gas: tx.gas }),
+        ...(tx.maxFeePerGas === undefined ? {} : { maxFeePerGas: tx.maxFeePerGas }),
+        ...(tx.maxPriorityFeePerGas === undefined ? {} : { maxPriorityFeePerGas: tx.maxPriorityFeePerGas }),
       });
       const receipt = await pub.waitForTransactionReceipt({ hash });
       if (receipt.status !== "success") throw new Error(tx.label + " 거래가 되돌려졌다 (" + hash + ")");

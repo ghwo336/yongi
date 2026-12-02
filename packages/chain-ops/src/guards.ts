@@ -41,9 +41,11 @@ export function parseCommonFlags(
     profile: { type: "string" },
   };
   for (const name of opts.extra ?? []) options[name] = { type: "string" };
+  // `pnpm <스크립트> -- --run` 처럼 앞에 붙은 `--` 하나는 버린다
+  const args = argv[0] === "--" ? argv.slice(1) : argv;
   let parsed;
   try {
-    parsed = parseArgs({ args: [...argv], options, allowPositionals: false, strict: true });
+    parsed = parseArgs({ args: [...args], options, allowPositionals: false, strict: true });
   } catch (error) {
     throw new GuardError("알 수 없는 옵션이다: " + (error instanceof Error ? error.message : String(error)));
   }
