@@ -195,7 +195,7 @@ export class ErrandsService {
   }
 
   /** 견적을 새로 적는다 (가격이 바뀌었을 때). 금액 칸도 같이. */
-  async replaceQuote(errandId: string, quote: unknown, amountAokrw: bigint): Promise<ErrandRecord> {
+  async replaceQuote(errandId: string, quote: unknown, amountAokrw: bigint | null): Promise<ErrandRecord> {
     const row = await this.repo.replaceQuote(errandId, quote, amountAokrw);
     if (row === undefined) throw new AppError("NOT_FOUND", "심부름이 없다");
     return toRecord(row);

@@ -168,6 +168,8 @@ export class PermsService {
     if (paused) {
       this.pendingWake.delete(userId);
       await this.users.setServerPaused(userId, true);
+      // 진행 중 통화는 멈춤과 함께 끊는다 (stop-and-refund.md). 못 끊어도 멈춤은 그대로 간다 (calls가 실패를 적는다)
+      await this.calls.hangupAll(userId);
     } else {
       this.pendingWake.add(userId);
     }

@@ -27,6 +27,9 @@ const DAY = 86_400_000;
 
 const unset: RouterServiceStatus = { active: true, enabled: false, perTxCap: 0n, periodLimit: 0n, windowSec: 0, expiresAtMs: 0, used: 0n, resetAtMs: 0 };
 
+/** 멈출 때 진행 중 통화를 끊는지 본다 (calls.hangupAll). */
+const callsStub = { hangupAll: vi.fn(async () => undefined) };
+
 describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)", () => {
   let status: Record<string, RouterServiceStatus>;
   let paused: boolean;
@@ -65,7 +68,7 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
       identity: { agentIds: async () => limits.map((_, i) => BigInt(i + 1)), transferLimit: async (id: bigint) => limits[Number(id) - 1] ?? null },
     } as unknown as ChainReader;
     const users = usersStub as unknown as UsersService;
-    svc = new PermsService(new PaymentService(chain, pouchi), chain, users, {} as CallsService, agents as unknown as AgentsService, {} as SubscriptionsService, events, clock);
+    svc = new PermsService(new PaymentService(chain, pouchi), chain, users, callsStub as unknown as CallsService, agents as unknown as AgentsService, {} as SubscriptionsService, events, clock);
   });
 
   it("GET /perms: 체인 값 그대로. 켜진 서비스, 끝난 서비스, 안 켠 서비스는 빠진다. 글은 보드 모양", async () => {
@@ -177,6 +180,8 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
     const step = await svc.pausePrepare("u", true);
     expect(step.sign.mode).toBe("request");
     expect(serverPaused).toBe(true);
+    // 진행 중 통화도 같이 끊는다 (stop-and-refund.md)
+    expect(callsStub.hangupAll).toHaveBeenCalledWith("u");
     expect(decodeFunctionData({ abi: ERRAND_ROUTER_ABI, data: pouchi.list()[0]?.data ?? "0x" })).toMatchObject({ functionName: "setPaused", args: [true] });
     // 체인 멈춤이 아직 안 걸렸다 (서명 전): "체인에서 멈췄다"고 하지 않는다
     expect((await svc.pauseComplete("u")).paused).toEqual({ chain: false, server: true });
