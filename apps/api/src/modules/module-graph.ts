@@ -29,7 +29,7 @@ export const MODULE_GRAPH = {
   connectors: ["mocks", "notifications", "jobs"],
   suggestions: ["connectors", "errand-actions", "notifications", "jobs"],
   subscriptions: ["errand-actions", "notifications", "jobs", "users"],
-  calls: ["users", "jobs", "errands", "cards", "consent", "chain"],
+  calls: ["users", "jobs", "errands", "cards", "consent", "chain", "notifications"],
   admin: ["calls", "mocks", "market"],
   market: ["errands", "cards", "users", "chain", "notifications", "jobs", "peer"],
   peer: ["users"],

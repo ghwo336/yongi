@@ -10,7 +10,12 @@ import type { UsersService } from "../../users/users.service";
 import type { AgentToolName } from "./tool-names";
 
 /** 도구가 도는 자리: 누구의 차례인가와 지금 시각. LLM은 사용자 id를 정하지 못한다 (서버가 넣는다). */
-export type ToolContext = { userId: string; nowMs: number };
+export type ToolContext = {
+  userId: string;
+  nowMs: number;
+  /** 이 차례까지 사용자가 직접 쓴 말들 (대화 기록의 사용자 말과 이번 말). 모델이 넘긴 값이 사용자 말에 있는지 보는 데 쓴다. */
+  userTexts: readonly string[];
+};
 
 /**
  * 도구 하나가 돌려주는 것. `result`는 모델에 가는 JSON이다 (외부 글은 `wrapData`로 감싼 채). `card`는 서버가 만든 확인 카드로,

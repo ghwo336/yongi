@@ -20,10 +20,14 @@ import { ErrandsService } from "../errands/errands.service";
 import { JobsService } from "../jobs/jobs.service";
 import { UsersService } from "../users/users.service";
 import { ChainReader } from "../chain/chain-reader";
+import { REFUND_QUESTIONS } from "../cards/refund-cards";
 import { BridgeClient, BridgeIndeterminateError } from "./bridge-client";
 import { CALL_LIMITS, JOB_CALL_START_SCHEDULED } from "./call-limits";
 import type { CallBlockCode } from "./call-limits";
 import { CallsRepository } from "./calls.repository";
+import { SHARE_FIELDS } from "./share-catalog";
+import type { ShareKey } from "./share-catalog";
+import { RefundCallService } from "./refund-call.service";
 import type { CallRow, NumberRow } from "./calls.repository";
 
 const KST_DAY_MS = 24 * 3600_000;
@@ -83,6 +87,7 @@ export class CallsService implements OnModuleInit {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(ChainReader) private readonly chain: ChainReader,
+    @Inject(RefundCallService) private readonly refund: RefundCallService,
   ) {}
 
   onModuleInit(): void {
@@ -137,6 +142,19 @@ export class CallsService implements OnModuleInit {
     return { numberId: row.id, label: row.label, numberDisplay: displayNumber(e164), last4: row.last4, purpose: row.purpose, e164 };
   }
 
+  /** 사용자 폰으로 넘기기가 되는가: 사용자가 번호를 저장했고 그 번호가 번호 목록(handoff)에 켜져 있다 (calls.md). 번호 원문은 밖으로 나가지 않는다. */
+  async handoffAvailable(userId: string): Promise<boolean> {
+    const phone = await this.users.getPhoneForHandoff(userId);
+    if (phone === null) return false;
+    const listed = await this.repo.findNumberByHash(keyedHash(this.config.phoneEncKey, "phone", phone));
+    return listed !== undefined && listed.active && listed.purpose === "handoff";
+  }
+
+  /** 말해도 되는 정보를 암호화해 심부름에 둘 모양으로 만든다 (카드에는 이름만 보인다). 목록 밖 키는 받지 않는다. */
+  sealShare(entries: { key: ShareKey; value: string }[]): { key: string; label: string; enc: string }[] {
+    return entries.map((e) => ({ key: e.key, label: SHARE_FIELDS[e.key].label, enc: encryptText(this.config.phoneEncKey, e.value) }));
+  }
+
   // ---------------------------------------------------------------- 걸기 전 검사
 
   /**
@@ -168,7 +186,7 @@ export class CallsService implements OnModuleInit {
    * 토큰은 한 번만 쓰인다 (같은 토큰을 다시 보내면 첫 결과를 다시 준다). 막히면 `blocked`와 함께 카드를 같이 준다.
    * 시간대 밖이면 다시 걸 시각에 묶인 새 확인 카드를 주고(`blocked`), 그 카드의 토큰으로 오면 `call_scheduled`로 미룬다.
    */
-  async confirmAndStart(userId: string, errandId: string, body: { consentToken: string }): Promise<CallConfirmResult> {
+  async confirmAndStart(userId: string, errandId: string, body: { consentToken: string; shared?: string[] }): Promise<CallConfirmResult> {
     const errand = await this.errands.get(userId, errandId);
     const call = this.cards.callOf(errand);
     if (call === undefined || !CALL_KINDS.includes(errand.kind)) throw new AppError("VALIDATION", "전화 심부름이 아니다");
@@ -187,10 +205,15 @@ export class CallsService implements OnModuleInit {
 
     const pre = await this.preflight(userId, call.numberId, startAtMs);
     if (!pre.ok) return this.blockedResult(errand, pre.code, now);
+    // 켠 항목은 카드에 보인 칸의 부분집합이어야 한다 (안 보인 정보를 말하게 할 수 없다). 안 보냈으면 아무것도 말하지 않는다
+    const offered = new Set((call.share ?? []).map((s) => s.key));
+    const chosen = [...new Set(body.shared ?? [])];
+    if (chosen.some((k) => !offered.has(k))) throw new AppError("VALIDATION", "카드에 없는 항목이다", { field: "shared" });
+    await this.errands.replaceQuote(errandId, { call: { ...call, chosen } }, null);
 
     if (startAtMs !== undefined && startAtMs > now) {
       // 확인 기다림에서 바로 미룸으로 (토큰은 이미 썼다). 그 시각에 작업이 걸기 전 검사를 다시 하고 건다. 같은 확인이 다시 오면 첫 시각을 돌려주려고 시각을 적어 둔다
-      await this.errands.replaceQuote(errandId, { call: { ...call, scheduledAtMs: startAtMs } }, null);
+      await this.errands.replaceQuote(errandId, { call: { ...call, chosen, scheduledAtMs: startAtMs } }, null);
       await this.errands.applyEvent(errandId, { type: "call_scheduled", source: "server" });
       await this.jobs.enqueue(JOB_CALL_START_SCHEDULED, errandId + ":" + startAtMs, { errandId }, new Date(startAtMs));
       return { next: "call_scheduled", atMs: startAtMs };
@@ -362,6 +385,7 @@ export class CallsService implements OnModuleInit {
       await this.repo.updateCall(callRef, { status: "ended", endedAt: new Date(this.clock.nowMs()), endReason: "error", durationSec: 0 });
       const code = e instanceof AppError ? e.code : "SERVICE_UNAVAILABLE";
       await this.errands.applyEvent(errandId, { type: "failed", source: "server", code }).catch(() => undefined);
+      await this.clearShare(errand, call);
       throw e;
     }
     await this.publishLive(errand, call, callRef, now, "dialing");
@@ -392,9 +416,10 @@ export class CallsService implements OnModuleInit {
     return {
       callRef,
       purpose: call.purpose,
-      questions: call.questions,
-      // 동의한 정보만: 지금 확인 카드가 보여 주는 칸이 없어 비어 있다 (카드에 체크 칸 보드가 생기면 채운다)
-      shareable: {},
+      // 고객센터 전화는 접수 결과를 받아 적을 칸(접수번호, 환불 금액, 돌아오는 곳, 언제)을 늘 같이 묻는다 (RefundDone 보드)
+      questions: call.mode === "support" ? [...call.questions.filter((q) => !REFUND_QUESTIONS.some((r) => r.id === q.id)), ...REFUND_QUESTIONS] : call.questions,
+      // 동의한 정보만: 사용자가 카드에서 켠 항목의 값 (통화가 끝나면 지운다)
+      shareable: Object.fromEntries((call.share ?? []).filter((x) => (call.chosen ?? []).includes(x.key)).map((x) => [x.key, decryptText(this.config.phoneEncKey, x.enc)])),
       userDisplayName: name,
       yongiName: yongi,
       // 고정 문장 (call-shop.md 4): 모델이 만들지 않는다. 용건 글은 넣지 않는다 (모델 글을 첫마디에 싣지 않는다)
@@ -492,11 +517,13 @@ export class CallsService implements OnModuleInit {
       case "status":
         await this.repo.updateCall(row.id, { status: event.status, ...(event.status === "in_call" && row.answeredAt === null ? { answeredAt: new Date(event.atMs) } : {}) });
         if (errand.status === "running") await this.errands.applyEvent(errand.id, { type: "progressed", source: "bridge", substep: event.status });
-        await this.publishLive(errand, call, row.id, row.startedAt.getTime(), event.status);
+        if (call.mode === "support") await this.refund.publishProgress(errand, call, { ...row, status: event.status }, event.status, { push: event.status === "with_agent" && row.status !== "with_agent" });
+        else await this.publishLive(errand, call, row.id, row.startedAt.getTime(), event.status);
         return;
       case "line":
         await this.repo.insertLine({ id: uuidv7(), callId: row.id, seq: event.seq, speaker: event.side, text: event.text, at: new Date(event.atMs) });
-        await this.publishLive(errand, call, row.id, row.startedAt.getTime(), row.status);
+        if (call.mode === "support") await this.refund.publishProgress(errand, call, row, row.status);
+        else await this.publishLive(errand, call, row.id, row.startedAt.getTime(), row.status);
         return;
       case "answer": {
         const summary = (row.summaryJson ?? {}) as { answers?: Record<string, string> };
@@ -504,12 +531,15 @@ export class CallsService implements OnModuleInit {
         return;
       }
       case "dtmf":
-        // 누른 번호는 저장하지 않는다 (자동응답 안내 번호일 뿐이고 개인정보가 섞일 수 있다)
+        // 누른 번호는 저장하지 않는다 (자동응답 안내 번호일 뿐이고 개인정보가 섞일 수 있다). 고객센터 전화는 횟수만 센다
+        if (call.mode === "support") await this.refund.onDtmf(row);
         return;
       case "ask_user":
+        if (call.mode === "support") await this.refund.onAsk(errand, call, row, event);
+        else this.logger.log("통화 사건 받음(가게 전화는 물음 카드가 없다) callRef=" + row.id);
+        return;
       case "handoff_requested":
-        // 사용자에게 묻기 카드와 넘기기 카드는 보드가 아직 없다 (RefundAsk, RefundHandoff는 환불 전화 단계). 받은 사실만 남긴다
-        this.logger.log("통화 사건 받음(카드 없음) type=" + event.type + " callRef=" + row.id);
+        if (call.mode === "support") await this.refund.onHandoffRequested(errand, call, row);
         return;
       case "ended":
         await this.onEnded(row, errand, call, event);
@@ -520,6 +550,13 @@ export class CallsService implements OnModuleInit {
   private async onEnded(row: CallRow, errand: ErrandRecord, call: StoredCall, event: Extract<CallEvent, { type: "ended" }>): Promise<void> {
     const summary = (row.summaryJson ?? {}) as { answers?: Record<string, string> };
     await this.repo.updateCall(row.id, { status: "ended", endedAt: new Date(event.atMs), durationSec: event.durationSec, endReason: event.reason });
+    // 통화가 끝나면 말해도 되는 정보 값은 지운다 (privacy.md)
+    await this.clearShare(errand, call);
+    if (call.mode === "support") {
+      const number = await this.repo.findNumber(row.numberId);
+      await this.refund.onEnded(errand, call, row, event, number === undefined ? "" : decryptText(this.config.phoneEncKey, number.e164Enc));
+      return;
+    }
     const failed: Record<string, "CALL_NO_ANSWER" | "CALL_IVR_STUCK" | "CALL_HOLD_TIMEOUT" | "SERVICE_UNAVAILABLE"> = {
       no_answer: "CALL_NO_ANSWER",
       handoff_no_answer: "CALL_NO_ANSWER",
@@ -533,7 +570,7 @@ export class CallsService implements OnModuleInit {
         await this.errands.applyEvent(errand.id, code === undefined ? { type: "call_ended", source: "bridge" } : { type: "failed", source: "bridge", code });
       }
     } catch (e) {
-      this.logger.error("통화가 끝났는데 심부름 상태를 옮기지 못했다 errand=" + errand.id + ": " + (e instanceof Error ? e.message : String(e)));
+      this.logger.error("통화가 끝났는데 심부름 상태를 옮기지 못했다 errand=" + errand.id + " " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
     }
     const input: CallEndInput = { reason: event.reason, durationSec: event.durationSec, startedAtMs: row.startedAt.getTime(), answers: summary.answers ?? {} };
     this.publish(errand.userId, { type: "live_card", live: callDoneLiveCard(errand, call, input) });
@@ -543,6 +580,14 @@ export class CallsService implements OnModuleInit {
     if (blocked !== undefined) this.publish(errand.userId, { type: "blocked", errandId: errand.id, code: blocked.code, card: blocked.card });
     // 통화 시간 상한: 용이 말은 call-shop.md 예외 표 그대로 (요약은 모델이 쓰는 것이라 아직 없다)
     if (event.reason === "max_duration") this.publish(errand.userId, { type: "say", messageId: uuidv7(), text: "길어져서 끊었어용. 여기까지 들었어용.", errandId: errand.id });
+  }
+
+  /** 말해도 되는 정보 값(암호화해 둔 것)을 심부름에서 지운다. 카드에 보인 칸 이름과 켠 항목은 남는다. */
+  private async clearShare(errand: ErrandRecord, call: StoredCall): Promise<void> {
+    if (call.share === undefined) return;
+    const { share: _gone, ...rest } = call;
+    void _gone;
+    await this.errands.replaceQuote(errand.id, { call: rest }, null).catch(() => undefined);
   }
 
   private async publishLive(errand: ErrandRecord, call: StoredCall, callRef: string, startedAtMs: number, status: string): Promise<void> {

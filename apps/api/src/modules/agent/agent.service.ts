@@ -110,7 +110,7 @@ export class AgentService {
         }
         messages.push({ role: "assistant", content: roundText, toolCalls: calls });
         for (const call of calls) {
-          const run = await this.runTool(userId, call, counters, maxCalls);
+          const run = await this.runTool(userId, call, counters, maxCalls, messages.filter((m) => m.role === "user").map((m) => m.content));
           messages.push({ role: "tool", content: run.content, toolCallId: call.id });
           if (run.card !== undefined) {
             cards.push(run.card);
@@ -131,7 +131,7 @@ export class AgentService {
   }
 
   /** 도구 호출 하나: 허용 목록과 등록부, 상한, 입력 검사 순서로 거르고 실행한다. 어떤 실패도 모델에게 오류 결과로 돌려주고 차례는 계속된다. */
-  private async runTool(userId: string, call: LlmToolCall, counters: Counters, maxCalls: number): Promise<ToolRun> {
+  private async runTool(userId: string, call: LlmToolCall, counters: Counters, maxCalls: number, userTexts: readonly string[]): Promise<ToolRun> {
     counters.toolCalls += 1;
     if (counters.toolCalls > maxCalls) return { content: json({ error: "TOOL_LIMIT", message: "도구는 한 메시지에 " + maxCalls + "번까지다. 지금까지 알아낸 것으로 말로 답한다" }) };
     const tool = this.registry.get(call.name);
@@ -149,7 +149,7 @@ export class AgentService {
       return { content: json({ error: "BAD_ARGUMENTS", fields, message: "입력이 맞지 않는다. 다시 확인한다" }) };
     }
     try {
-      const out = await tool.run(parsed.data, { userId, nowMs: this.clock.nowMs() });
+      const out = await tool.run(parsed.data, { userId, nowMs: this.clock.nowMs(), userTexts });
       return { content: json(out.result), ...(out.card === undefined ? {} : { card: out.card }) };
     } catch (error) {
       if (error instanceof AppError) return { content: json({ error: error.code, message: error.message }) };

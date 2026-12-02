@@ -86,6 +86,15 @@ export const StoredCallSchema = z.object({
     /** 가게는 shop, 고객센터는 support (CallPlan.mode). */
     mode: z.enum(["shop", "support"]),
     purpose: z.string().min(1),
+    /**
+     * 상담원에게 말해도 되는 것 (카드의 체크 칸). 값은 사용자가 쓴 말이나 프로필에서 온 것만이고 암호화해 둔다(`enc`): 통화가 끝나면 지운다 (privacy.md: 통화 중 동의 정보는 계획 메모리만, 이 구현은 카드와 통화 사이의 짧은 시간만 암호화해 둔다).
+     * 카드에는 이름(`label`)만 보이고 값은 보이지 않는다.
+     */
+    share: z.array(z.object({ key: z.string().min(1), label: z.string().min(1), enc: z.string().min(1) })).optional(),
+    /** 사용자가 확인 카드에서 켠 항목 (확인할 때 정해진다). 통화 계획의 `shareable`은 이 키들의 값만이다. */
+    chosen: z.array(z.string()).optional(),
+    /** 사용자 폰으로 넘기기가 가능한가 (번호 목록의 handoff 번호가 있다). 카드의 "본인 통화" 줄과 진행 카드의 넘기기 띠가 이 값을 따른다. */
+    handoff: z.boolean().optional(),
     /** 시간대 밖이라 미뤄 걸 때 정한 시각 (같은 확인이 다시 오면 이 시각을 돌려준다). */
     scheduledAtMs: z.number().int().nonnegative().optional(),
     questions: z.array(z.object({ id: z.string().min(1), text: z.string().min(1) })),
