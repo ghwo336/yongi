@@ -1,4 +1,4 @@
-import { IconBox, KvRow, Panel, PillButton, StepTimeline, TextButton, TopBar, TranscriptBubble, color, fontFamily, fontSize } from "@yongi/ui";
+import { Divider, FactNote, IconBox, KvRow, Panel, PillButton, StepTimeline, TextButton, TopBar, TrainLeg, TranscriptBubble, color, fontFamily, fontSize } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { common } from "../../../copy/common";
@@ -40,8 +40,9 @@ export function ErrandDetailContainer({ id }: { id: string }) {
                   {data.errand.title}
                 </Text>
                 {data.errand.detail ? <Text style={styles.subtitle}>{data.errand.detail.subtitle}</Text> : null}
+                {data.errand.detail?.mockNote !== undefined ? <FactNote icon="info" tone="muted" size={12} text={data.errand.detail.mockNote} /> : null}
               </View>
-              {data.errand.detail ? <StepTimeline steps={data.errand.detail.steps} /> : null}
+              {data.errand.detail && data.errand.detail.steps.length > 0 ? <StepTimeline steps={data.errand.detail.steps} /> : null}
               {data.call && data.call.transcript.length > 0 ? (
                 <View style={styles.transcript}>
                   {data.call.transcript.map((line, index) => (
@@ -49,9 +50,15 @@ export function ErrandDetailContainer({ id }: { id: string }) {
                   ))}
                 </View>
               ) : null}
-              {data.errand.detail && (data.errand.detail.lines.length > 0 || data.errand.detail.condition !== undefined || data.receipt !== undefined) ? (
+              {data.errand.detail && (data.errand.detail.train !== undefined || data.errand.detail.lines.length > 0 || data.errand.detail.condition !== undefined || data.receipt !== undefined) ? (
                 <Panel tone="surface">
                   <View style={styles.panel}>
+                    {data.errand.detail.train ? (
+                      <>
+                        <TrainLeg size="lg" dep={data.errand.detail.train.dep} arr={data.errand.detail.train.arr} trainType={data.errand.detail.train.trainType} depLabel={common.trainDep} arrLabel={common.trainArr} />
+                        <Divider />
+                      </>
+                    ) : null}
                     {data.errand.detail.lines.map((line, index) => (
                       <KvRow key={String(index)} label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />
                     ))}
@@ -66,7 +73,7 @@ export function ErrandDetailContainer({ id }: { id: string }) {
             <View style={styles.actions}>
               {data.cancellable ? (
                 <View style={styles.slot}>
-                  <PillButton kind="dangerSoft" size="lg" label={copy.cancel} onPress={() => router.push({ pathname: "/errands/[id]/cancel", params: { id } })} />
+                  <PillButton kind="dangerSoft" size="lg" label={data.errand.kind === "train" ? copy.cancelTrain : copy.cancel} onPress={() => router.push({ pathname: "/errands/[id]/cancel", params: { id } })} />
                 </View>
               ) : null}
               {yongiName ? (

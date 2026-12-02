@@ -228,6 +228,18 @@ function addEvent(state: ChatState, eventId: string, event: StoredChatEvent): Ch
       return { ...state, items: normalize(items), lastEventId: bigger(state.lastEventId, eventId) };
     }
   }
+  // 심부름이 취소로 끝났다(예: 회차를 안 눌러 저절로 건너뜀): 그 심부름의 아직 안 쓴 카드는 지남 (서버가 정한 만료, CardStates 보드)
+  if (event.type === "errand" && event.errand.status === "cancelled") {
+    const cards = { ...state.cards };
+    for (const item of state.items) {
+      if (item.kind === "user" || !isCardEvent(item.event) || errandIdOf(item.event) !== event.errand.id) continue;
+      if (cards[item.key]?.used === true) continue;
+      cards[item.key] = { ...cards[item.key], expired: true };
+      const use = cards[item.key];
+      if (use) delete use.pressedLabel;
+    }
+    return addConfirmed({ ...state, cards }, eventId, () => ({ kind: "event", key: eventId, eventId, event }));
+  }
   let base = state;
   if (isCardEvent(event)) {
     // 응답으로 먼저 넣은 같은 카드는 심부름과 확인 토큰이 같은 것 (글 전체 비교는 서버가 문구를 다듬으면 어긋난다)

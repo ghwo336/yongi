@@ -247,3 +247,39 @@ describe("취소 시트 (Cancel)", () => {
     expect(app.mockApi.count("POST /api/errands/e1/cancel/prepare")).toBe(0);
   });
 });
+
+describe("승차권 상세 (TrainTicket)", () => {
+  const ticket = {
+    ...errand,
+    kind: "train",
+    icon: "train",
+    title: "서울 → 부산",
+    detail: {
+      headerIcon: "train",
+      subtitle: "12월 5일 토요일 아침 8시, 2명",
+      steps: [],
+      mockNote: "연습 예매예요. 진짜 표가 아니에요",
+      train: { dep: { time: "08:00", station: "서울" }, arr: { time: "10:40", station: "부산" }, trainType: "KTX" },
+      lines: [{ label: "열차", value: "KTX 101" }, { label: "좌석", value: "4호차 7A, 7B" }, { label: "결제", value: "[요금]", tone: "strong" }],
+      condition: "출발 전에 취소하면 전부 내 지갑으로 돌아와요.",
+    },
+  };
+
+  it("열차 줄, 연습 예매 문장, 줄, 예매 취소 (단계 없음)", async () => {
+    await renderIt(<ErrandDetailContainer id="e1" />, { body: { errand: ticket, receipt, cancellable: true } });
+    await waitFor(() => expect(screen.getByText("서울 → 부산")).toBeTruthy());
+    expect(screen.getByText("연습 예매예요. 진짜 표가 아니에요")).toBeTruthy();
+    expect(screen.getByLabelText("서울 08:00 출발, 부산 10:40 도착, KTX")).toBeTruthy();
+    for (const text of ["KTX 101", "4호차 7A, 7B", "[요금]"]) expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByTestId("step-timeline")).toBeNull();
+    expect(screen.getByRole("button", { name: "예매 취소" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "예약 취소" })).toBeNull();
+  });
+
+  it("진짜 예매면 목 표시 줄이 없다", async () => {
+    await renderIt(<ErrandDetailContainer id="e1" />, { body: { errand: { ...ticket, detail: { ...ticket.detail, mockNote: undefined } }, cancellable: false } });
+    await waitFor(() => expect(screen.getByText("서울 → 부산")).toBeTruthy());
+    expect(screen.queryByText("연습 예매예요. 진짜 표가 아니에요")).toBeNull();
+    expect(screen.queryByRole("button", { name: "예매 취소" })).toBeNull();
+  });
+});

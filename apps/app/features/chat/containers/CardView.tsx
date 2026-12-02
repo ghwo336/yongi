@@ -50,7 +50,10 @@ export function CardView({ itemKey, card }: { itemKey: string; card: ConfirmCard
               {...(option.title !== undefined ? { title: option.title } : {})}
               {...(option.sub !== undefined ? { sub: option.sub } : {})}
               {...(option.strong !== undefined ? { strong: option.strong } : {})}
-              accessibilityLabel={[option.title, option.sub, option.strong].filter(Boolean).join(", ") || option.button.label}
+              accessibilityLabel={
+                [option.title, option.sub, option.strong].filter(Boolean).join(", ") ||
+                (option.train ? `${option.train.dep.station} ${option.train.dep.time} ${common.trainDep}, ${option.train.arr.station} ${option.train.arr.time} ${common.trainArr}, ${option.train.trainType}` : option.button.label)
+              }
               busy={busy}
               disabled={inactive}
               onPress={() => void run(option.button.action, { cardKey: itemKey, button, label: option.title ?? option.button.label, card })}

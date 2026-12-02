@@ -289,8 +289,9 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
       await waitFor(() => expect(screen.getByRole("button", { name: "파우치 다시 열기" })).not.toBeDisabled());
       await act(async () => void emitRemove("GO_BACK"));
       await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(2));
+      // 카드 상태는 대화 캐시가 다음 틱에 알린다: 요청이 닿은 것과 카드가 바뀐 것은 따로 기다린다
+      await waitFor(() => expect(screen.queryByRole("button", { name: "다녀와" })).toBeNull()); // 다시 눌러 새로 시작하지 못한다
       expect(screen.queryByText(CANCEL_LINE)).toBeNull();
-      expect(screen.queryByRole("button", { name: "다녀와" })).toBeNull(); // 다시 눌러 새로 시작하지 못한다
       expect(mockRouter.back).toHaveBeenCalledTimes(1);
       expect(useSignStore.getState().current).toBeUndefined();
     });
