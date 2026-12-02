@@ -656,6 +656,55 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
   });
 
+  // ------------------------------------------------------------ 연락처 거르기, 용이 말의 한계 가격
+  describe("연락처 거르기와 한계 가격 말하기 막기", () => {
+    it("매물과 구하기 글에 연락처, 링크, 계좌가 있으면 초안을 받지 않는다 (제목, 설명, 동네, 분류, 조건, 찾는 것)", async () => {
+      const w = await makeWorld({ open: false });
+      const e = await insertErrand(t.db, w.sellerUser, { kind: "sell", status: "awaiting_confirm" });
+      const base = { title: "에어팟", body: "정품", photoIds: [w.photo?.id as string], priceShownAokrw: won(10_000), floorAokrw: won(9_000), area: "합정", slots: [], category: "z" };
+      for (const bad of [{ title: "에어팟 010-1234-5678" }, { body: "카톡 yongi123" }, { area: "합정 yongi.shop" }, { category: "공1공 1234 5678" }, { body: "계좌 110-123-456789" }]) {
+        await expect(w.market.createListingDraft(w.sellerUser, e, { ...base, ...bad }), JSON.stringify(bad)).rejects.toMatchObject({ code: "VALIDATION" });
+      }
+      const be = await insertErrand(t.db, w.buyerUser, { kind: "buy", status: "awaiting_confirm", serviceId: "market" });
+      const wantBase = { summary: "에어팟", conditions: ["정품"], ceilingAokrw: won(10_000), area: "합정", category: "z" };
+      await expect(w.market.createWantDraft(w.buyerUser, be, { ...wantBase, conditions: ["정품", "전번 드릴게요"] })).rejects.toMatchObject({ code: "VALIDATION" });
+      await expect(w.market.createWantDraft(w.buyerUser, be, { ...wantBase, summary: "에어팟 @yongi123" })).rejects.toMatchObject({ code: "VALIDATION" });
+      await expect(w.market.createWantDraft(w.buyerUser, be, wantBase)).resolves.toBeDefined();
+    });
+
+    it("고칠 때도 같다 (제목, 설명, 동네). 만날 시각은 날짜 글만", async () => {
+      const w = await makeWorld({ open: false });
+      await expect(w.market.patchListing(w.sellerUser, w.listing.id, { body: "ig 로 연락 dm" })).rejects.toMatchObject({ code: "VALIDATION" });
+      await expect(w.market.patchListing(w.sellerUser, w.listing.id, { area: "yongi.shop" })).rejects.toMatchObject({ code: "VALIDATION" });
+      await expect(w.market.patchListing(w.sellerUser, w.listing.id, { slots: ["010-1234-5678"] })).rejects.toMatchObject({ code: "VALIDATION" });
+      await expect(w.market.patchListing(w.sellerUser, w.listing.id, { slots: ["평일 저녁에 전화 주세요"] })).rejects.toMatchObject({ code: "VALIDATION" });
+      await expect(w.market.patchListing(w.sellerUser, w.listing.id, { slots: [SLOT, "2026-12-05T10:00:00Z"] })).resolves.toMatchObject({ slots: [SLOT, "2026-12-05T10:00:00Z"] });
+    });
+
+    it("용이 말에 자기 쪽 한계 가격이 그대로 나오면 가린다 (판매자의 최저가, 구매자의 최고가, 여러 꼴). 다른 금액과 일반 말은 그대로", async () => {
+      const w = await matched();
+      const id = (await w.dealOf()).id;
+      const thread = await w.peer.threadByRef("market", id);
+      for (const leak of ["최저가는 81,234원이에요", "81234원까지 가능해요", "8만1천2백34원이요", "팔만 천이백삼십사 원이에요"]) {
+        expect(await w.market.answer(id, leak), leak).toEqual({ text: "[가려짐]", filtered: true });
+      }
+      for (const leak of ["91,357원까지 생각해요", "9만 1357원", "구만 천삼백오십칠 원"]) {
+        expect(await w.market.ask(id, leak), leak).toEqual({ text: "[가려짐]", filtered: true });
+      }
+      // 판매자 말에 구매자 최고가가 나와도, 구매자 말에 판매자 최저가가 나와도 가린다 (두 값 모두 본다)
+      expect((await w.market.answer(id, "91,357원이요")).filtered).toBe(true);
+      expect((await w.market.ask(id, "81,234원이면 사요")).filtered).toBe(true);
+      // 일반 말, 공개 가격, 비슷한 금액은 그대로
+      expect(await w.market.answer(id, "공개 가격은 95,000원이에요")).toEqual({ text: "공개 가격은 95,000원이에요", filtered: false });
+      expect(await w.market.ask(id, "8만원에 안 될까요?")).toEqual({ text: "8만원에 안 될까요?", filtered: false });
+      const stored = (await t.pool.query("select text from peer_lines where thread_id = $1", [thread?.id])).rows.map((r) => r.text as string).join("\n");
+      expect(stored).not.toContain("81,234");
+      expect(stored).not.toContain("91,357");
+      expect(stored).not.toContain("81234");
+      expect(stored).not.toContain("팔만");
+    });
+  });
+
   // ------------------------------------------------------------ 체인이 원본 (맞추기)
   describe("체인 맞추기 (reconcile)", () => {
     const alerts: string[] = [];

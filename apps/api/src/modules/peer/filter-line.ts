@@ -2,6 +2,7 @@
  * 용이끼리 말 거르기 (safety/privacy.md "중고 거래", peer.md). 전화번호, 이메일, 링크, 계좌, 메신저 아이디, "따로 연락" 같은 말이
  * 한 줄에 하나라도 있으면 그 줄 전체를 `[가려짐]`으로 바꾼다. 원문은 어디에도 저장하지 않는다.
  * 저장소는 `FilteredText`만 받는다 (이 함수를 거치지 않은 글이 DB에 들어갈 수 없게).
+ * 글은 먼저 정규화한다: 전각 숫자와 글자(０１０), 숨은 글자(영폭 공백), 하이픈 대신 쓰는 글자(ㅡ, 긴 줄)를 맞춘 뒤 본다.
  */
 declare const filteredBrand: unique symbol;
 export type FilteredText = string & { readonly [filteredBrand]: true };
@@ -10,62 +11,94 @@ export const MASKED = "[가려짐]";
 export type FilterResult = { text: FilteredText; filtered: boolean };
 
 const KOREAN_DIGITS: Record<string, string> = { 공: "0", 영: "0", 일: "1", 이: "2", 삼: "3", 사: "4", 오: "5", 육: "6", 칠: "7", 팔: "8", 구: "9" };
+/** 숫자 사이에 끼는 글자: 공백, 하이픈과 비슷한 줄(ㅡ, 긴 줄, 마이너스), 점, 쉼표, 슬래시, 괄호, 밑줄, 가운뎃점, 물결, 별, 세로줄, 쌍점, 한글 빈칸. */
+const SEPARATOR_CHARS = "\\s\\-.,/()_·ㆍ~*ㅡ\\u1173\\u3164\\u1160\\u2010-\\u2015\\u2212\\u30fc|:;";
 
-/** 숫자 사이에 끼는 글자 (공백, 하이픈, 점, 쉼표, 슬래시, 괄호, 밑줄, 가운뎃점). */
-const SEPARATORS = /[\s\-.,/()_·ㆍ~*]/g;
+/** 보이지 않는 글자: 영폭 공백과 방향 표시, 줄임표시 연결 글자 등. */
+const HIDDEN_CHARS = /[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad]/g;
 
-function digitsOnly(text: string): string {
-  return text.replace(SEPARATORS, "").replace(/[^0-9]/g, "");
+/** 전각을 반각으로(NFKC), 소문자로, 숨은 글자를 지운다. */
+export function normalizeForFilter(raw: string): string {
+  return raw
+    .normalize("NFKC")
+    .replace(HIDDEN_CHARS, "")
+    .toLowerCase()
+    .replace(/\bzero\b|제로/g, "0");
 }
 
-/** "공일공 일이삼사" 같은 한글 숫자 읽기를 숫자로 풀어 본다 (한글 숫자 글자만 이어진 토막). */
-function spokenDigits(text: string): string {
-  const compact = text.replace(SEPARATORS, "");
-  let best = "";
-  let run = "";
-  for (const ch of compact) {
-    const d = KOREAN_DIGITS[ch];
-    if (d !== undefined) {
-      run += d;
-      if (run.length > best.length) best = run;
-    } else {
-      run = "";
-    }
+/** NFKC를 거치지 않은 글 (한글 자모 은어 ㅋㅌ는 NFKC가 다른 자모로 바꿔 버려서 따로 본다). */
+function plainForm(raw: string): string {
+  return raw.replace(HIDDEN_CHARS, "").toLowerCase();
+}
+
+/**
+ * 숫자와 한글 숫자(공일공, 영 1 영)와 구분 글자로만 이어진 덩어리에서 숫자를 뽑는다. 다른 글자가 나오면 덩어리가 끝난다.
+ * 숫자 덩어리가 전화번호, 계좌 길이이면 연락처다.
+ */
+function numericRuns(text: string): Array<{ digits: string; spoken: boolean }> {
+  const runs: Array<{ digits: string; spoken: boolean }> = [];
+  const sep = new RegExp("[" + SEPARATOR_CHARS + "]");
+  let digits = "";
+  let spoken = false;
+  const flush = (): void => {
+    if (digits !== "") runs.push({ digits, spoken });
+    digits = "";
+    spoken = false;
+  };
+  for (const ch of text) {
+    if (ch >= "0" && ch <= "9") digits += ch;
+    else if (KOREAN_DIGITS[ch] !== undefined) {
+      digits += KOREAN_DIGITS[ch];
+      spoken = true;
+    } else if (!sep.test(ch)) flush();
   }
-  return best;
+  flush();
+  return runs;
 }
-
-const PATTERNS: readonly RegExp[] = [
-  // 링크
-  /https?:\/\//i,
-  /\bwww\./i,
-  /\b[a-z0-9-]+\.(?:com|net|org|kr|co\.kr|io|me|ly|gl|app|link|be|to|xyz)\b/i,
-  /(?:open\.kakao|kakao\.com|t\.me|bit\.ly|naver\.me|instagram|youtu\.?be)/i,
-  // 이메일
-  /[\w.+-]+\s*(?:@|\(at\)|\[at\]|골뱅이)\s*[\w-]+\s*(?:\.|점|dot)\s*\w+/i,
-  // 메신저, 연락 우회
-  /(?:카톡|카카오\s*톡|카카오톡|카카오\s*아이디|라인\s*아이디|텔레그램|텔레\s*그램|위챗|왓츠앱|whatsapp|telegram|signal|오픈\s*채팅|오픈\s*톡|dm\s*주|디엠|인스타\s*(?:그램)?\s*(?:아이디|id|dm|디엠)?)/i,
-  /(?:따로|별도로|밖에서|직접|개인적으로)\s*(?:연락|문자|톡|통화|전화|얘기|이야기)/,
-  /(?:연락처|번호\s*(?:알려|줄게|드릴|좀)|전화\s*주세요|문자\s*주세요|전화번호|휴대폰\s*번호|핸드폰\s*번호)/,
-  // 계좌, 입금 우회
-  /(?:계좌|입금|송금|이체|무통장|(?:국민|신한|우리|하나|농협|기업|카카오뱅크|토스뱅크|케이뱅크|새마을|우체국|sc제일|씨티)\s*은행?\s*\d)/,
-  /토스\s*(?:아이디|id|로\s*보내)/i,
-];
 
 const PHONE_START = /^(?:82)?0?1[016789]/;
 
+const PATTERNS: readonly RegExp[] = [
+  // 링크: 주소 머리, 도메인 꼴(알려진 끝말과 일반 끝말), 줄임 주소
+  /https?:\/\//,
+  /\bwww\./,
+  /\b[a-z0-9][a-z0-9-]*\.(?:com|net|org|kr|co\.kr|shop|store|xyz|io|me|ly|gl|app|link|be|to|us|jp|cn|co|dev|page|site|online|top|vip|club|info|biz|cc|tv|ink|cafe|blog|space)\b/,
+  /\b[a-z][a-z0-9-]+\.[a-z]{2,6}(?:\/|\b)/,
+  /(?:open\.kakao|kakao\.com|t\.me|bit\.ly|naver\.me|instagram|youtu\.?be)/,
+  // 이메일, 글로 풀어 쓴 이메일
+  /[a-z0-9._+-]+\s*(?:@|\(at\)|\[at\]|골뱅이|앳)\s*[a-z0-9-]+\s*(?:\.|점|닷|dot)\s*[a-z]{2,}/,
+  /(?:골뱅이|앳|\(at\)|\[at\])\s*[a-z0-9가-힣-]+\s*(?:\.|점|닷|dot)\s*(?:컴|넷|오알지|케이알|co|com|net|org|kr)/,
+  /(?:닷|dot)\s*(?:컴|넷|케이알|com|net|kr)\b/,
+  // @아이디
+  /(?:^|[\s(,:;])@[a-z0-9_.]{3,}/,
+  // 메신저, 연락 우회
+  /(?:카톡|카카오(?!뱅크|프렌즈|페이|맵|택시)|kakao|kko|ㅋㅌ|ㅋㅋㅌ|(?<![가-힣])오카(?![가-힣])|오픈\s*카톡|오픈\s*채팅|오픈\s*톡)/,
+  /(?:텔레(?!비전|마케팅|포트|메트리)|텔그|telegram|위챗|wechat|왓츠앱|whatsapp|\bsignal\b|라인\s*(?:아이디|id|으로|주소)|\bline\s*id\b)/,
+  /(?:인스타(?:그램)?\s*(?:아이디|id|dm|디엠|계정)?|\binsta\b|\bdm\b|디엠)/,
+  /(?:따로|별도로|밖에서|직접|개인적으로|사적으로)\s*(?:연락|문자|톡|통화|전화|얘기|이야기|만나)/,
+  /(?:연락처|전번|폰번|핸드폰\s*번호|휴대폰\s*번호|전화\s*번호|번호\s*(?:알려|줄게|드릴|드려|남겨|교환|좀)|전화\s*주세요|문자\s*주세요)/,
+  // 계좌, 입금 우회
+  /(?:계좌|입금|송금|이체|무통장|(?:국민|신한|우리|하나|농협|기업|카카오뱅크|토스뱅크|케이뱅크|새마을|우체국|sc제일|씨티)\s*은행?\s*\d)/,
+  /토스\s*(?:아이디|id|로\s*보내)/,
+];
+
+/** 연락처가 들어 있는가 (정규화한 글 기준). */
+export function containsContact(raw: string): boolean {
+  const text = normalizeForFilter(raw.trim());
+  if (text === "") return false;
+  if (PATTERNS.some((p) => p.test(text) || p.test(plainForm(raw.trim())))) return true;
+  for (const run of numericRuns(text)) {
+    const d = run.digits;
+    if (d.length >= 9) return true; // 전화번호, 계좌번호 길이
+    if (PHONE_START.test(d) && d.length >= 7) return true;
+    if (run.spoken && d.length >= 7) return true; // 공일공 일이삼사 처럼 읽어 쓴 번호
+  }
+  return false;
+}
+
 export function filterLine(raw: string): FilterResult {
   const text = raw.trim();
-  const masked = (): FilterResult => ({ text: MASKED as FilteredText, filtered: true });
   if (text === "") return { text: "" as FilteredText, filtered: false };
-  if (PATTERNS.some((p) => p.test(text))) return masked();
-  // 숫자가 이어진 덩어리를 따로 본다: 문장 전체에서 숫자만 뽑으면 "3개월 2번 4만원"이 합쳐져 오탐이 많다
-  for (const chunk of text.split(/[^\d\s\-.,/()_·ㆍ~*]+/)) {
-    const d = digitsOnly(chunk);
-    if (d.length >= 9) return masked(); // 전화번호, 계좌번호 길이
-    if (PHONE_START.test(d) && d.length >= 7) return masked();
-  }
-  const spoken = spokenDigits(text);
-  if (spoken.length >= 7) return masked();
+  if (containsContact(text)) return { text: MASKED as FilteredText, filtered: true };
   return { text: text as FilteredText, filtered: false };
 }

@@ -20,11 +20,13 @@ import { ErrandsService } from "../errands/errands.service";
 import { JobsService } from "../jobs/jobs.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import type { NotificationKind } from "../notifications/notification-kinds";
+import { MASKED } from "../peer/filter-line";
 import { PeerService } from "../peer/peer.service";
 import { UsersService } from "../users/users.service";
 import { ESCROW_PORT, EscrowUnknownError } from "./escrow-port";
 import type { EscrowCall, EscrowPort } from "./escrow-port";
 import { PUSH } from "./market-copy";
+import { mentionsAmount } from "./amount-mentions";
 import { priceFor } from "./market-pricing";
 import { listingHash, marketQuoteHash } from "./market-terms";
 import { MarketRepository } from "./market.repository";
@@ -47,6 +49,8 @@ export const JOBS = {
 
 const HOUR = 3_600_000;
 const DAY_MS = 24 * HOUR;
+/** 한계 가격이 새어 가린 줄 (peer 거르기와 같은 글). */
+const MASKED_LINE = MASKED;
 export const CONFIRM_WINDOW_MS = 2 * HOUR; // 판매자 확인 2시간, 구매자 결제 2시간 (market.md)
 export const SHIP_GRACE_MS = HOUR; // 건넬 기한 = 약속 시각 + 1시간
 export const AUTO_RECEIVE_MS = HOUR; // 건넸어 뒤 1시간 동안 구매자가 아무것도 안 누르면 받음
@@ -298,6 +302,16 @@ export class MarketService implements OnModuleInit {
     return BigInt(decryptText(sealKey(this.config), sealed));
   }
 
+  /** 상대 사람과 상대 용이(LLM)에게 보여 줄 글에 연락처, 링크, 계좌가 없어야 한다. 있으면 초안을 받지 않는다. */
+  private assertNoContact(fields: readonly string[]): void {
+    if (fields.some((f) => this.peer.filterLine(f).filtered)) throw new AppError("VALIDATION", "전화번호, 링크, 계좌, 메신저 아이디는 글에 넣을 수 없다");
+  }
+
+  /** 만날 시각은 날짜 글(ISO-8601)만 받는다 (자유 글에 연락처를 숨기지 못하게). */
+  private assertSlots(slots: readonly string[]): void {
+    if (slots.some((s) => s.length > 40 || !Number.isFinite(Date.parse(s)))) throw new AppError("VALIDATION", "만날 시각은 날짜 글이어야 한다");
+  }
+
   async createListingDraft(userId: string, errandId: string, input: ListingDraftInput): Promise<ListingRow> {
     const errand = await this.mustErrand(errandId);
     if (errand.userId !== userId || errand.kind !== "sell") throw new AppError("FORBIDDEN", "내 판매 심부름이 아니다");
@@ -305,6 +319,8 @@ export class MarketService implements OnModuleInit {
     if (input.priceShownAokrw <= 0n || input.floorAokrw <= 0n) throw new AppError("VALIDATION", "가격은 0보다 커야 한다");
     if (input.floorAokrw > input.priceShownAokrw) throw new AppError("VALIDATION", "최저가가 보여 줄 가격보다 높다");
     if (input.priceShownAokrw > MAX_PRICE_AOKRW) throw new AppError("VALIDATION", "가격이 너무 크다");
+    this.assertNoContact([input.title, input.body, input.area, input.category]);
+    this.assertSlots(input.slots);
     if ((await this.repo.countListingsSince(userId, new Date(this.clock.nowMs() - DAY_MS))) >= MAX_DRAFTS_PER_DAY) throw new AppError("VALIDATION", "하루에 올릴 수 있는 매물 수를 넘었다");
     await this.assertOwnPhotos(userId, input.photoIds, 1);
     return await this.repo.insertListing({
@@ -330,6 +346,7 @@ export class MarketService implements OnModuleInit {
     if (input.summary.trim() === "") throw new AppError("VALIDATION", "찾는 것이 비었다");
     if (input.ceilingAokrw <= 0n) throw new AppError("VALIDATION", "최고가는 0보다 커야 한다");
     if (input.ceilingAokrw > MAX_PRICE_AOKRW) throw new AppError("VALIDATION", "가격이 너무 크다");
+    this.assertNoContact([input.summary, ...input.conditions, input.area, input.category]);
     if ((await this.repo.countWantsSince(userId, new Date(this.clock.nowMs() - DAY_MS))) >= MAX_DRAFTS_PER_DAY) throw new AppError("VALIDATION", "하루에 걸 수 있는 구하기 수를 넘었다");
     return await this.repo.insertWant({
       id: uuidv7(),
@@ -438,6 +455,8 @@ export class MarketService implements OnModuleInit {
     if (l.status === "listed" && (patch.priceShown !== undefined || patch.floor !== undefined)) throw new AppError("VALIDATION", "열린 매물은 가격을 고칠 수 없다. 내리고 새로 올려 달라");
     if (patch.priceShown !== undefined && (patch.priceShown <= 0n || patch.priceShown > MAX_PRICE_AOKRW)) throw new AppError("VALIDATION", "가격이 맞지 않는다");
     if (patch.floor !== undefined && patch.floor <= 0n) throw new AppError("VALIDATION", "최저가는 0보다 커야 한다");
+    this.assertNoContact([patch.title, patch.body, patch.area].filter((x): x is string => x !== undefined));
+    if (patch.slots !== undefined) this.assertSlots(patch.slots);
     const price = patch.priceShown ?? l.priceShown;
     const floor = patch.floor ?? this.unseal(l.floorEnc);
     if (floor > price) throw new AppError("VALIDATION", "최저가가 보여 줄 가격보다 높다");
@@ -512,20 +531,31 @@ export class MarketService implements OnModuleInit {
     return true;
   }
 
-  /** 구매자 쪽 용이의 질문 (agent 도구). 걸러서 적고, 판매자 쪽 차례를 연다. */
-  async ask(dealId: string, text: string): Promise<{ text: string; filtered: boolean }> {
+  /**
+   * 용이끼리 말에 자기 쪽 한계 가격(최저가, 최고가)이 그대로 나오면 줄을 가린다. 용이가 실수로 말하지 못하게 서버가 마지막으로 거른다.
+   * 한계 가격 두 값을 다 보는 것은 priceFor와 이 검사뿐이다.
+   */
+  private async sayChecked(dealId: string, side: Side, text: string): Promise<{ text: string; filtered: boolean }> {
     const ctx = await this.ctx(await this.mustDeal(dealId));
     const thread = await this.peer.threadByRef("market", dealId);
     if (thread === undefined) throw new AppError("NOT_FOUND", "이야기가 없다");
-    return await this.peer.say(thread.id, { errandId: ctx.buyer.id, role: "yongi" }, text);
+    const leaks = mentionsAmount(text, this.unseal(ctx.listing.floorEnc)) || mentionsAmount(text, this.unseal(ctx.want.ceilingEnc));
+    if (leaks) {
+      this.logger.warn("용이 말에 한계 가격이 나와 가렸다 deal=" + dealId);
+      const masked = await this.peer.say(thread.id, { errandId: side === "seller" ? ctx.seller.id : ctx.buyer.id, role: "yongi" }, MASKED_LINE);
+      return { text: masked.text, filtered: true };
+    }
+    return await this.peer.say(thread.id, { errandId: side === "seller" ? ctx.seller.id : ctx.buyer.id, role: "yongi" }, text);
+  }
+
+  /** 구매자 쪽 용이의 질문 (agent 도구). 걸러서 적고, 판매자 쪽 차례를 연다. */
+  async ask(dealId: string, text: string): Promise<{ text: string; filtered: boolean }> {
+    return await this.sayChecked(dealId, "buyer", text);
   }
 
   /** 판매자 쪽 용이의 답 (agent 도구). 상대 한계 가격은 이 길로 지나가지 않는다. */
   async answer(dealId: string, text: string): Promise<{ text: string; filtered: boolean }> {
-    const ctx = await this.ctx(await this.mustDeal(dealId));
-    const thread = await this.peer.threadByRef("market", dealId);
-    if (thread === undefined) throw new AppError("NOT_FOUND", "이야기가 없다");
-    return await this.peer.say(thread.id, { errandId: ctx.seller.id, role: "yongi" }, text);
+    return await this.sayChecked(dealId, "seller", text);
   }
 
   /** 판매자 용이가 모르는 질문을 판매자에게 한 번 묻는다 (푸시). */
