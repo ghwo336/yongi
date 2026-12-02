@@ -213,7 +213,13 @@ export class SubscriptionsService implements OnModuleInit {
   async cancelConfirmed(userId: string, subscriptionId: string, consentToken: string): Promise<SubscriptionView> {
     const sub = await this.mustOwn(userId, subscriptionId);
     if (sub.startErrandId === null) throw new AppError("VALIDATION", "시작 카드가 없는 구독은 이 길로 그만둘 수 없다");
-    await this.consent.consume(consentToken, { userId, errandId: sub.startErrandId, payloadHash: this.cards.subscriptionCancelPayloadHash(sub.startErrandId, sub.id), action: "cancel" });
+    try {
+      await this.consent.consume(consentToken, { userId, errandId: sub.startErrandId, payloadHash: this.cards.subscriptionCancelPayloadHash(sub.startErrandId, sub.id), action: "cancel" });
+    } catch (e) {
+      // 같은 토큰으로 다시 부르면 같은 결과를 돌려준다. 토큰의 묶임(사용자, 심부름, 해시)은 consume이 먼저 검사하고서 CONSENT_USED를 던진다.
+      // 첫 호출에서 consume만 끝나고 그만두기가 실패했어도 같은 토큰의 재시도가 그만두기를 끝낸다 (cancel은 멱등).
+      if (!(e instanceof AppError && e.code === "CONSENT_USED")) throw e;
+    }
     return await this.cancel(userId, subscriptionId);
   }
 

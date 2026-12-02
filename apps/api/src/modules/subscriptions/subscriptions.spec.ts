@@ -324,8 +324,19 @@ describe("구독 (실제 Postgres, 실제 구독 연결과 목 모듈, 가짜 �
     expect((await subs.list(userId))[0]?.status).toBe("active");
     // 토큰으로 그만두고, 같은 토큰은 다시 못 쓴다
     expect((await subs.cancelConfirmed(userId, sub.id, tokenOf(card))).status).toBe("ended");
-    await expect(subs.cancelConfirmed(userId, sub.id, tokenOf(card))).rejects.toMatchObject({ code: "CONSENT_USED" });
+    expect((await subs.cancelConfirmed(userId, sub.id, tokenOf(card))).status).toBe("ended"); // 같은 호출은 같은 결과
     await expect(subs.cancelPrepare(userId, sub.id)).rejects.toMatchObject({ code: "VALIDATION" }); // 이미 그만둔 구독
+  });
+
+  it("토큰은 소비됐는데 그만두기(end)가 실패했어도 같은 토큰으로 다시 부르면 그만두기를 끝낸다", async () => {
+    const { sub } = await started();
+    const { card } = await subs.cancelPrepare(userId, sub.id);
+    const repo = (subs as unknown as { repo: SubscriptionsRepository }).repo;
+    const end = vi.spyOn(repo, "end").mockRejectedValueOnce(new Error("db down"));
+    await expect(subs.cancelConfirmed(userId, sub.id, tokenOf(card))).rejects.toThrow("db down");
+    expect((await subs.list(userId))[0]?.status).toBe("active"); // 토큰만 쓰이고 그만두기는 못 끝났다
+    expect((await subs.cancelConfirmed(userId, sub.id, tokenOf(card))).status).toBe("ended"); // 같은 토큰으로 끝낸다
+    end.mockRestore();
   });
 
   it("심부름 취소 토큰으로는 구독을 못 그만두고, 구독 그만두기 토큰으로는 심부름 확인이 안 된다 (해시가 다르다)", async () => {

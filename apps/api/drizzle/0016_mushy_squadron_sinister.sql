@@ -1,0 +1,1 @@
+CREATE INDEX "peer_refs_viewer_idx" ON "peer_refs" USING btree ("viewer_user_id");

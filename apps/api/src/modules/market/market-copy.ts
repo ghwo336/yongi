@@ -13,6 +13,7 @@ export const PUSH = {
   released: "",
   refundedNoShow: "",
   refundedResolved: "",
+  refundedStuck: "",
   settledResolved: "",
   disputed: "",
   question: "",
