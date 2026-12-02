@@ -34,13 +34,12 @@ const listingRow = (listing: ListingView): Row => ({
 const wantRow = (want: WantView): Row => ({ key: "w" + want.id, errandId: want.errandId, title: want.summary, sub: want.conditions.join(", "), status: { label: copy.status[want.status], tone: want.status === "matched" ? "accent" : "muted" } });
 
 /**
- * 끝난 거래 행. 파는 쪽은 매물의 심부름으로 상세를 열 수 있다. 사는 쪽은 `DealView`에 구매자 쪽 심부름 번호가 없어
- * (`listing.errandId`는 판매자 것) 상세를 열 수 없다: 서버가 구매자 심부름 번호를 주면 연결한다 (보고, Y-25).
+ * 끝난 거래 행. 어느 쪽이든 `deal.errandId`(보는 사람 자기 쪽 심부름)로 상세를 연다. `listing.errandId`는 판매자 것이다.
  * 상태 글은 매물 상태가 아니라 거래 상태를 내 쪽에서 읽는다.
  */
 const dealRow = (deal: DealView): Row => ({
   key: "d" + deal.id,
-  ...(deal.role === "seller" ? { errandId: deal.listing.errandId } : {}),
+  errandId: deal.errandId,
   ...(deal.listing.photos[0] ? { photo: { url: deal.listing.photos[0].url } } : {}),
   title: deal.listing.title,
   sub: deal.price !== undefined ? fill(copy.priceTemplate, { price: won(deal.price) }) : "",

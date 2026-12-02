@@ -24,6 +24,7 @@ const deal = (patch: Record<string, unknown> = {}) => ({
   status: "funded",
   listing: { id: "l1", errandId: "e1", title: "에어팟 프로 2세대", body: "b", photos: [photo("p1")], priceShown: "95000000000000000000000", area: "합정", slots: [], status: "sold" },
   peerRef: "pr1",
+  errandId: "eb1",
   peer: { yongiName: "별용이", species: "star", reputation: { deals: 3, stars: 4.7, noShows: 0, verified: true } },
   lines: [],
   ...patch,

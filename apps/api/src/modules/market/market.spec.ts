@@ -1149,8 +1149,11 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
         expect(view.peerRef).toMatch(/^pr_/);
       }
       expect(sellerView.peerRef).not.toBe(buyerView.peerRef);
+      // errandId는 보는 사람 자기 쪽 심부름 (내 중고에서 상세를 연다)
+      expect(sellerView.errandId).toBe(w.sellErrand);
+      expect(buyerView.errandId).toBe(w.buyErrand);
       expect(await w.peer.isBlocked(w.sellerUser, w.buyerUser)).toBe(false);
-      await w.peer.blockByRef(w.sellerUser, sellerView.peerRef as string);
+      await w.peer.blockByRef(w.sellerUser, sellerView.peerRef);
       expect(await w.peer.isBlocked(w.sellerUser, w.buyerUser)).toBe(true);
     });
 

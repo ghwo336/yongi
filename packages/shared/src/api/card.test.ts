@@ -121,6 +121,7 @@ describe("중고 타입", () => {
       },
       peer: { yongiName: "별똥", species: "star" as const, reputation: { deals: 3, stars: 4.5, noShows: 0, verified: true } },
       peerRef: "pr_abc",
+      errandId: "e_buy",
       price: "45,000원",
       meetAt: 1_700_000_000_000,
       place: "성수역 1번 출구",

@@ -16,7 +16,7 @@ beforeEach(() => {
 
 const photo = (id: string) => ({ id, url: "https://img.test/" + id + ".jpg", w: 10, h: 10 });
 const listing = (id: string, status: string, title = "에어팟 프로 2세대") => ({ id, errandId: "e" + id, title, body: "b", photos: [photo("p" + id)], priceShown: "95000" + "0".repeat(18), area: "합정", slots: [], status });
-const deal = (status = "received", role = "buyer") => ({ id: "d1", role, status, listing: listing("l1", "sold"), peerRef: "pr9", peer: { yongiName: "꽃용이", species: "flower", reputation: { deals: 12, stars: 4.9, noShows: 0, verified: true } }, lines: [] });
+const deal = (status = "received", role = "buyer") => ({ id: "d1", role, status, listing: listing("l1", "sold"), peerRef: "pr9", errandId: role === "buyer" ? "eb1" : "e1", peer: { yongiName: "꽃용이", species: "flower", reputation: { deals: 12, stars: 4.9, noShows: 0, verified: true } }, lines: [] });
 
 describe("이의 걸기 시트 (DisputeSheet)", () => {
   async function renderIt(extra: Record<string, MockHandler> = {}) {
@@ -133,7 +133,7 @@ describe("내 중고 거래 (MyMarket)", () => {
     const view = await renderWithApp(<MyMarketContainer />, app, { me: ME });
     return { app, ...view };
   }
-  const mine = { listings: [listing("1", "matched"), listing("2", "listed", "게임기"), listing("3", "withdrawn", "내린 물건")], wants: [{ id: "w1", errandId: "ew1", summary: "에어팟 구함", conditions: ["정품"], area: "합정", status: "wanting" }], deals: [{ ...deal("released", "buyer"), price: "85000" + "0".repeat(18) }, { ...deal("released", "seller"), id: "d2", listing: listing("9", "sold", "팔린 물건"), price: "70000" + "0".repeat(18) }] };
+  const mine = { listings: [listing("1", "matched"), listing("2", "listed", "게임기"), listing("3", "withdrawn", "내린 물건")], wants: [{ id: "w1", errandId: "ew1", summary: "에어팟 구함", conditions: ["정품"], area: "합정", status: "wanting" }], deals: [{ ...deal("released", "buyer"), price: "85000" + "0".repeat(18) }, { ...deal("released", "seller"), id: "d2", errandId: "e9", listing: listing("9", "sold", "팔린 물건"), price: "70000" + "0".repeat(18) }] };
 
   it("파는 중 탭: 행(제목, 보여 줄 가격, 상태), 내 평판, 자물쇠 문장", async () => {
     await renderIt(mine);
@@ -154,12 +154,12 @@ describe("내 중고 거래 (MyMarket)", () => {
     expect(screen.getByText("에어팟 구함")).toBeTruthy();
     await fireEvent.press(screen.getByText("끝난 거래"));
     expect(screen.getByText("내린 물건")).toBeTruthy();
-    // 사는 쪽 행은 상세를 열 수 없다 (구매자 심부름 번호가 없다), 파는 쪽 행은 매물 심부름으로 연다. 가격은 원 글
+    // 어느 쪽 행이든 내 쪽 심부름(deal.errandId)으로 연다. 사는 쪽은 매물 심부름(판매자 것)이 아니다. 가격은 원 글
     expect(screen.getByText("보여 줄 가격 85,000원")).toBeTruthy();
     expect(screen.getByText("보여 줄 가격 70,000원")).toBeTruthy();
     mockRouter.push.mockClear();
     await fireEvent.press(screen.getByRole("button", { name: /^에어팟 프로 2세대, 보여 줄 가격 85,000원/ }));
-    expect(mockRouter.push).not.toHaveBeenCalled();
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/errands/[id]", params: { id: "eb1" } });
     await fireEvent.press(screen.getByRole("button", { name: /팔린 물건/ }));
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/errands/[id]", params: { id: "e9" } });
   });

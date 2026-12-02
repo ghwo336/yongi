@@ -10,7 +10,7 @@ import { MarketController } from "./market.controller";
 import { MarketService } from "./market.service";
 
 const W = ("0x" + "00".repeat(19) + "b7") as Address;
-const deal = { id: "d1", role: "buyer", status: "proposed", listing: { id: "l1", errandId: "e1", title: "에어팟", body: "", photos: [], priceShown: "95000000000000000000000", area: "합정", slots: [], status: "matched" }, peer: { yongiName: "꽃용이", species: "flower", reputation: { deals: 0, stars: null, noShows: 0, verified: true } }, peerRef: "pr_x", lines: [] };
+const deal = { id: "d1", role: "buyer", status: "proposed", listing: { id: "l1", errandId: "e1", title: "에어팟", body: "", photos: [], priceShown: "95000000000000000000000", area: "합정", slots: [], status: "matched" }, peer: { yongiName: "꽃용이", species: "flower", reputation: { deals: 0, stars: null, noShows: 0, verified: true } }, peerRef: "pr_x", errandId: "eb1", lines: [] };
 
 describe("market 경로 (가짜 서비스)", () => {
   let app: TestApp;

@@ -253,6 +253,7 @@ export class MarketService implements OnModuleInit {
       listing: await this.listingView(ctx.listing, userId),
       peer: await this.peer.peerView(otherUser, "market"),
       peerRef: await this.peer.peerRefFor(userId, otherUser, deal.id),
+      errandId: myErrand,
       // 가격, 약속은 성사(proposed) 뒤에만
       ...(proposed && deal.price !== null ? { price: aokrwToString(deal.price) } : {}),
       ...(proposed && deal.meetAt !== null ? { meetAt: deal.meetAt.getTime() } : {}),

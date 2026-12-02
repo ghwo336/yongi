@@ -79,11 +79,10 @@ export const DealViewSchema = z.object({
   status: DealStatus,
   listing: ListingViewSchema,
   peer: PeerViewSchema,
-  /**
-   * 이 거래의 상대를 가리키는 불투명한 값 (막기에 쓴다, Y-25). 상대의 user id가 아니다. 서버는 항상 싣는다.
-   * 앱이 새 모양에 맞출 때까지 시험용 응답이 깨지지 않게 선택으로 둔다 (앱 쪽이 끝나면 필수로 바꾼다).
-   */
-  peerRef: z.string().min(1).optional(),
+  /** 이 거래의 상대를 가리키는 불투명한 값 (막기에 쓴다, Y-25). 상대의 user id가 아니다. */
+  peerRef: z.string().min(1),
+  /** 보는 사람 자기 쪽 심부름 id (판매자면 판매 심부름, 구매자면 구매 심부름). 내 중고에서 상세를 연다. */
+  errandId: z.string().min(1),
   price: z.string().optional(),
   meetAt: z.number().int().nonnegative().optional(),
   place: z.string().optional(),
