@@ -74,6 +74,8 @@ const shape = {
     PHOTO_STORE_BUCKET: blank,
     PHOTO_STORE_ACCESS_KEY: blank,
     PHOTO_STORE_SECRET_KEY: blank,
+    /** [조건 필수] 중고 거래(단계 7)를 켤 때. apps/api/escrow.env.example (.env.escrow). 테스트넷 전용 새 키 (Y-17). */
+    ESCROW_OPERATOR_PRIVATE_KEY: blank, // verify-allow: R2 중고 에스크로 운영자 키의 환경 변수 이름 (Y-17, 이 이름은 이 파일과 config 둘뿐)
     /** apps/api/pouchi.env.example (.env.pouchi). POUCHI_ADAPTER=beta8일 때만 필수. */
     POUCHI_TENANT_ID: blank,
     POUCHI_APP_KEY: blank,
@@ -111,6 +113,14 @@ export const EnvSchema = z
     if (env.MOCK_SHOP_KEYS !== undefined) {
       const parsed = MockShopKeysSchema.safeParse((() => { try { return JSON.parse(env.MOCK_SHOP_KEYS) as unknown; } catch { return null; } })());
       if (!parsed.success) ctx.addIssue({ code: "custom", path: ["MOCK_SHOP_KEYS"], message: "JSON {서비스 id: 0x 키 64자리}여야 한다 (값은 출력하지 않는다)" });
+    }
+    // 사진 저장소 설정은 넷이 다 있거나 다 없어야 한다 (일부만 있으면 이름을 말하고 뜨지 않는다)
+    const photo = ["PHOTO_STORE_ENDPOINT", "PHOTO_STORE_BUCKET", "PHOTO_STORE_ACCESS_KEY", "PHOTO_STORE_SECRET_KEY"] as const;
+    if (photo.some((n) => env[n] !== undefined)) {
+      for (const n of photo) need(n, "사진 저장소 설정은 넷이 함께 있어야 한다");
+    }
+    if (env.ESCROW_OPERATOR_PRIVATE_KEY !== undefined && !/^0x[0-9a-fA-F]{64}$/.test(env.ESCROW_OPERATOR_PRIVATE_KEY)) { // verify-allow: R2 에스크로 운영자 키 이름
+      ctx.addIssue({ code: "custom", path: ["ESCROW_OPERATOR_PRIVATE_KEY"], message: "0x + 64자리 16진수여야 한다 (값은 출력하지 않는다)" }); // verify-allow: R2 에스크로 운영자 키 이름
     }
     if (env.POUCHI_ADAPTER === "beta8") {
       need("POUCHI_TENANT_ID", "POUCHI_ADAPTER=beta8일 때");

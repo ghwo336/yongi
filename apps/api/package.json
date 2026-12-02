@@ -7,7 +7,7 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "test": "vitest run",
-    "dev": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.pouchi src/main.ts",
+    "dev": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.pouchi --env-file-if-exists=.env.escrow src/main.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate-cli.ts",
     "pouchi:fetch-sdk": "node ../../vendor/pouchi/fetch-sdk.mjs"
