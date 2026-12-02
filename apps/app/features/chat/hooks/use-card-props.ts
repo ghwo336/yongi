@@ -11,7 +11,7 @@ import { emptyChatState } from "../store/chat-state";
  * 확인 카드와 막힘 카드가 같이 쓰는 ConfirmCard props (읽기: 대화 상태의 수명과 busy, 바꾸기: useCardAction).
  * 서버 값(`say`, 버튼 글과 동작, `order`)은 그대로, 수명과 누른 글과 서명 취소 줄은 리듀서에서, 끊김은 서버를 부르는 버튼만 비활성.
  */
-export function useCardProps(itemKey: string, card: ConfirmCard): Omit<ConfirmCardProps, "children"> {
+export function useCardProps(itemKey: string, card: ConfirmCard, extra: { shared?: string[] } = {}): Omit<ConfirmCardProps, "children"> {
   const state = useChatState() ?? emptyChatState;
   const online = useOnline();
   const run = useCardAction(card.errandId);
@@ -26,7 +26,7 @@ export function useCardProps(itemKey: string, card: ConfirmCard): Omit<ConfirmCa
       label: source.label,
       busy,
       disabled: blocked,
-      onPress: () => void run(source.action, { cardKey: itemKey, button: which, label: source.label, card }),
+      onPress: () => void run(source.action, { cardKey: itemKey, button: which, label: source.label, card, ...(extra.shared !== undefined && source.action.do === "confirm" ? { shared: extra.shared } : {}) }),
     };
   };
 
@@ -41,5 +41,7 @@ export function useCardProps(itemKey: string, card: ConfirmCard): Omit<ConfirmCa
     ...(primary ? { primary } : {}),
     ...(secondary ? { secondary } : {}),
     ...(card.order !== undefined ? { order: card.order } : {}),
+    // 확인 토큰 없는 카드에 버튼이 하나뿐이면 보조 모양 (CallBlocked "알겠어")
+    ...(card.action === "none" && primary && !secondary ? { primaryKind: "secondary" as const } : {}),
   };
 }

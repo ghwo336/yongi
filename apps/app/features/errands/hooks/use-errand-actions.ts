@@ -34,7 +34,7 @@ export function useConfirm() {
   const keyed = useKeyed();
   return useCallback(
     (input: { errandId: string; consentToken: string; shared?: string[] }): Promise<ConfirmResult> =>
-      keyed("confirm:" + input.errandId + ":" + input.consentToken, (key) =>
+      keyed("confirm:" + input.errandId + ":" + input.consentToken + (input.shared ? ":" + [...input.shared].sort().join(",") : ""), (key) =>
         api.call(API_ROUTES.errandsConfirm, {
           params: { id: input.errandId },
           body: { consentToken: input.consentToken, ...(input.shared ? { shared: input.shared } : {}) },
@@ -124,5 +124,41 @@ export function useCancelPrepare() {
       return card;
     },
     [api, keyed],
+  );
+}
+
+/** `POST /errands/:id/answer` (고르는 줄 `pick`, 통화 중 질문 `answer`, 환불 들어옴 묻기). 응답은 `{ errand }`이고 다음 카드는 스트림으로 온다. */
+export function useAnswer() {
+  const { api } = useServices();
+  const queryClient = useQueryClient();
+  return useCallback(
+    async (errandId: string, optionId: string) => {
+      const result = await api.call(API_ROUTES.errandsAnswer, { params: { id: errandId }, body: { optionId } });
+      void queryClient.invalidateQueries({ queryKey: ["errands"] });
+      return result;
+    },
+    [api, queryClient],
+  );
+}
+
+/** `POST /calls/:callRef/hangup` ("그만 기다릴래", 204. 확인 창 없음). 끊음 확인은 서버가 스트림으로 알린다. */
+export function useHangup() {
+  const { api } = useServices();
+  return useCallback((callRef: string) => api.call(API_ROUTES.callsHangup, { params: { callRef } }), [api]);
+}
+
+/** `POST /calls/:callRef/handoff` ("내가 받을래"). 응답 `status`는 화면에 쓰지 않는다 (모양은 서버가 보낸 진행 카드). */
+export function useHandoff() {
+  const { api } = useServices();
+  return useCallback((callRef: string) => api.call(API_ROUTES.callsHandoff, { params: { callRef } }), [api]);
+}
+
+/** `POST /calls/:callRef/interject { text, clientMessageId }` (통화 중인 용이에게 전하기, 204). 같은 글을 다시 보내면 같은 clientMessageId. */
+export function useInterject() {
+  const { api } = useServices();
+  return useCallback(
+    (callRef: string, input: { text: string; clientMessageId: string }) =>
+      api.call(API_ROUTES.callsInterject, { params: { callRef }, body: input, idempotencyKey: input.clientMessageId }),
+    [api],
   );
 }

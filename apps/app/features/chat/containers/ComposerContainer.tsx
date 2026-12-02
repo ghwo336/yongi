@@ -1,9 +1,11 @@
 import { Composer } from "@yongi/ui";
 import { StyleSheet, View } from "react-native";
+import { call } from "../../../copy/Call";
 import { home } from "../../../copy/Home";
 import { fill } from "../../../lib/fill";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
+import { useInterjectTarget, useSendInterject } from "../hooks/use-interject";
 import { useSendMessage } from "../hooks/use-send-message";
 import { useDraftStore } from "../store/draft-store";
 
@@ -18,6 +20,8 @@ const BOTTOM = 90;
 export function ComposerContainer() {
   const me = useMe();
   const send = useSendMessage();
+  const sendInterject = useSendInterject();
+  const callRef = useInterjectTarget();
   const online = useOnline();
   const draft = useDraftStore((store) => store.draft);
   const setDraft = useDraftStore((store) => store.setDraft);
@@ -28,7 +32,9 @@ export function ComposerContainer() {
     const text = draft.trim();
     if (text === "") return;
     setDraft("");
-    void send(text);
+    // 사람과 통화 중이면(서버가 끼어들기를 줄 때) 새 심부름이 아니라 통화 중인 용이에게 전한다
+    if (callRef !== undefined) void sendInterject(callRef, text);
+    else void send(text);
   };
 
   return (
@@ -37,7 +43,7 @@ export function ComposerContainer() {
         value={draft}
         onChange={setDraft}
         onSubmit={submit}
-        placeholder={fill(home.placeholderTemplate, { yongiName })}
+        placeholder={fill(callRef !== undefined ? call.interjectPlaceholderTemplate : home.placeholderTemplate, callRef !== undefined ? { name: yongiName } : { yongiName })}
         micLabel={home.micLabel}
         sendLabel={home.sendLabel}
         submitBlocked={!online}

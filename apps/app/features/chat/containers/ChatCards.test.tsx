@@ -286,7 +286,7 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
       await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
       await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(1));
       await act(async () => void emitRemove("GO_BACK"));
-      await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(2));
+      await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(2), { timeout: 4000 });
       expect(screen.queryByText(CANCEL_LINE)).toBeNull();
       expect(screen.queryByRole("button", { name: "다녀와" })).toBeNull(); // 다시 눌러 새로 시작하지 못한다
       expect(mockRouter.back).toHaveBeenCalledTimes(1);

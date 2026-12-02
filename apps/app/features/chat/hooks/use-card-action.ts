@@ -4,7 +4,7 @@ import { useRouter } from "expo-router";
 import { useCallback } from "react";
 import { Keyboard } from "react-native";
 import { useServices } from "../../../lib/services";
-import { useCancel, useConfirm, useDecline, usePausePrepare, useRate, useResume } from "../../errands/hooks/use-errand-actions";
+import { useAnswer, useCancel, useConfirm, useDecline, useHandoff, useHangup, usePausePrepare, useRate, useResume } from "../../errands/hooks/use-errand-actions";
 import { useOnlineStore } from "../../net/use-online";
 import { useSignStore } from "../../sign/sign-store";
 import { emptyChatState } from "../store/chat-state";
@@ -13,10 +13,19 @@ import { chatKey, useChatDispatch } from "./use-chat-state";
 import { useSendMessage } from "./use-send-message";
 
 /** 누른 버튼: 어느 카드의 어느 버튼인가, 카드에 남길 글, 카드가 가진 확인 토큰 */
-export type CardPress = { cardKey: string; button: string; label: string; card?: Pick<ConfirmCard, "consentToken"> };
+export type CardPress = {
+  cardKey: string;
+  button: string;
+  label: string;
+  card?: Pick<ConfirmCard, "consentToken">;
+  /** 통화 진행 카드 버튼(hangup, handoff)이 부르는 통화 */
+  callRef?: string;
+  /** 환불 전화 확인: 켠 말해도 되는 것의 key (confirm 때만 서버로 간다) */
+  shared?: string[];
+};
 
 /** 서버나 파우치를 부르는 종류 (끊김이면 못 누른다). `focus`, `open`, `dial`은 서버를 부르지 않는다 (conversation.md "보내기"). */
-const CALLS_SERVER: ReadonlySet<CardAction["do"]> = new Set(["confirm", "decline", "send", "resume", "rate", "cancel", "unpause"]);
+const CALLS_SERVER: ReadonlySet<CardAction["do"]> = new Set(["confirm", "decline", "send", "resume", "rate", "cancel", "unpause", "answer", "pick", "hangup", "handoff"]);
 
 export const callsServer = (action: CardAction): boolean => CALLS_SERVER.has(action.do);
 
@@ -36,11 +45,10 @@ export function routeFor(to: AppRoute, id: string | undefined): { pathname: stri
  * 카드 버튼의 `CardAction` 실행 한 곳 (structure.md "대화 카드" 표). 화면마다 버튼 동작을 따로 정하지 않는다.
  * 눌린 버튼 하나만 busy, 결과가 오면 푼다. 결제와 전화는 자동으로 다시 하지 않는다 (CLAUDE.md 9): 서버가 오류로 답했거나
  * 네트워크 오류가 두 번이면 카드는 살아 있는 채로 busy만 풀고, 사람이 다시 누르면 같은 키로 다시 한다.
- * 만든 종류: confirm, decline, focus, send, open, resume, rate, cancel, unpause. 나머지(accept, dismiss, hangup, handoff, dial,
- * answer, connect, pick, market)는 그 단계의 화면과 함께 만든다.
+ * 만든 종류: confirm, decline, focus, send, open, resume, rate, cancel, unpause. answer, pick, hangup, handoff, dial. 나머지(accept, dismiss, connect, market)는 그 단계의 화면과 함께 만든다.
  */
 export function useCardAction(errandId: string) {
-  const { haptics } = useServices();
+  const { haptics, links } = useServices();
   const queryClient = useQueryClient();
   const router = useRouter();
   const dispatch = useChatDispatch();
@@ -50,6 +58,9 @@ export function useCardAction(errandId: string) {
   const rate = useRate();
   const cancel = useCancel();
   const pausePrepare = usePausePrepare();
+  const answer = useAnswer();
+  const hangup = useHangup();
+  const handoff = useHandoff();
   const send = useSendMessage();
 
   return useCallback(
@@ -61,6 +72,7 @@ export function useCardAction(errandId: string) {
       const base = { key: press.cardKey, errandId, button: press.button, label: press.label };
       const end = (outcome: "used" | "expired" | "live" | "keep"): void => dispatch({ type: "pressEnd", key: press.cardKey, outcome });
 
+      if ((action.do === "hangup" || action.do === "handoff") && (press.callRef === undefined || press.callRef === "")) return; // 통화를 모르면 보내지 않는다
       switch (action.do) {
         case "focus":
           return; // 카드는 살아 있다. 입력칸 초점은 Composer가 초점 신호를 받는 prop이 생기면 잇는다
@@ -82,7 +94,7 @@ export function useCardAction(errandId: string) {
           haptics.impactLight();
           dispatch({ type: "pressed", ...base, busy: true });
           try {
-            const result = await confirm({ errandId, consentToken });
+            const result = await confirm({ errandId, consentToken, ...(press.shared !== undefined ? { shared: press.shared } : {}) });
             switch (result.next) {
               case "sign": {
                 // 서명 창 동안 이 버튼은 busy로 남고, 결과는 sign 화면이 대화 상태에 알린다
@@ -159,6 +171,46 @@ export function useCardAction(errandId: string) {
           }
           return;
         }
+        case "answer":
+        case "pick": {
+          // 고르는 줄: 고른 글을 내 말풍선으로 바로 그리고 answer로 보낸다 (돈이 나가지 않는 고르기라 진동 없음)
+          if (action.do === "pick") dispatch({ type: "localSay", text: action.text });
+          dispatch({ type: "pressed", ...base, busy: true });
+          try {
+            await answer(errandId, action.optionId);
+            end("used");
+          } catch {
+            end("live");
+          }
+          return;
+        }
+        case "hangup": {
+          // "그만 기다릴래": 확인 창 없이 한 번. 끊음 확인은 서버가 스트림으로 알린다
+          dispatch({ type: "pressed", ...base, busy: true });
+          try {
+            await hangup(press.callRef ?? "");
+            end("used");
+          } catch {
+            end("live");
+          }
+          return;
+        }
+        case "handoff": {
+          haptics.impactLight();
+          dispatch({ type: "pressed", ...base, busy: true });
+          try {
+            await handoff(press.callRef ?? "");
+            end("used");
+          } catch {
+            end("live");
+          }
+          return;
+        }
+        case "dial": {
+          // 전화 앱으로 걸기: 앱이 거는 것이 아니다. 번호는 서버가 준 가게 번호이고 OS 전화 앱이 연다. 카드는 살아 있다 (다시 걸 수 있게)
+          void links.openTel(action.number).catch(() => undefined);
+          return;
+        }
         case "unpause": {
           haptics.impactLight();
           dispatch({ type: "pressed", ...base, busy: true });
@@ -173,9 +225,9 @@ export function useCardAction(errandId: string) {
           return;
         }
         default:
-          return; // 이 단계에서 만들지 않은 종류
+          return; // 이 단계에서 만들지 않은 종류 (accept, dismiss, connect, market)
       }
     },
-    [queryClient, dispatch, router, haptics, confirm, decline, resume, rate, cancel, pausePrepare, send, errandId],
+    [queryClient, dispatch, router, haptics, links, confirm, decline, resume, rate, cancel, pausePrepare, answer, hangup, handoff, send, errandId],
   );
 }

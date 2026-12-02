@@ -7,7 +7,7 @@ import type { ChatHistoryItem, StoredChatEvent } from "@yongi/shared";
  * 보낼 때 마지막으로 받은 eventId(anchor) 바로 뒤에 둔다: 그 뒤에 온 용이 말이 내 말풍선 앞으로 끼어들지 않는다.
  */
 export type ChatItem =
-  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; anchor?: string }
+  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; anchor?: string; interjected?: true }
   /** `latestEventId`: 같은 자리에서 바뀐 진행 카드(live_card)가 마지막으로 받은 사건 (순서는 처음 eventId, 멱등은 둘 다) */
   | { kind: "event"; key: string; eventId: string; latestEventId?: string; event: StoredChatEvent }
   /** 버튼 응답(`blocked`, `new_card`)으로 앱이 대화에 넣은 카드. 같은 카드가 스트림이나 기록으로 오면 그것으로 바뀐다 */
@@ -48,7 +48,11 @@ export function errandIdOf(event: StoredChatEvent): string | undefined {
 export type ChatAction =
   | { type: "history"; messages: ChatHistoryItem[] }
   | { type: "event"; eventId: string; event: StoredChatEvent }
-  | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string }
+  | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string; interjected?: boolean }
+  /** 고르는 줄(`pick`)을 눌러 앱이 먼저 그리는 내 말풍선 (서버에 따로 보내지 않는다. 고른 것은 answer로 간다) */
+  | { type: "localSay"; text: string }
+  /** 통화 중인 용이에게 전했다 (204): 그 말풍선 아래 "전했어요" 줄 */
+  | { type: "interjected"; clientMessageId: string }
   | { type: "userSent"; clientMessageId: string; text: string }
   | { type: "sendFailed"; clientMessageId: string }
   | { type: "draftToken"; text: string }
@@ -92,7 +96,7 @@ function normalize(items: ChatItem[]): ChatItem[] {
 const seen = (state: ChatState, eventId: string): boolean =>
   state.items.some((item) => item.eventId === eventId || (item.kind === "event" && item.latestEventId === eventId)) || state.held.some((held) => held.eventId === eventId);
 
-function addConfirmed(state: ChatState, eventId: string, build: () => ChatItem, clientMessageId?: string): ChatState {
+function addConfirmed(state: ChatState, eventId: string, build: () => ChatItem, clientMessageId?: string, interjected?: boolean): ChatState {
   if (seen(state, eventId)) return state;
   const lastEventId = bigger(state.lastEventId, eventId);
   // 내가 먼저 그린 말풍선은 clientMessageId로 맞춘다 (새로 쌓지 않고 그 자리를 확정한다)
@@ -101,7 +105,7 @@ function addConfirmed(state: ChatState, eventId: string, build: () => ChatItem, 
     const mine = state.items[index];
     if (mine && mine.kind === "user") {
       const items = [...state.items];
-      items[index] = { ...mine, key: eventId, eventId, pending: false, failed: false };
+      items[index] = { ...mine, key: eventId, eventId, pending: false, failed: false, ...(interjected === true || mine.interjected === true ? { interjected: true as const } : {}) };
       return { ...state, items: normalize(items), lastEventId };
     }
   }
@@ -118,9 +122,37 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return addConfirmed(
         state,
         action.eventId,
-        () => ({ kind: "user", key: action.eventId, eventId: action.eventId, ...(action.clientMessageId !== undefined ? { clientMessageId: action.clientMessageId } : {}), text: action.text, pending: false, failed: false }),
+        () => ({
+          kind: "user",
+          key: action.eventId,
+          eventId: action.eventId,
+          ...(action.clientMessageId !== undefined ? { clientMessageId: action.clientMessageId } : {}),
+          text: action.text,
+          pending: false,
+          failed: false,
+          ...(action.interjected === true ? { interjected: true as const } : {}),
+        }),
         action.clientMessageId,
+        action.interjected,
       );
+    case "localSay": {
+      const item: ChatItem = {
+        kind: "user",
+        key: "local-say:" + String(state.localSeq + 1),
+        text: action.text,
+        pending: false,
+        failed: false,
+        ...(state.lastEventId !== undefined ? { anchor: state.lastEventId } : {}),
+      };
+      return { ...state, localSeq: state.localSeq + 1, items: normalize([...state.items, item]) };
+    }
+    case "interjected":
+      return {
+        ...state,
+        items: state.items.map((item) =>
+          item.kind === "user" && item.clientMessageId === action.clientMessageId ? { ...item, pending: false, failed: false, interjected: true as const } : item,
+        ),
+      };
     case "userSent": {
       const existing = state.items.findIndex((item) => item.kind === "user" && item.clientMessageId === action.clientMessageId);
       if (existing !== -1) {
@@ -275,7 +307,7 @@ export function cardLife(state: ChatState, key: string): CardLife {
 function historyToAction(message: ChatHistoryItem): ChatAction {
   const { event } = message;
   if (event.type === "user") {
-    return { type: "userConfirmed", eventId: message.eventId, text: event.text, ...(event.clientMessageId !== undefined ? { clientMessageId: event.clientMessageId } : {}) };
+    return { type: "userConfirmed", eventId: message.eventId, text: event.text, ...(event.clientMessageId !== undefined ? { clientMessageId: event.clientMessageId } : {}), ...(event.via === "interject" ? { interjected: true } : {}) };
   }
   return { type: "event", eventId: message.eventId, event };
 }
