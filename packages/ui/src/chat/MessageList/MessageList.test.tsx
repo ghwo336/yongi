@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import { Text } from "react-native";
+import { AccessibilityInfo, Text } from "react-native";
 import { MessageList } from "./MessageList";
 import { LIST_BOTTOM_PAD, LIST_TOP_PAD } from "./MessageList.styles";
 
@@ -43,5 +43,31 @@ describe("MessageList", () => {
     );
     await fireEvent(screen.getByTestId("message-list"), "endReached");
     expect(onEndReached).toHaveBeenCalledTimes(1);
+  });
+
+  test("목록 전체를 live region으로 두지 않는다", async () => {
+    await render(<MessageList items={items} keyOf={(item) => item.id} renderItem={(item) => <Text>{item.text}</Text>} />);
+    expect(screen.getByTestId("message-list").props.accessibilityLiveRegion).toBeUndefined();
+  });
+
+  test("새로 들어온 항목 중 글을 준 것만 한 번 읽는다 (처음 항목, 제자리 갱신은 안 읽는다)", async () => {
+    const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
+    announce.mockClear();
+    const keyOf = (item: Item) => item.id;
+    const renderItem = (item: Item) => <Text>{item.text}</Text>;
+    const announceOf = (item: Item) => (item.id.startsWith("y") ? item.text : undefined);
+    const first: Item[] = [{ id: "y1", text: "처음" }];
+    const view = await render(<MessageList items={first} keyOf={keyOf} renderItem={renderItem} announceOf={announceOf} />);
+    expect(announce).not.toHaveBeenCalled();
+    await view.rerender(
+      <MessageList items={[{ id: "y2", text: "새 용이 말" }, { id: "t1", text: "자막" }, ...first]} keyOf={keyOf} renderItem={renderItem} announceOf={announceOf} />,
+    );
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith("새 용이 말");
+    await view.rerender(
+      <MessageList items={[{ id: "y2", text: "새 용이 말" }, { id: "t1", text: "자막 갱신" }, ...first]} keyOf={keyOf} renderItem={renderItem} announceOf={announceOf} />,
+    );
+    expect(announce).toHaveBeenCalledTimes(1);
+    announce.mockRestore();
   });
 });
