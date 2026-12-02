@@ -3,10 +3,10 @@ import { join } from "node:path";
 import { getAddress, isAddress, zeroAddress } from "viem";
 import type { Address } from "viem";
 import { CHAIN_CONFIGS, MockServiceId, deploymentFileName, getChainConfig } from "@yongi/shared";
-import type { ChainProfile } from "@yongi/shared";
+import type { ChainProfile, Deployment } from "@yongi/shared";
 import { loadArtifact } from "./artifacts";
 import { publicClientFor, senderFor } from "./clients";
-import { defaultDeploymentsDir, writeDeployment } from "./deployments-file";
+import { clearProgress, defaultDeploymentsDir, readDeployment, readProgress, writeDeployment, writeProgress } from "./deployments-file";
 import { executeDeploy, planLines, preflight } from "./deploy";
 import type { ServicePayee } from "./deploy";
 import type { Prompts } from "./guards";
@@ -27,6 +27,18 @@ export function resolveProfile(raw: string | undefined): ChainProfile {
   if (!(raw in CHAIN_CONFIGS)) throw new GuardError("모르는 프로필: " + raw + " (있는 것: " + Object.keys(CHAIN_CONFIGS).join(", ") + ")");
   return raw as ChainProfile;
 }
+
+/**
+ * 중간에 멈췄을 때의 복구 안내 ("프록시는 있는데 정책 admin이 없다" 포함). 오류 때 사람에게 그대로 보여 준다.
+ */
+export const RECOVERY_TEXT = [
+  "복구 방법 (거래는 되돌릴 수 없으니 먼저 읽어 본다):",
+  "  1. 같은 명령에 --resume 을 붙여 이어서 한다. 파일의 주소를 체인에서 다시 읽어 확인하고 끝난 단계는 건너뛴다.",
+  "  2. 프록시는 만들어졌는데 정책 admin이 비어 있거나 정책이 안 걸렸다면(3단계 실패): 정책만 따로 걸 수 있다.",
+  "     pnpm policy:apply -- --run --operator <운영자 주소>  (YONGI_CONFIRM_BROADCAST=policy:<체인 ID>:<프로필>, 운영자 키는 숨김 입력). 그 뒤 --resume.",
+  "  3. 정책 admin이 운영자가 아닌 다른 주소라면 그 프록시는 버리고 새로 배포한다 (파일과 표지를 사람이 치운 뒤).",
+  "  4. 거래를 보낸 뒤 기록 전에 멈췄다면 그 구현, 프록시, 에스크로 주소는 기록에 없다. 거래 해시로 탐색기에서 찾는다 (프록시는 못 찾으면 고아가 되고 새로 만든다).",
+].join("\n");
 
 /**
  * `--service-payee <서비스 id>=<주소>` (여러 번). 배포는 키를 받지 않고 주소만 받는다 (Y-21).
@@ -59,8 +71,9 @@ export async function runDeployCli(argv: readonly string[], env: Readonly<Record
   const redactor = new SecretRedactor();
   const rio = redactingIo(io, redactor);
   const log = (line: string): void => rio.out(line);
+  let partialWritten = false; // 부분 배포 기록을 썼으면 오류 때 복구 안내를 함께 보인다
   try {
-    const flags = parseCommonFlags(argv, { safeFlag: "dry-run", extra: ["escrow-operator", "resolver", "out-dir"], multi: ["service-payee"] });
+    const flags = parseCommonFlags(argv, { safeFlag: "dry-run", extra: ["escrow-operator", "resolver", "out-dir"], multi: ["service-payee"], bool: ["resume"] });
     const config = getChainConfig(resolveProfile(flags.profile));
     if (flags.mode === "run") assertRunConfirmed("deploy", config, env);
     const rpc = resolveRpc(flags.rpc, config);
@@ -71,8 +84,21 @@ export async function runDeployCli(argv: readonly string[], env: Readonly<Record
 
     const outDir = flags.rest["out-dir"] ?? defaultDeploymentsDir();
     const outFile = join(outDir, deploymentFileName(config.chainId, config.profile));
-    if (flags.mode === "run" && existsSync(outFile)) {
-      throw new GuardError("배포 결과 파일이 이미 있다: " + outFile + " (다시 배포하려면 사람이 파일을 치운 뒤)");
+    const resume = flags.bools.resume === true;
+    if (resume && flags.mode !== "run") throw new GuardError("--resume은 --run과 같이만 쓴다");
+    let resumeFrom: Deployment | undefined;
+    if (flags.mode === "run") {
+      const progress = readProgress(outDir, config.chainId, config.profile);
+      if (existsSync(outFile) && progress === undefined) {
+        throw new GuardError("배포 결과 파일이 이미 있다: " + outFile + " (끝난 배포다. 다시 배포하려면 사람이 파일을 치운 뒤)");
+      }
+      if (progress !== undefined && !resume) {
+        throw new GuardError(
+          "끝나지 않은 배포 기록이 있다 (마지막으로 끝난 단계 " + progress.lastCompletedStep + "): " + outFile + "\n" + RECOVERY_TEXT + "\n이어서 하려면 --resume",
+        );
+      }
+      if (progress === undefined && resume) throw new GuardError("이어갈 부분 배포 기록이 없다 (" + outFile + ")");
+      if (progress !== undefined) resumeFrom = readDeployment(outDir, config.chainId, config.profile);
     }
 
     const account = flags.mode === "run"
@@ -108,8 +134,18 @@ export async function runDeployCli(argv: readonly string[], env: Readonly<Record
 
     if (account === undefined) throw new GuardError("키가 없다");
     const sender = senderFor(config, rpc.url, account);
-    const result = await executeDeploy({ ...base, sender, onProgress: (partial) => void writeDeployment(outDir, partial) });
+    const result = await executeDeploy({
+      ...base,
+      sender,
+      ...(resumeFrom === undefined ? {} : { resume: resumeFrom }),
+      onProgress: (partial, step) => {
+        writeDeployment(outDir, partial);
+        partialWritten = true;
+        writeProgress(outDir, config.chainId, config.profile, step);
+      },
+    });
     const file = writeDeployment(outDir, result.deployment);
+    clearProgress(outDir, config.chainId, config.profile);
     log("== 끝 ==");
     log("배포 결과를 썼다: " + file);
     log(JSON.stringify(result.deployment, null, 2));
@@ -117,6 +153,7 @@ export async function runDeployCli(argv: readonly string[], env: Readonly<Record
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     rio.err(message);
+    if (partialWritten && !(error instanceof GuardError)) rio.err(RECOVERY_TEXT);
     return error instanceof GuardError ? 2 : 1;
   }
 }

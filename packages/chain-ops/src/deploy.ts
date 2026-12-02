@@ -31,11 +31,23 @@ export type DeployContext = {
   /** 로컬 시뮬레이션이면 true: 8004 레지스트리 코드 검사를 건너뛴다 (로컬 노드에는 없다). */
   local: boolean;
   log: (line: string) => void;
-  /** 단계마다 지금까지의 결과(부분 배포 기록). 사람이 중간에 멈춰도 주소를 잃지 않게. */
-  onProgress?: (partial: Deployment) => void;
+  /** 단계 하나가 끝날 때마다 지금까지의 결과(부분 배포 기록)와 방금 끝난 단계. 사람이 중간에 멈춰도 주소를 잃지 않게. */
+  onProgress?: (partial: Deployment, step: DeployStep) => void;
+  /** 이어서 하기: 이전에 멈춘 부분 배포 기록. 주소는 체인에서 다시 읽어 확인하고 끝난 단계는 건너뛴다. */
+  resume?: Deployment;
 };
 
+/** 끝난 단계 표시 (부분 배포 기록 옆의 단계 표지에 남는다). 순서대로다. */
+export const DEPLOY_STEPS = ["impl", "proxy", "policy", "services", "escrow", "market"] as const;
+export type DeployStep = (typeof DEPLOY_STEPS)[number];
+
 export type DeployResult = { deployment: Deployment; txHashes: Record<string, Hex> };
+
+/**
+ * 계획과 거래 이름이 같은 번호를 쓰도록 한 곳에서 정한다 (서비스 수와 상관없이 고정).
+ * 4번은 거래 없이 읽기만 한다. 5번은 목 서비스마다 거래 하나씩(같은 번호 5)이다.
+ */
+export const STEP_NO = { impl: 1, proxy: 2, policy: 3, read: 4, services: 5, escrow: 6, market: 7 } as const;
 
 /** 보내기 전에 보여 주는 계획 (앞 단계 결과가 필요한 값은 자리 이름으로 쓴다). */
 export function planLines(ctx: Pick<DeployContext, "config" | "services" | "escrowOperator" | "resolver">, operator: Address): string[] {
@@ -48,14 +60,12 @@ export function planLines(ctx: Pick<DeployContext, "config" | "services" | "escr
     "3. IPcl.changeContractPolicies({_contract: <2의 프록시>, admin: " + operator + ", policies: 현재 값 + pay 정책}) -> to " + c.contracts.pclPrecompile,
     "4. contractPolicies(<프록시>) 읽어 확인, 정책 해시 기록 (거래 없음)",
   ];
-  let n = 5;
   for (const s of ctx.services) {
-    lines.push(String(n) + ". 프록시.registerService(" + s.id + " = " + onchainServiceId(s.id) + ", payee " + s.payee + ")");
-    n += 1;
+    lines.push(String(STEP_NO.services) + ". 프록시.registerService(" + s.id + " = " + onchainServiceId(s.id) + ", payee " + s.payee + ")");
   }
   lines.push(
-    String(n) + ". MarketEscrow 배포(owner " + operator + ", router <프록시>, operator " + ctx.escrowOperator + ", resolver " + ctx.resolver + ")",
-    String(n + 1) + ". 프록시.registerService(market = " + onchainServiceId("market") + ", payee <6의 에스크로>)",
+    String(STEP_NO.escrow) + ". MarketEscrow 배포(owner " + operator + ", router <프록시>, operator " + ctx.escrowOperator + ", resolver " + ctx.resolver + ")",
+    String(STEP_NO.market) + ". 프록시.registerService(market = " + onchainServiceId("market") + ", payee <" + String(STEP_NO.escrow) + "의 에스크로>)",
     "끝나면 packages/shared/src/config/deployments/" + String(c.chainId) + "." + c.profile + ".json 에 주소, 블록, 정책 해시를 쓴다",
   );
   return lines;
@@ -96,13 +106,14 @@ export async function executeDeploy(ctx: DeployContext): Promise<DeployResult> {
   const { config, publicClient, sender, log } = ctx;
   const operator = sender.address;
   const txHashes: Record<string, Hex> = {};
-  const blocks: Record<string, number> = {};
-  const contracts: NonNullable<Deployment["contracts"]> = {};
+  const blocks: Record<string, number> = { ...(ctx.resume?.blocks ?? {}) };
+  const contracts: NonNullable<Deployment["contracts"]> = { ...(ctx.resume?.contracts ?? {}) };
   const state: { policyHash?: Hex } = {};
-  const progress = (): void => {
+  if (ctx.resume?.policyHash !== undefined) state.policyHash = ctx.resume.policyHash;
+  const done = (step: DeployStep): void => {
     const partial: Deployment = { chainId: config.chainId, profile: config.profile, contracts: { ...contracts }, blocks: { ...blocks } };
     if (state.policyHash !== undefined) partial.policyHash = state.policyHash;
-    ctx.onProgress?.(partial);
+    ctx.onProgress?.(partial, step);
   };
   const send = async (label: string, tx: { to?: Address; data: Hex; value?: bigint }) => {
     log(describeTx(label, tx.to, tx.data, tx.value));
@@ -111,108 +122,165 @@ export async function executeDeploy(ctx: DeployContext): Promise<DeployResult> {
     log("  -> 거래 " + receipt.transactionHash + " 블록 " + hex(receipt.blockNumber));
     return receipt;
   };
+  const hasCode = async (address: Address): Promise<boolean> => {
+    const code = await publicClient.getCode({ address });
+    return code !== undefined && code !== "0x";
+  };
+  const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
   await preflight(ctx);
+  if (ctx.resume !== undefined) log("== 이어서 한다: 파일에 적힌 주소를 체인에서 다시 읽어 확인하고, 끝난 단계는 건너뛴다 ==");
 
-  // 1 구현
-  const implReceipt = await send("1 ErrandRouter 구현", { data: ctx.router.bytecode });
-  const impl = implReceipt.contractAddress;
-  if (impl === null || impl === undefined) throw new Error("구현 배포 영수증에 주소가 없다");
-  contracts.errandRouterImpl = getAddress(impl);
-  blocks.errandRouterImpl = Number(implReceipt.blockNumber);
-  progress();
+  // 1 구현: 파일에 주소가 있고 체인에 코드가 있으면 건너뛴다 (보내고 기록 전에 멈췄다면 남은 구현은 쓰이지 않는 고아라 해롭지 않다)
+  const knownImpl = contracts.errandRouterImpl;
+  let impl: Address;
+  if (knownImpl !== undefined && (await hasCode(knownImpl))) {
+    impl = knownImpl;
+    log("건너뜀: 1 구현 " + impl + " (체인에 코드 있음)");
+  } else {
+    const implReceipt = await send(String(STEP_NO.impl) + " ErrandRouter 구현", { data: ctx.router.bytecode });
+    const deployed = implReceipt.contractAddress;
+    if (deployed === null || deployed === undefined) throw new Error("구현 배포 영수증에 주소가 없다");
+    impl = getAddress(deployed);
+    contracts.errandRouterImpl = impl;
+    blocks.errandRouterImpl = Number(implReceipt.blockNumber);
+  }
+  done("impl");
 
   // 2 프록시 + 초기화 (같은 거래)
-  const initializer = encodeFunctionData({ abi: errandRouterAbi, functionName: "initialize", args: [operator, config.contracts.identityRegistry] });
-  const initData = encodeAbiParameters([{ type: "address" }, { type: "bytes" }], [impl, initializer]);
-  const proxyReceipt = await send("2 deployPclProxy", {
-    to: config.contracts.pclPrecompile,
-    data: encodeFunctionData({ abi: iPclAbi, functionName: "deployPclProxy", args: [2, 0n, initData] }),
-  });
-  let proxy: Address | undefined;
-  for (const l of proxyReceipt.logs) {
-    if (l.address.toLowerCase() !== config.contracts.pclPrecompile.toLowerCase()) continue;
-    try {
-      const ev = decodeEventLog({ abi: iPclAbi, data: l.data, topics: l.topics });
-      if (ev.eventName === "PclProxyDeployed") proxy = (ev.args as { proxy: Address }).proxy;
-    } catch {
-      /* 다른 이벤트 */
+  let proxy: Address;
+  const knownProxy = contracts.errandRouter;
+  if (knownProxy !== undefined) {
+    if (!(await hasCode(knownProxy))) throw new Error("파일의 프록시 " + knownProxy + " 에 체인 코드가 없다 (다른 체인이거나 기록이 틀렸다). 사람이 확인한 뒤");
+    proxy = knownProxy;
+    log("건너뜀: 2 프록시 " + proxy + " (체인에 코드 있음, 아래에서 소유자를 읽어 확인)");
+  } else {
+    const initializer = encodeFunctionData({ abi: errandRouterAbi, functionName: "initialize", args: [operator, config.contracts.identityRegistry] });
+    const initData = encodeAbiParameters([{ type: "address" }, { type: "bytes" }], [impl, initializer]);
+    const proxyReceipt = await send("2 deployPclProxy", {
+      to: config.contracts.pclPrecompile,
+      data: encodeFunctionData({ abi: iPclAbi, functionName: "deployPclProxy", args: [2, 0n, initData] }),
+    });
+    let found: Address | undefined;
+    for (const l of proxyReceipt.logs) {
+      if (l.address.toLowerCase() !== config.contracts.pclPrecompile.toLowerCase()) continue;
+      try {
+        const ev = decodeEventLog({ abi: iPclAbi, data: l.data, topics: l.topics });
+        if (ev.eventName === "PclProxyDeployed") found = (ev.args as { proxy: Address }).proxy;
+      } catch {
+        /* 다른 이벤트 */
+      }
     }
+    if (found === undefined) throw new Error("PclProxyDeployed 이벤트에서 프록시 주소를 찾지 못했다");
+    proxy = getAddress(found);
+    contracts.errandRouter = proxy;
+    blocks.errandRouter = Number(proxyReceipt.blockNumber);
   }
-  if (proxy === undefined) throw new Error("PclProxyDeployed 이벤트에서 프록시 주소를 찾지 못했다");
-  contracts.errandRouter = getAddress(proxy);
-  blocks.errandRouter = Number(proxyReceipt.blockNumber);
-  progress();
+  done("proxy");
   const owner = (await publicClient.readContract({ address: proxy, abi: errandRouterAbi, functionName: "owner" })) as Address;
   const registry = (await publicClient.readContract({ address: proxy, abi: errandRouterAbi, functionName: "identityRegistry" })) as Address;
-  if (owner.toLowerCase() !== operator.toLowerCase()) throw new Error("프록시 소유자가 운영자가 아니다: " + owner);
-  if (registry.toLowerCase() !== config.contracts.identityRegistry.toLowerCase()) throw new Error("프록시의 identityRegistry가 설정 값과 다르다");
+  if (!same(owner, operator)) throw new Error("프록시 소유자가 운영자가 아니다: " + owner);
+  if (!same(registry, config.contracts.identityRegistry)) throw new Error("프록시의 identityRegistry가 설정 값과 다르다");
   log("확인: 프록시 " + proxy + " 소유자 = 운영자, identityRegistry = 설정 값");
 
-  // 3 정책 바인딩 (전체 교체: 현재 값을 읽고 전체 배열을 다시 만든다)
-  const current = (await publicClient.readContract({ address: config.contracts.pclPrecompile, abi: iPclAbi, functionName: "contractPolicies", args: [proxy] })) as {
-    policies: readonly PolicySet[];
-  };
+  // 3 정책 바인딩 (전체 교체: 현재 값을 읽고 전체 배열을 다시 만든다). 이미 원하는 값이면 보내지 않는다.
+  const readPolicies = async (): Promise<{ _contract: Address; admin: Address; policies: readonly PolicySet[] }> =>
+    (await publicClient.readContract({ address: config.contracts.pclPrecompile, abi: iPclAbi, functionName: "contractPolicies", args: [proxy] })) as {
+      _contract: Address;
+      admin: Address;
+      policies: readonly PolicySet[];
+    };
+  const current = await readPolicies();
+  if (current.admin !== zeroAddress && !same(current.admin, operator)) {
+    throw new Error("정책 admin이 운영자가 아니다: " + current.admin + " (남이 먼저 잡았다. 이 프록시는 쓰지 않는다)");
+  }
   const wanted = desiredConfig(config, proxy, operator, current.policies);
-  const bindReceipt = await send("3 changeContractPolicies", {
-    to: config.contracts.pclPrecompile,
-    data: encodeFunctionData({ abi: iPclAbi, functionName: "changeContractPolicies", args: [wanted] }),
-  });
-  blocks.policies = Number(bindReceipt.blockNumber);
+  if (same(current.admin, operator) && !hasChanges(diffPolicies(current.policies, wanted.policies))) {
+    log("건너뜀: 3 정책이 이미 원하는 값이다 (admin = 운영자)");
+  } else {
+    const bindReceipt = await send("3 changeContractPolicies", {
+      to: config.contracts.pclPrecompile,
+      data: encodeFunctionData({ abi: iPclAbi, functionName: "changeContractPolicies", args: [wanted] }),
+    });
+    blocks.policies = Number(bindReceipt.blockNumber);
+  }
 
   // 4 다시 읽어 확인
-  const after = (await publicClient.readContract({ address: config.contracts.pclPrecompile, abi: iPclAbi, functionName: "contractPolicies", args: [proxy] })) as {
-    _contract: Address;
-    admin: Address;
-    policies: readonly PolicySet[];
-  };
+  const after = await readPolicies();
   const diff = diffPolicies(after.policies, wanted.policies);
   if (hasChanges(diff)) throw new Error("정책을 다시 읽어 보니 원하는 값과 다르다: " + JSON.stringify(diff));
-  if (after.admin.toLowerCase() !== operator.toLowerCase()) throw new Error("정책 admin이 운영자가 아니다: " + after.admin);
+  if (!same(after.admin, operator)) throw new Error("정책 admin이 운영자가 아니다: " + after.admin);
   const hash = policyHash({ _contract: after._contract, admin: after.admin, policies: after.policies });
   state.policyHash = hash;
   log("확인: contractPolicies 일치, 정책 해시 " + hash);
-  progress();
+  done("policy");
 
   // 5 목 서비스 등록
+  const registered = async (id: string): Promise<readonly [Address, boolean]> =>
+    (await publicClient.readContract({ address: proxy, abi: errandRouterAbi, functionName: "services", args: [onchainServiceId(id) as Hex] })) as readonly [Address, boolean];
+  const numbers = STEP_NO;
   for (const s of ctx.services) {
-    const sid = onchainServiceId(s.id) as Hex;
-    const existing = (await publicClient.readContract({ address: proxy, abi: errandRouterAbi, functionName: "services", args: [sid] })) as readonly [Address, boolean];
+    const existing = await registered(s.id);
     if (existing[0] !== zeroAddress) {
-      if (existing[0].toLowerCase() !== s.payee.toLowerCase()) throw new Error(s.id + " 는 이미 다른 payee로 등록돼 있다");
+      if (!same(existing[0], s.payee)) throw new Error(s.id + " 는 이미 다른 payee로 등록돼 있다");
       log("건너뜀: " + s.id + " 이미 등록됨");
       continue;
     }
-    await send("5 registerService " + s.id, {
+    await send(String(numbers.services) + " registerService " + s.id, {
       to: proxy,
-      data: encodeFunctionData({ abi: errandRouterAbi, functionName: "registerService", args: [sid, s.payee] }),
+      data: encodeFunctionData({ abi: errandRouterAbi, functionName: "registerService", args: [onchainServiceId(s.id) as Hex, s.payee] }),
+    });
+  }
+  done("services");
+
+  // 6 에스크로: 파일에 주소가 있고 체인에서 읽은 생성자 값이 지금 인자와 같으면 건너뛴다
+  const readEscrow = async (address: Address, fn: string): Promise<Address> =>
+    (await publicClient.readContract({ address, abi: marketEscrowAbi, functionName: fn as never })) as Address;
+  let escrowAddr: Address | undefined;
+  const knownEscrow = contracts.marketEscrow;
+  if (knownEscrow !== undefined) {
+    if (!(await hasCode(knownEscrow))) throw new Error("파일의 에스크로 " + knownEscrow + " 에 체인 코드가 없다. 사람이 확인한 뒤");
+    const matches =
+      same(await readEscrow(knownEscrow, "router"), proxy) &&
+      same(await readEscrow(knownEscrow, "operator"), ctx.escrowOperator) &&
+      same(await readEscrow(knownEscrow, "resolver"), ctx.resolver);
+    if (!matches) throw new Error("파일의 에스크로 " + knownEscrow + " 의 router, operator, resolver가 이번 인자와 다르다. 이어서 할 수 없다 (사람이 확인한 뒤)");
+    escrowAddr = knownEscrow;
+    log("건너뜀: " + String(numbers.escrow) + " 에스크로 " + escrowAddr + " (체인에서 읽은 값이 인자와 같다)");
+  } else {
+    const escrowReceipt = await send(String(numbers.escrow) + " MarketEscrow", {
+      data: encodeDeployData({ abi: marketEscrowAbi as never, bytecode: ctx.escrow.bytecode, args: [operator, proxy, ctx.escrowOperator, ctx.resolver] } as never),
+    });
+    const deployed = escrowReceipt.contractAddress;
+    if (deployed === null || deployed === undefined) throw new Error("에스크로 영수증에 주소가 없다");
+    escrowAddr = getAddress(deployed);
+    contracts.marketEscrow = escrowAddr;
+    blocks.marketEscrow = Number(escrowReceipt.blockNumber);
+    if (!same(await readEscrow(escrowAddr, "router"), proxy)) throw new Error("에스크로의 router가 프록시가 아니다");
+    if (!same(await readEscrow(escrowAddr, "operator"), ctx.escrowOperator)) throw new Error("에스크로 operator가 다르다");
+    if (!same(await readEscrow(escrowAddr, "resolver"), ctx.resolver)) throw new Error("에스크로 resolver가 다르다");
+  }
+  done("escrow");
+
+  // 7 시장 서비스 등록
+  const market = await registered("market");
+  if (market[0] !== zeroAddress) {
+    if (!same(market[0], escrowAddr)) throw new Error("market 서비스가 이미 다른 주소로 등록돼 있다: " + market[0]);
+    log("건너뜀: market 이미 등록됨");
+  } else {
+    await send(String(numbers.market) + " registerService market", {
+      to: proxy,
+      data: encodeFunctionData({ abi: errandRouterAbi, functionName: "registerService", args: [onchainServiceId("market") as Hex, escrowAddr] }),
     });
   }
 
-  // 6 에스크로
-  const escrowReceipt = await send("6 MarketEscrow", {
-    data: encodeDeployData({ abi: marketEscrowAbi as never, bytecode: ctx.escrow.bytecode, args: [operator, proxy, ctx.escrowOperator, ctx.resolver] } as never),
-  });
-  const escrowAddr = escrowReceipt.contractAddress;
-  if (escrowAddr === null || escrowAddr === undefined) throw new Error("에스크로 영수증에 주소가 없다");
-  contracts.marketEscrow = getAddress(escrowAddr);
-  blocks.marketEscrow = Number(escrowReceipt.blockNumber);
-  progress();
-  const read = async (fn: string): Promise<Address> => (await publicClient.readContract({ address: escrowAddr, abi: marketEscrowAbi, functionName: fn as never })) as Address;
-  if ((await read("router")).toLowerCase() !== proxy.toLowerCase()) throw new Error("에스크로의 router가 프록시가 아니다");
-  if ((await read("operator")).toLowerCase() !== ctx.escrowOperator.toLowerCase()) throw new Error("에스크로 operator가 다르다");
-  if ((await read("resolver")).toLowerCase() !== ctx.resolver.toLowerCase()) throw new Error("에스크로 resolver가 다르다");
-  await send("7 registerService market", {
-    to: proxy,
-    data: encodeFunctionData({ abi: errandRouterAbi, functionName: "registerService", args: [onchainServiceId("market") as Hex, escrowAddr] }),
-  });
-
   // 최종 확인
   for (const s of [...ctx.services, { id: "market", payee: getAddress(escrowAddr) }]) {
-    const got = (await publicClient.readContract({ address: proxy, abi: errandRouterAbi, functionName: "services", args: [onchainServiceId(s.id) as Hex] })) as readonly [Address, boolean];
-    if (got[0].toLowerCase() !== s.payee.toLowerCase() || !got[1]) throw new Error("서비스 " + s.id + " 등록을 다시 읽어 보니 다르다");
+    const got = await registered(s.id);
+    if (!same(got[0], s.payee) || !got[1]) throw new Error("서비스 " + s.id + " 등록을 다시 읽어 보니 다르다");
   }
   log("확인: 서비스 " + String(ctx.services.length + 1) + "개 등록 일치");
+  done("market");
 
   const deployment: Deployment = { chainId: config.chainId, profile: config.profile, contracts, blocks, policyHash: hash };
   return { deployment, txHashes };

@@ -28,12 +28,14 @@ export type CommonFlags = {
   rest: Record<string, string | undefined>;
   /** 여러 번 줄 수 있는 옵션 (예: --service-payee) */
   many: Record<string, string[]>;
+  /** 값 없는 추가 옵션 (예: --resume) */
+  bools: Record<string, boolean>;
 };
 
 /** 모드 이름: 스크립트마다 보내지 않는 쪽 이름이 다르다 (deploy, sweep은 dry-run, policy는 check). */
 export function parseCommonFlags(
   argv: readonly string[],
-  opts: { safeFlag: "dry-run" | "check"; extra?: readonly string[]; multi?: readonly string[] },
+  opts: { safeFlag: "dry-run" | "check"; extra?: readonly string[]; multi?: readonly string[]; bool?: readonly string[] },
 ): CommonFlags {
   const options: Record<string, { type: "boolean" | "string"; multiple?: boolean }> = {
     [opts.safeFlag]: { type: "boolean" },
@@ -45,6 +47,7 @@ export function parseCommonFlags(
   };
   for (const name of opts.extra ?? []) options[name] = { type: "string" };
   for (const name of opts.multi ?? []) options[name] = { type: "string", multiple: true };
+  for (const name of opts.bool ?? []) options[name] = { type: "boolean" };
   // `pnpm <스크립트> -- --run` 처럼 앞에 붙은 `--` 하나는 버린다
   const args = argv[0] === "--" ? argv.slice(1) : argv;
   let parsed;
@@ -59,6 +62,8 @@ export function parseCommonFlags(
   }
   const rest: Record<string, string | undefined> = {};
   for (const name of opts.extra ?? []) rest[name] = typeof v[name] === "string" ? v[name] : undefined;
+  const bools: Record<string, boolean> = {};
+  for (const name of opts.bool ?? []) bools[name] = v[name] === true;
   const many: Record<string, string[]> = {};
   for (const name of opts.multi ?? []) {
     const raw = v[name];
@@ -72,6 +77,7 @@ export function parseCommonFlags(
     profile: typeof v.profile === "string" ? v.profile : undefined,
     rest,
     many,
+    bools,
   };
 }
 
