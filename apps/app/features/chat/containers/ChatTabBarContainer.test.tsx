@@ -31,7 +31,7 @@ describe("ChatTabBarContainer", () => {
     expect(screen.getByRole("tab", { name: "대화" })).toBeTruthy();
   });
 
-  it("지금 탭을 알리고, 화면이 있는 탭만 눌러서 간다 (나는 화면이 생길 때까지 아무 일 없다)", async () => {
+  it("지금 탭을 알리고, 화면이 있는 탭만 눌러서 간다 ", async () => {
     const onSelect = jest.fn();
     await renderWithApp(<ChatTabBarContainer active="errands" onSelect={onSelect} />, createTestApp());
     expect(screen.getByRole("tab", { name: "심부름 내역" })).toBeSelected();
@@ -42,6 +42,6 @@ describe("ChatTabBarContainer", () => {
     expect(onSelect).toHaveBeenLastCalledWith("perms");
     onSelect.mockClear();
     await fireEvent.press(screen.getByRole("tab", { name: "나" }));
-    expect(onSelect).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenLastCalledWith("me");
   });
 });

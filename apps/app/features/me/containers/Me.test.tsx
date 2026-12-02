@@ -1,0 +1,114 @@
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { createTestApp, renderWithApp } from "../../../testing/render";
+import { ME } from "../../../testing/chat";
+import type { MockHandler } from "../../../testing/mock-api";
+import { mockRouter, resetRouter } from "../../../testing/router";
+import { useOnlineStore } from "../../net/use-online";
+import { MeContainer } from "./MeContainer";
+import { SpeciesContainer } from "./SpeciesContainer";
+
+jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
+
+beforeEach(() => {
+  resetRouter();
+  useOnlineStore.setState({ online: true });
+});
+
+const address = "0x" + "9c".repeat(20);
+const wallet = { balance: "0", balanceText: "54,000원", address, addressShort: "0x9c9c…9c9c", recent: [] };
+const meBody = { ...ME, identity: { verified: true, methodLabel: "카카오로 됨" } };
+
+async function renderMe(handlers: Record<string, MockHandler> = {}, me: unknown = meBody) {
+  const app = createTestApp({ handlers: { "GET /api/me": { body: me }, "GET /api/errands/stats": { body: { doneCount: 23 } }, "GET /api/wallet": { body: wallet }, ...handlers } });
+  const view = await renderWithApp(<MeContainer />, app, {});
+  return { app, ...view };
+}
+
+describe("나 탭 (Me, MeNew)", () => {
+  it("보드 글: 프로필 줄(이름님 N번), 지갑 잔액, 인증 방법, 설정 줄", async () => {
+    await renderMe();
+    await waitFor(() => expect(screen.getByText("호재님 심부름 23번 다녀왔어용")).toBeTruthy());
+    for (const text of ["꽃용이", "지갑", "54,000원", "본인 인증", "카카오로 됨", "용이 바꾸기", "알림", "마루 체인 기록", "연결된 서비스", "로그아웃", "계정 지우기"]) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+  });
+
+  it("처음(심부름 0, 인증 안 됨): 처음 글과 아직 안 했어요", async () => {
+    await renderMe({ "GET /api/errands/stats": { body: { doneCount: 0 } } }, { ...ME, identity: { verified: false } });
+    await waitFor(() => expect(screen.getByText("아직 함께 다녀온 심부름이 없어용")).toBeTruthy());
+    expect(screen.getByText("아직 안 했어요")).toBeTruthy();
+  });
+
+  it("지갑, 용이 바꾸기, 연결된 서비스는 화면으로, 마루 체인 기록은 외부 브라우저로", async () => {
+    const { app } = await renderMe();
+    await waitFor(() => expect(screen.getByText("54,000원")).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: /지갑/ }));
+    expect(mockRouter.push).toHaveBeenCalledWith("/me/wallet");
+    await fireEvent.press(screen.getByRole("button", { name: /용이 바꾸기/ }));
+    expect(mockRouter.push).toHaveBeenCalledWith("/me/species");
+    await fireEvent.press(screen.getByRole("button", { name: /연결된 서비스/ }));
+    expect(mockRouter.push).toHaveBeenCalledWith("/me/services");
+    await fireEvent.press(screen.getByRole("button", { name: /마루 체인 기록/ }));
+    expect(app.links.openExternal).toHaveBeenCalledWith(expect.stringContaining("/address/" + address));
+  });
+
+  it("로그아웃은 확인 창 없이 Start로", async () => {
+    const { app } = await renderMe({ "POST /api/auth/logout": { status: 204 } });
+    await waitFor(() => expect(screen.getByRole("button", { name: /로그아웃/ })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: /로그아웃/ }));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/start"));
+    expect(app.mockApi.count("POST /api/auth/logout")).toBe(1);
+  });
+
+  it("읽기 실패는 불러오지 못했어요", async () => {
+    await renderMe({ "GET /api/wallet": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
+    await waitFor(() => expect(screen.getByText("불러오지 못했어요")).toBeTruthy());
+  });
+});
+
+describe("용이 바꾸기 (Species)", () => {
+  async function renderSpecies(handlers: Record<string, MockHandler> = {}) {
+    const app = createTestApp({ handlers: { "GET /api/me": { body: ME }, ...handlers } });
+    const view = await renderWithApp(<SpeciesContainer />, app, { me: ME });
+    return { app, ...view };
+  }
+
+  it("카드 넷, 지금 용이 표시, 안내 한 줄. 고른 것은 선택됨", async () => {
+    await renderSpecies();
+    await waitFor(() => expect(screen.getByText("숲용이")).toBeTruthy());
+    expect(screen.getByText("지금 용이")).toBeTruthy();
+    expect(screen.getAllByText("바꾸기")).toHaveLength(3);
+    expect(screen.getByText("바꿔도 심부름 기록과 권한은 그대로예요. 앱 색만 바뀌어요.")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /꽃용이/ })).toBeChecked();
+  });
+
+  it("다른 종을 누르면 PATCH { species }만 보내고 응답 뒤에 바뀐다 (이름은 보내지 않는다)", async () => {
+    const { app } = await renderSpecies({ "PATCH /api/me": () => ({ body: { user: { ...ME.user, species: "water" } } }) });
+    await waitFor(() => expect(screen.getByRole("radio", { name: /물용이/ })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("radio", { name: /물용이/ }));
+    await waitFor(() => expect(app.mockApi.count("PATCH /api/me")).toBe(1));
+    expect(app.mockApi.requests.find((r) => r.key === "PATCH /api/me")?.body).toEqual({ species: "water" });
+    await waitFor(() => expect(screen.getByRole("radio", { name: /물용이/ })).toBeChecked());
+  });
+
+  it("고른 종을 누르거나 끊겨 있으면 서버를 부르지 않는다", async () => {
+    const { app } = await renderSpecies();
+    await waitFor(() => expect(screen.getByRole("radio", { name: /꽃용이/ })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("radio", { name: /꽃용이/ }));
+    await act(async () => useOnlineStore.setState({ online: false }));
+    await fireEvent.press(screen.getByRole("radio", { name: /별용이/ }));
+    expect(app.mockApi.count("PATCH /api/me")).toBe(0);
+  });
+
+  it("PATCH 실패는 원래 종 그대로", async () => {
+    const { app } = await renderSpecies({ "PATCH /api/me": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
+    await waitFor(() => expect(screen.getByRole("radio", { name: /별용이/ })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("radio", { name: /별용이/ }));
+    await waitFor(() => expect(app.mockApi.count("PATCH /api/me")).toBe(1));
+    expect(screen.getByRole("radio", { name: /꽃용이/ })).toBeChecked();
+  });
+
+  it("뒤로", async () => {
+    await renderSpecies();
+    await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
+    expect(mockRouter.back).toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,87 @@
+import { ListGroup, MenuRow, YongiProfile, color } from "@yongi/ui";
+import { explorer } from "@yongi/shared";
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { me as copy } from "../../../copy/Me";
+import { fill } from "../../../lib/fill";
+import { useServices } from "../../../lib/services";
+import { ReadState } from "../../layout/ReadState";
+import { useLogout } from "../../onboarding/hooks/use-session";
+import { useWallet } from "../../wallet/hooks/use-wallet";
+import { useErrandStats } from "../hooks/use-errand-stats";
+import { useMe } from "../hooks/use-me";
+
+/**
+ * 나 탭 (me.md, me-new.md): 용이 프로필, 지갑, 본인 인증, 설정으로 가는 목록. 읽기는 `GET /me`, `/errands/stats`, `/wallet` 셋 (같은 캐시).
+ * 다녀온 심부름이 0이면 처음 글, 인증이 안 되었으면 "아직 안 했어요"(꽃색). 글은 서버가 준 값 그대로 (이름, 잔액, 인증 방법).
+ * 아직 화면이 없는 줄(본인 인증 쌓기, 알림, 계정 지우기, 중고 거래)은 누르면 아무 일도 하지 않는다 (보고). 로그아웃은 확인 창 없이 Start로.
+ */
+export function MeContainer() {
+  const router = useRouter();
+  const { links } = useServices();
+  const me = useMe();
+  const stats = useErrandStats();
+  const wallet = useWallet();
+  const logout = useLogout();
+  const [leaving, setLeaving] = useState(false);
+  const user = me.data?.user;
+  const query = { isPending: me.isPending || stats.isPending || wallet.isPending, isError: me.isError || stats.isError || wallet.isError, isFetching: me.isFetching || stats.isFetching || wallet.isFetching, refetch: () => Promise.all([me.refetch(), stats.refetch(), wallet.refetch()]) };
+  const ready = user !== undefined && stats.data !== undefined && wallet.data !== undefined;
+
+  const leave = async (): Promise<void> => {
+    if (leaving) return;
+    setLeaving(true);
+    try {
+      await logout.mutateAsync();
+      router.replace("/start");
+    } finally {
+      setLeaving(false);
+    }
+  };
+
+  return (
+    <View style={styles.screen}>
+      <ReadState query={query} hasData={ready}>
+        {ready && user.yongiName && user.species ? (
+          <ScrollView testID="me-scroll" refreshControl={<RefreshControl refreshing={query.isFetching && !query.isPending} onRefresh={() => void query.refetch()} />}>
+            <View style={styles.profile}>
+              <YongiProfile
+                species={user.species}
+                name={user.yongiName}
+                line={stats.data.doneCount === 0 ? copy.lineFirst : fill(copy.lineTemplate, { name: user.displayName, count: String(stats.data.doneCount) })}
+              />
+            </View>
+            <View style={styles.groups}>
+              <ListGroup>
+                <MenuRow icon="wallet" label={copy.wallet} value={wallet.data.balanceText} onPress={() => router.push("/me/wallet")} />
+                <MenuRow
+                  icon="idCard"
+                  label={copy.identity}
+                  {...(me.data?.identity.verified ? (me.data.identity.methodLabel !== undefined ? { value: me.data.identity.methodLabel } : {}) : { value: copy.identityNone, valueTone: "accent" as const })}
+                />
+              </ListGroup>
+              <ListGroup>
+                <MenuRow icon="swap" label={copy.species} value={user.yongiName} onPress={() => router.push("/me/species")} />
+                <MenuRow icon="bell" label={copy.alerts} />
+                <MenuRow icon="link" label={copy.explorer} onPress={() => void links.openExternal(explorer.address(wallet.data.address))} />
+              </ListGroup>
+              <ListGroup>
+                <MenuRow icon="plug" label={copy.services} onPress={() => router.push("/me/services")} />
+                <MenuRow icon="logout" label={copy.logout} disabled={leaving} onPress={() => void leave()} />
+                <MenuRow icon="trash" label={copy.deleteAccount} tone="danger" chevron={false} />
+              </ListGroup>
+            </View>
+          </ScrollView>
+        ) : null}
+      </ReadState>
+    </View>
+  );
+}
+
+// DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 Me 값 그대로).
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: color.bg },
+  profile: { paddingTop: 70, paddingHorizontal: 20 },
+  groups: { paddingTop: 24, paddingHorizontal: 20, paddingBottom: 110, gap: 12 },
+});
