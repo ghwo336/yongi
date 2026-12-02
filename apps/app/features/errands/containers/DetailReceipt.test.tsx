@@ -136,6 +136,11 @@ describe("영수증 (Receipt, RefundReceipt)", () => {
     await waitFor(() => expect(screen.getByText("+20,000원")).toBeTruthy());
     expect(screen.getByText("강남 화로 보증금 돌려받음")).toBeTruthy();
     expect(screen.getByText("0x2c9e…7f31")).toBeTruthy();
+    // 보드 글: 라벨은 "마루 체인이 확인한 환불", 줄 이름은 "보낸 곳" (결제는 "보낸 지갑")
+    expect(screen.getByText("마루 체인이 확인한 환불")).toBeTruthy();
+    expect(screen.queryByText("마루 체인이 확인한 영수증")).toBeNull();
+    expect(screen.getByText("보낸 곳")).toBeTruthy();
+    expect(screen.queryByText("보낸 지갑")).toBeNull();
   });
 
   it("상세와 같은 캐시: 읽는 중에도 틀(뒤로, 영수증 제목)은 그대로, 실패는 다시 시도", async () => {

@@ -198,10 +198,20 @@ function addEvent(state: ChatState, eventId: string, event: StoredChatEvent): Ch
   }
   let base = state;
   if (isCardEvent(event)) {
-    const json = JSON.stringify(event.card);
-    base = { ...state, items: state.items.filter((item) => !(item.kind === "local" && isCardEvent(item.event) && JSON.stringify(item.event.card) === json)) };
+    // 응답으로 먼저 넣은 같은 카드는 심부름과 확인 토큰이 같은 것 (글 전체 비교는 서버가 문구를 다듬으면 어긋난다)
+    base = { ...state, items: state.items.filter((item) => !(item.kind === "local" && isCardEvent(item.event) && sameServerCard(item.event, event))) };
   }
   return addConfirmed(base, eventId, () => ({ kind: "event", key: eventId, eventId, event }));
+}
+
+function sameServerCard(local: CardEvent, published: CardEvent): boolean {
+  return (
+    local.type === published.type &&
+    errandIdOf(local) === errandIdOf(published) &&
+    local.card.consentToken === published.card.consentToken &&
+    local.card.variant === published.card.variant &&
+    (local.type !== "blocked" || (published.type === "blocked" && local.code === published.code))
+  );
 }
 
 function endPress(state: ChatState, key: string, outcome: "used" | "expired" | "live" | "keep"): ChatState {

@@ -164,6 +164,26 @@ describe("Home (대화 화면)", () => {
     expect(requests.filter((r) => r.method === "POST")).toHaveLength(1);
   });
 
+  it("상세에서 온 맥락 심부름은 보내기가 닿을 때까지 지우지 않는다 (실패하면 다시 보낼 때도 붙는다)", async () => {
+    let attempts = 0;
+    const { requests } = await renderChat({
+      post: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new TypeError("network lost");
+      },
+    });
+    useDraftStore.setState({ contextErrandId: "e9" });
+    await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
+    await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "어떻게 됐어?");
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(useDraftStore.getState().draft).toBe("어떻게 됐어?"));
+    expect(useDraftStore.getState().contextErrandId).toBe("e9");
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(requests.filter((r) => r.method === "POST")).toHaveLength(2));
+    for (const post of requests.filter((r) => r.method === "POST")) expect(JSON.parse(String(post.body)).contextErrandId).toBe("e9");
+    await waitFor(() => expect(useDraftStore.getState().contextErrandId).toBeUndefined());
+  });
+
   it("네트워크 오류 뒤 같은 글을 다시 보내면 같은 clientMessageId, 말풍선은 하나 (사람이 다시 누를 때만)", async () => {
     let attempts = 0;
     const { requests } = await renderChat({

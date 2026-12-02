@@ -28,7 +28,7 @@ const step = (id: string) => ({ next: "sign", step: { sign: { mode: "request", r
 
 beforeEach(() => {
   resetRouter();
-  useSignStore.setState({ current: undefined, opened: {} });
+  useSignStore.setState({ current: undefined });
   useOnlineStore.setState({ online: true });
 });
 

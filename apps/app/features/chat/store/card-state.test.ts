@@ -89,6 +89,23 @@ describe("카드 수명 (conversation.md)", () => {
   });
 });
 
+describe("응답 카드와 스트림 카드 맞추기 (심부름과 확인 토큰)", () => {
+  it("서버가 글을 다듬어 줘도 같은 토큰이면 하나로 합친다", () => {
+    let state = run([{ type: "localCard", event: confirmEvent("a", "t9") }]);
+    const published = confirmEvent("a", "t9");
+    if (published.type === "confirm_card") published.card = { ...published.card, say: "다듬은 말" };
+    state = chatReducer(state, ev("e5", published));
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]?.kind).toBe("event");
+  });
+
+  it("토큰이 다르면 다른 카드다", () => {
+    let state = run([{ type: "localCard", event: confirmEvent("a", "t9") }]);
+    state = chatReducer(state, ev("e5", confirmEvent("a", "t10")));
+    expect(state.items).toHaveLength(2);
+  });
+});
+
 describe("진행 카드는 그 자리에서 바뀐다", () => {
   it("같은 심부름의 live_card는 새로 쌓지 않고 처음 자리에서 바뀌며, 같은 사건은 한 번", () => {
     let state = run([ev("e1", { type: "say", messageId: "m", text: "a" }), ev("e2", live("a", "paying", "가는 중")), ev("e3", { type: "say", messageId: "n", text: "b" }), ev("e4", live("a", "done", "도착"))]);

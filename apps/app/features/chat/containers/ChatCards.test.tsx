@@ -1,3 +1,4 @@
+import { Keyboard } from "react-native";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { PouchiError } from "@yongi/pouchi-native";
 import type { ConfirmCard, StoredChatEvent } from "@yongi/shared";
@@ -70,7 +71,7 @@ function Screen() {
 
 beforeEach(() => {
   resetRouter();
-  useSignStore.setState({ current: undefined, opened: {} });
+  useSignStore.setState({ current: undefined });
   useOnlineStore.setState({ online: true });
 });
 
@@ -395,13 +396,14 @@ describe("막힘 카드 (Blocked, BlockedMore, BlockedMore2, NoFunds)", () => {
     secondary: { label: "그만둘래", action: { do: "decline" } },
   });
 
-  it("기간 합계 초과: 서버 글, 줄, 방패 메모. 한도 늘리기는 내 권한으로, 카드는 살아 있다", async () => {
+  it("기간 합계 초과: 서버 글, 줄, 방패 메모. 한도 늘리기는 내 권한 화면이 아직 없어 열지 않고, 눌린 글도 남기지 않는다", async () => {
     await renderChatHarness(<Screen />, { history: [item("e1", { type: "blocked", errandId: "e1", code: "CHAIN_SERVICE_PERIOD_LIMIT", card: perPeriod })] });
     await waitFor(() => expect(screen.getByText(perPeriod.say)).toBeTruthy());
     for (const text of ["합쳐서 쓸 돈", "100,000원", "지금까지 씀", "96,500원", "이번 주문", "12,000원", "보내기 전에 마루 체인에 물어봐서 돈은 안 나갔어요"]) expect(screen.getByText(text)).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "한도 늘리기" }));
-    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/perms/[serviceId]", params: { serviceId: "order-mock" } });
-    expect(screen.getByRole("button", { name: "한도 늘리기" })).toBeTruthy();
+    expect(mockRouter.push).not.toHaveBeenCalled(); // perms/[serviceId] 화면은 없다 (M5)
+    expect(screen.getByRole("button", { name: "한도 늘리기" })).not.toBeDisabled();
+    expect(screen.queryByText("한도 늘리기")).toBeTruthy();
   });
 
   it("그만둘래 → decline → 카드는 씀(그만둘래)", async () => {
@@ -455,12 +457,13 @@ describe("막힘 카드 (Blocked, BlockedMore, BlockedMore2, NoFunds)", () => {
     expect(app.haptics.impactLight).toHaveBeenCalledTimes(1);
   });
 
-  it("본인 인증 안 됨: 인증하러 가기는 verify-identity를 쌓는다 (동적 칸 없음)", async () => {
+  it("본인 인증 안 됨: verify-identity 화면이 아직 없어 열지 않는다", async () => {
     const kyc = blockedCard({ say: "본인 인증을 해야 돈을 쓸 수 있어용.", primary: { label: "인증하러 가기", action: { do: "open", to: "verify-identity" } }, secondary: { label: "나중에", action: { do: "decline" } } });
     await renderChatHarness(<Screen />, { history: [item("e1", { type: "blocked", errandId: "e1", code: "CHAIN_KYC", card: kyc })] });
     await waitFor(() => expect(screen.getByRole("button", { name: "인증하러 가기" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "인증하러 가기" }));
-    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/verify-identity" });
+    expect(mockRouter.push).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "인증하러 가기" })).not.toBeDisabled();
   });
 
   it("잔액 부족: 지갑 채우기는 me/topup, 채운 뒤 새 확인 카드가 오면 막힘 카드는 씀(누른 글)", async () => {
@@ -489,6 +492,22 @@ describe("막힘 카드 (Blocked, BlockedMore, BlockedMore2, NoFunds)", () => {
     await push(blocked("CHAIN_SERVICE_PERIOD_LIMIT", perPeriod));
     await waitFor(() => expect(screen.getByText(perPeriod.say)).toBeTruthy());
     expect(app.haptics.warning).toHaveBeenCalledTimes(1);
+  });
+
+  it("못 감(failed) 판정은 경고 진동 한 번 (feedback.md)", async () => {
+    const { push, app } = await renderChatHarness(<Screen />);
+    await push({ type: "errand", errand: { ...errandView, status: "failed" } } as StoredChatEvent);
+    await waitFor(() => expect(app.haptics.warning).toHaveBeenCalledTimes(1));
+    expect(app.haptics.success).not.toHaveBeenCalled();
+  });
+
+  it("카드 버튼을 누르면 키보드를 내린다", async () => {
+    const dismiss = jest.spyOn(Keyboard, "dismiss").mockImplementation(() => undefined);
+    await renderChatHarness(<Screen />, { history: history(payCard) });
+    await waitFor(() => expect(screen.getByRole("button", { name: "다녀와" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
+    expect(dismiss).toHaveBeenCalled();
+    dismiss.mockRestore();
   });
 
   it("confirm 응답 blocked: 카드가 대화에 들어오고, 같은 카드가 스트림으로 와도 하나", async () => {
@@ -524,6 +543,9 @@ describe("평가 (OrderDone)", () => {
     await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/rate")).toBe(1));
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/errands/e1/rate")?.body).toEqual({ face: 3 });
     await waitFor(() => expect(screen.queryByRole("radio", { name: "좋아" })).toBeNull());
+    // 씀: 칸 줄 자리에 체크와 누른 칸 글 (CardStates 보드의 씀 모양)
+    expect(screen.getByTestId("rating-used")).toBeTruthy();
+    expect(screen.getByText("좋아")).toBeTruthy();
     expect(app.haptics.impactLight).not.toHaveBeenCalled();
   });
 
