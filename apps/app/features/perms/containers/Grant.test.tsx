@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { ME } from "../../../testing/chat";
 import type { MockHandler } from "../../../testing/mock-api";
-import { emitRemove, mockRouter, resetRouter } from "../../../testing/router";
+import { emitRemove, mockRouter, pressAndroidBack, resetRouter } from "../../../testing/router";
 import { useOnlineStore } from "../../net/use-online";
 import { SignContainer } from "../../sign/containers/SignContainer";
 import { useSignStore } from "../../sign/sign-store";
@@ -32,11 +32,17 @@ beforeEach(() => {
   useOnlineStore.setState({ online: true });
 });
 
+/** 실제 앱처럼 서명 정보가 있을 때만 서명 화면이 열려 있다 (닫히면 사라진다) */
+function SignHost() {
+  const current = useSignStore((store) => store.current);
+  return current ? <SignContainer /> : null;
+}
+
 function Screen() {
   return (
     <>
       <GrantContainer serviceId="reservation-mock" />
-      <SignContainer />
+      <SignHost />
     </>
   );
 }
@@ -92,8 +98,23 @@ describe("쓸 돈 정하기 시트 (Grant)", () => {
     const { app } = await renderGrant();
     await waitFor(() => expect(screen.getByRole("button", { name: "다음에" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "다음에" }));
-    expect(mockRouter.back).toHaveBeenCalled();
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
     expect(app.mockApi.requests.filter((r) => r.key.startsWith("POST"))).toHaveLength(0);
+  });
+
+  it("쓸기와 안드로이드 뒤로는 시트를 한 번만 닫는다", async () => {
+    await renderGrant();
+    await waitFor(() => expect(screen.getByRole("button", { name: "다음에" })).toBeTruthy());
+    await act(async () => void emitRemove("GO_BACK"));
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    mockRouter.back.mockClear();
+  });
+
+  it("안드로이드 뒤로도 한 번만", async () => {
+    await renderGrant();
+    await waitFor(() => expect(screen.getByRole("button", { name: "다음에" })).toBeTruthy());
+    await act(async () => pressAndroidBack());
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
   });
 
   it("준비 중에는 끌어 닫기, 뒤로를 막는다 (busy)", async () => {

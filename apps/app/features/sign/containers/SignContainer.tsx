@@ -38,23 +38,30 @@ export function SignContainer() {
   const completing = useRef(false);
   const pendingResult = useRef<SignResult | undefined>(undefined);
   const gone = useRef(false);
+  /** 결과를 쥔 까닭이 응답을 못 받은 네트워크 오류인가 (이어지면 같은 키로 한 번 다시 묻는다) */
+  const heldByNetwork = useRef(false);
+  const backHandler = useRef<() => void>(() => undefined);
+  // 뒤로, 쓸기는 이 화면이 직접 받는다. 스스로 떠날 때는 release()를 먼저 부른다 (안 그러면 자기 뒤로가 다시 막힌다)
+  const { release } = useBackAction(() => backHandler.current());
 
   const errandOf = (c: SignCurrent): string | undefined => (c.complete.kind === "errand" ? c.complete.errandId : c.complete.kind === "pause" ? c.complete.errandId : undefined);
 
   const close = useCallback(
-    (c: SignCurrent, how: "done" | "cancelled" | "aborted"): void => {
+    (c: SignCurrent, how: "done" | "cancelled" | "aborted" | "held"): void => {
       gone.current = true;
       const errandId = errandOf(c);
       if (errandId !== undefined) {
-        if (how === "done") dispatch({ type: "signDone", errandId });
+        // held: 승인 결과를 서버가 아직 판정하지 않았다. 취소한 것이 아니므로 한 줄 없이 눌린 카드 그대로 두고 서버 판정(진행 카드, 다녀옴)을 기다린다
+        if (how === "done" || how === "held") dispatch({ type: "signDone", errandId });
         else if (how === "cancelled") dispatch({ type: "signCancelled", errandId });
         else dispatch({ type: "signAborted", errandId });
       }
       useSignStore.getState().clear();
+      release();
       if (how === "done" && c.complete.kind === "perms") router.dismissAll(); // 쓸 돈 시트도 닫고 대화로
       else router.back();
     },
-    [dispatch, router],
+    [dispatch, router, release],
   );
 
   const complete = useCallback(
@@ -63,20 +70,25 @@ export function SignContainer() {
       setBusy(true);
       try {
         if (c.complete.kind === "errand") {
-          const response = await confirmComplete({ errandId: c.complete.errandId, result });
+          const response = await confirmComplete({ errandId: c.complete.errandId, result, ...(c.step.sign.mode === "request" ? { requestId: c.step.sign.requestId } : {}) });
+          if (gone.current) return; // 뒤로 나가며 보낸 마지막 물음: 이 화면은 이미 닫혔다
           if ("next" in response) {
             // 서명이 둘인 일(한도 올리고 결제): 같은 화면에서 요약만 바꿔 다음 창을 연다
             pendingResult.current = undefined;
+            heldByNetwork.current = false;
             useSignStore.getState().replaceStep(response.step);
             return;
           }
         } else if (c.complete.kind === "perms") await permsComplete(c.complete.serviceId, result);
         else await pauseComplete(result);
         pendingResult.current = undefined;
-        close(c, "done");
-      } catch {
+        heldByNetwork.current = false;
+        if (!gone.current) close(c, "done");
+      } catch (error) {
         // 서버가 오류로 답했거나 응답을 두 번 못 받았다: 결과를 쥐고 화면에 남는다. 사람이 다시 눌러야 한다
+        // (응답을 못 받은 네트워크 오류는 이어질 때 같은 키로 한 번 다시 묻는다)
         pendingResult.current = result;
+        heldByNetwork.current = error instanceof Error && error.name === "ApiNetworkError";
       } finally {
         completing.current = false;
         if (!gone.current) setBusy(false);
@@ -132,13 +144,35 @@ export function SignContainer() {
 
   // 서명 정보가 없으면(앱이 다시 켜짐 등) 화면을 바로 닫는다
   useEffect(() => {
-    if (current === undefined && !gone.current) router.back();
-  }, [current, router]);
+    if (current === undefined && !gone.current) {
+      release();
+      router.back();
+    }
+  }, [current, router, release]);
 
-  // 뒤로, 쓸기 = 서명 취소 (창이 떠 있어도 같다). 결과를 보내는 중에는 막는다
-  useBackAction(() => {
-    if (current && !completing.current) close(current, "cancelled");
-  });
+  // 뒤로, 쓸기: 결과를 보내는 중에는 막는다.
+  // - 쥔 승인 결과(approved, unknown)가 있으면 서명 취소가 아니다: 취소 줄 없이 닫고, 닿을 수 있으면 같은 키로 complete를 한 번 더 묻는다.
+  //   판정은 서버가 하고 대화의 진행 카드, 다녀옴 말풍선이 바꾼다 (money-moments.md, payment-flow.md "승인은 확인하는 중").
+  // - 그 밖에는 서명 취소 (창이 떠 있어도 같다)
+  backHandler.current = () => {
+    if (!current || completing.current) return;
+    const held = pendingResult.current;
+    if (held !== undefined) {
+      if (online) void complete(current, held);
+      close(current, "held");
+      return;
+    }
+    close(current, "cancelled");
+  };
+
+  // 끊겼다가 이어지면, 응답을 못 받은 채 쥔 결과를 같은 키로 한 번 다시 묻는다 (pouchi-sign.md "끊김", CLAUDE.md 9의 예외)
+  useEffect(() => {
+    if (!online || current === undefined || gone.current || completing.current) return;
+    if (pendingResult.current !== undefined && heldByNetwork.current) {
+      heldByNetwork.current = false;
+      void complete(current, pendingResult.current);
+    }
+  }, [online]);
 
   const reopen = (): void => {
     if (!current || windowOpen.current || completing.current) return;

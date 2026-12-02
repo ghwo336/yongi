@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { PouchiError } from "@yongi/pouchi-native";
 import type { ConfirmCard, StoredChatEvent } from "@yongi/shared";
 import { renderChatHarness, item } from "../../../testing/chat";
-import { mockRouter, resetRouter } from "../../../testing/router";
+import { emitRemove, mockRouter, pressAndroidBack, resetRouter } from "../../../testing/router";
 import { useOnlineStore } from "../../net/use-online";
 import { SignContainer } from "../../sign/containers/SignContainer";
 import { useSignStore } from "../../sign/sign-store";
@@ -52,12 +52,18 @@ const blocked = (code: Extract<StoredChatEvent, { type: "blocked" }>["code"], ca
   ...(serviceId ? { serviceId } : {}),
 });
 
+/** 실제 앱처럼 서명 정보가 있을 때만 서명 화면이 열려 있다 (닫히면 사라진다) */
+function SignHost() {
+  const current = useSignStore((store) => store.current);
+  return current ? <SignContainer /> : null;
+}
+
 function Screen() {
   useResultHaptics();
   return (
     <>
       <ChatThreadContainer />
-      <SignContainer />
+      <SignHost />
     </>
   );
 }
@@ -200,6 +206,69 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
     await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
     await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(1));
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/errands/e1/confirm/complete")?.body).toEqual({ result: {} });
+  });
+
+  describe("서명 화면이 닫히는 길 (스스로, 쓸기, 안드로이드 뒤로, 끝난 뒤)", () => {
+    const CANCEL_LINE = "파우치에서 취소했어요. 다시 누르면 이어서 해요";
+    async function openSign(handlers: Record<string, never | { body?: unknown; status?: number }> = {}) {
+      const view = await renderChatHarness(<Screen />, {
+        history: history(payCard),
+        handlers: { "POST /api/errands/e1/confirm": { body: signStep("req-1") }, ...handlers },
+      });
+      await waitFor(() => expect(screen.getByRole("button", { name: "다녀와" })).toBeTruthy());
+      mockRouter.back.mockClear(); // 이 틀은 서명 정보가 없을 때 서명 화면을 한 번 닫는다 (실제 앱은 서명이 있을 때만 연다)
+      return view;
+    }
+
+    it("서명이 끝나면 스스로 한 번만 닫는다 (뒤로가 다시 막지 않는다)", async () => {
+      const { app } = await openSign({ "POST /api/errands/e1/confirm/complete": { body: { errand: errandView } } });
+      app.pouchi.queueSign("approved");
+      await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
+      await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(1));
+      await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+      expect(useSignStore.getState().current).toBeUndefined();
+    });
+
+    it("취소로 닫을 때도 한 번만 닫는다", async () => {
+      const { app } = await openSign();
+      app.pouchi.queueSign("cancelled");
+      await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
+      await waitFor(() => expect(screen.getByText(CANCEL_LINE)).toBeTruthy());
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    });
+
+    it("창이 떠 있을 때 쓸기: 서명 취소 한 줄, 한 번만 닫는다", async () => {
+      const { app } = await openSign();
+      app.pouchi.openSignRequest = jest.fn(() => new Promise(() => undefined));
+      await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
+      await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/sign"));
+      await act(async () => void emitRemove("GO_BACK"));
+      await waitFor(() => expect(screen.getByText(CANCEL_LINE)).toBeTruthy());
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    });
+
+    it("창이 떠 있을 때 안드로이드 뒤로: 서명 취소 한 줄, 한 번만 닫는다", async () => {
+      const { app } = await openSign();
+      app.pouchi.openSignRequest = jest.fn(() => new Promise(() => undefined));
+      await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
+      await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/sign"));
+      await act(async () => pressAndroidBack());
+      await waitFor(() => expect(screen.getByText(CANCEL_LINE)).toBeTruthy());
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    });
+
+    it("승인 결과를 쥔 채 뒤로: 취소 줄이 아니다. 닫고 같은 키로 한 번 더 물으며 카드는 서버 판정을 기다린다 (C2)", async () => {
+      const { app } = await openSign({ "POST /api/errands/e1/confirm/complete": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
+      app.pouchi.queueSign("approved");
+      await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
+      await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(1));
+      await act(async () => void emitRemove("GO_BACK"));
+      await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(2));
+      expect(screen.queryByText(CANCEL_LINE)).toBeNull();
+      expect(screen.queryByRole("button", { name: "다녀와" })).toBeNull(); // 다시 눌러 새로 시작하지 못한다
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+      expect(useSignStore.getState().current).toBeUndefined();
+    });
   });
 
   it("서명이 둘인 일(한도 올리고 결제): 같은 화면에서 요약만 바꿔 다음 창을 연다", async () => {
