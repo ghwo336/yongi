@@ -203,6 +203,7 @@ describe("calls 모듈 (실제 Postgres, 가짜 브리지)", () => {
       const row = await t.pool.query("select status, to_last4, user_id from calls where id = $1", [res.callRef]);
       expect(row.rows).toEqual([{ status: "dialing", to_last4: "5678", user_id: userId }]);
       await tick();
+      expect(published.find((e) => e.type === "say")).toMatchObject({ text: "지금 걸고 있어용. 끝나면 정리해 드릴게용.", errandId });
       expect(liveCards().at(-1)).toMatchObject({ state: "calling", icon: "phone", title: "강남 화로와 통화 중", sub: "02-1234-5678", callRef: res.callRef });
     });
 

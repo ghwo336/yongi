@@ -24,3 +24,20 @@ export function appearsInUserTexts(value: string, userTexts: readonly string[]):
   const v = normalizeShareValue(value);
   return v.length >= 3 && v.length <= 60 && userTexts.some((t) => normalizeShareValue(t).includes(v));
 }
+
+/**
+ * 글 안에 동의한 정보의 값이 있으면 끝 4자리만 남기고 가린다 (call-refund.md: 요약에는 끝 4자리만, privacy.md: 값은 저장하지 않는다). 4자 이하 값은 통째로 가린다.
+ * 값 사이에 공백, 하이픈이 끼어 읽혀도(예: "AB 12-CD") 찾는다. 대소문자는 가리지 않는다.
+ */
+export function maskShared(text: string, values: readonly string[]): string {
+  let out = text;
+  for (const raw of values) {
+    const v = raw.replace(/[\s-]+/g, "");
+    if (v.length === 0) continue;
+    const chars = [...v].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const re = new RegExp(chars.join("[\\s-]*"), "giu");
+    const keep = v.length > 4 ? v.slice(-4) : "";
+    out = out.replace(re, "*".repeat(Math.max(v.length - keep.length, 1)) + keep);
+  }
+  return out;
+}

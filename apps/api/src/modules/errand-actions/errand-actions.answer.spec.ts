@@ -73,7 +73,7 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     refund.answerRefundCheck.mockReset().mockResolvedValue(undefined);
   });
 
-  const answer = (id: string, body: { optionId: string } | { text: string }) => app.call("POST", "/errands/" + id + "/answer", { token: "tok", body });
+  const answer = (id: string, body: { optionId: string; questionId?: string } | { text: string }) => app.call("POST", "/errands/" + id + "/answer", { token: "tok", body });
 
   async function refundErrand(stage: "running" | "refund_pending") {
     const e = await errands.create({ userId, kind: "call_refund" });
@@ -88,7 +88,7 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     const e = await refundErrand("running");
     const first = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: "allow" } });
     expect(first.data.errand.id).toBe(e.id);
-    expect(refund.answerAsk).toHaveBeenCalledWith(userId, e.id, "allow");
+    expect(refund.answerAsk).toHaveBeenCalledWith(userId, e.id, "allow", undefined);
     const again = await answer(e.id, { optionId: "allow" });
     expect(again.status).toBe(200);
     expect(refund.answerAsk).toHaveBeenCalledTimes(1);
@@ -101,6 +101,18 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     expect(refund.answerAsk).toHaveBeenCalledTimes(3);
     // 글로 답하는 길은 없다
     expect((await answer(e.id, { text: "응" })).status).toBe(400);
+  });
+
+  it("환불 통화 중 물음이 둘: questionId가 calls.answerAsk까지 가고, 물음마다 따로 센다 (한 물음의 allow가 다른 물음의 allow를 첫 결과로 치지 않는다)", async () => {
+    const e = await refundErrand("running");
+    await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: "allow", questionId: "q1" } });
+    expect(refund.answerAsk).toHaveBeenLastCalledWith(userId, e.id, "allow", "q1");
+    await answer(e.id, { optionId: "allow", questionId: "q2" });
+    expect(refund.answerAsk).toHaveBeenCalledTimes(2);
+    expect(refund.answerAsk).toHaveBeenLastCalledWith(userId, e.id, "allow", "q2");
+    // 같은 물음의 같은 답은 첫 결과
+    await answer(e.id, { optionId: "allow", questionId: "q2" });
+    expect(refund.answerAsk).toHaveBeenCalledTimes(2);
   });
 
   it("환불 확인: received는 calls.answerRefundCheck로 끝나고 다시 눌러도 첫 결과, not_yet은 60초 안에 두 번 눌러도 한 번만 센다", async () => {

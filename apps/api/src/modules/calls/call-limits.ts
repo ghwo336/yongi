@@ -16,4 +16,9 @@ export const CALL_LIMITS = {
 /** 미뤄 건 전화의 시각 작업 이름 (errand-actions의 `calls.scheduled`와 겹치지 않게 calls 모듈이 따로 등록한다). */
 export const JOB_CALL_START_SCHEDULED = "calls.start_scheduled";
 
+/** 동의한 정보 값이 남았는지 점검하는 작업 (10분마다): 끝난 심부름, 죽은 확인 카드, 끝났다는 사건이 안 온 통화의 값을 지운다. */
+export const JOB_SHARE_SWEEP = "calls.share_sweep";
+/** 확인 카드가 이 시간(토큰 만료 5분 + 여유) 지나도 안 눌렸으면 값을 지운다. */
+export const SHARE_CARD_STALE_MS = 60 * 60_000;
+
 export type CallBlockCode = "CALL_NUMBER_NOT_ALLOWED" | "CALL_OUTSIDE_HOURS" | "CALL_DAILY_CAP" | "CALL_COOLDOWN";

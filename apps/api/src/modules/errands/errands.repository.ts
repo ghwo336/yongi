@@ -156,6 +156,11 @@ export class ErrandsRepository {
     return rows.length > 0;
   }
 
+  /** 말해도 되는 정보 값(`quote_json.call.share`)이 남아 있는 전화 심부름 (calls가 지울 것을 찾는다). */
+  async callErrandsWithShare(): Promise<ErrandRow[]> {
+    return this.db.select().from(errands).where(and(inArray(errands.kind, ["call_shop", "call_refund"]), sql`${errands.quoteJson}->'call'->'share' is not null`));
+  }
+
   async replaceQuote(errandId: string, quote: unknown, amount: bigint | null): Promise<ErrandRow | undefined> {
     const [row] = await this.db.update(errands).set({ quoteJson: quote, amount, updatedAt: new Date() }).where(eq(errands.id, errandId)).returning();
     return row;
