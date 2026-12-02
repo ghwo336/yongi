@@ -103,4 +103,20 @@ describe("ConfirmCard", () => {
     await render(<ConfirmCard {...base} note={<Text>판 밖 문장</Text>} />);
     expect(screen.getByText("판 밖 문장")).toBeTruthy();
   });
+
+  test("media는 용이 말과 흰 판 사이에 그려진다", async () => {
+    await render(
+      <ConfirmCard say="사진 고마워용" media={<Text>사진 줄</Text>}>
+        <Text>줄</Text>
+      </ConfirmCard>,
+    );
+    const order = JSON.stringify(screen.toJSON());
+    expect(order.indexOf("사진 고마워용")).toBeLessThan(order.indexOf("사진 줄"));
+    expect(order.indexOf("사진 줄")).toBeLessThan(order.indexOf('"줄"'));
+  });
+
+  test("media가 없으면 아무것도 더하지 않는다", async () => {
+    await render(<ConfirmCard say="말" />);
+    expect(screen.queryByText("사진 줄")).toBeNull();
+  });
 });
