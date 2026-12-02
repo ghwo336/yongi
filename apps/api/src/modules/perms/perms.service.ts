@@ -181,6 +181,24 @@ export class PermsService {
     );
   }
 
+  /**
+   * 계정 지우기의 체인 멈춤 서명 (account가 부른다): `setPaused(true)` 서명만 청한다. 서버 멈춤은 켜지 않는다 (서명을 취소하면 아무것도 바뀌지 않는다, account.md).
+   */
+  async buildPauseSign(userId: string): Promise<SignStep> {
+    return this.sign(
+      userId,
+      { to: this.chain.routerAddress(), value: 0n, data: encodeFunctionData({ abi: ERRAND_ROUTER_ABI, functionName: "setPaused", args: [true] }) },
+      "모두 멈추기",
+      [],
+    );
+  }
+
+  /** 계정 지우기의 멈춤 판정: 체인이 이 지갑을 멈춘 것으로 읽을 때만 통과한다. 아직 안 보이면 POUCHI_TIMEOUT (아무것도 지우지 않는다). 앱이 준 결과는 찾는 길일 뿐이다. */
+  async judgePause(userId: string): Promise<void> {
+    const wallet = await this.users.walletOf(userId);
+    if (!(await this.chain.router.paused(wallet))) throw new AppError("POUCHI_TIMEOUT", "체인 멈춤이 아직 확인되지 않는다");
+  }
+
   /** 체인 멈춤을 읽어 맞춘다: 깨우기가 체인에서 확인되면 서버 멈춤도 푼다. 체인에 아직 안 보이면 서버 멈춤은 그대로 둔다 (실제로 걸린 겹만 말한다). */
   async pauseComplete(userId: string): Promise<{ paused: PermsView["paused"] }> {
     const wallet = await this.users.walletOf(userId);

@@ -51,6 +51,12 @@ describe("NotificationsService (실제 Postgres, 가짜 시계, 목 PushSender)"
     expect(sender.sent).toEqual([{ to: "tok-1", title: "용이", body: "다녀왔어용", data: { deepLink: "yongi://errands/1" } }]);
   });
 
+  it("딥링크는 yongi:// 한 모양으로 나간다 (스킴이 빠진 옛 모양도 맞춘다)", async () => {
+    await svc.send(userId, "deal_confirm", key(), payload({ deepLink: "errands/7" }));
+    await svc.send(userId, "subscription_reminder", key(), payload({ deepLink: "yongi://chat" }));
+    expect(sender.sent.map((m) => m.data.deepLink)).toEqual(["yongi://errands/7", "yongi://chat"]);
+  });
+
   it("같은 키는 한 번만 보낸다 (중복 제거), 키가 다르면 따로", async () => {
     const k = key();
     expect(await svc.send(userId, "suggestion", k, payload())).toBe("sent");

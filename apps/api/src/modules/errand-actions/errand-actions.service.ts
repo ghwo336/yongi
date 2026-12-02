@@ -2,6 +2,7 @@ import type { OnModuleInit } from "@nestjs/common";
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
 import type { Address, AppErrorCode, ChatEvent, ConfirmCard, ConfirmResponse, ErrandKind, ErrandView, SignStep } from "@yongi/shared";
+import type { z } from "zod";
 import { AppError, ConfirmCardSchema, errandRefToBytes32, formatKstDate, formatWon } from "@yongi/shared";
 import { keccak256, toBytes } from "viem";
 import type { Hex } from "viem";
@@ -49,6 +50,12 @@ export const JOB_SIGN_WATCH = "errand.sign_watch";
 export const JOB_PLACE_RECOVER = "errand.place_recover";
 /** 예약 보류 시각(10분)이 지난 뒤 결제 전이면 보류를 놓는다. */
 export const JOB_HOLD_EXPIRE = "errand.hold_expire";
+/** 전화 확인을 기다리는 예약(planning)을 접는 작업 (전화 확인 카드를 안 눌렀을 때). */
+export const JOB_CALL_PARENT_EXPIRE = "errand.call_parent_expire";
+/** 전화 확인 카드를 기다리는 시간 (위키에 없는 값, 고른 값: 30분). */
+const CALL_PARENT_WAIT_MS = 30 * 60_000;
+/** 통화에서 받아 적은 자리 답이 "없다"는 뜻인 글 (자리 없음, 안 돼요, 마감, 꽉 참). 글로 받은 답이라 이 말들만 거른다. */
+const NO_SEAT_ANSWER = /없|안\s*돼|안돼|불가|마감|꽉|만석|full/i;
 const SIGN_WATCH_EVERY_MS = 30_000;
 const SIGN_WATCH_MAX = 20;
 const PLACE_RECOVER_AFTER_MS = 60_000;
@@ -65,6 +72,7 @@ type RefundReason = "user" | "shop_rejected" | "place_failed" | "orphan";
 type RefundWatchPayload = { errandId: string; attempt: number; reason: RefundReason; requested?: boolean };
 type SignWatchPayload = { errandId: string; attempt: number };
 type PlaceRecoverPayload = { errandId: string };
+type CallParentExpirePayload = { errandId: string };
 type HoldExpirePayload = { errandId: string; expiresAtMs: number };
 
 /** 구독 회차 가격이 올랐을 때 말 (subscription.md 예외 표). */
@@ -128,6 +136,7 @@ export class ErrandActionsService implements OnModuleInit {
     this.jobs.register<RefundWatchPayload>(JOB_REFUND_WATCH, once(JOB_REFUND_WATCH, (p) => this.watchRefund(p.errandId, p.attempt, p.reason, p.requested ?? true)), opts);
     this.jobs.register<SignWatchPayload>(JOB_SIGN_WATCH, once(JOB_SIGN_WATCH, (p) => this.watchSigning(p.errandId, p.attempt)), opts);
     this.jobs.register<PlaceRecoverPayload>(JOB_PLACE_RECOVER, once(JOB_PLACE_RECOVER, (p) => this.recoverPlacing(p.errandId)), opts);
+    this.jobs.register<CallParentExpirePayload>(JOB_CALL_PARENT_EXPIRE, once(JOB_CALL_PARENT_EXPIRE, async (p) => void (await this.expireCallParent(p.errandId))), opts);
     this.jobs.register<HoldExpirePayload>(JOB_HOLD_EXPIRE, once(JOB_HOLD_EXPIRE, (p) => this.expireHold(p.errandId, p.expiresAtMs)), opts);
   }
 
@@ -162,7 +171,11 @@ export class ErrandActionsService implements OnModuleInit {
       throw new AppError("VALIDATION", "환불 기한이 이미 지난 시간이라 보증금을 돌려받을 수 없다. 이 예약은 아직 만들 수 없다", { field: "startAtMs" });
     }
     const created = await this.createDraftErrand(input, quote);
-    if (await this.needsCall(input.userId, input.serviceId, quote)) return { kind: "call_required", errand: await this.mustGet(created.id) };
+    if (await this.needsCall(input.userId, input.serviceId, quote)) {
+      // 전화 확인 카드를 안 누르면 이 예약이 planning에 남지 않게 기다림 시간 뒤에 접는다
+      await this.jobs.enqueue(JOB_CALL_PARENT_EXPIRE, created.id, { errandId: created.id } satisfies CallParentExpirePayload, new Date(this.clock.nowMs() + CALL_PARENT_WAIT_MS));
+      return { kind: "call_required", errand: await this.mustGet(created.id) };
+    }
     try {
       await this.holdSeat(await this.mustGet(created.id), quote);
     } catch (e) {
@@ -172,6 +185,90 @@ export class ErrandActionsService implements OnModuleInit {
     }
     const card = await this.issueCard(created.id);
     return { kind: "card", errand: await this.mustGet(created.id), card };
+  }
+
+  /**
+   * 전화로 자리를 확인한 가게의 예약을 잇는다 (확인하는 전화가 `completed`로 끝난 뒤, agent의 follow-ups가 부른다): 예약 심부름(`planning`)에 자리 보류와 보증금 확인 카드를 낸다.
+   * 가게는 전화로 확인됐으므로 `call_required`로 다시 보내지 않는다. 통화가 끝났다는 것만으로는 자리가 있다는 뜻이 아니다:
+   * 1. 확인 전화(이 심부름의 `call_shop` 자식)가 받아 적은 자리 답을 본다. 답이 없거나 없다는 답이면 이 예약은 접는다 (자리가 확인되지 않았다).
+   *    답 읽기는 calls의 `answersOf(errandId)`가 한다 (아직 없으면 이 확인은 건너뛰고 아래 견적과 보류가 자리를 가른다: 위키 확인 필요).
+   * 2. 연결에서 견적을 다시 받는다 (값이 달라졌으면 새 값으로), 3. 자리를 잡는다 (보류). 안 되면 접는다.
+   * 카드는 호출한 쪽이 대화에 싣는다. 이미 카드가 나갔으면(`awaiting_confirm`) 같은 카드를 다시 준다. 접으면 undefined.
+   */
+  async draftReservationAfterCall(userId: string, errandId: string): Promise<{ card: ConfirmCard } | undefined> {
+    const errand = await this.errands.get(userId, errandId);
+    if (errand.kind !== "reservation") throw new AppError("VALIDATION", "예약이 아니다");
+    if (errand.status === "awaiting_confirm") {
+      const last = ConfirmCardSchema.safeParse(errand.lastCard);
+      return last.success ? { card: last.data } : undefined;
+    }
+    if (errand.status !== "planning") throw new AppError("VALIDATION", "지금은 이어갈 수 없다 (" + errand.status + ")");
+    if (await this.users.isServerPaused(userId)) throw new AppError("SERVICE_UNAVAILABLE", "서버 멈춤이라 카드를 만들지 않는다");
+    const fold = async (code?: AppErrorCode): Promise<undefined> => {
+      await this.errands.applyEvent(errand.id, code === undefined ? { type: "declined", source: "server" } : { type: "failed", source: "server", code });
+      return undefined;
+    };
+    if (!(await this.seatConfirmedByCall(errand))) return fold();
+    let stored = this.payableQuote(errand);
+    const serviceId = errand.serviceId ?? "";
+    try {
+      const fresh = await this.connectorCalls().quote(userId, serviceId, stored.searchOfferRef ?? stored.offerRef ?? "", stored.quoteParams ?? {});
+      if (!sameOffer(fresh, stored)) {
+        stored = {
+          ...stored,
+          amountAokrw: fresh.amountAokrw.toString(),
+          offerRef: fresh.offerRef,
+          searchOfferRef: stored.searchOfferRef ?? stored.offerRef,
+          quoteHash: fresh.quoteHash,
+          expiresAtMs: fresh.expiresAtMs,
+          lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(), amountAokrw: l.amountAokrw.toString() })),
+        };
+        await this.errands.replaceQuote(errand.id, stored, fresh.amountAokrw);
+      }
+      await this.holdSeat(await this.mustGet(errand.id), stored);
+    } catch (e) {
+      const code = codeOf(e);
+      return code === "OFFER_SOLD_OUT" || code === "OFFER_NOT_FOUND" ? fold() : fold(code);
+    }
+    return { card: await this.issueCard(errand.id) };
+  }
+
+  /** 확인 전화가 받아 적은 자리 답이 "있다"인가. 답이 없거나 없다는 글이면 아니다. 답을 읽는 길(calls.answersOf)이 아직 없으면 이 확인은 건너뛴다. */
+  private async seatConfirmedByCall(parent: ErrandRecord): Promise<boolean> {
+    const answersOf = (this.calls as unknown as Partial<{ answersOf: (errandId: string) => Promise<Record<string, string>> }>).answersOf;
+    if (answersOf === undefined) {
+      this.logger.warn("통화의 자리 답을 읽는 길(calls.answersOf)이 없어 이 확인은 건너뛴다 errand=" + parent.id);
+      return true;
+    }
+    const call = (await this.errands.childrenOf(parent.id)).filter((c) => c.kind === "call_shop").at(-1);
+    if (call === undefined) return false;
+    const answers = Object.values(await answersOf.call(this.calls, call.id)).join(" ").trim();
+    return answers !== "" && !NO_SEAT_ANSWER.test(answers);
+  }
+
+  /**
+   * 전화 확인을 기다리는 예약(`planning`)이 영원히 남지 않게 한다: 확인 카드를 안 눌렀거나(기다림 시간이 지남) 전화 심부름을 그만뒀거나 실패했으면 예약과 안 눌린 전화 카드를 접는다.
+   * 전화가 걸리는 중이거나 미뤄 건 전화가 있으면 건드리지 않는다 (끝나면 follow-ups가 이어 간다).
+   */
+  async expireCallParent(parentId: string): Promise<boolean> {
+    const parent = await this.errands.find(parentId);
+    if (parent === null || parent.kind !== "reservation" || parent.status !== "planning") return false;
+    const calls = (await this.errands.childrenOf(parentId)).filter((c) => c.kind === "call_shop");
+    if (calls.some((c) => c.status === "running" || c.status === "waiting_external" || c.status === "done")) return false;
+    for (const c of calls) if ((DECLINABLE as readonly string[]).includes(c.status)) await this.errands.applyEvent(c.id, { type: "declined", source: "server" }).catch(() => undefined);
+    // 전화 심부름을 접으면서 사건(onCallErrandChanged)이 이미 예약을 접었을 수 있다
+    if ((await this.errands.find(parentId))?.status !== "planning") return true;
+    await this.errands.applyEvent(parentId, { type: "declined", source: "server" });
+    return true;
+  }
+
+  /** 전화 심부름이 그만둬지거나 실패하면(카드에서 그만둘래, 끝내 못 검) 그 전화를 기다리던 예약도 접는다. */
+  @OnEvent(EVENTS.errandChanged)
+  async onCallErrandChanged(event: { errandId: string; to: string }): Promise<void> {
+    if (event.to !== "cancelled" && event.to !== "failed") return;
+    const errand = await this.errands.find(event.errandId);
+    if (errand === null || errand.kind !== "call_shop" || errand.parentId == null) return;
+    await this.expireCallParent(errand.parentId).catch((e: unknown) => this.logger.warn("전화를 기다리던 예약을 접지 못했다 " + (e instanceof Error ? e.name : "unknown")));
   }
 
   /** 대안 시간의 예약 심부름 (원한 시간에 자리가 없을 때): 같은 초안 길(보류, 카드)로 ReserveNoSeat 모양의 확인 카드를 낸다. 시간 글("7시", "7시 반")은 호출한 쪽이 검색 결과에서 만든다. */
@@ -1108,11 +1205,12 @@ export class ErrandActionsService implements OnModuleInit {
    */
   private async continuePick(errand: ErrandRecord, option: { id: string; title: string }): Promise<ErrandRecord | null> {
     const ctx = ReservePickContextSchema.safeParse(errand.quote);
-    if (!ctx.success || errand.serviceId === null) return null;
-    const params = ctx.data.quoteParams as Parameters<ConnectorCalls["quote"]>[3];
+    const cand = ctx.success ? ctx.data.pick.candidates.find((c) => c.id === option.id) : undefined;
+    if (!ctx.success || cand === undefined) return null;
+    const params = { kind: "reservation", startAtMs: cand.startAtMs, partySize: ctx.data.pick.partySize } as Parameters<ConnectorCalls["quote"]>[3];
     try {
-      const fresh = await this.connectorCalls().quote(errand.userId, errand.serviceId, option.id, params);
-      const serviceName = SERVICE_LABELS[errand.serviceId] ?? "서비스";
+      const fresh = await this.connectorCalls().quote(errand.userId, cand.serviceId, cand.offerRef, params);
+      const serviceName = SERVICE_LABELS[cand.serviceId] ?? "서비스";
       const stored: StoredQuote = {
         title: option.title.slice(0, 60),
         sub: serviceName,
@@ -1120,13 +1218,13 @@ export class ErrandActionsService implements OnModuleInit {
         amountAokrw: fresh.amountAokrw.toString(10),
         quoteHash: fresh.quoteHash,
         offerRef: fresh.offerRef,
-        searchOfferRef: option.id,
+        searchOfferRef: cand.offerRef,
         quoteParams: params,
         payeeLabel: option.title.slice(0, 60) + " (" + serviceName + ")",
         expiresAtMs: fresh.expiresAtMs,
         lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(10), amountAokrw: l.amountAokrw.toString(10) })),
       };
-      const made = await this.draftReservation({ userId: errand.userId, kind: "reservation", serviceId: errand.serviceId, quote: stored, parentId: errand.id });
+      const made = await this.draftReservation({ userId: errand.userId, kind: "reservation", serviceId: cand.serviceId, quote: stored, parentId: errand.id });
       if (made.kind !== "card") {
         await this.errands.applyEvent(made.errand.id, { type: "declined", source: "server" });
         return null;
@@ -1139,6 +1237,25 @@ export class ErrandActionsService implements OnModuleInit {
       await this.errands.applyEvent(errand.id, { type: "failed", source: "server", code: codeOf(e) });
       throw e;
     }
+  }
+
+  /**
+   * 예약 후보 카드를 낸다 (agent의 search_services가 후보 검색 뒤 부른다): 후보를 묻는 심부름(`needs_info`)의 마지막 카드로 남겨, 사용자가 후보를 눌렀을 때(`answer`) 사용자가 본 카드의 후보인지 알아본다.
+   * 후보 문맥(`pick`)을 함께 주면 심부름의 견적 JSON에 적는다 (후보마다 서비스, 검색 후보 id, 시각, 인원은 하나). 카드는 호출한 쪽이 대화에 싣는다 (도구 결과의 card): 여기서 싣지 않아 두 번 나가지 않는다.
+   */
+  async issueReserveOptions(userId: string, containerErrandId: string, card: ConfirmCard, pick?: z.infer<typeof ReservePickContextSchema>["pick"]): Promise<ConfirmCard> {
+    const errand = await this.errands.get(userId, containerErrandId);
+    if (errand.kind !== "reservation" || errand.status !== "needs_info") throw new AppError("VALIDATION", "후보를 묻는 심부름이 아니다");
+    const parsed = ConfirmCardSchema.parse(card);
+    if (parsed.errandId !== errand.id || (parsed.options ?? []).length === 0) throw new AppError("VALIDATION", "이 심부름의 후보 카드가 아니다");
+    const context = pick === undefined ? errand.quote : { pick };
+    const known = ReservePickContextSchema.safeParse(context);
+    if (!known.success) throw new AppError("VALIDATION", "후보 문맥이 없다");
+    const ids = new Set(known.data.pick.candidates.map((c) => c.id));
+    if (!(parsed.options ?? []).every((o) => ids.has(o.id))) throw new AppError("VALIDATION", "카드의 후보가 문맥에 없다");
+    if (pick !== undefined) await this.errands.replaceQuote(errand.id, context, null);
+    await this.errands.setLastCard(errand.id, parsed);
+    return parsed;
   }
 
   /**
