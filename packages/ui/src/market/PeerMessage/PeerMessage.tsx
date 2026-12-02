@@ -1,7 +1,7 @@
 import { View } from "react-native";
 import type { Species } from "@yongi/shared";
 import { Text } from "../../Text";
-import { species as speciesColors } from "../../tokens";
+import { makeTheme } from "../../base/theme";
 import { styles } from "./PeerMessage.styles";
 
 export type PeerMessageProps = {
@@ -15,7 +15,8 @@ export type PeerMessageProps = {
 /** 용이끼리 말 한 줄 (진행 카드 흰 판 안). 상대 말은 왼쪽(상대 종 연한 바탕), 내 용이 말은 오른쪽(내 종 연한 바탕). 한 덩어리 "이름: 글". */
 export function PeerMessage({ from, text, name, mineSpecies, theirsSpecies }: PeerMessageProps) {
   const mine = from === "mine";
-  const tint = speciesColors[mine ? mineSpecies : theirsSpecies].accentTint;
+  // 연한 바탕은 YongiTheme의 종별 연한 색
+  const tint = makeTheme(mine ? mineSpecies : theirsSpecies).accentTint;
   return (
     <View
       testID="peer-message"

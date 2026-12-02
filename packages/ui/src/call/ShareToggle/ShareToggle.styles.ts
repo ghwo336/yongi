@@ -3,6 +3,8 @@ import { color, fontSize } from "../../tokens";
 
 /**
  * 시안 RefundConfirm 보드: 상자 18, 글 14, 사이 10, 행 최소 높이 28.
+
+ * DR-42: 상자 모서리는 보드에 없다.
  * 행 전체를 눌러 터치 영역 44를 채운다 (위아래 hitSlop 8). 상자 모서리는 보드에 없어 4로 둔다 (디자인 요청 대상).
  */
 export const BOX = 18;

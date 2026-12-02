@@ -12,7 +12,7 @@ export type YongiProfileProps = {
 
 /**
  * 나 화면 위쪽: 큰 용이(종 색 연한 원), 이름(header), 한 줄.
- * 보드는 그림 84 / 원 112인데 YongiAvatar 크기 목록에 84가 없어 88 / 120을 쓴다 (디자인 요청 대상).
+ * 보드는 그림 84 / 원 112인데 YongiAvatar 크기 목록에 84가 없어 88 / 120을 쓴다 (DR-42).
  */
 export function YongiProfile({ species, name, line }: YongiProfileProps) {
   return (
