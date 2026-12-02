@@ -63,10 +63,20 @@ export class CallsRepository {
     return this.db.select().from(calls).where(and(eq(calls.userId, userId), isNull(calls.endedAt)));
   }
 
-  /** seq가 지금 것보다 클 때만 올린다 (이미 받은 seq는 false: 멱등). */
-  async claimSeq(callRef: string, seq: number): Promise<boolean> {
-    const rows = await this.db.update(calls).set({ lastSeq: seq }).where(and(eq(calls.id, callRef), lt(calls.lastSeq, seq))).returning({ id: calls.id });
-    return rows.length > 0;
+  /**
+   * 사건 하나를 처리하는 동안 그 통화에 잠금을 걸고(같은 사건이 동시에 두 번 와도 하나씩), 아직 처리하지 않은 seq일 때만 `apply`를 돌리고,
+   * `apply`가 끝난 **뒤에** seq를 받은 것으로 센다. `apply`가 던지면 seq는 그대로라 같은 사건이 다시 오면 다시 처리된다 (끝났다는 사건이 사라지지 않는다).
+   * 처리했으면 true, 이미 처리한 seq면 false.
+   */
+  async withSeq(callRef: string, seq: number, apply: () => Promise<void>): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"calls:seq:" + callRef}))`);
+      const [row] = await tx.select({ last: calls.lastSeq }).from(calls).where(eq(calls.id, callRef));
+      if (row === undefined || seq <= row.last) return false;
+      await apply();
+      await tx.update(calls).set({ lastSeq: seq }).where(eq(calls.id, callRef));
+      return true;
+    });
   }
 
   /**
@@ -119,8 +129,9 @@ export class CallsRepository {
   }
 
   // ---- 줄
+  /** 같은 (통화, seq)는 한 번만 (사건을 다시 처리해도 줄이 늘지 않는다). */
   async insertLine(row: typeof callLines.$inferInsert): Promise<void> {
-    await this.db.insert(callLines).values(row);
+    await this.db.insert(callLines).values(row).onConflictDoNothing();
   }
 
   async recentLines(callRef: string, limit: number): Promise<CallLineRow[]> {

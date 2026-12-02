@@ -160,7 +160,7 @@ export class CardsService {
   view(errand: ErrandRecord, options: { detail?: boolean; events?: readonly StepEvent[] } = {}): ErrandView {
     const quote = StoredQuoteSchema.safeParse(errand.quote);
     const call = this.callOf(errand);
-    const title = quote.success ? quote.data.title : call !== undefined ? withParticle(call.label, "과/와") + " 통화" : "심부름";
+    const title = quote.success ? quote.data.title : call !== undefined ? call.label : "심부름";
     const sub = quote.success ? (quote.data.sub ?? "") : call !== undefined ? call.numberDisplay : "";
     const icon = KIND_ICON[errand.kind];
     const view: ErrandView = {

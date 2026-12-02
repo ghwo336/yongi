@@ -28,6 +28,8 @@ import type { CallRow, NumberRow } from "./calls.repository";
 
 const KST_DAY_MS = 24 * 3600_000;
 const CALL_KINDS = ["call_shop", "call_refund"];
+/** 통화 중 끼어들기 글 길이 상한 (통화는 말로 전하는 것이라 짧게. 위키에 값이 없어 고른 값, 보고 대상). */
+const MAX_INTERJECT_CHARS = 500;
 
 /** 걸 곳 (번호 목록에서 장소 id로 찾은 것). 번호 원문은 서버 안에서만 쓰고 응답과 로그에 싣지 않는다 (카드에 보이는 표시 글은 가게 대표번호). */
 export type CallTarget = { numberId: string; label: string; numberDisplay: string; last4: string; purpose: "shop" | "refund"; e164: string };
@@ -48,9 +50,15 @@ export function displayNumber(e164: string): string {
   return m === null ? e164 : m[1] + "-" + m[2] + "-" + m[3];
 }
 
-const cleanName = (name: string | null | undefined, fallback: string): string => {
-  const cleaned = (name ?? "").replace(/[\r\n\t"'`<>{}\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 12);
-  return cleaned === "" ? fallback : cleaned;
+/**
+ * 첫마디에 들어가는 이름(사용자 이름, 용이 이름)은 글자, 숫자, 공백 12자까지만 쓴다. 그 밖(문장 부호, 긴 글)이면 고정 대체 이름을 쓴다:
+ * 사용자가 정한 이름이 "AI 비서" 고지를 가리거나 바꾸지 못하게 한다 (CLAUDE.md 12). 대체 이름은 위키가 정하지 않아 고른 값이다 (보고 대상).
+ */
+const SAFE_NAME = /^[가-힣A-Za-z0-9]+( [가-힣A-Za-z0-9]+)*$/;
+const SPECIES_NAME: Record<string, string> = { forest: "숲", water: "물", flower: "꽃", star: "별" };
+const safeName = (name: string | null | undefined, fallback: string): string => {
+  const trimmed = (name ?? "").trim();
+  return trimmed.length >= 1 && trimmed.length <= 12 && SAFE_NAME.test(trimmed) ? trimmed : fallback;
 };
 
 /**
@@ -104,12 +112,19 @@ export class CallsService implements OnModuleInit {
       addedBy: actor,
       active: true,
     });
-    if (row === undefined) throw new AppError("VALIDATION", "이미 있는 번호다", { field: "e164" });
+    if (row === undefined) throw new AppError("VALIDATION", "이미 있는 번호이거나 그 장소에 이미 번호가 있다", { field: "e164" });
     return this.view(row);
   }
 
   async patchNumber(id: string, patch: { active?: boolean; label?: string; placeRef?: string | null }): Promise<AdminNumber> {
-    const row = await this.repo.updateNumber(id, patch);
+    let row: NumberRow | undefined;
+    try {
+      row = await this.repo.updateNumber(id, patch);
+    } catch (e) {
+      // 장소 id 유일 인덱스에 걸렸다 (DB 오류 글은 밖으로 내지 않는다)
+      if ((e as { code?: string; cause?: { code?: string } }).code === "23505" || (e as { cause?: { code?: string } }).cause?.code === "23505") throw new AppError("VALIDATION", "그 장소에 이미 다른 번호가 있다", { field: "placeRef" });
+      throw e;
+    }
     if (row === undefined) throw new AppError("NOT_FOUND", "그 번호가 없다");
     return this.view(row);
   }
@@ -136,6 +151,8 @@ export class CallsService implements OnModuleInit {
     // 하루 상한은 거는 날(미뤄 걸 때는 그 날)의 통화 수로 센다
     const dayStart = kstDayStartMs(atMs ?? now);
     if ((await this.repo.countBetween(userId, new Date(dayStart), new Date(dayStart + KST_DAY_MS))) >= CALL_LIMITS.dailyCap) return { ok: false, code: "CALL_DAILY_CAP" };
+    // 미뤄 걸 때(먼 시각)는 지금의 진행 중 통화와 간격을 보지 않는다: 그 시각에 다시 검사한다 (startScheduled)
+    if (atMs !== undefined && atMs > now) return { ok: true, number };
     // 지금 진행 중인 통화가 있으면(내 다른 통화, 같은 번호) 걸지 않는다. 결정은 시작 때 잠금 아래서 다시 한다 (insertCallGuarded)
     const activeAfter = new Date(now - CALL_LIMITS.activeWindowMs);
     if ((await this.repo.countActive({ userId }, activeAfter)) > 0 || (await this.repo.countActive({ numberId }, activeAfter)) > 0) return { ok: false, code: "CALL_COOLDOWN" };
@@ -323,7 +340,7 @@ export class CallsService implements OnModuleInit {
     const to = decryptText(this.config.phoneEncKey, number.e164Enc);
     const user = await this.users.get(userId);
     const callRef = uuidv7();
-    const plan = await this.buildPlan(userId, callRef, call, { displayName: user.displayName, yongiName: user.yongiName }, to);
+    const plan = await this.buildPlan(userId, callRef, call, { displayName: user.displayName, yongiName: user.yongiName, species: user.species }, to);
     const now = this.clock.nowMs();
     const dayStart = kstDayStartMs(now);
     const blocked = await this.repo.insertCallGuarded(
@@ -361,9 +378,9 @@ export class CallsService implements OnModuleInit {
     }
   }
 
-  private async buildPlan(userId: string, callRef: string, call: StoredCall, user: { displayName: string; yongiName: string | null }, to: string): Promise<CallPlan> {
-    const name = cleanName(user.displayName, "사용자");
-    const yongi = cleanName(user.yongiName, "용이");
+  private async buildPlan(userId: string, callRef: string, call: StoredCall, user: { displayName: string; yongiName: string | null; species: string | null }, to: string): Promise<CallPlan> {
+    const name = safeName(user.displayName, "사용자");
+    const yongi = safeName(user.yongiName, (user.species === null ? "" : (SPECIES_NAME[user.species] ?? "")) + "용이");
     // 넘기기 번호(사용자 폰)는 번호 목록(handoff)에 있을 때만 계획에 넣는다. 없으면 넘기기를 빼고 건다
     let handoffTo: string | undefined;
     const phone = await this.users.getPhoneForHandoff(userId);
@@ -398,6 +415,7 @@ export class CallsService implements OnModuleInit {
 
   /** 끼어들기: 내 말로 대화에 남기고(via interject) 브리지 `inject`로 넘긴다. 끝난 통화에는 못 보낸다. */
   async interject(userId: string, callRef: string, input: { text: string; clientMessageId: string }): Promise<void> {
+    if (input.text.length > MAX_INTERJECT_CHARS) throw new AppError("VALIDATION", "끼어들기 글이 너무 길다 (" + MAX_INTERJECT_CHARS + "자까지)", { field: "text" });
     const row = await this.mine(userId, callRef);
     if (row.endedAt !== null) throw new AppError("NOT_FOUND", "통화가 이미 끝났다");
     const message: UserMessage = { type: "user", text: input.text, clientMessageId: input.clientMessageId, via: "interject" };
@@ -451,13 +469,16 @@ export class CallsService implements OnModuleInit {
         this.logger.warn("모르는 통화의 사건을 버린다 callRef=" + event.callRef.slice(0, 40) + " type=" + event.type);
         continue;
       }
-      if (!(await this.repo.claimSeq(event.callRef, event.seq))) continue;
+      // 처리가 끝난 뒤에 seq를 받은 것으로 센다 (처리가 실패하면 seq는 그대로라 브리지가 다시 보내면 다시 처리한다: 끝났다는 사건이 사라지지 않는다).
+      // 실패는 위로 올려 HTTP 오류로 돌려준다. 오류 글은 적지 않는다 (DB 오류에 값이 섞일 수 있다)
+      let applied: boolean;
       try {
-        await this.apply(row, event);
+        applied = await this.repo.withSeq(event.callRef, event.seq, () => this.apply(row, event));
       } catch (e) {
-        // 한 사건의 처리 실패가 뒤 사건을 막지 않는다 (seq는 이미 받은 것으로 센다: 같은 사건은 다시 처리하지 않는다)
-        this.logger.error("통화 사건 처리 실패 callRef=" + event.callRef + " type=" + event.type + " seq=" + event.seq + ": " + (e instanceof Error ? e.message : String(e)));
+        this.logger.error("통화 사건 처리 실패 callRef=" + event.callRef + " type=" + event.type + " seq=" + event.seq + " " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
+        throw e;
       }
+      if (!applied) continue;
       await this.events.emitAsync(EVENTS.callEvent, { callRef: row.id, errandId: row.errandId, userId: row.userId, event } satisfies CallEventNotice);
     }
   }
@@ -474,7 +495,7 @@ export class CallsService implements OnModuleInit {
         await this.publishLive(errand, call, row.id, row.startedAt.getTime(), event.status);
         return;
       case "line":
-        await this.repo.insertLine({ id: uuidv7(), callId: row.id, speaker: event.side, text: event.text, at: new Date(event.atMs) });
+        await this.repo.insertLine({ id: uuidv7(), callId: row.id, seq: event.seq, speaker: event.side, text: event.text, at: new Date(event.atMs) });
         await this.publishLive(errand, call, row.id, row.startedAt.getTime(), row.status);
         return;
       case "answer": {
@@ -520,6 +541,8 @@ export class CallsService implements OnModuleInit {
     const e164 = number === undefined ? "" : decryptText(this.config.phoneEncKey, number.e164Enc);
     const blocked = callEndedBlocked(errand, call, input, row.startedAt.getTime(), e164);
     if (blocked !== undefined) this.publish(errand.userId, { type: "blocked", errandId: errand.id, code: blocked.code, card: blocked.card });
+    // 통화 시간 상한: 용이 말은 call-shop.md 예외 표 그대로 (요약은 모델이 쓰는 것이라 아직 없다)
+    if (event.reason === "max_duration") this.publish(errand.userId, { type: "say", messageId: uuidv7(), text: "길어져서 끊었어용. 여기까지 들었어용.", errandId: errand.id });
   }
 
   private async publishLive(errand: ErrandRecord, call: StoredCall, callRef: string, startedAtMs: number, status: string): Promise<void> {
@@ -531,6 +554,6 @@ export class CallsService implements OnModuleInit {
   }
 
   private publish(userId: string, event: ChatEvent): void {
-    void this.events.emitAsync(EVENTS.chatPublish, { userId, event } satisfies ChatPublishEvent).catch((e: unknown) => this.logger.warn("대화 사건을 못 보냈다: " + String(e)));
+    void this.events.emitAsync(EVENTS.chatPublish, { userId, event } satisfies ChatPublishEvent).catch((e: unknown) => this.logger.warn("대화 사건을 못 보냈다 " + (e instanceof Error ? e.name : "unknown")));
   }
 }
