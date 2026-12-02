@@ -122,6 +122,8 @@ export type ErrandRecord = {
   quote: unknown;
   errorCode: string | null;
   createdAtMs: number;
+  /** 이 심부름이 이어주는 심부름 (전화로 자리를 확인한 뒤 보증금 카드를 낼 예약). 없는 쪽이 보통이다. */
+  parentId?: string | null;
   /** 파우치 서명 요청 id (길 NA). confirm이 남기고 complete의 판정이 이 요청을 본다. */
   signRequestId?: string | null;
   /** 이 심부름에 만든 서명 요청 id 모두. */

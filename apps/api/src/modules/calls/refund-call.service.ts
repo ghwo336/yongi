@@ -39,17 +39,29 @@ const CHECK_DEFAULT_MS = 7 * 24 * 3600_000;
 type Summary = {
   answers?: Record<string, string>;
   dtmfCount?: number;
-  pendingAsk?: { questionId: string; shareKey: string; expiresAtMs: number };
+  /** 지금 답을 기다리는 물음들 (물음 id별). 두 번째 물음이 첫째를 덮어쓰지 않는다. */
+  pendingAsks?: Record<string, { shareKey: string; expiresAtMs: number }>;
   refund?: { promisedAtMs?: number; checks: number };
 };
 
-/** 약속한 날 글에서 날짜를 뽑는다: `YYYY-MM-DD` 또는 `M월 D일`(올해). 못 뽑으면 undefined (지어내지 않는다). */
+/**
+ * 약속한 날 글에서 날짜를 뽑는다: `YYYY-MM-DD` 또는 `M월 D일`. 없는 날짜(2월 30일, 13월)는 버린다 (지어내지 않는다).
+ * `M월 D일`은 연도가 없어 통화 끝난 날 이후 가장 가까운 그 날이다 (12월 말에 "1월 3일"이면 다음 해).
+ */
 export function parsePromisedDate(text: string, nowMs: number): number | undefined {
   const iso = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(text);
   const kor = /(\d{1,2})\s*월\s*(\d{1,2})\s*일/.exec(text);
-  const [y, m, d] = iso !== null ? [Number(iso[1]), Number(iso[2]), Number(iso[3])] : kor !== null ? [kstParts(nowMs).year, Number(kor[1]), Number(kor[2])] : [0, 0, 0];
-  if (m < 1 || m > 12 || d < 1 || d > 31) return undefined;
-  return Date.UTC(y, m - 1, d, 0, 0, 0) - 9 * 3600_000;
+  const toMs = (y: number, m: number, d: number): number | undefined => {
+    const ms = Date.UTC(y, m - 1, d, 0, 0, 0) - 9 * 3600_000;
+    const back = kstParts(ms);
+    return back.year === y && back.month === m && back.day === d ? ms : undefined;
+  };
+  if (iso !== null) return toMs(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+  if (kor === null) return undefined;
+  const now = kstParts(nowMs);
+  const thisYear = toMs(now.year, Number(kor[1]), Number(kor[2]));
+  if (thisYear === undefined) return undefined;
+  return thisYear >= kstDayStartMs(nowMs) ? thisYear : toMs(now.year + 1, Number(kor[1]), Number(kor[2]));
 }
 
 /**
@@ -93,10 +105,9 @@ export class RefundCallService implements OnModuleInit {
     if (options.push === true) await this.push(errand, status === "handoff" ? "call_handoff" : "call_connected", row.id + ":" + status, live.title);
   }
 
-  /** 누른 번호는 저장하지 않고 횟수만 센다 (메뉴를 골랐는지 보이려고). */
+  /** 누른 번호는 저장하지 않고 횟수만 센다 (메뉴를 골랐는지 보이려고). 요약 칸은 잠금 아래서 고친다. */
   async onDtmf(row: CallRow): Promise<void> {
-    const summary = (row.summaryJson ?? {}) as Summary;
-    await this.repo.updateCall(row.id, { summaryJson: { ...summary, dtmfCount: (summary.dtmfCount ?? 0) + 1 } });
+    await this.repo.updateSummary(row.id, (s) => ({ next: { ...s, dtmfCount: (((s as Summary).dtmfCount ?? 0) as number) + 1 }, result: undefined }));
   }
 
   /**
@@ -111,9 +122,8 @@ export class RefundCallService implements OnModuleInit {
       return;
     }
     const expiresAtMs = event.atMs + ASK_ANSWER_WINDOW_MS;
-    const summary = (row.summaryJson ?? {}) as Summary;
-    await this.repo.updateCall(row.id, { summaryJson: { ...summary, pendingAsk: { questionId: event.questionId, shareKey: key, expiresAtMs } } });
-    const card = refundAskCard(errand, SHARE_FIELDS[key].label, expiresAtMs);
+    await this.repo.updateSummary(row.id, (s) => ({ next: { ...s, pendingAsks: { ...((s as Summary).pendingAsks ?? {}), [event.questionId]: { shareKey: key, expiresAtMs } } }, result: undefined }));
+    const card = refundAskCard(errand, SHARE_FIELDS[key].label, event.questionId);
     this.publish(errand.userId, { type: "confirm_card", card });
     await this.push(errand, "call_ask", row.id + ":ask:" + event.questionId, card.say);
   }
@@ -126,31 +136,44 @@ export class RefundCallService implements OnModuleInit {
   }
 
   /**
-   * 통화 중 물음에 사용자가 답했다 (`POST /errands/:id/answer { optionId: allow | deny }`, errand-actions가 부른다, 확인 토큰 없음).
-   * 물어본 그 정보(`shareKey`) 하나만 브리지에 넘긴다 (CallInject answer의 share는 그 키 하나). 지난 물음은 거절한다.
+   * 통화 중 물음에 사용자가 답했다 (`POST /errands/:id/answer { optionId }`, errand-actions가 부른다, 확인 토큰 없음).
+   * `questionId`는 카드 버튼이 싣고 온 물음 id: 사용자가 본 그 물음의 답만 받는다 (이미 지났거나 다른 물음이면 거절). 없으면 기다리는 물음이 하나일 때만 받는다.
+   * 물어본 그 정보(`shareKey`) 하나만 브리지에 넘긴다 (CallInject answer의 share는 그 키 하나). 지난 물음, 이미 답한 물음은 거절한다.
    */
-  async answerAsk(userId: string, errandId: string, optionId: string): Promise<void> {
+  async answerAsk(userId: string, errandId: string, optionId: string, questionId?: string): Promise<void> {
     if (optionId !== "allow" && optionId !== "deny") throw new AppError("VALIDATION", "알 수 없는 답이다", { field: "optionId" });
+    const allow = optionId === "allow";
+    const askedId = questionId;
     const errand = await this.errands.get(userId, errandId);
     const call = this.cards.callOf(errand);
     const row = await this.repo.findCallByErrand(errandId);
     if (call === undefined || row === undefined || row.endedAt !== null) throw new AppError("VALIDATION", "물을 통화가 없다");
-    const summary = (row.summaryJson ?? {}) as Summary;
-    const pending = summary.pendingAsk;
-    if (pending === undefined || this.clock.nowMs() > pending.expiresAtMs) throw new AppError("VALIDATION", "그 물음은 지났다");
-    const sealed = (call.share ?? []).find((s) => s.key === pending.shareKey)?.enc;
-    if (optionId === "allow" && sealed === undefined) throw new AppError("VALIDATION", "말할 값이 없다");
-    // 답은 한 번만: 먼저 물음을 지우고, 브리지에 못 보내면 되돌린다
-    await this.repo.updateCall(row.id, { summaryJson: { ...summary, pendingAsk: undefined } });
+    const now = this.clock.nowMs();
+    // 물음 하나를 원자적으로 꺼낸다 (같은 답이 두 번 와도 한 번만, 다른 사건이 요약 칸을 덮어쓰지 않게 잠금 아래서)
+    const taken = await this.repo.updateSummary(row.id, (s) => {
+      const asks = { ...((s as Summary).pendingAsks ?? {}) };
+      const id = askedId ?? (Object.keys(asks).length === 1 ? Object.keys(asks)[0] : undefined);
+      const slot = id === undefined ? undefined : asks[id];
+      if (id === undefined || slot === undefined) return { next: s, result: undefined };
+      delete asks[id];
+      return { next: { ...s, pendingAsks: asks }, result: { questionId: id, ...slot } };
+    });
+    if (taken === undefined || now > taken.expiresAtMs) throw new AppError("VALIDATION", "그 물음은 지났다");
+    const sealed = (call.share ?? []).find((s) => s.key === taken.shareKey)?.enc;
+    const restore = (): Promise<unknown> => this.repo.updateSummary(row.id, (s) => ({ next: { ...s, pendingAsks: { ...((s as Summary).pendingAsks ?? {}), [taken.questionId]: { shareKey: taken.shareKey, expiresAtMs: taken.expiresAtMs } } }, result: undefined }));
+    if (allow && sealed === undefined) {
+      await restore();
+      throw new AppError("VALIDATION", "말할 값이 없다");
+    }
     try {
       await this.bridge.post("/calls/" + encodeURIComponent(row.id) + "/inject", {
         kind: "answer",
-        questionId: pending.questionId,
-        allow: optionId === "allow",
-        ...(optionId === "allow" && sealed !== undefined ? { share: { [pending.shareKey]: decryptText(this.config.phoneEncKey, sealed) } } : {}),
+        questionId: taken.questionId,
+        allow,
+        ...(allow && sealed !== undefined ? { share: { [taken.shareKey]: decryptText(this.config.phoneEncKey, sealed) } } : {}),
       });
     } catch (e) {
-      await this.repo.updateCall(row.id, { summaryJson: summary });
+      await restore();
       throw e;
     }
   }
@@ -189,7 +212,7 @@ export class RefundCallService implements OnModuleInit {
 
     if (event.reason === "completed") {
       this.publish(errand.userId, { type: "confirm_card", card: refundDoneCard(errand, answers) });
-      if (refundPending) await this.scheduleCheck(errand, row, summary, answers["when"], event.atMs);
+      if (refundPending) await this.scheduleCheck(errand, row, answers["when"], event.atMs);
     } else if (event.reason === "hold_timeout") {
       const card = refundTimeoutCard(errand, Math.round(CALL_LIMITS.support.maxHoldSec / 60), (summary.dtmfCount ?? 0) > 0);
       this.publish(errand.userId, { type: "blocked", errandId: errand.id, code: "CALL_HOLD_TIMEOUT", card });
@@ -209,10 +232,10 @@ export class RefundCallService implements OnModuleInit {
   // ---------------------------------------------------------------- 환불 들어왔는지
 
   /** 약속한 날 + 1일에 확인한다 (날짜를 못 받았으면 통화 끝 + 7일, Q-16 열림). */
-  private async scheduleCheck(errand: ErrandRecord, row: CallRow, summary: Summary, whenAnswer: string | undefined, endedAtMs: number): Promise<void> {
+  private async scheduleCheck(errand: ErrandRecord, row: CallRow, whenAnswer: string | undefined, endedAtMs: number): Promise<void> {
     const promisedAtMs = whenAnswer === undefined ? undefined : parsePromisedDate(whenAnswer, endedAtMs);
     const checkAtMs = promisedAtMs === undefined ? endedAtMs + CHECK_DEFAULT_MS : kstDayStartMs(promisedAtMs) + 24 * 3600_000 + 9 * 3600_000;
-    await this.repo.updateCall(row.id, { summaryJson: { ...summary, refund: { ...(promisedAtMs === undefined ? {} : { promisedAtMs }), checks: 0 } } });
+    await this.repo.updateSummary(row.id, (s) => ({ next: { ...s, refund: { ...(promisedAtMs === undefined ? {} : { promisedAtMs }), checks: 0 } }, result: undefined }));
     await this.jobs.enqueue(JOB_REFUND_CHECK, errand.id + ":0", { errandId: errand.id }, new Date(Math.max(checkAtMs, this.clock.nowMs())));
   }
 
@@ -224,7 +247,7 @@ export class RefundCallService implements OnModuleInit {
     const row = await this.repo.findCallByErrand(errandId);
     if (call === undefined || row === undefined) return;
     const summary = (row.summaryJson ?? {}) as Summary;
-    const card = refundCheckCard(errand, call.purpose, summary.answers?.["amount"], summary.refund?.promisedAtMs);
+    const card = refundCheckCard(errand, call.label, summary.answers?.["amount"], summary.refund?.promisedAtMs);
     this.publish(errand.userId, { type: "confirm_card", card });
     await this.push(errand, "refund_check", errand.id + ":check:" + (summary.refund?.checks ?? 0), card.say);
   }
@@ -240,9 +263,12 @@ export class RefundCallService implements OnModuleInit {
     }
     const row = await this.repo.findCallByErrand(errandId);
     if (row === undefined) return;
-    const summary = (row.summaryJson ?? {}) as Summary;
-    const checks = (summary.refund?.checks ?? 0) + 1;
-    await this.repo.updateCall(row.id, { summaryJson: { ...summary, refund: { ...(summary.refund ?? {}), checks } } });
+    const checks =
+      (await this.repo.updateSummary(row.id, (s) => {
+        const refund = ((s as Summary).refund ?? { checks: 0 }) as NonNullable<Summary["refund"]>;
+        return { next: { ...s, refund: { ...refund, checks: refund.checks + 1 } }, result: refund.checks + 1 };
+      })) ?? CHECK_MAX;
+    // 세 번 물어도 "아직이야"면 더 묻지 않는다 (심부름은 환불 기다림에 그대로 두고 사용자가 대화로 끝낸다: 위키에 이 뒤가 없다, 보고 대상)
     if (checks < CHECK_MAX) await this.jobs.enqueue(JOB_REFUND_CHECK, errandId + ":" + checks, { errandId }, new Date(this.clock.nowMs() + CHECK_AGAIN_MS));
   }
 

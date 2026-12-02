@@ -10,6 +10,7 @@ import { MarketModule } from "../market/market.module";
 import { PeerModule } from "../peer/peer.module";
 import { PermsModule } from "../perms/perms.module";
 import { UsersModule } from "../users/users.module";
+import { AgentFollowUps } from "./follow-ups";
 import { AgentService } from "./agent.service";
 import { LLM_PROVIDER } from "./llm/llm-provider";
 import type { LlmProvider } from "./llm/llm-provider";
@@ -28,6 +29,7 @@ import { AgentToolsRegistrar, unknownLimitsProvider } from "./tools/register";
     AgentService,
     AgentToolRegistry,
     AgentToolsRegistrar,
+    AgentFollowUps,
     unknownLimitsProvider,
     {
       provide: LLM_PROVIDER,

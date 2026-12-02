@@ -56,6 +56,7 @@ export function toRecord(row: ErrandRow): ErrandRecord {
     quote: row.quoteJson,
     errorCode: row.errorCode,
     createdAtMs: row.createdAt.getTime(),
+    parentId: row.parentId,
     signRequestId: row.signRequestId,
     signRequestIds: Array.isArray(row.signRequestIds) ? (row.signRequestIds as string[]) : [],
     lastCard: row.lastCardJson,
@@ -195,6 +196,11 @@ export class ErrandsService {
   }
 
   /** 견적을 새로 적는다 (가격이 바뀌었을 때). 금액 칸도 같이. */
+  /** 말해도 되는 정보 값이 남은 전화 심부름 (calls의 지우기 점검이 쓴다). */
+  async callErrandsWithShare(): Promise<ErrandRecord[]> {
+    return (await this.repo.callErrandsWithShare()).map(toRecord);
+  }
+
   async replaceQuote(errandId: string, quote: unknown, amountAokrw: bigint | null): Promise<ErrandRecord> {
     const row = await this.repo.replaceQuote(errandId, quote, amountAokrw);
     if (row === undefined) throw new AppError("NOT_FOUND", "심부름이 없다");

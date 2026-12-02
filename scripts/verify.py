@@ -584,6 +584,12 @@ R3_ALLOWED_TOOLS = {
     "draft_call",
     "propose_limit_change",
     "propose_cancel",
+    # Y-24 (2026-12-02): 구독과 중고
+    "draft_subscription",
+    "cancel_subscription_card",
+    "draft_listing",
+    "draft_want",
+    "peer_answer",
 }
 R3_FORBIDDEN_WORDS = re.compile(r"(?:^|_)(?:transfer|send|pay|payment|withdraw|dial|call_phone|hangup|unpause|enable|shell|fetch|file|exec)(?:_|$)")
 R3_TOOLS_DIR = "apps/api/src/modules/agent/tools/"

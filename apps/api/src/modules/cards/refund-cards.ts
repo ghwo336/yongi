@@ -53,11 +53,10 @@ export function refundDoneLiveCard(errand: ErrandRecord, reason: string, duratio
 }
 
 /**
- * 통화 중 물음 (RefundAsk): 말해 줘 / 말하지 마. 토큰 없음, 60초 안에 답한다.
- * 위키 문서는 `action: none`에 `expiresAtMs`를 쓰지만 shared 카드 스키마는 none 카드에 `expiresAtMs`를 금지한다: 카드에는 싣지 않고 60초 창은 서버가 지킨다 (calls의 pendingAsk).
- * 세 번째 인자는 부르는 쪽 모양을 지키려고 받고 쓰지 않는다.
+ * 통화 중 물음 (RefundAsk): 말해 줘 / 말하지 마. 토큰 없음. 두 버튼의 답에 물음 id(`questionId`)를 실어 사용자가 본 그 물음에만 답이 가게 한다.
+ * 위키 문서는 `action: none`에 `expiresAtMs`를 쓰지만 shared 카드 스키마는 none 카드에 `expiresAtMs`를 금지한다: 카드에는 싣지 않고 60초 창은 서버가 지킨다 (calls의 pendingAsks).
  */
-export function refundAskCard(errand: ErrandRecord, askedLabel: string, _expiresAtMs?: number): ConfirmCard {
+export function refundAskCard(errand: ErrandRecord, askedLabel: string, questionId: string): ConfirmCard {
   return {
     errandId: errand.id,
     action: "none",
@@ -65,8 +64,8 @@ export function refundAskCard(errand: ErrandRecord, askedLabel: string, _expires
     say: "상담원이 " + withParticle(askedLabel, "을/를") + " 물어용. 말해도 될까용?",
     lines: [{ label: "물어본 것", value: askedLabel }],
     notes: [],
-    primary: { label: "말해 줘", action: { do: "answer", optionId: "allow" } },
-    secondary: { label: "말하지 마", action: { do: "answer", optionId: "deny" } },
+    primary: { label: "말해 줘", action: { do: "answer", optionId: "allow", questionId } },
+    secondary: { label: "말하지 마", action: { do: "answer", optionId: "deny", questionId } },
     order: "primary-first",
   };
 }
@@ -117,8 +116,8 @@ export function refundCheckCard(errand: ErrandRecord, title: string, amount: str
     errandId: errand.id,
     action: "none",
     variant: "blocked",
-    // 용건 글이 이미 "환불"로 끝나면 그대로 ("취소한 항공권 환불 들어왔어용?"), 아니면 "환불"을 붙인다 ("제주 항공권 환불 들어왔어용?")
-    say: (title.endsWith("환불") ? title : title + " 환불") + " 들어왔어용?",
+    // 모델이 쓴 용건 글이 아니라 번호 목록의 이름(운영자가 정한 "항공사 고객센터")을 쓴다
+    say: title + " 환불 들어왔어용?",
     lines,
     notes: [],
     primary: { label: "들어왔어", action: { do: "answer", optionId: "received" } },

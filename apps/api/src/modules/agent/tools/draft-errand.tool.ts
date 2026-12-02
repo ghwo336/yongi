@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { StoredQuote } from "../../cards/errand-record";
 import { defineTool, refString, unwrapData, wrapData } from "./tool";
 import type { ToolDeps } from "./tool";
+import { reserve } from "./reservation-flow";
 import { serviceNameOf } from "./service-names";
 
 /** 결제 심부름 종류 (구독 회차는 구독 모듈, 중고는 단계 7). */
@@ -63,6 +64,10 @@ export function draftErrandTool(deps: ToolDeps) {
         return { result: { error: "COOLDOWN", message: "방금 같은 서비스의 카드를 띄웠다. 잠시 뒤에 다시 한다. 사용자에게는 그 카드를 확인해 달라고 말한다" } };
       }
 
+      // 예약은 자리를 잡고 카드를 내거나, 전화로 확인할 곳이면 전화 확인 카드를, 자리가 없으면 대안 시간 카드를 낸다 (reservation-flow)
+      if (args.kind === "reservation" && asked.params.kind === "reservation") {
+        return reserve(deps, ctx, { serviceId: args.serviceId, offerRef: args.offerRef, startAtMs: asked.params.startAtMs, partySize: asked.params.partySize });
+      }
       // 견적: 후보의 자세한 내용(가격 확인, 자리)과 견적 모두 서버가 연결에서 받는다
       const offer = await deps.connectors.getOffer(ctx.userId, args.serviceId, args.offerRef);
       if (!offer.available) throw new AppError("OFFER_SOLD_OUT", "자리나 재고가 없다");

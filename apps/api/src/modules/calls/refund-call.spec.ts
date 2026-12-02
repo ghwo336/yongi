@@ -3,6 +3,7 @@ import { Logger } from "@nestjs/common";
 import { CallStartBodySchema, ConfirmCardSchema } from "@yongi/shared";
 import type { CallEvent, ChatEvent } from "@yongi/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { maskShared } from "./share-catalog";
 import { FakeBridge, makeCallsKit, pushes } from "../../../test/calls-kit";
 import { createTestDb } from "../../../test/db";
 import type { TestDb } from "../../../test/db";
@@ -200,6 +201,24 @@ describe("고객센터 환불 전화 (실제 Postgres, 가짜 브리지가 보�
   describe("통화 중 물음 (RefundAsk)", () => {
     const ask = (callRef: string, shareKey = "birthDate") => ev(callRef, { type: "ask_user", questionId: "q-birth", question: "본인 확인을 위해 생년월일 말씀해 주시겠어요?", shareKey });
 
+    it("물음이 둘일 때 답은 사용자가 본 그 물음에만: 한 물음의 답이 다른 물음을 지우지 않고, 지난(이미 답한) 물음의 버튼, 모르는 물음, 물음 id 없는 답(둘 이상 기다림)은 거절한다", async () => {
+      const { errandId, callRef } = await started([], [{ key: "birthDate", value: BIRTH }, { key: "reservationNumber", value: BOOKING }]);
+      await calls.ingest([ask(callRef, "birthDate"), ev(callRef, { type: "ask_user", questionId: "q-booking", question: "예약번호 말씀해 주세요", shareKey: "reservationNumber" })]);
+      await tick();
+      expect(confirmCards().map((c) => c.primary?.action)).toEqual([{ do: "answer", optionId: "allow", questionId: "q-birth" }, { do: "answer", optionId: "allow", questionId: "q-booking" }]);
+      await expect(refund.answerAsk(userId, errandId, "allow")).rejects.toMatchObject({ code: "VALIDATION" });
+      await expect(refund.answerAsk(userId, errandId, "allow", "q-없음")).rejects.toMatchObject({ code: "VALIDATION" });
+      bridge.requests.length = 0;
+      await refund.answerAsk(userId, errandId, "allow", "q-birth");
+      expect(JSON.parse(bridge.requests[0]?.body ?? "")).toEqual({ kind: "answer", questionId: "q-birth", allow: true, share: { birthDate: BIRTH } });
+      // 지난 버튼(이미 답한 물음)을 또 눌러도 새 값이 나가지 않는다
+      await expect(refund.answerAsk(userId, errandId, "allow", "q-birth")).rejects.toMatchObject({ code: "VALIDATION" });
+      expect(bridge.requests).toHaveLength(1);
+      // 남은 물음은 살아 있다
+      await refund.answerAsk(userId, errandId, "deny", "q-booking");
+      expect(JSON.parse(bridge.requests[1]?.body ?? "")).toEqual({ kind: "answer", questionId: "q-booking", allow: false });
+    });
+
     it("값이 있는 정보를 물으면 카드와 푸시, 말해 줘: 물어본 그 정보 하나만 브리지에 넘긴다 (켜지 않은 다른 정보는 안 간다)", async () => {
       const { errandId, callRef } = await started(["reservationNumber"], [{ key: "reservationNumber", value: BOOKING }, { key: "birthDate", value: BIRTH }, { key: "name", value: "호재" }]);
       await calls.ingest([ask(callRef)]);
@@ -328,7 +347,7 @@ describe("고객센터 환불 전화 (실제 Postgres, 가짜 브리지가 보�
       await refund.refundCheck(errandId);
       await tick();
       expect(confirmCards().at(-1)).toMatchObject({
-        say: "취소한 항공권 환불 들어왔어용?",
+        say: "항공사 고객센터 환불 들어왔어용?",
         lines: [{ label: "환불 금액", value: "120,000원" }, { label: "약속한 날", value: "12월 10일" }],
         primary: { label: "들어왔어", action: { do: "answer", optionId: "received" } },
         secondary: { label: "아직이야", action: { do: "answer", optionId: "not_yet" } },
@@ -392,9 +411,135 @@ describe("고객센터 환불 전화 (실제 Postgres, 가짜 브리지가 보�
     });
   });
 
+  describe("동의한 정보: 자막에서 가림, 끝나면 지움", () => {
+    beforeEach(async () => {
+      await t.pool.query("delete from consents where user_id = $1", [userId]);
+      await t.pool.query("delete from errand_events where errand_id in (select id from errands where user_id = $1)", [userId]);
+      await t.pool.query("delete from errands where user_id = $1", [userId]);
+    });
+    const shareLeft = async (errandId: string): Promise<boolean> => JSON.stringify((await t.pool.query("select quote_json from errands where id = $1", [errandId])).rows).includes('"enc"');
+
+    it("자막과 받아 적은 답에서 동의한 값(예약번호)은 끝 4자리만 남기고 가린다 (공백, 하이픈이 끼어도). 이름은 가리지 않는다. 저장된 글에도 카드에도 원문이 없다", async () => {
+      const { callRef } = await started(["reservationNumber", "name"]);
+      await calls.ingest([
+        ev(callRef, { type: "status", status: "with_agent" }),
+        ev(callRef, { type: "line", side: "yongi", text: "호재님 예약번호는 AB 12-CD입니다" }),
+        ev(callRef, { type: "answer", questionId: "ticket", answer: "접수 AB12CD 건" }),
+      ]);
+      await tick();
+      const stored = JSON.stringify((await t.pool.query("select text from call_lines where call_id = $1", [callRef])).rows) + JSON.stringify((await t.pool.query("select summary_json from calls where id = $1", [callRef])).rows);
+      expect(stored).not.toContain("AB12");
+      expect(stored).not.toContain("AB 12");
+      expect(stored).toContain("호재님 예약번호는 **12CD입니다");
+      expect(stored).toContain("접수 **12CD 건");
+      expect(JSON.stringify(lives())).not.toContain("AB 12-CD");
+      expect(JSON.stringify(lives())).toContain("**12CD");
+    });
+
+    it("maskShared: 4자 이하는 통째로, 값이 없으면 그대로, 정규식 글자가 든 값도 안전", () => {
+      expect(maskShared("번호 1234 입니다", ["1234"])).toBe("번호 **** 입니다");
+      expect(maskShared("그냥 말", [])).toBe("그냥 말");
+      expect(maskShared("a.b+c(d)e 맞아", ["a.b+c(d)e"])).toBe("****(d)e 맞아".replace("****(d)e", "*".repeat(5) + "(d)e"));
+    });
+
+    it("지우는 길: 그만둠(declined), 미뤄 둔 전화 거절, 막힘, 끝남이면 값이 지워진다", async () => {
+      // 그만둠
+      const a = await draft();
+      await errands.applyEvent(a.errandId, { type: "declined", source: "user" });
+      expect(await shareLeft(a.errandId)).toBe(true);
+      await calls.onErrandChanged({ errandId: a.errandId, userId, from: "awaiting_confirm", to: "cancelled", eventType: "declined", substep: null });
+      expect(await shareLeft(a.errandId)).toBe(false);
+      // 막힘 (번호 목록 밖)
+      const b = await draft();
+      await calls.patchNumber(csNumberId, { active: false });
+      expect(await calls.confirmAndStart(userId, b.errandId, { consentToken: b.token, shared: [] })).toMatchObject({ next: "blocked", code: "CALL_NUMBER_NOT_ALLOWED" });
+      expect(await shareLeft(b.errandId)).toBe(false);
+      await calls.patchNumber(csNumberId, { active: true });
+      // 끝남
+      const { errandId, callRef } = await started(["name"]);
+      expect(await shareLeft(errandId)).toBe(true);
+      await calls.ingest([ev(callRef, { type: "ended", reason: "completed", durationSec: 20 })]);
+      expect(await shareLeft(errandId)).toBe(false);
+    });
+
+    it("미뤄 둔 전화를 거절하면(cancelScheduled) 값이 지워진다", async () => {
+      clock.now = Date.UTC(2026, 11, 5, 13, 0, 0); // 22:00 KST
+      const { errandId, token } = await draft();
+      const blocked = await calls.confirmAndStart(userId, errandId, { consentToken: token, shared: [] });
+      if (blocked.next !== "blocked") throw new Error("막히지 않았다");
+      await calls.confirmAndStart(userId, errandId, { consentToken: blocked.card.consentToken ?? "", shared: ["reservationNumber"] });
+      expect(await shareLeft(errandId)).toBe(true);
+      await calls.cancelScheduled(userId, errandId);
+      await calls.onErrandChanged({ errandId, userId, from: "waiting_external", to: "cancelled", eventType: "cancel_requested", substep: null });
+      expect(await shareLeft(errandId)).toBe(false);
+    });
+
+    it("점검 작업: 안 눌린 확인 카드, 끝난 심부름, 끝났다는 사건이 안 온 통화(1시간 넘게)의 값을 지운다. 통화는 error로 닫고 심부름은 failed", async () => {
+      const stale = await draft();
+      const finished = await draft();
+      await errands.applyEvent(finished.errandId, { type: "declined", source: "user" });
+      const live = await started(["name"]);
+      // DB의 수정 시각은 진짜 시계라 시험의 가짜 시계에 맞춰 둔다
+      await t.pool.query("update errands set updated_at = $2 where user_id = $1", [userId, new Date(NOON)]);
+      expect(await calls.sweepShare()).toBe(1); // 방금 만든 카드와 진행 중인 통화는 그대로, 끝난 것만
+      expect(await shareLeft(finished.errandId)).toBe(false);
+      expect(await shareLeft(stale.errandId)).toBe(true);
+      expect(await shareLeft(live.errandId)).toBe(true);
+      clock.now = NOON + 2 * 3600_000;
+      expect(await calls.sweepShare()).toBe(2);
+      expect(await shareLeft(stale.errandId)).toBe(false);
+      expect(await shareLeft(live.errandId)).toBe(false);
+      expect((await t.pool.query("select status, end_reason from calls where id = $1", [live.callRef])).rows).toEqual([{ status: "ended", end_reason: "error" }]);
+      expect(await errands.get(userId, live.errandId)).toMatchObject({ status: "failed" });
+    });
+
+    it("지우기가 실패하면 운영 알림을 남기고 삼키지 않는다: 점검은 계속 돌고 다음 점검이 다시 지운다", async () => {
+      const d = await draft();
+      clock.now = NOON + 2 * 3600_000;
+      const log = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+      const fail = vi.spyOn(errands, "replaceQuote").mockRejectedValueOnce(new Error("db down"));
+      try {
+        expect(await calls.sweepShare()).toBe(0);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining("운영 알림: 동의한 정보 값을 지우지 못했다"));
+        expect(await shareLeft(d.errandId)).toBe(true);
+        expect(await calls.sweepShare()).toBe(1);
+        expect(await shareLeft(d.errandId)).toBe(false);
+      } finally {
+        fail.mockRestore();
+        log.mockRestore();
+      }
+    });
+
+    it("계정을 지우면(심부름 행이 지워지면) 값도 같이 사라진다", async () => {
+      const d = await draft();
+      await t.pool.query("delete from consents where errand_id = $1", [d.errandId]);
+      await t.pool.query("delete from errand_events where errand_id = $1", [d.errandId]);
+      await t.pool.query("delete from errands where id = $1", [d.errandId]);
+      expect(await shareLeft(d.errandId)).toBe(false);
+    });
+
+    it("걸었어용 말풍선(RefundWait 보드)이 진행 카드 앞에 한 번 간다", async () => {
+      const { errandId, token } = await draft();
+      published.length = 0;
+      await calls.confirmAndStart(userId, errandId, { consentToken: token, shared: [] });
+      await tick();
+      expect(published.filter((e) => e.type === "say")).toEqual([{ type: "say", messageId: expect.any(String), text: "걸었어용. 기다리는 동안 다른 거 하셔도 돼용.", errandId }]);
+    });
+
+    it("카드에 없는 항목을 보내면 확인 토큰을 쓰기 전에 거절한다 (같은 토큰으로 바르게 다시 보낼 수 있다). 토큰이 묶는 것은 카드에 보인 칸 전체이고 켠 부분집합이 아니다", async () => {
+      const { errandId, token } = await draft();
+      await expect(calls.confirmAndStart(userId, errandId, { consentToken: token, shared: ["birthDate"] })).rejects.toMatchObject({ code: "VALIDATION" });
+      expect((await calls.confirmAndStart(userId, errandId, { consentToken: token, shared: ["reservationNumber"] })).next).toBe("call_started");
+    });
+  });
+
   it("parsePromisedDate: 2026-12-10, 12월 3일은 읽고 모르는 글은 undefined (지어내지 않는다)", () => {
     expect(parsePromisedDate("2026-12-10까지", NOON)).toBe(Date.UTC(2026, 11, 9, 15, 0, 0));
-    expect(parsePromisedDate("12월 3일쯤", NOON)).toBe(Date.UTC(2026, 11, 2, 15, 0, 0));
+    expect(parsePromisedDate("12월 9일쯤", NOON)).toBe(Date.UTC(2026, 11, 8, 15, 0, 0));
+    // 이미 지난 날짜는 다음 해의 그 날, 없는 날짜는 버린다
+    expect(parsePromisedDate("1월 3일", Date.UTC(2026, 11, 28, 3, 0, 0))).toBe(Date.UTC(2027, 0, 2, 15, 0, 0));
+    expect(parsePromisedDate("2월 30일", NOON)).toBeUndefined();
+    expect(parsePromisedDate("2026-02-31", NOON)).toBeUndefined();
     expect(parsePromisedDate("카드사 처리 뒤", NOON)).toBeUndefined();
     expect(parsePromisedDate("13월 40일", NOON)).toBeUndefined();
   });

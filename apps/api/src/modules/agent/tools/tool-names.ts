@@ -1,7 +1,7 @@
 /**
  * 에이전트 도구 허용 목록 (agent-runtime.md "도구 허용 목록": 이 목록 밖 도구는 없다). 도구 정의는 `modules/agent/tools/` 한 곳에만 둔다.
  * 돈을 옮기거나 전화를 직접 거는 도구는 없다: ★ 도구는 초안과 카드까지다 (결제와 전화 발신은 사용자가 카드 버튼을 누른 뒤 서버가 확인 토큰을 검사하고서만).
- * 새 도구는 결정 기록과 리뷰가 필요하다. 중고 도구(draft_listing, draft_want, answer)는 단계 7에서 결정과 함께 더한다.
+ * 새 도구는 결정 기록과 리뷰가 필요하다. 구독, 중고 도구 다섯은 Y-24로 더했다.
  */
 export const AGENT_TOOL_NAMES = [
   "get_context",
@@ -15,6 +15,12 @@ export const AGENT_TOOL_NAMES = [
   "draft_call",
   "propose_limit_change",
   "propose_cancel",
+  // Y-24: 구독과 중고 (모두 카드만이거나 걸러서만 적히는 말, 돈과 전화를 직접 움직이지 않는다)
+  "draft_subscription",
+  "cancel_subscription_card",
+  "draft_listing",
+  "draft_want",
+  "peer_answer",
 ] as const;
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number];
 

@@ -78,12 +78,12 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
   const users = { get: async (): Promise<typeof user> => user, isServerPaused: async (): Promise<boolean> => user.serverPaused, getPhoneForHandoff: async (): Promise<string | null> => null };
 
   function service(llm: LlmProvider, reg: AgentToolRegistry = registry): AgentService {
-    return new AgentService(connectors, errands, forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), cards, clock, testConfig(), reg, llm);
+    return new AgentService(connectors, errands, forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), cards, clock, testConfig(), reg, llm, new EventEmitter2());
   }
 
   function freshRegistry(extra: AgentTool[] = []): AgentToolRegistry {
     const reg = new AgentToolRegistry();
-    for (const tool of buildAgentTools({ connectors, errands, errandActions, calls, cards, users: users as never, clock, limits: unknownLimits, cardCooldownMs: PAY_CARD_COOLDOWN_MS })) reg.register(tool);
+    for (const tool of buildAgentTools({ connectors, errands, errandActions, calls, market: forbid("market"), cards, users: users as never, clock, limits: unknownLimits, cardCooldownMs: PAY_CARD_COOLDOWN_MS })) reg.register(tool);
     for (const tool of extra) reg.register(tool);
     return reg;
   }
@@ -165,7 +165,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(everything).not.toContain(card?.consentToken ?? "no-token");
       expect(results[2]).toContain("7,000원");
       // 도구 목록: 등록한 여덟, 금액이나 번호를 받는 칸이 없다
-      expect(llm.requests[0]?.tools.map((x) => x.name).sort()).toEqual(["ask_user", "draft_call", "draft_errand", "get_context", "get_limits", "get_offer", "list_errands", "search_services"]);
+      expect(llm.requests[0]?.tools.map((x) => x.name).sort()).toEqual(["ask_user", "draft_call", "draft_errand", "draft_listing", "draft_subscription", "draft_want", "get_context", "get_limits", "get_offer", "list_errands", "search_services"]);
       const schema = JSON.stringify(llm.requests[0]?.tools.find((x) => x.name === "draft_errand")?.inputSchema);
       expect(schema).not.toMatch(/amount|price|wallet|phone|number|address|token/i);
     });
@@ -287,15 +287,15 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(textOf(events)).toBe("그 메뉴는 없대용");
     });
 
-    it("등록부는 허용 목록 밖 이름과 겹친 이름을 받지 않는다. 허용 목록 열한 개 중 등록한 것은 여덟", () => {
+    it("등록부는 허용 목록 밖 이름과 겹친 이름을 받지 않는다. 허용 목록 열한 개 중 등록한 것은 열둘", () => {
       const reg = new AgentToolRegistry();
       const any = registry.get("get_context")!;
       expect(() => reg.register({ ...any, name: "send_money" as never })).toThrowError(expect.objectContaining({ code: "INTERNAL" }));
       reg.register(any);
       expect(() => reg.register(any)).toThrowError(expect.objectContaining({ code: "INTERNAL" }));
       expect(registry.names().every((n) => (AGENT_TOOL_NAMES as readonly string[]).includes(n))).toBe(true);
-      expect(registry.names()).toHaveLength(8);
-      for (const skipped of ["read_calendar", "propose_limit_change", "propose_cancel"]) expect(registry.get(skipped)).toBeUndefined();
+      expect(registry.names()).toHaveLength(12);
+      for (const skipped of ["read_calendar", "propose_limit_change", "propose_cancel", "cancel_subscription_card"]) expect(registry.get(skipped)).toBeUndefined();
     });
   });
 
@@ -445,7 +445,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       const reg = new AgentToolRegistry();
       reg.register(counting);
       const llm = new ScriptedLlm((req) => (req.tools.length > 0 ? [call("c" + req.messages.length, "get_context", {}), done] : [text("끝"), done]));
-      const small = new AgentService(connectors, errands, forbid("a"), forbid("p"), users as never, forbid("c"), forbid("m"), forbid("e"), cards, clock, testConfig({ agent: { cardCooldownSec: 1, maxToolCalls: 3 } }), reg, llm);
+      const small = new AgentService(connectors, errands, forbid("a"), forbid("p"), users as never, forbid("c"), forbid("m"), forbid("e"), cards, clock, testConfig({ agent: { cardCooldownSec: 1, maxToolCalls: 3 } }), reg, llm, new EventEmitter2());
       await drain(small.runTurn(userId, { kind: "user_message", text: "계속" }, []));
       expect(runs).toBe(3);
     });

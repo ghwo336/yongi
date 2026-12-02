@@ -1022,22 +1022,24 @@ export class ErrandActionsService implements OnModuleInit {
     return this.answerNeedsInfo(errand, body);
   }
 
-  private async answerRefundCall(errand: ErrandRecord, body: { optionId: string } | { text: string }): Promise<{ errand: ErrandView }> {
+  private async answerRefundCall(errand: ErrandRecord, body: { optionId: string; questionId?: string } | { text: string }): Promise<{ errand: ErrandView }> {
     if (!("optionId" in body)) throw new AppError("VALIDATION", "버튼으로만 답할 수 있다", { field: "optionId" });
     const optionId = body.optionId;
+    // 같은 답의 반복 판단은 물음마다 따로 (두 물음에 같은 allow가 와도 서로 첫 결과로 치지 않는다)
+    const answerKey = body.questionId === undefined ? optionId : optionId + ":" + body.questionId;
     const view = async (): Promise<{ errand: ErrandView }> => ({ errand: this.cards.view(await this.mustGet(errand.id)) });
     const isCheck = errand.status === "waiting_external" && errand.substep === "refund_pending";
     const isAsk = errand.status === "running";
     // 같은 답을 이미 처리했다: 첫 결과를 그대로 (새 실행도, 오류도 아니다)
-    if (await this.sameAnswerRecently(errand.id, isCheck ? "refundCheck" : "refundAsk", optionId)) return view();
+    if (await this.sameAnswerRecently(errand.id, isCheck ? "refundCheck" : "refundAsk", answerKey)) return view();
     if (errand.status === "done" && optionId === "received") return view();
     if (!isAsk && !isCheck) throw new AppError("VALIDATION", "지금은 답할 수 없다 (" + errand.status + ")");
     try {
       if (isCheck) await this.refundCalls.answerRefundCheck(errand.userId, errand.id, optionId);
-      else await this.refundCalls.answerAsk(errand.userId, errand.id, optionId);
+      else await this.refundCalls.answerAsk(errand.userId, errand.id, optionId, body.questionId);
     } catch (e) {
       // 동시에 두 번 눌렀다: 먼저 이긴 쪽의 기록이 있으면 그 결과
-      if (codeOf(e) === "VALIDATION" && (await this.sameAnswerRecently(errand.id, isCheck ? "refundCheck" : "refundAsk", optionId))) return view();
+      if (codeOf(e) === "VALIDATION" && (await this.sameAnswerRecently(errand.id, isCheck ? "refundCheck" : "refundAsk", answerKey))) return view();
       throw e;
     }
     const current = await this.mustGet(errand.id);
@@ -1047,7 +1049,7 @@ export class ErrandActionsService implements OnModuleInit {
         type: "progressed",
         source: "user",
         ...(current.substep === null ? {} : { substep: current.substep }),
-        payload: { [isCheck ? "refundCheck" : "refundAsk"]: optionId, atMs: this.clock.nowMs() },
+        payload: { [isCheck ? "refundCheck" : "refundAsk"]: answerKey, atMs: this.clock.nowMs() },
       });
     }
     return view();
