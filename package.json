@@ -24,7 +24,10 @@
     "dev:api": "pnpm --filter @yongi/api dev",
     "dev:app": "pnpm --filter @yongi/app dev",
     "dev:call-bridge": "pnpm --filter @yongi/call-bridge dev",
-    "db:migrate": "pnpm --filter @yongi/api db:migrate"
+    "db:migrate": "pnpm --filter @yongi/api db:migrate",
+    "contracts:deploy:testnet": "packages/chain-ops/node_modules/.bin/tsx packages/chain-ops/src/bin/deploy.ts",
+    "policy:apply": "packages/chain-ops/node_modules/.bin/tsx packages/chain-ops/src/bin/policy.ts",
+    "services:sweep": "packages/chain-ops/node_modules/.bin/tsx packages/chain-ops/src/bin/sweep.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
