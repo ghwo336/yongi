@@ -44,6 +44,10 @@ describe("나 탭 (Me, MeNew)", () => {
     expect(mockRouter.push).toHaveBeenCalledWith("/me/wallet");
     await fireEvent.press(screen.getByRole("button", { name: /용이 바꾸기/ }));
     expect(mockRouter.push).toHaveBeenCalledWith("/me/species");
+    await fireEvent.press(screen.getByRole("button", { name: /알림/ }));
+    expect(mockRouter.push).toHaveBeenCalledWith("/me/alerts");
+    await fireEvent.press(screen.getByRole("button", { name: /계정 지우기/ }));
+    expect(mockRouter.push).toHaveBeenCalledWith("/me/delete");
     await fireEvent.press(screen.getByRole("button", { name: /연결된 서비스/ }));
     expect(mockRouter.push).toHaveBeenCalledWith("/me/services");
     await fireEvent.press(screen.getByRole("button", { name: /마루 체인 기록/ }));

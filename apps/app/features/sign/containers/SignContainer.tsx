@@ -11,7 +11,7 @@ import { useMe } from "../../me/hooks/use-me";
 import { useBackAction } from "../../onboarding/hooks/use-back-action";
 import { OnboardingFrame } from "../../onboarding/layout/OnboardingFrame";
 import { useOnline } from "../../net/use-online";
-import { usePauseComplete, usePermsComplete } from "../hooks";
+import { useDeleteAccount, usePauseComplete, usePermsComplete } from "../hooks";
 import { useSignStore } from "../sign-store";
 import type { SignCurrent } from "../sign-store";
 
@@ -33,6 +33,7 @@ export function SignContainer() {
   const confirmComplete = useConfirmComplete();
   const permsComplete = usePermsComplete();
   const pauseComplete = usePauseComplete();
+  const deleteAccount = useDeleteAccount();
   const [busy, setBusy] = useState(false);
   const windowOpen = useRef(false);
   const completing = useRef(false);
@@ -58,7 +59,8 @@ export function SignContainer() {
       }
       useSignStore.getState().clear();
       release();
-      if (how === "done" && c.complete.kind === "perms") router.dismissAll(); // 쓸 돈 시트도 닫고 대화로
+      if (how === "done" && c.complete.kind === "deleteAccount") router.replace("/start"); // 계정이 지워졌다: 쌓인 화면을 모두 버리고 Start로
+      else if (how === "done" && c.complete.kind === "perms") router.dismissAll(); // 쓸 돈 시트도 닫고 대화로
       else router.back();
     },
     [dispatch, router, release],
@@ -80,6 +82,7 @@ export function SignContainer() {
             return;
           }
         } else if (c.complete.kind === "perms") await permsComplete(c.complete.serviceId, result);
+        else if (c.complete.kind === "deleteAccount") await deleteAccount(result);
         else await pauseComplete(result);
         pendingResult.current = undefined;
         heldByNetwork.current = false;
@@ -94,7 +97,7 @@ export function SignContainer() {
         if (!gone.current) setBusy(false);
       }
     },
-    [confirmComplete, permsComplete, pauseComplete, close],
+    [confirmComplete, permsComplete, pauseComplete, deleteAccount, close],
   );
 
   const openWindow = useCallback(

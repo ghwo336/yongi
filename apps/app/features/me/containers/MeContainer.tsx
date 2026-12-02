@@ -15,7 +15,7 @@ import { useMe } from "../hooks/use-me";
 /**
  * 나 탭 (me.md, me-new.md): 용이 프로필, 지갑, 본인 인증, 설정으로 가는 목록. 읽기는 `GET /me`, `/errands/stats`, `/wallet` 셋 (같은 캐시).
  * 다녀온 심부름이 0이면 처음 글, 인증이 안 되었으면 "아직 안 했어요"(꽃색). 글은 서버가 준 값 그대로 (이름, 잔액, 인증 방법).
- * 아직 화면이 없는 줄(본인 인증 쌓기, 알림, 계정 지우기, 중고 거래)은 누르면 아무 일도 하지 않는다 (보고). 로그아웃은 확인 창 없이 Start로.
+ * 아직 화면이 없는 줄(본인 인증 쌓기, 중고 거래)은 누르면 아무 일도 하지 않는다 (보고). 로그아웃은 확인 창 없이 Start로.
  */
 export function MeContainer() {
   const router = useRouter();
@@ -63,13 +63,13 @@ export function MeContainer() {
               </ListGroup>
               <ListGroup>
                 <MenuRow icon="swap" label={copy.species} value={user.yongiName} onPress={() => router.push("/me/species")} />
-                <MenuRow icon="bell" label={copy.alerts} />
+                <MenuRow icon="bell" label={copy.alerts} onPress={() => router.push("/me/alerts")} />
                 <MenuRow icon="link" label={copy.explorer} onPress={() => void links.openExternal(explorer.address(wallet.data.address))} />
               </ListGroup>
               <ListGroup>
                 <MenuRow icon="plug" label={copy.services} onPress={() => router.push("/me/services")} />
                 <MenuRow icon="logout" label={copy.logout} disabled={leaving} onPress={() => void leave()} />
-                <MenuRow icon="trash" label={copy.deleteAccount} tone="danger" chevron={false} />
+                <MenuRow icon="trash" label={copy.deleteAccount} tone="danger" chevron={false} onPress={() => router.push("/me/delete")} />
               </ListGroup>
             </View>
           </ScrollView>
