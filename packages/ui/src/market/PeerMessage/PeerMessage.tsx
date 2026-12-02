@@ -1,0 +1,32 @@
+import { View } from "react-native";
+import type { Species } from "@yongi/shared";
+import { Text } from "../../Text";
+import { species as speciesColors } from "../../tokens";
+import { styles } from "./PeerMessage.styles";
+
+export type PeerMessageProps = {
+  from: "mine" | "theirs";
+  text: string;
+  name?: string;
+  mineSpecies: Species;
+  theirsSpecies: Species;
+};
+
+/** 용이끼리 말 한 줄 (진행 카드 흰 판 안). 상대 말은 왼쪽(상대 종 연한 바탕), 내 용이 말은 오른쪽(내 종 연한 바탕). 한 덩어리 "이름: 글". */
+export function PeerMessage({ from, text, name, mineSpecies, theirsSpecies }: PeerMessageProps) {
+  const mine = from === "mine";
+  const tint = speciesColors[mine ? mineSpecies : theirsSpecies].accentTint;
+  return (
+    <View
+      testID="peer-message"
+      accessible
+      accessibilityLabel={name ? `${name}: ${text}` : text}
+      style={[styles.wrap, mine ? styles.mine : styles.theirs]}
+    >
+      {name ? <Text style={styles.name}>{name}</Text> : null}
+      <View style={[styles.bubble, { backgroundColor: tint }]}>
+        <Text style={styles.text}>{text}</Text>
+      </View>
+    </View>
+  );
+}

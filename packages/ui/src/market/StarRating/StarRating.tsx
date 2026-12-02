@@ -1,0 +1,44 @@
+import { Pressable, View } from "react-native";
+import Svg, { Path } from "react-native-svg";
+import { useYongiTheme } from "../../base/theme";
+import { color } from "../../tokens";
+import { STAR, STAR_PATH, STROKE, styles } from "./StarRating.styles";
+
+export type StarRatingProps = {
+  value: 0 | 1 | 2 | 3 | 4 | 5;
+  onRate: (stars: 1 | 2 | 3 | 4 | 5) => void;
+  disabled?: boolean;
+  starLabel: (n: number) => string;
+};
+
+const STARS = [1, 2, 3, 4, 5] as const;
+
+/**
+ * 별 다섯. 누른 별까지 채운다 (중고 상대 평판에만 쓴다).
+ * 채운 별의 모양은 보드에 없어 종 색 채움으로 둔다 (디자인 요청 대상).
+ */
+export function StarRating({ value, onRate, disabled, starLabel }: StarRatingProps) {
+  const theme = useYongiTheme();
+  return (
+    <View testID="star-rating" accessibilityRole="radiogroup" style={styles.row}>
+      {STARS.map((n) => {
+        const filled = n <= value;
+        return (
+          <Pressable
+            key={n}
+            accessibilityRole="radio"
+            accessibilityLabel={starLabel(n)}
+            accessibilityState={{ checked: n === value, disabled: Boolean(disabled) }}
+            disabled={disabled}
+            onPress={() => onRate(n)}
+            style={styles.cell}
+          >
+            <Svg width={STAR} height={STAR} viewBox="0 0 24 24" fill={filled ? theme.accent : "none"} stroke={filled ? theme.accent : color.switchOff} strokeWidth={STROKE} strokeLinecap="round" strokeLinejoin="round">
+              <Path d={STAR_PATH} />
+            </Svg>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
