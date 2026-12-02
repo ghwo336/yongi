@@ -35,27 +35,34 @@ export function ServiceLimitCard({
   switchLabel,
 }: ServiceLimitCardProps) {
   return (
-    <Pressable
-      testID="service-limit-card"
-      accessibilityRole="button"
-      accessibilityLabel={`${name}, ${until}`}
-      onPress={onPress}
-      style={[styles.card, dim ? styles.cardDim : null]}
-    >
+    <View testID="service-limit-card" style={[styles.card, dim ? styles.cardDim : null]}>
       <View style={styles.head}>
-        <IconBox icon={icon} tone="white" size={40} />
-        <View style={styles.texts}>
-          <Text style={[styles.name, dim ? styles.nameDim : null]}>{name}</Text>
-          <Text style={styles.until}>{until}</Text>
-        </View>
-        <Switch value={dim ? false : enabled} onChange={onToggle} busy={toggleBusy} label={switchLabel} />
+        <Pressable
+          testID="service-limit-press"
+          accessibilityRole="button"
+          accessibilityLabel={`${name}, ${until}`}
+          onPress={onPress}
+          style={styles.press}
+        >
+          <IconBox icon={icon} tone="white" size={40} />
+          <View style={styles.texts}>
+            <Text style={[styles.name, dim ? styles.nameDim : null]}>{name}</Text>
+            <Text style={styles.until}>{until}</Text>
+          </View>
+        </Pressable>
+        {/* 스위치는 카드 버튼 안이 아니라 옆에 둔다 (스크린 리더가 따로 닿게). 흐림(멈춤)이면 값을 바꾸지 않는다. */}
+        <Switch value={dim ? false : enabled} onChange={dim ? noop : onToggle} busy={toggleBusy} label={switchLabel} />
       </View>
       {dim ? null : (
-        <View style={styles.body}>
+        <Pressable accessible={false} onPress={onPress} style={styles.body}>
           {usage ? <UsageBar {...usage} /> : null}
           {memo ? <Text style={styles.memo}>{memo}</Text> : null}
-        </View>
+        </Pressable>
       )}
-    </Pressable>
+    </View>
   );
+}
+
+function noop() {
+  return undefined;
 }
