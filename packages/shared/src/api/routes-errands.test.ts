@@ -60,6 +60,7 @@ describe("대화와 심부름 요청", () => {
   it("answer: optionId 또는 text", () => {
     expect(roundTrip(AnswerBodySchema, { optionId: "a" })).toEqual({ optionId: "a" });
     expect(roundTrip(AnswerBodySchema, { text: "토요일" })).toEqual({ text: "토요일" });
+    expect(roundTrip(AnswerBodySchema, { optionId: "allow", questionId: "q-2" })).toEqual({ optionId: "allow", questionId: "q-2" });
     expect(AnswerBodySchema.safeParse({}).success).toBe(false);
   });
   it("내역 탭", () => {

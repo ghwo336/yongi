@@ -71,6 +71,14 @@ export const StoredQuoteSchema = z.object({
 export type StoredQuote = z.infer<typeof StoredQuoteSchema>;
 
 /**
+ * 예약 후보를 묻는 심부름(`needs_info`, 후보 카드가 `lastCard`)의 `quote_json`: 후보를 고른 뒤 견적을 받는 데 쓰는 검색 문맥.
+ * 후보 카드의 옵션 id가 연결의 검색 후보 id(offerRef)다. 서비스는 심부름의 `serviceId`.
+ */
+export const ReservePickContextSchema = z.object({
+  quoteParams: z.object({ kind: z.literal("reservation"), startAtMs: z.number().int().positive(), partySize: z.number().int().min(1) }),
+});
+
+/**
  * 전화 심부름(call_shop, call_refund)의 `errands.quote_json`. 돈이 없어 견적 모양(StoredQuote)이 아니다.
  * 카드에 보이는 값(받는 곳, 물어볼 것)과 통화 계획의 재료다. 번호 원문은 가게 대표번호(번호 목록)만 넣는다. 사용자 번호는 어디에도 없다.
  * `numberId`로 통화 시작 때 번호 목록에서 번호를 다시 찾는다 (이 JSON의 표시용 번호로 걸지 않는다).

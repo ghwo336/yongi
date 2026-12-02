@@ -40,7 +40,8 @@ export const CardActionSchema = z.discriminatedUnion("do", [
   z.object({ do: z.literal("hangup") }),
   z.object({ do: z.literal("handoff") }),
   z.object({ do: z.literal("dial"), number: z.string() }),
-  z.object({ do: z.literal("answer"), optionId: z.string() }),
+  // questionId: 통화 중 물음처럼 같은 심부름에 물음이 여럿일 때, 사용자가 본 그 물음에만 답하게 묶는다 (선택)
+  z.object({ do: z.literal("answer"), optionId: z.string(), questionId: z.string().min(1).optional() }),
   z.object({ do: z.literal("connect"), serviceId: z.string() }),
   z.object({ do: z.literal("pick"), optionId: z.string(), text: z.string() }),
   z.object({ do: z.literal("rate"), face: z.union([z.literal(1), z.literal(2), z.literal(3)]) }),

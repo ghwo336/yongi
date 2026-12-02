@@ -205,7 +205,9 @@ describe("고객센터 환불 전화 (실제 Postgres, 가짜 브리지가 보�
       await calls.ingest([ask(callRef)]);
       await tick();
       const card = confirmCards().at(-1);
-      expect(card).toMatchObject({ action: "none", say: "상담원이 생년월일을 물어용. 말해도 될까용?", lines: [{ label: "물어본 것", value: "생년월일" }], primary: { label: "말해 줘", action: { do: "answer", optionId: "allow" } }, secondary: { label: "말하지 마", action: { do: "answer", optionId: "deny" } }, expiresAtMs: NOON + 1000 + 60_000 });
+      expect(card).toMatchObject({ action: "none", say: "상담원이 생년월일을 물어용. 말해도 될까용?", lines: [{ label: "물어본 것", value: "생년월일" }], primary: { label: "말해 줘", action: { do: "answer", optionId: "allow" } }, secondary: { label: "말하지 마", action: { do: "answer", optionId: "deny" } } });
+      expect(ConfirmCardSchema.safeParse(card).success).toBe(true);
+      expect(card).not.toHaveProperty("expiresAtMs");
       expect(card?.consentToken).toBeUndefined();
       expect(JSON.stringify(card)).not.toContain(BIRTH);
       expect(pushes.find((p) => p.kind === "call_ask")).toMatchObject({ body: "상담원이 생년월일을 물어용. 말해도 될까용?" });

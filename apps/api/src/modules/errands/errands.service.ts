@@ -222,6 +222,16 @@ export class ErrandsService {
     return last === undefined ? null : ((last.payloadJson ?? {}) as Record<string, unknown>);
   }
 
+  /** 사용자가 카드에서 한 답을 적은 진행 사건(`progressed`, payload `{[key]: 값, atMs}`) 중 가장 최근 것. 같은 답을 다시 눌렀는지 알아보는 데 쓴다. */
+  async lastAnswerRecord(errandId: string, key: string): Promise<{ value: string; atMs: number } | null> {
+    const rows = (await this.repo.eventsOf(errandId)).filter((r) => r.type === "progressed");
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const p = (rows[i]?.payloadJson ?? {}) as Record<string, unknown>;
+      if (typeof p[key] === "string" && typeof p["atMs"] === "number") return { value: p[key], atMs: p["atMs"] };
+    }
+    return null;
+  }
+
   /** 사건 기록 (상세 화면의 단계 글 재료), 오래된 것부터. */
   async eventsOf(errandId: string): Promise<Array<{ type: string; substep: string | null; atMs: number; toStatus: string | null }>> {
     const rows = await this.repo.eventsOf(errandId);

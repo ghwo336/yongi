@@ -52,8 +52,12 @@ export function refundDoneLiveCard(errand: ErrandRecord, reason: string, duratio
   return { errandId: errand.id, state: "done", icon: "phone", title: "고객센터 통화 끝", sub: durationText(durationSec) };
 }
 
-/** 통화 중 물음 (RefundAsk): 말해 줘 / 말하지 마. 토큰 없음, 60초 안에 답한다. */
-export function refundAskCard(errand: ErrandRecord, askedLabel: string, expiresAtMs: number): ConfirmCard {
+/**
+ * 통화 중 물음 (RefundAsk): 말해 줘 / 말하지 마. 토큰 없음, 60초 안에 답한다.
+ * 위키 문서는 `action: none`에 `expiresAtMs`를 쓰지만 shared 카드 스키마는 none 카드에 `expiresAtMs`를 금지한다: 카드에는 싣지 않고 60초 창은 서버가 지킨다 (calls의 pendingAsk).
+ * 세 번째 인자는 부르는 쪽 모양을 지키려고 받고 쓰지 않는다.
+ */
+export function refundAskCard(errand: ErrandRecord, askedLabel: string, _expiresAtMs?: number): ConfirmCard {
   return {
     errandId: errand.id,
     action: "none",
@@ -64,7 +68,6 @@ export function refundAskCard(errand: ErrandRecord, askedLabel: string, expiresA
     primary: { label: "말해 줘", action: { do: "answer", optionId: "allow" } },
     secondary: { label: "말하지 마", action: { do: "answer", optionId: "deny" } },
     order: "primary-first",
-    expiresAtMs,
   };
 }
 

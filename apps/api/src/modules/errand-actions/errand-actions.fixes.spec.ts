@@ -752,9 +752,11 @@ describe("결제 흐름 검토 반영 (실제 Postgres, 실제 연결과 목 모
     const made = await errands.create({ userId, kind: "reservation" });
     await errands.applyEvent(made.id, { type: "planning_started", source: "server" });
     await errands.applyEvent(made.id, { type: "info_asked", source: "server" });
-    const res = await svc.answer(userId, made.id, { optionId: "gangnam-hwaro" });
+    // 카드에 없는 후보는 받지 않는다 (후보 카드의 고르기는 errand-actions.answer.spec)
+    await expect(svc.answer(userId, made.id, { optionId: "gangnam-hwaro" })).rejects.toMatchObject({ code: "VALIDATION" });
+    const res = await svc.answer(userId, made.id, { text: "강남 화로" });
     expect(res.errand.status).toBe("planning");
-    expect(got).toEqual([{ userId, errandId: made.id, answer: { optionId: "gangnam-hwaro" } }]);
+    expect(got).toEqual([{ userId, errandId: made.id, answer: { text: "강남 화로" } }]);
     await expect(svc.answer(userId, made.id, { text: "또" })).rejects.toMatchObject({ code: "VALIDATION" });
     const call = await errands.create({ userId, kind: "call_shop" });
     await expect(svc.answer(userId, call.id, { text: "응" })).rejects.toMatchObject({ code: "VALIDATION" });
