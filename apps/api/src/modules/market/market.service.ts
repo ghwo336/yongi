@@ -1071,7 +1071,7 @@ export class MarketService implements OnModuleInit {
     try {
       // 제목은 받는 사람의 용이 이름 (글을 새로 짓지 않는다)
       const title = (await this.users.getMe(userId)).user.yongiName ?? "용이";
-      await this.notifications.send(userId, kind, key, { title, body, deepLink: "errands/" + errandId });
+      await this.notifications.send(userId, kind, key, { title, body, deepLink: "yongi://errands/" + errandId });
     } catch (error) {
       this.logger.warn("푸시 실패 " + kind + ": " + (error instanceof Error ? error.message : String(error)));
     }
