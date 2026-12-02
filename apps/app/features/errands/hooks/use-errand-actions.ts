@@ -183,3 +183,30 @@ export function useDismissSuggestion() {
   const { api } = useServices();
   return useCallback((id: string) => api.call(API_ROUTES.suggestionsDismiss, { params: { id } }), [api]);
 }
+
+/**
+ * 구독 그만두기 (`POST /subscriptions/:id/cancel { consentToken }`): 카드의 `cancel` 동작이 `subscriptionId`를 실으면 심부름 취소 경로가 아니라
+ * 이 경로로 간다. 같은 카드는 같은 키 (두 번 불러도 같은 결과).
+ */
+export function useSubscriptionCancel() {
+  const { api } = useServices();
+  const queryClient = useQueryClient();
+  const keyed = useKeyed();
+  return useCallback(
+    async (input: { subscriptionId: string; consentToken: string }) => {
+      const result = await keyed("subscription-cancel:" + input.subscriptionId + ":" + input.consentToken, (key) =>
+        api.call(API_ROUTES.subscriptionsCancel, { params: { id: input.subscriptionId }, body: { consentToken: input.consentToken }, idempotencyKey: key }),
+      );
+      void queryClient.invalidateQueries({ queryKey: ["errands"] });
+      void queryClient.invalidateQueries({ queryKey: ["perms"] });
+      return result;
+    },
+    [api, queryClient, keyed],
+  );
+}
+
+/** `POST /subscriptions/:id/cancel/prepare` (구독 그만두기 확인 카드. 앱이 먼저 묻는 길이 생기면 쓴다). */
+export function useSubscriptionCancelPrepare() {
+  const { api } = useServices();
+  return useCallback(async (subscriptionId: string) => (await api.call(API_ROUTES.subscriptionsCancelPrepare, { params: { id: subscriptionId } })).card, [api]);
+}

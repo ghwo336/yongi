@@ -16,7 +16,7 @@ beforeEach(() => {
 
 const photo = (id: string) => ({ id, url: "https://img.test/" + id + ".jpg", w: 10, h: 10 });
 const listing = (id: string, status: string, title = "에어팟 프로 2세대") => ({ id, errandId: "e" + id, title, body: "b", photos: [photo("p" + id)], priceShown: "95000" + "0".repeat(18), area: "합정", slots: [], status });
-const deal = (status = "received", role = "buyer") => ({ id: "d1", role, status, listing: listing("l1", "sold"), peer: { yongiName: "꽃용이", species: "flower", reputation: { deals: 12, stars: 4.9, noShows: 0, verified: true } }, lines: [] });
+const deal = (status = "received", role = "buyer") => ({ id: "d1", role, status, listing: listing("l1", "sold"), peerRef: "pr9", peer: { yongiName: "꽃용이", species: "flower", reputation: { deals: 12, stars: 4.9, noShows: 0, verified: true } }, lines: [] });
 
 describe("이의 걸기 시트 (DisputeSheet)", () => {
   async function renderIt(extra: Record<string, MockHandler> = {}) {
@@ -177,5 +177,26 @@ describe("내 중고 거래 (MyMarket)", () => {
     await waitFor(() => expect(screen.getByText("불러오지 못했어요")).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
     expect(mockRouter.back).toHaveBeenCalled();
+  });
+});
+
+describe("상대 막기 (peerRef)", () => {
+  it("막기와 풀기는 거래의 peerRef로만 부른다 (상대 user id 없음)", async () => {
+    const app = createTestApp({ handlers: { "POST /api/peer/blocks": { status: 204 }, "DELETE /api/peer/blocks/pr9": { status: 204 } } });
+    const { renderHook } = jest.requireActual("@testing-library/react-native");
+    const { ServicesProvider } = jest.requireActual("../../../lib/services");
+    const { QueryClient, QueryClientProvider } = jest.requireActual("@tanstack/react-query");
+    const { usePeerBlocks } = jest.requireActual("../hooks/use-market");
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <ServicesProvider services={app.services}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </ServicesProvider>
+    );
+    const { result } = await renderHook(() => usePeerBlocks(), { wrapper });
+    await act(async () => result.current.block("pr9"));
+    await act(async () => result.current.unblock("pr9"));
+    expect(app.mockApi.requests.find((r) => r.key === "POST /api/peer/blocks")?.body).toEqual({ peerRef: "pr9" });
+    expect(app.mockApi.count("DELETE /api/peer/blocks/pr9")).toBe(1);
   });
 });
