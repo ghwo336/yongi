@@ -23,6 +23,8 @@ export const StoredQuoteSchema = z.object({
    */
   searchOfferRef: z.string().min(1).optional(),
   quoteParams: z.record(z.string(), z.unknown()).optional(),
+  /** 환불 기한 (예약: 방문 24시간 전, 연결의 견적 취소 정책). 이 시각 뒤 취소는 환불이 없다. 없으면 기한이 없다. */
+  refundDeadlineMs: z.number().int().nonnegative().optional(),
   /** 서명 창 요약 줄 글 ("강남 화로 (예약 서비스)", "보증금"). 없으면 서비스 이름과 제목을 쓴다. */
   payeeLabel: z.string().min(1).optional(),
   what: z.string().min(1).optional(),
