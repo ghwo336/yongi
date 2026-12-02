@@ -2,6 +2,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { OnModuleInit } from "@nestjs/common";
 import { CLOCK } from "../../../common/clock";
 import type { Clock } from "../../../common/clock";
+import { MarketService } from "../../market/market.service";
 import { CallsService } from "../../calls/calls.service";
 import { CardsService } from "../../cards/cards.service";
 import { ErrandActionsService } from "../../errand-actions/errand-actions.service";
@@ -28,6 +29,7 @@ export class AgentToolsRegistrar implements OnModuleInit {
     @Inject(ErrandsService) private readonly errands: ErrandsService,
     @Inject(ErrandActionsService) private readonly errandActions: ErrandActionsService,
     @Inject(CallsService) private readonly calls: CallsService,
+    @Inject(MarketService) private readonly market: MarketService,
     @Inject(CardsService) private readonly cards: CardsService,
     @Inject(UsersService) private readonly users: UsersService,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -37,7 +39,7 @@ export class AgentToolsRegistrar implements OnModuleInit {
 
   /** 도구와 이어가기(follow-ups)가 같이 쓰는 서버 모듈들. */
   get deps(): ToolDeps {
-    return { connectors: this.connectors, errands: this.errands, errandActions: this.errandActions, calls: this.calls, cards: this.cards, users: this.users, clock: this.clock, limits: this.limits, cardCooldownMs: this.config.agent.cardCooldownSec * 1000 };
+    return { connectors: this.connectors, errands: this.errands, errandActions: this.errandActions, calls: this.calls, market: this.market, cards: this.cards, users: this.users, clock: this.clock, limits: this.limits, cardCooldownMs: this.config.agent.cardCooldownSec * 1000 };
   }
 
   onModuleInit(): void {

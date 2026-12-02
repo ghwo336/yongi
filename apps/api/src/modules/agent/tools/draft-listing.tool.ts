@@ -1,0 +1,57 @@
+import { AppError, wonToAokrw } from "@yongi/shared";
+import { z } from "zod";
+import { limitFromUserTexts } from "./limit-price";
+import { defineTool } from "./tool";
+import type { ToolDeps } from "./tool";
+
+const oneLine = (text: string, max: number): string => text.replace(/[\r\n\t<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+const WON = z.string().regex(/^[0-9]{1,9}$/);
+
+/**
+ * 중고 매물 초안 카드 (★, SellDraft). 걸지도 돈을 옮기지도 않는다: 사용자가 카드에서 "올려 줘"를 눌러야 매물이 열린다.
+ * 한계 가격(최저가)은 이 도구 입력에 없다: 서버가 사용자가 직접 쓴 말에서 읽는다 (limit-price.ts). 읽지 못하면 카드를 만들지 않고 모델이 사용자에게 묻게 한다.
+ * 최저가 값은 모델 결과에 돌려주지 않는다 (카드의 본인 줄에만 있다, privacy.md).
+ */
+export function draftListingTool(deps: ToolDeps) {
+  return defineTool({
+    name: "draft_listing",
+    description:
+      "중고 매물 초안 카드를 띄운다. 사용자가 카드에서 올려 줘를 눌러야 매물이 열린다. 보여 줄 공개 가격(원, 숫자 글자)만 넘기고, 최저가는 넘기지 않는다(사용자가 쓴 말에서 서버가 읽는다). 사진 id는 사용자가 올린 사진의 것만.",
+    input: z.object({
+      title: z.string().min(1).max(60),
+      body: z.string().max(500).optional(),
+      priceShownWon: WON.describe("공개 가격(원), 숫자만 글자로"),
+      area: z.string().min(1).max(40),
+      slots: z.array(z.string().min(1).max(40)).min(1).max(5).describe("만날 수 있는 시간대"),
+      photoIds: z.array(z.string().min(1).max(80)).min(1).max(10),
+    }),
+    emitsCard: true,
+    async run(args, ctx) {
+      if ((await deps.users.get(ctx.userId)).serverPaused) return { result: { error: "PAUSED", message: "지금 용이가 멈춰 있어서 카드를 만들 수 없다. 사용자에게 멈춤 상태를 알린다" } };
+      const floorWon = limitFromUserTexts(ctx.userTexts, "floor");
+      if (floorWon === undefined) return { result: { error: "NEEDS_LIMIT", message: "최저가를 사용자가 아직 말하지 않았다. 그 밑으로는 안 파는 가격을 사용자에게 묻는다 (네가 정하지 않는다)" } };
+      const priceWon = BigInt(args.priceShownWon);
+      if (floorWon > priceWon) return { result: { error: "LIMIT_ABOVE_PRICE", message: "최저가가 공개 가격보다 높다. 공개 가격을 확인해 달라고 사용자에게 묻는다" } };
+      const errand = await deps.errands.create({ userId: ctx.userId, kind: "sell", source: "server" });
+      try {
+        await deps.market.createListingDraft(ctx.userId, errand.id, {
+          title: oneLine(args.title, 60),
+          body: oneLine(args.body ?? "", 500),
+          photoIds: args.photoIds,
+          priceShownAokrw: wonToAokrw(priceWon),
+          floorAokrw: wonToAokrw(floorWon),
+          area: oneLine(args.area, 40),
+          slots: args.slots.map((s) => oneLine(s, 40)),
+          category: "",
+        });
+      } catch (e) {
+        await deps.errands.applyEvent(errand.id, { type: "declined", source: "server" }).catch(() => undefined);
+        if (e instanceof AppError) return { result: { error: e.code, message: e.message } };
+        throw e;
+      }
+      await deps.errands.applyEvent(errand.id, { type: "card_issued", source: "server" });
+      const card = await deps.market.draftCard(errand.id);
+      return { result: { ok: true, errandId: errand.id, status: "awaiting_confirm", message: "매물 초안 카드를 띄웠다. 사용자가 올려 줘를 눌러야 매물이 열린다. 최저가는 말하지 않는다. 카드가 떴다고 한 줄로 알린다." }, card };
+    },
+  });
+}

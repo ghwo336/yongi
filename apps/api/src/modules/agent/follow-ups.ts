@@ -4,7 +4,7 @@ import { EventEmitter2 } from "@nestjs/event-emitter";
 import { AppError, ServiceId } from "@yongi/shared";
 import type { ChatEvent, ConfirmCard } from "@yongi/shared";
 import { EVENTS } from "../../common/events";
-import type { CallEventNotice, ChatPublishEvent, ErrandAnsweredEvent } from "../../common/events";
+import type { CallEventNotice, ChatPublishEvent, ErrandAnsweredEvent, PeerTurnEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { StoredCallSchema } from "../cards/errand-record";
 import { AgentService } from "./agent.service";
@@ -65,6 +65,22 @@ export class AgentFollowUps {
     } finally {
       // 후보 고르기용 심부름은 할 일을 마쳤다 (고른 예약은 새 심부름이다)
       await this.deps.errands.applyEvent(errand.id, { type: "declined", source: "server" }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * 용이끼리 이야기의 차례 (peer가 낸다): 구매자 용이가 물었고 지금 판매자 용이의 차례이면 판매자 용이를 한 차례 돌린다.
+   * 답은 peer_answer 도구로만 이야기에 적힌다 (거르기를 거쳐서). 구매자 쪽 차례나 중고가 아닌 이야기는 모델을 부르지 않는다. 실패는 적고 넘긴다.
+   */
+  @OnEvent(EVENTS.peerTurn)
+  async onPeerTurn(event: PeerTurnEvent): Promise<void> {
+    if (event.template !== "market") return;
+    const errand = await this.deps.errands.find(event.toErrandId);
+    if (errand === null || errand.kind !== "sell") return;
+    try {
+      for await (const _ of this.agent.runTurn(errand.userId, { kind: "peer_turn", threadId: event.threadId, dealId: event.refId }, [])) void _;
+    } catch (e) {
+      this.logger.warn("판매자 용이의 차례를 돌리지 못했다 thread=" + event.threadId + " " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
     }
   }
 

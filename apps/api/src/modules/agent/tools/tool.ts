@@ -1,6 +1,7 @@
 import type { ConfirmCard } from "@yongi/shared";
 import { z } from "zod";
 import type { Clock } from "../../../common/clock";
+import type { MarketService } from "../../market/market.service";
 import type { CallsService } from "../../calls/calls.service";
 import type { CardsService } from "../../cards/cards.service";
 import type { ErrandActionsService } from "../../errand-actions/errand-actions.service";
@@ -15,6 +16,8 @@ export type ToolContext = {
   nowMs: number;
   /** 이 차례까지 사용자가 직접 쓴 말들 (대화 기록의 사용자 말과 이번 말). 모델이 넘긴 값이 사용자 말에 있는지 보는 데 쓴다. */
   userTexts: readonly string[];
+  /** 용이끼리 차례일 때만: 그 이야기와 거래 (peer_answer가 이 이야기에만 쓰인다). */
+  peer?: { threadId: string; dealId: string };
 };
 
 /**
@@ -48,6 +51,7 @@ export type ToolDeps = {
   errands: ErrandsService;
   errandActions: ErrandActionsService;
   calls: CallsService;
+  market: MarketService;
   cards: CardsService;
   users: UsersService;
   clock: Clock;

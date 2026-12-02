@@ -40,7 +40,7 @@ describe("OpenAI 요청 모양 (도구 호출 기록이 있는 대화, 뒤 요�
     const registry = new AgentToolRegistry();
     const users = { get: async () => ({ yongiName: "꽃순이", species: "flower", serverPaused: false }) };
     const forbid = new Proxy({}, { get: () => { throw new Error("닿으면 안 된다"); } }) as never;
-    for (const tool of buildAgentTools({ connectors: { list: () => [] } as never, errands: forbid, errandActions: forbid, calls: forbid, cards: forbid, users: users as never, clock: { nowMs: () => 0 }, limits: unknownLimits, cardCooldownMs: 30_000 })) {
+    for (const tool of buildAgentTools({ connectors: { list: () => [] } as never, errands: forbid, errandActions: forbid, calls: forbid, market: forbid, cards: forbid, users: users as never, clock: { nowMs: () => 0 }, limits: unknownLimits, cardCooldownMs: 30_000 })) {
       if (tool.name === "get_context" || tool.name === "get_limits") registry.register(tool);
     }
     const agent = new AgentService(forbid, forbid, forbid, forbid, users as never, forbid, forbid, forbid, forbid, { nowMs: () => 0 }, testConfig({ agent: { cardCooldownSec: 30, maxToolCalls: 4 } }), registry, llm, new EventEmitter2());

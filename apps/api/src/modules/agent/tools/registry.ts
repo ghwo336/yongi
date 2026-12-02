@@ -29,8 +29,8 @@ export class AgentToolRegistry {
   }
 
   /** 모델에 알려 주는 도구 목록 (입력 스키마는 zod에서 만든 JSON Schema). */
-  defs(): LlmToolDef[] {
-    return [...this.tools.values()].map((t) => {
+  defs(allowed?: ReadonlySet<string>): LlmToolDef[] {
+    return [...this.tools.values()].filter((t) => allowed === undefined || allowed.has(t.name)).map((t) => {
       const { $schema: _omit, ...schema } = z.toJSONSchema(t.input, { io: "input" }) as Record<string, unknown>;
       return { name: t.name, description: t.description, inputSchema: schema };
     });
