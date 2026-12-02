@@ -492,6 +492,55 @@ class R2Test(unittest.TestCase):
             self.assertEqual(verify.rule_r2(make_repo({path: marker})), [], path)
 
 
+class R2ScopeTest(unittest.TestCase):
+    def test_scans_every_app_and_package_src_not_only_api(self) -> None:
+        root = make_repo(
+            {
+                "apps/app/src/a.ts": "const k = privateKeyToAccount(x);\n",
+                "apps/call-bridge/src/b.ts": "await c.sendTransaction({ to });\n",
+                "packages/shared/src/c.ts": "const w = createWalletClient({});\n",
+                "packages/ui/src/d.tsx": "import { x } from \"viem/accounts\";\n",
+            }
+        )
+        self.assertEqual(sorted(v[1] for v in verify.rule_r2(root)), ["apps/app/src/a.ts", "apps/call-bridge/src/b.ts", "packages/shared/src/c.ts", "packages/ui/src/d.tsx"])
+
+    def test_tests_and_non_src_folders_and_the_human_run_ops_package_pass(self) -> None:
+        root = make_repo(
+            {
+                "apps/app/src/a.spec.ts": "privateKeyToAccount(k);\n",
+                "packages/shared/src/c.test.ts": "privateKeyToAccount(k);\n",
+                "packages/ui/scripts/d.ts": "privateKeyToAccount(k);\n",
+                "packages/chain-ops/src/guards.ts": "const a = privateKeyToAccount(k);\n",
+            }
+        )
+        self.assertEqual(verify.rule_r2(root), [])
+
+    def test_double_slash_inside_a_string_does_not_hide_the_rest_of_the_line(self) -> None:
+        root = make_repo(
+            {
+                "apps/api/src/a.ts": "const u = \"http://x\"; const a = privateKeyToAccount(k);\n",
+                "apps/api/src/b.ts": "const u = `https://x/${y}`; await c.sendTransaction({ to });\n",
+                "apps/api/src/c.ts": "const ok = privateKeyToAccount(k); // 뒤의 주석\n",
+            }
+        )
+        self.assertEqual(sorted(v[1] for v in verify.rule_r2(root)), ["apps/api/src/a.ts", "apps/api/src/b.ts", "apps/api/src/c.ts"])
+        comment_only = make_repo({"apps/api/src/d.ts": "const n = 1; // privateKeyToAccount is not allowed here\nconst s = 'a//b'; // sendTransaction\n"})
+        self.assertEqual(verify.rule_r2(comment_only), [])
+
+    def test_noble_curves_secp256k1_signing_is_flagged(self) -> None:
+        root = make_repo(
+            {
+                "apps/api/src/a.ts": "import { secp256k1 } from \"@noble/curves/secp256k1\";\n",
+                "apps/api/src/b.ts": "const sig = secp256k1.sign(hash, key);\n",
+                "apps/api/src/c.ts": "import * as s from '@noble/secp256k1';\n",
+                "apps/api/src/d.ts": "const sig = await secp256k1.signAsync(h, k);\n",
+            }
+        )
+        self.assertEqual(sorted(v[1] for v in verify.rule_r2(root)), ["apps/api/src/" + n + ".ts" for n in "abcd"])
+        reads = make_repo({"apps/api/src/e.ts": "const ok = secp256k1.verify(sig, hash, pub);\n"})
+        self.assertEqual(verify.rule_r2(reads), [])
+
+
 class R3Test(unittest.TestCase):
     def test_tool_outside_allowlist_fails(self) -> None:
         root = make_repo({"apps/api/src/modules/agent/tools/x.ts": "export const t = { name: 'make_coffee', description: '' };\n"})

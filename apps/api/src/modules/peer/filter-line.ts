@@ -12,10 +12,10 @@ export type FilterResult = { text: FilteredText; filtered: boolean };
 
 const KOREAN_DIGITS: Record<string, string> = { 공: "0", 영: "0", 일: "1", 이: "2", 삼: "3", 사: "4", 오: "5", 육: "6", 칠: "7", 팔: "8", 구: "9" };
 /** 숫자 사이에 끼는 글자: 공백, 하이픈과 비슷한 줄(ㅡ, 긴 줄, 마이너스), 점, 쉼표, 슬래시, 괄호, 밑줄, 가운뎃점, 물결, 별, 세로줄, 쌍점, 한글 빈칸. */
-const SEPARATOR_CHARS = "\\s\\-.,/()_·ㆍ~*ㅡ\\u1173\\u3164\\u1160\\u2010-\\u2015\\u2212\\u30fc|:;";
+const SEPARATOR_CHARS = "\\s\\-.,/()_·ㆍ~*ㅡ\\u1173\\u3164\\u1160\\u2010-\\u2015\\u2212\\u30fc\\u3002\\uff61\\u30fb\\u2024\\u2027|:;";
 
 /** 보이지 않는 글자: 영폭 공백과 방향 표시, 줄임표시 연결 글자 등. */
-const HIDDEN_CHARS = /[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad]/g;
+const HIDDEN_CHARS = /[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad]|\ufe0f|\u20e3/g;
 
 /** 전각을 반각으로(NFKC), 소문자로, 숨은 글자를 지운다. */
 export function normalizeForFilter(raw: string): string {
@@ -35,6 +35,14 @@ function plainForm(raw: string): string {
  * 숫자와 한글 숫자(공일공, 영 1 영)와 구분 글자로만 이어진 덩어리에서 숫자를 뽑는다. 다른 글자가 나오면 덩어리가 끝난다.
  * 숫자 덩어리가 전화번호, 계좌 길이이면 연락처다.
  */
+/** 숫자로 둔갑한 글자 (o는 0, l과 i는 1). 한 덩어리 안에서만 의미가 있어서 따로 한 번 더 본다. */
+function lookalikeDigits(text: string): string {
+  return text.replace(/[o]/g, "0").replace(/[li]/g, "1");
+}
+
+/** 띄어 쓰거나 점을 찍어 쪼갠 메신저 이름 (k a k a o). */
+const SQUEEZED_WORDS = /(?:kakao|카카오톡|카톡|telegram|텔레그램|whatsapp|wechat|위챗|instagram|인스타그램)/;
+
 function numericRuns(text: string): Array<{ digits: string; spoken: boolean }> {
   const runs: Array<{ digits: string; spoken: boolean }> = [];
   const sep = new RegExp("[" + SEPARATOR_CHARS + "]");
@@ -87,11 +95,26 @@ export function containsContact(raw: string): boolean {
   const text = normalizeForFilter(raw.trim());
   if (text === "") return false;
   if (PATTERNS.some((p) => p.test(text) || p.test(plainForm(raw.trim())))) return true;
-  for (const run of numericRuns(text)) {
-    const d = run.digits;
-    if (d.length >= 9) return true; // 전화번호, 계좌번호 길이
-    if (PHONE_START.test(d) && d.length >= 7) return true;
-    if (run.spoken && d.length >= 7) return true; // 공일공 일이삼사 처럼 읽어 쓴 번호
+  const plain = plainForm(raw.trim());
+  // 글자를 비슷한 글자로 바꿔 쓴 메신저 이름 (ㄱr톡, ㅋr톡)
+  const respelled = plain.replace(/[ㄱㅋ]\s*r/g, "카");
+  if (respelled !== plain && PATTERNS.some((p) => p.test(respelled))) return true;
+  const squeezed = text.replace(/[^a-z0-9가-힣ㄱ-ㅣ]/g, "");
+  if (SQUEEZED_WORDS.test(squeezed)) return true;
+  for (const form of [text, lookalikeDigits(text)]) {
+    const runs = numericRuns(form);
+    for (let i = 0; i < runs.length; i++) {
+      const run = runs[i] as { digits: string; spoken: boolean };
+      const d = run.digits;
+      if (d.length >= 9) return true; // 전화번호, 계좌번호 길이
+      if (PHONE_START.test(d) && d.length >= 7) return true;
+      if (run.spoken && d.length >= 7) return true; // 공일공 일이삼사 처럼 읽어 쓴 번호
+      // "앞자리 010 뒷자리 1234 5678": 앞번호 세 자리 뒤로 이어지는 숫자 덩어리 둘이 합쳐 전화번호 길이
+      if (/^01[016789]$/.test(d) || /^8210$/.test(d)) {
+        const rest = (runs[i + 1]?.digits ?? "") + (runs[i + 2]?.digits ?? "");
+        if (rest.length >= 7) return true;
+      }
+    }
   }
   return false;
 }

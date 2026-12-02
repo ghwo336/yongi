@@ -3,7 +3,9 @@ import type { MarketTerms } from "@yongi/shared";
 import { encodeErrorResult, keccak256, parseTransaction, recoverTransactionAddress } from "viem";
 import type { Hex } from "viem";
 import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createTestDb } from "../../../test/db";
+import type { TestDb } from "../../../test/db";
 import { testConfig } from "../../../test/config";
 import { mockRpc, revertError } from "../../../test/mock-rpc";
 import { MARKET_ESCROW_ABI } from "../chain/abi";
@@ -103,8 +105,8 @@ describe("EscrowOperator (서버의 유일한 체인 전송)", () => {
 
   it("영수증이 실패(status 0)면 던진다", async () => {
     const n = node({
-      eth_getTransactionReceipt: () => ({
-        status: "0x0", transactionHash: "0x" + "33".repeat(32), blockNumber: "0x2", blockHash: "0x" + "22".repeat(32), transactionIndex: "0x0",
+      eth_getTransactionReceipt: (p) => ({
+        status: "0x0", transactionHash: p[0], blockNumber: "0x2", blockHash: "0x" + "22".repeat(32), transactionIndex: "0x0",
         from: "0x" + "00".repeat(20), to: ESCROW, cumulativeGasUsed: "0x1", gasUsed: "0x1", effectiveGasPrice: "0x1", logs: [], logsBloom: "0x" + "00".repeat(256), type: "0x2", contractAddress: null,
       }),
     });
@@ -174,5 +176,78 @@ describe("encodeEscrowCall", () => {
     expect(encodeEscrowCall({ fn: "markShipped", ref: REF })).toHaveLength(2 + 8 + 64);
     expect(encodeEscrowCall({ fn: "resolve", ref: REF, toSeller: true })).toHaveLength(2 + 8 + 128);
     expect(encodeEscrowCall({ fn: "resolve", ref: REF, toSeller: true })).not.toBe(encodeEscrowCall({ fn: "resolve", ref: REF, toSeller: false }));
+  });
+});
+
+describe("EscrowOperator: 프로세스를 넘는 nonce 락과 교체 영수증", () => {
+  const key = generatePrivateKey();
+  const operator = privateKeyToAddress(key);
+  let t: TestDb;
+  beforeAll(async () => {
+    t = await createTestDb();
+  });
+  afterAll(async () => {
+    await t.drop();
+  });
+
+  it("운영자 객체 둘(api와 워커를 흉내)이 한 DB를 쓰면 nonce 읽기부터 보내기까지 한 번에 하나만 돈다", async () => {
+    const sent: number[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const mk = () =>
+      node({
+        eth_getTransactionCount: () => "0x" + sent.length.toString(16),
+        eth_estimateGas: async () => {
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise((r) => setTimeout(r, 40)); // 두 쪽이 겹칠 틈
+          return "0x30000";
+        },
+        eth_sendRawTransaction: (p: unknown[]) => {
+          sent.push(Number(parseTransaction(p[0] as Hex).nonce));
+          inFlight -= 1;
+          return keccak256(p[0] as Hex);
+        },
+      });
+    const a = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), mk().transport, t.db);
+    const b = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), mk().transport, t.db);
+    await Promise.all([a.send({ fn: "markShipped", ref: REF }), b.send({ fn: "markReceived", ref: REF }), a.send({ fn: "release", ref: REF }), b.send({ fn: "dispute", ref: REF })]);
+    expect(maxInFlight).toBe(1);
+    expect([...sent].sort()).toEqual([0, 1, 2, 3]);
+  });
+
+  const receiptOf = (hash: unknown) => ({
+    status: "0x1", transactionHash: hash, blockNumber: "0x2", blockHash: "0x" + "22".repeat(32), transactionIndex: "0x0",
+    from: operator, to: ESCROW, cumulativeGasUsed: "0x1", gasUsed: "0x1", effectiveGasPrice: "0x1", logs: [], logsBloom: "0x" + "00".repeat(256), type: "0x2", contractAddress: null,
+  });
+  const txOf = (hash: Hex, input: Hex, over: Record<string, unknown> = {}) => ({
+    hash, from: operator, to: ESCROW, input, nonce: "0x0", value: "0x0", gas: "0x30000", gasPrice: "0x1", maxFeePerGas: "0x1", maxPriorityFeePerGas: "0x1",
+    blockHash: "0x" + "22".repeat(32), blockNumber: "0x2", transactionIndex: "0x0", type: "0x2", chainId: "0x" + chain.chainId.toString(16), v: "0x0", r: "0x1", s: "0x1", yParity: "0x0", accessList: [], ...over,
+  });
+  const REPLACEMENT = ("0x" + "77".repeat(32)) as Hex;
+
+  it("교체 영수증은 같은 보낸이, 같은 받는이, 같은 호출 데이터일 때만 성공으로 본다", async () => {
+    const data = encodeEscrowCall({ fn: "release", ref: REF });
+    const n = node({ eth_getTransactionReceipt: () => receiptOf(REPLACEMENT), eth_getTransactionByHash: () => txOf(REPLACEMENT, data) });
+    const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
+    await expect(op.send({ fn: "release", ref: REF })).resolves.toBeTypeOf("string");
+  });
+
+  it("교체한 거래가 다른 호출이거나 다른 보낸이거나 다른 받는이거나 읽을 수 없으면 알 수 없음이다 (성공으로 세지 않는다)", async () => {
+    const other = encodeEscrowCall({ fn: "dispute", ref: REF });
+    const same = encodeEscrowCall({ fn: "release", ref: REF });
+    const cases: Array<() => unknown> = [
+      () => txOf(REPLACEMENT, other),
+      () => txOf(REPLACEMENT, same, { from: "0x" + "99".repeat(20) }),
+      () => txOf(REPLACEMENT, same, { to: "0x" + "98".repeat(20) }),
+      () => {
+        throw new Error("not found");
+      },
+    ];
+    for (const byHash of cases) {
+      const n = node({ eth_getTransactionReceipt: () => receiptOf(REPLACEMENT), eth_getTransactionByHash: byHash });
+      const op = new EscrowOperator(testConfig({ escrowOperatorKey: key }), settings(), n.transport);
+      await expect(op.send({ fn: "release", ref: REF })).rejects.toBeInstanceOf(EscrowUnknownError);
+    }
   });
 });

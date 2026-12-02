@@ -1,9 +1,12 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
+import { sql } from "drizzle-orm";
 import { AppError } from "@yongi/shared";
 import type { Hex, PublicClient, Transport } from "viem";
 import { createPublicClient, defineChain } from "viem";
 import { createWalletClient } from "viem"; // verify-allow: R2 중고 에스크로 운영자 키로 보내는 유일한 곳 (Y-17, 이 파일 하나)
 import { privateKeyToAccount } from "viem/accounts"; // verify-allow: R2 중고 에스크로 운영자 키 (Y-17, 이 파일 하나)
+import { DB } from "../../db/db.module";
+import type { Db } from "../../db/db.module";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import { CHAIN_SETTINGS, CHAIN_TRANSPORT } from "../chain/chain.tokens";
@@ -29,6 +32,7 @@ export class EscrowOperator implements EscrowPort {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(CHAIN_SETTINGS) private readonly settings: ChainSettings,
     @Inject(CHAIN_TRANSPORT) private readonly transport: Transport,
+    @Optional() @Inject(DB) private readonly db?: Db,
   ) {
     const c = settings.config;
     this.chain = defineChain({ id: c.chainId, name: c.name, nativeCurrency: { name: c.nativeDenom, symbol: "OKRW", decimals: 18 }, rpcUrls: { default: { http: [c.rpcUrl] } } });
@@ -50,7 +54,21 @@ export class EscrowOperator implements EscrowPort {
     return run;
   }
 
+  /**
+   * 운영자 계정은 api와 워커 두 프로세스가 함께 쓴다. 프로세스 안의 줄(tail)만으로는 nonce가 겹치므로
+   * nonce를 읽고 보내고 영수증을 받을 때까지 Postgres 어드바이저리 락 하나를 쥔다 (트랜잭션이 끝나면 풀린다).
+   * DB가 없는 시험 구성은 프로세스 안의 줄만 쓴다.
+   */
   private async sendNow(call: EscrowCall): Promise<Hex> {
+    const db = this.db;
+    if (db === undefined) return await this.sendLocked(call);
+    return await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('yongi.market.escrow-operator'))`);
+      return await this.sendLocked(call);
+    });
+  }
+
+  private async sendLocked(call: EscrowCall): Promise<Hex> {
     const to = this.settings.marketEscrow;
     if (to === undefined) throw new AppError("INTERNAL", "에스크로 배포 주소가 없다 (배포 결과 파일)");
     const keyValue = this.config.escrowOperatorKey;
@@ -71,8 +89,21 @@ export class EscrowOperator implements EscrowPort {
       // 영수증을 못 받았다: 올라갔는지 모른다. 다시 보내지 않고 체인을 다시 읽어 맞춘다.
       throw new EscrowUnknownError(call.fn, hash);
     }
+    if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) {
+      // 같은 nonce를 다른 거래가 대신했다 (viem이 교체 영수증을 돌려준다). 내 호출이 올라간 것이 아니다: 대체 거래가 정확히 같은 호출일 때만 성공으로 본다.
+      if (!(await this.isSameCall(receipt.transactionHash, to, data))) throw new EscrowUnknownError(call.fn, hash);
+    }
     if (receipt.status !== "success") throw new AppError("INTERNAL", "에스크로 거래가 되돌려졌다: " + call.fn);
     return hash;
+  }
+
+  private async isSameCall(replacement: Hex, to: Hex, data: Hex): Promise<boolean> {
+    try {
+      const tx = await this.publicClient.getTransaction({ hash: replacement });
+      return tx.to?.toLowerCase() === to.toLowerCase() && tx.input.toLowerCase() === data.toLowerCase() && tx.from.toLowerCase() === privateKeyToAccount(this.config.escrowOperatorKey as Hex).address.toLowerCase(); // verify-allow: R2 주소만 읽는다
+    } catch {
+      return false;
+    }
   }
 
   /** 체인이 이름 있는 오류로 거절했으면 확실한 실패(AppError), 그 밖의 오류(연결, 시간 초과)는 알 수 없음이다. */

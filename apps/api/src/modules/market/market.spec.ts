@@ -691,6 +691,9 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       await expect(w.market.patchListing(w.sellerUser, w.listing.id, { area: "yongi.shop" })).rejects.toMatchObject({ code: "VALIDATION" });
       await expect(w.market.patchListing(w.sellerUser, w.listing.id, { slots: ["010-1234-5678"] })).rejects.toMatchObject({ code: "VALIDATION" });
       await expect(w.market.patchListing(w.sellerUser, w.listing.id, { slots: ["평일 저녁에 전화 주세요"] })).rejects.toMatchObject({ code: "VALIDATION" });
+      for (const bad of ["카톡 yongi123", "2026-12-04T19:00 전번 010-1234-5678", "yongi.shop", "2026-02-30T19:00"]) {
+        await expect(w.market.patchListing(w.sellerUser, w.listing.id, { slots: [bad] }), bad).rejects.toMatchObject({ code: "VALIDATION" });
+      }
       await expect(w.market.patchListing(w.sellerUser, w.listing.id, { slots: [SLOT, "2026-12-05T10:00:00Z"] })).resolves.toMatchObject({ slots: [SLOT, "2026-12-05T10:00:00Z"] });
     });
 
@@ -704,16 +707,16 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       for (const leak of ["91,357원까지 생각해요", "9만 1357원", "구만 천삼백오십칠 원"]) {
         expect(await w.market.ask(id, leak), leak).toEqual({ text: "[가려짐]", filtered: true });
       }
-      // 판매자 말에 구매자 최고가가 나와도, 구매자 말에 판매자 최저가가 나와도 가린다 (두 값 모두 본다)
-      expect((await w.market.answer(id, "91,357원이요")).filtered).toBe(true);
-      expect((await w.market.ask(id, "81,234원이면 사요")).filtered).toBe(true);
+      // 자기 쪽 값만 본다: 판매자 말에 구매자 최고가와 같은 숫자가 나와도, 구매자 말에 판매자 최저가와 같은 숫자가 나와도 가리지 않는다 (가리면 상대 값을 알아내는 탐침이 된다)
+      expect((await w.market.answer(id, "91,357원이요")).filtered).toBe(false);
+      expect((await w.market.ask(id, "81,234원이면 사요")).filtered).toBe(false);
       // 일반 말, 공개 가격, 비슷한 금액은 그대로
       expect(await w.market.answer(id, "공개 가격은 95,000원이에요")).toEqual({ text: "공개 가격은 95,000원이에요", filtered: false });
       expect(await w.market.ask(id, "8만원에 안 될까요?")).toEqual({ text: "8만원에 안 될까요?", filtered: false });
       const stored = (await t.pool.query("select text from peer_lines where thread_id = $1", [thread?.id])).rows.map((r) => r.text as string).join("\n");
-      expect(stored).not.toContain("81,234");
-      expect(stored).not.toContain("91,357");
-      expect(stored).not.toContain("81234");
+      expect(stored).not.toContain("최저가는 81,234");
+      expect(stored).not.toContain("81234원까지");
+      expect(stored).not.toContain("9만 1357");
       expect(stored).not.toContain("팔만");
     });
   });
@@ -860,6 +863,62 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       w.payments.set(ref(w), { status: "refunded", paidAtMs: paidAt, quoteHash: (buyer?.quote as { quoteHash: `0x${string}` }).quoteHash });
       await w.jobs.run(JOBS.refundUnopened, { dealId: id });
       expect(w.escrow.calls.filter((c) => c.fn === "refundUnopened")).toHaveLength(1);
+    });
+
+    it("늦은 결제: 구하기를 내려 같은 errandRef로 다시 맞추지 않고, 알림은 한 번만, 9일이 지나도 환불 작업을 다시 건다 (돌려받으면 멈춘다)", async () => {
+      const w = await agreed();
+      const id = (await w.dealOf()).id;
+      await w.jobs.run(JOBS.confirmTimeout, { dealId: id, stage: "buyer" });
+      const q = (await w.errands.find(w.buyErrand))?.quote as { quoteHash: `0x${string}` };
+      const paidAt = T0;
+      w.payments.set(ref(w), { status: "paid", paidAtMs: paidAt, quoteHash: q.quoteHash });
+      await w.market.runReconcile();
+      await w.market.runReconcile();
+      expect(alerts.filter((a) => a.includes("접힌 거래에 결제가 들어왔다"))).toHaveLength(1);
+      expect((await t.pool.query("select status from wants where id = $1", [w.want.id])).rows[0].status).toBe("withdrawn");
+      expect((await t.pool.query("select late_payment_at from deals where id = $1", [id])).rows[0].late_payment_at).not.toBeNull();
+      // 9일이 훨씬 지나도 아직 못 돌려받았으면 다시 건다
+      w.jobs.enqueued.length = 0;
+      w.setNow(T0 + 30 * 24 * HOUR);
+      await w.market.runReconcile();
+      expect(w.jobs.enqueued.some((j) => j.name === JOBS.refundUnopened && j.key === "deal:" + id)).toBe(true);
+      expect(alerts.filter((a) => a.includes("접힌 거래에 결제가 들어왔다"))).toHaveLength(1);
+      // 돌려받으면 더 살피지 않는다
+      w.payments.set(ref(w), { status: "refunded", paidAtMs: paidAt, quoteHash: q.quoteHash });
+      await w.market.runReconcile();
+      expect((await t.pool.query("select late_payment_at from deals where id = $1", [id])).rows[0].late_payment_at).toBeNull();
+      w.jobs.enqueued.length = 0;
+      await w.market.runReconcile();
+      expect(w.jobs.enqueued.some((j) => j.name === JOBS.refundUnopened)).toBe(false);
+    });
+
+    it("합의 환불(settleByBoth)로 체인이 환불 상태가 되면 노쇼가 아니다. 우리가 노쇼 환불을 보내 환불된 것만 노쇼다", async () => {
+      const w = await funded();
+      const id = (await w.dealOf()).id;
+      w.escrow.state.set(ref(w), 6); // 체인에서 둘이 합의해 환불됨
+      await w.market.runReconcile();
+      const deal = await w.dealOf();
+      expect(deal.status).toBe("refunded");
+      expect(deal.noShow).toBe(false);
+      expect((await w.market.reputation(w.sellerUser)).noShows).toBe(0);
+      expect(id).toBe(deal.id);
+    });
+
+    it("열기 결과를 알 수 없었으면 다시 보내지 않고 체인만 읽는다 (사람이 확인한 뒤 forceOpen)", async () => {
+      const w = await agreed();
+      const buyer = await w.errands.find(w.buyErrand);
+      const id = (await w.dealOf()).id;
+      w.payments.set(ref(w), { status: "paid", paidAtMs: T0, quoteHash: (buyer?.quote as { quoteHash: `0x${string}` }).quoteHash });
+      w.escrow.unknownNext = { applied: false };
+      await w.payBuyer();
+      expect(w.escrow.attempts).toBe(1);
+      await w.market.fund(id);
+      await w.market.runReconcile();
+      expect(w.escrow.attempts).toBe(1); // 다시 보내지 않았다
+      expect(alerts.filter((a) => a.includes("forceOpen"))).toHaveLength(1);
+      await w.market.forceOpen(id);
+      expect(w.escrow.attempts).toBe(2);
+      expect((await w.dealOf()).status).toBe("funded");
     });
 
     it("접힌 거래의 늦은 결제는 사건이 없어도 reconcile이 찾는다. 다른 조건의 결제는 건드리지 않는다", async () => {

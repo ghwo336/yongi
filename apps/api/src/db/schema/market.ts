@@ -98,6 +98,12 @@ export const deals = pgTable(
     /** 판매자 노쇼 (건넬 기한 안에 건넸어가 없었다). */
     noShow: boolean("no_show").notNull().default(false),
     escrowTx: text("escrow_tx"),
+    /** 에스크로 열기를 보냈는데 결과를 알 수 없었던 때. 있으면 다시 보내지 않고 체인만 읽는다 (사람이 확인한 뒤 forceOpen). */
+    openUnknownAt: timestamp("open_unknown_at", { withTimezone: true }),
+    /** 접힌 거래에 늦은 결제가 들어온 것을 찾은 때. 있으면 열지 않은 돈을 돌려줄 때까지(결제 refunded) 계속 살핀다. */
+    latePaymentAt: timestamp("late_payment_at", { withTimezone: true }),
+    /** 우리가 노쇼 환불(refundUnshipped)을 보내려 한 때. 체인 환불이 이 표시 없이 왔으면(합의 환불 settleByBoth 등) 노쇼가 아니다. */
+    shipRefundAttemptedAt: timestamp("ship_refund_attempted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

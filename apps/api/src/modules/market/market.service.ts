@@ -28,6 +28,7 @@ import type { EscrowCall, EscrowPort } from "./escrow-port";
 import { PUSH } from "./market-copy";
 import { mentionsAmount } from "./amount-mentions";
 import { priceFor } from "./market-pricing";
+import { parseSlot } from "./market-slots";
 import { listingHash, marketQuoteHash } from "./market-terms";
 import { MarketRepository } from "./market.repository";
 import type { DealRow, ListingRow, WantRow } from "./market.repository";
@@ -319,9 +320,15 @@ export class MarketService implements OnModuleInit {
     if (fields.some((f) => this.peer.filterLine(f).filtered)) throw new AppError("VALIDATION", "전화번호, 링크, 계좌, 메신저 아이디는 글에 넣을 수 없다");
   }
 
-  /** 만날 시각은 날짜 글(ISO-8601)만 받는다 (자유 글에 연락처를 숨기지 못하게). */
+  /**
+   * 만날 시각은 시차가 있는 ISO 날짜 글만 받는다(시차가 없으면 한국 시간으로 읽는다, market-slots.ts). 자유 글에 연락처를 숨기지 못하고,
+   * 서버 시간대에 따라 값이 달라지지도 않는다. 날짜 꼴이 아닌 글은 연락처 검사를 먼저 거쳐 거절한다.
+   */
   private assertSlots(slots: readonly string[]): void {
-    if (slots.some((s) => s.length > 40 || !Number.isFinite(Date.parse(s)))) throw new AppError("VALIDATION", "만날 시각은 날짜 글이어야 한다");
+    const bad = slots.filter((s) => s.length > 40 || parseSlot(s) === null);
+    if (bad.length === 0) return;
+    this.assertNoContact(bad);
+    throw new AppError("VALIDATION", "만날 시각은 날짜 글(2026-12-04T19:00, 시차가 없으면 한국 시간)이어야 한다");
   }
 
   async createListingDraft(userId: string, errandId: string, input: ListingDraftInput): Promise<ListingRow> {
@@ -544,14 +551,14 @@ export class MarketService implements OnModuleInit {
   }
 
   /**
-   * 용이끼리 말에 자기 쪽 한계 가격(최저가, 최고가)이 그대로 나오면 줄을 가린다. 용이가 실수로 말하지 못하게 서버가 마지막으로 거른다.
-   * 한계 가격 두 값을 다 보는 것은 priceFor와 이 검사뿐이다.
+   * 용이끼리 말에 자기 쪽 한계 가격이 그대로 나오면 줄을 가린다: 판매자 쪽 말은 판매자의 최저가만, 구매자 쪽 말은 구매자의 최고가만 본다.
+   * 상대 쪽 값은 보지 않는다 (가려지는지로 상대 값을 알아맞히는 길을 만들지 않는다). 한계 가격 두 값을 함께 보는 것은 priceFor뿐이다.
    */
   private async sayChecked(dealId: string, side: Side, text: string): Promise<{ text: string; filtered: boolean }> {
     const ctx = await this.ctx(await this.mustDeal(dealId));
     const thread = await this.peer.threadByRef("market", dealId);
     if (thread === undefined) throw new AppError("NOT_FOUND", "이야기가 없다");
-    const leaks = mentionsAmount(text, this.unseal(ctx.listing.floorEnc)) || mentionsAmount(text, this.unseal(ctx.want.ceilingEnc));
+    const leaks = mentionsAmount(text, this.unseal(side === "seller" ? ctx.listing.floorEnc : ctx.want.ceilingEnc));
     if (leaks) {
       this.logger.warn("용이 말에 한계 가격이 나와 가렸다 deal=" + dealId);
       const masked = await this.peer.say(thread.id, { errandId: side === "seller" ? ctx.seller.id : ctx.buyer.id, role: "yongi" }, MASKED_LINE);
@@ -610,7 +617,7 @@ export class MarketService implements OnModuleInit {
   /** 판매자가 가진 만날 시각 중 지금부터 5시간(확인 2시간 + 결제 2시간 + 건넬 말미 1시간) 뒤 이후 가장 이른 것 (ISO-8601 문자열). */
   private pickSlot(slots: readonly string[]): Date | null {
     const earliest = this.clock.nowMs() + MIN_LEAD_MS;
-    const times = slots.map((s) => Date.parse(s)).filter((t) => Number.isFinite(t) && t >= earliest).sort((a, b) => a - b);
+    const times = slots.map((s) => parseSlot(s)).filter((t): t is number => t !== null && t >= earliest).sort((a, b) => a - b);
     const first = times[0];
     return first === undefined ? null : new Date(first);
   }
@@ -707,6 +714,14 @@ export class MarketService implements OnModuleInit {
     this.logger.error("운영 알림: " + message);
   }
 
+  /** 같은 일을 주기 작업이 돌 때마다 다시 알리지 않는다 (프로세스가 사는 동안 한 번). */
+  private readonly alerted = new Set<string>();
+  private alertOnce(key: string, message: string): void {
+    if (this.alerted.has(key)) return;
+    this.alerted.add(key);
+    this.alert(message);
+  }
+
   private async escrowStatus(ctx: Ctx): Promise<number> {
     return (await this.chain.escrow.deal(errandRefToBytes32(ctx.buyer.id))).status;
   }
@@ -757,7 +772,7 @@ export class MarketService implements OnModuleInit {
           await this.settleFunded(c, null);
           break;
         case "funded":
-          if (chain === 6) await this.settleRefunded(c, true, PUSH.refundedNoShow);
+          if (chain === 6) await this.settleRefunded(c, c.deal.shipRefundAttemptedAt !== null, PUSH.refundedNoShow);
           else await this.settleHanded(c);
           break;
         case "handed":
@@ -799,14 +814,28 @@ export class MarketService implements OnModuleInit {
   async fund(dealId: string): Promise<void> {
     const deal = await this.align(dealId);
     if (deal.status !== "seller_agreed") return;
+    if (deal.openUnknownAt !== null) {
+      // 앞서 열기 결과를 알 수 없었다: 다시 보내지 않고 체인만 읽는다 (align이 읽었다). 체인에 없으면 사람이 확인한 뒤 forceOpen.
+      this.alertOnce("open-unknown:" + dealId, "에스크로 열기 결과를 알 수 없었고 체인에 아직 없다 deal=" + dealId + ": 사람이 확인한 뒤 forceOpen");
+      return;
+    }
     const ctx = await this.ctx(deal);
     if (deal.shipBy === null || deal.shipBy.getTime() < this.clock.nowMs() + FUND_MARGIN_MS) {
       await this.failPaid(ctx);
       return;
     }
     const sent = await this.sendCall(ctx, { fn: "open", terms: await this.termsOf(ctx) });
-    if (sent.result === "unknown") return;
+    if (sent.result === "unknown") {
+      await this.repo.setDeal(dealId, { openUnknownAt: new Date(this.clock.nowMs()) });
+      return;
+    }
     await this.settleFunded(ctx, sent.hash);
+  }
+
+  /** 운영자 손: 열기 결과를 알 수 없었던 거래를 체인에서 확인한 뒤(아직 없을 때만) 다시 열어 본다. */
+  async forceOpen(dealId: string): Promise<void> {
+    await this.repo.setDeal(dealId, { openUnknownAt: null });
+    await this.fund(dealId);
   }
 
   private async settleFunded(ctx: Ctx, txHash: Hex | null): Promise<void> {
@@ -838,10 +867,19 @@ export class MarketService implements OnModuleInit {
     if (ctx.deal.price === null || ctx.deal.shipBy === null) return;
     const ref = errandRefToBytes32(ctx.buyer.id);
     const payment = await this.chain.router.payment(ref);
+    if (payment.status === "refunded") {
+      if (ctx.deal.latePaymentAt !== null) await this.repo.setDeal(ctx.deal.id, { latePaymentAt: null }); // 돌려받았다: 더 살피지 않는다
+      return;
+    }
     if (payment.status !== "paid") return;
     if (payment.quoteHash.toLowerCase() !== marketQuoteHash(await this.termsOf(ctx)).toLowerCase()) return;
     if ((await this.chain.escrow.deal(ref)).status !== 0) return;
-    this.alert("접힌 거래에 결제가 들어왔다 deal=" + ctx.deal.id + ": 열지 않은 돈을 결제 7일 뒤 구매자에게 돌려보낸다");
+    // 이 결제(같은 errandRef)로는 다른 거래를 만들 수 없다 (라우터가 같은 errandRef를 다시 받지 않는다): 구하기를 내려 다시 맞추지 않는다.
+    await this.repo.setWantStatus(ctx.want.id, ["draft", "wanting", "matched"], "withdrawn");
+    if (ctx.deal.latePaymentAt === null) {
+      await this.repo.setDeal(ctx.deal.id, { latePaymentAt: new Date(this.clock.nowMs()) });
+      this.alert("접힌 거래에 결제가 들어왔다 deal=" + ctx.deal.id + ": 열지 않은 돈을 결제 7일 뒤 구매자에게 돌려보낸다");
+    }
     await this.jobs.enqueue(JOBS.refundUnopened, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(payment.paidAtMs + REFUND_UNOPENED_AFTER_MS + 60_000));
   }
 
@@ -866,7 +904,13 @@ export class MarketService implements OnModuleInit {
         this.alert("맞추기 실패 deal=" + deal.id + ": " + (error instanceof Error ? error.message : String(error)));
       }
     }
-    for (const deal of await this.repo.failedDealsSince(new Date(this.clock.nowMs() - RECENT_FAILED_MS))) {
+    // 새 늦은 결제는 접힌 지 얼마 안 된 거래에서 찾고, 이미 찾은 것(latePaymentAt)은 돌려받을 때까지 기간 제한 없이 계속 살핀다 (환불 작업을 다시 건다).
+    const recent = await this.repo.failedDealsSince(new Date(this.clock.nowMs() - RECENT_FAILED_MS));
+    const tracked = await this.repo.latePaymentDeals();
+    const seen = new Set<string>();
+    for (const deal of [...recent, ...tracked]) {
+      if (seen.has(deal.id)) continue;
+      seen.add(deal.id);
       try {
         await this.handleLatePayment(await this.ctx(deal));
       } catch (error) {
@@ -998,6 +1042,8 @@ export class MarketService implements OnModuleInit {
     const deal = await this.align(dealId);
     if (deal.status !== "funded" || deal.shipBy === null || this.clock.nowMs() <= deal.shipBy.getTime()) return;
     const ctx = await this.ctx(deal);
+    // 우리가 노쇼 환불을 보낸다는 표시: 이 표시 없이 체인 환불이 오면(합의 환불 등) 노쇼가 아니다
+    if (deal.shipRefundAttemptedAt === null) await this.repo.setDeal(dealId, { shipRefundAttemptedAt: new Date(this.clock.nowMs()) });
     const sent = await this.sendCall(ctx, { fn: "refundUnshipped", ref: errandRefToBytes32(ctx.buyer.id) });
     if (sent.result === "sent") await this.settleRefunded(ctx, true, PUSH.refundedNoShow);
   }

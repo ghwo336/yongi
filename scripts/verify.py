@@ -550,6 +550,8 @@ R2_PATTERNS = [
     (re.compile(r"""(?:from\s+|import\s*\(?\s*|require\s*\(\s*)["']viem/accounts["']"""), "viem/accounts는 서명 키를 다루는 곳이다 (서버는 읽기만, 허용은 그 줄에 verify-allow: R2 사유)"),
     (re.compile(r"\bnew\s+Wallet\s*\(|\bWallet\.createRandom\b|\bfromMnemonic\b"), "ethers 지갑을 만든다"),
     (re.compile(r"[A-Za-z_]*[Pp]rivate_?[Kk]ey[A-Za-z_]*"), "개인 키 이름 (서버는 사용자 지갑 키도 대리 송금 키도 갖지 않는다)"),
+    (re.compile(r"""(?:from\s+|import\s*\(?\s*|require\s*\(\s*)["']@noble/(?:curves|secp256k1)[^"']*["']"""), "@noble 곡선 라이브러리로 직접 서명할 수 있다 (서버는 서명하지 않는다)"),
+    (re.compile(r"\b(?:secp256k1|schnorr)\s*\.\s*(?:sign|signAsync)\b|\bsecp256k1\b[^\n]{0,40}\.sign\b"), "secp256k1 서명 호출 (서버는 서명하지 않는다)"),
 ]
 
 
@@ -565,17 +567,53 @@ R2_ALLOW_PATHS = frozenset(
 )
 
 
+# R2가 보는 소스: 앱과 패키지의 src (시험 제외). 사람이 손으로 도는 운영 스크립트 패키지는 서버가 아니라서 뺀다 (키를 터미널 입력으로만 받는다).
+R2_SOURCE = re.compile(r"^(?:apps|packages)/[^/]+/src/.+\.(?:ts|tsx|js|jsx|mjs|cjs)$")
+R2_EXEMPT_PREFIXES = ("packages/chain-ops/",)
+
+
+def strip_line_comment(line: str) -> str:
+    """한 줄에서 `//` 주석을 뗀다. 따옴표 안의 `//`(http://)는 주석이 아니다."""
+    quote = ""
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in ("'", '"', "`"):
+            quote = ch
+        elif ch == "/" and line[i : i + 2] == "//":
+            return line[:i]
+        i += 1
+    return line
+
+
+def r2_source_files(root: Path) -> List[str]:
+    out: List[str] = []
+    for rel in candidate_files(root):
+        if skipped(rel) or not R2_SOURCE.match(rel) or rel.startswith(R2_EXEMPT_PREFIXES):
+            continue
+        if rel.endswith((".spec.ts", ".test.ts", ".spec.tsx", ".test.tsx")) or "/__tests__/" in rel:
+            continue
+        out.append(rel)
+    return out
+
+
 def rule_r2(root: Path) -> List[Violation]:
     """서버 지갑 키, 서명, 전송 함수 (CLAUDE.md 2). 서버는 읽기만 한다 (Y-04). 중고 에스크로 운영자 키(Y-17, 단계 7)와
     목 가게 환불 서명은 그 줄에 `verify-allow: R2 사유`로 허용하되, 표시는 R2_ALLOW_PATHS의 파일에서만 받아 준다."""
     found: List[Violation] = []
-    for rel in api_source_files(root):
+    for rel in r2_source_files(root):
         text = read_text(root, rel)
         if text is None:
             continue
         lines = text.splitlines()
         for i, line in enumerate(lines):
-            code = line.split("//", 1)[0]
+            code = strip_line_comment(line)
             for pattern, message in R2_PATTERNS:
                 if pattern.search(code) and not (rel in R2_ALLOW_PATHS and allowed(lines, i, "R2")):
                     found.append(("R2", rel, i + 1, message))
