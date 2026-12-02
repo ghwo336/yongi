@@ -68,6 +68,40 @@ describe("cleanPhoto", () => {
     expect(result.bytes.length).toBeLessThan(jpeg(640, 480).length);
   });
 
+  it("JPEG: 끝 표시(EOI) 뒤에 붙은 것(두 번째 사진, 덧붙인 데이터)은 버린다", () => {
+    const base = jpeg(640, 480, false);
+    const second = Buffer.concat([Buffer.from("SECOND-IMAGE-GPS-secret"), jpeg(10, 10, true)]);
+    const result = cleanPhoto(Buffer.concat([base, second]));
+    expect(result.bytes.equals(base)).toBe(true);
+    expect(result.bytes.toString("latin1")).not.toContain("secret");
+  });
+
+  it("JPEG: MPF(사진 안 사진)와 제조사 응용 조각은 버리고 ICC 색 프로필과 JFIF는 둔다", () => {
+    const seg = (marker: number, payload: Buffer): Buffer => {
+      const header = Buffer.alloc(4);
+      header[0] = 0xff;
+      header[1] = marker;
+      header.writeUInt16BE(payload.length + 2, 2);
+      return Buffer.concat([header, payload]);
+    };
+    const plain = jpeg(40, 30, false);
+    const withExtras = Buffer.concat([
+      plain.subarray(0, 2),
+      seg(0xe0, Buffer.from("JFIF\0keep-jfif")),
+      seg(0xe2, Buffer.from("MPF\0multi-picture-secret")),
+      seg(0xe2, Buffer.from("ICC_PROFILE\0keep-icc")),
+      seg(0xe4, Buffer.from("vendor-secret")),
+      seg(0xef, Buffer.from("app15-secret")),
+      plain.subarray(2),
+    ]);
+    const text = cleanPhoto(withExtras).bytes.toString("latin1");
+    expect(text).toContain("keep-jfif");
+    expect(text).toContain("keep-icc");
+    expect(text).not.toContain("multi-picture-secret");
+    expect(text).not.toContain("vendor-secret");
+    expect(text).not.toContain("app15-secret");
+  });
+
   it("메타데이터가 없는 JPEG는 바이트가 그대로다", () => {
     const original = jpeg(10, 20, false);
     expect(cleanPhoto(original).bytes.equals(original)).toBe(true);

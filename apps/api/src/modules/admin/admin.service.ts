@@ -32,9 +32,19 @@ export class AdminService {
     return created;
   }
 
-  /** 중고 분쟁 판정: 방향만 (판매자에게 정산 또는 구매자에게 환불). 운영자 키로 에스크로 resolve. 판정 사유는 audit_log에 남긴다. */
+  /**
+   * 중고 분쟁 판정: 방향만 (판매자에게 정산 또는 구매자에게 환불). 운영자 키로 에스크로 resolve.
+   * 시도, 성공, 실패를 모두 audit_log에 남긴다 (실패해도 누가 무엇을 시도했는지 남는다).
+   */
   async resolveMarketDeal(dealId: string, toSeller: boolean, note: string): Promise<void> {
-    await this.market.resolve(dealId, toSeller, ACTOR);
+    await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "market.resolve.attempt", target: dealId, detailJson: { toSeller, note } });
+    try {
+      await this.market.resolve(dealId, toSeller, ACTOR);
+    } catch (error) {
+      const code = typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "UNKNOWN";
+      await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "market.resolve.failed", target: dealId, detailJson: { toSeller, note, code } });
+      throw error;
+    }
     await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "market.resolve", target: dealId, detailJson: { toSeller, note } });
   }
 

@@ -22,8 +22,15 @@ export function cleanPhoto(input: Uint8Array): CleanPhoto {
 
 // 크기를 담는 시작 표시(SOF): C0..CF 중 C4(DHT), C8(JPG), CC(DAC) 제외
 const isSof = (m: number): boolean => m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc;
-// 버리는 조각: APP1 EXIF와 XMP(E1), APP13 포토샵 IPTC(ED), 주석(FE). APP2의 색 프로필 등은 둔다.
-const DROP_JPEG = new Set([0xe1, 0xed, 0xfe]);
+// 지키는 응용 조각(APPn)은 JFIF(APP0), Adobe 색 변환(APP14), ICC 색 프로필(APP2의 "ICC_PROFILE")뿐이다.
+// EXIF, XMP(APP1), 사진 안 사진(MPF 등 APP2), IPTC(APP13), 제조사 조각(APP3..APP12, APP15)과 주석(COM)은 버린다.
+function keepJpegSegment(marker: number, payload: Buffer): boolean {
+  if (marker === 0xfe) return false; // 주석
+  if (marker === 0xe0 || marker === 0xee) return true; // JFIF, Adobe
+  if (marker === 0xe2) return payload.subarray(0, 12).toString("latin1") === "ICC_PROFILE\0";
+  if (marker >= 0xe1 && marker <= 0xef) return false;
+  return true; // 표, 크기, 재시작 간격 같은 이미지 구조 조각
+}
 
 function cleanJpeg(bytes: Buffer): CleanPhoto {
   const out: Buffer[] = [bytes.subarray(0, 2)];
@@ -42,16 +49,24 @@ function cleanJpeg(bytes: Buffer): CleanPhoto {
     const length = bytes.readUInt16BE(pos + 2);
     if (length < 2 || pos + 2 + length > bytes.length) throw invalid("JPEG 조각 길이가 맞지 않는다");
     if (marker === 0xda) {
-      // 이미지 데이터 시작: 나머지는 그대로
+      // 이미지 데이터 시작: 첫 끝 표시(EOI)까지만 둔다. 그 뒤에 붙은 것(사진 안 사진, 덧붙인 데이터)은 버린다.
       if (width === 0) throw invalid("JPEG 크기를 알 수 없다");
-      out.push(bytes.subarray(pos));
+      let end = -1;
+      for (let k = pos + 2 + length; k + 1 < bytes.length; k += 1) {
+        if (bytes[k] === 0xff && bytes[k + 1] === 0xd9) {
+          end = k + 2;
+          break;
+        }
+      }
+      if (end < 0) throw invalid("JPEG 끝이 없다");
+      out.push(bytes.subarray(pos, end));
       break;
     }
     if (isSof(marker)) {
       height = bytes.readUInt16BE(pos + 5);
       width = bytes.readUInt16BE(pos + 7);
     }
-    if (!DROP_JPEG.has(marker)) out.push(bytes.subarray(pos, pos + 2 + length));
+    if (keepJpegSegment(marker, bytes.subarray(pos + 4, pos + 2 + length))) out.push(bytes.subarray(pos, pos + 2 + length));
     pos += 2 + length;
   }
   if (width <= 0 || height <= 0) throw invalid("JPEG 크기가 0이다");

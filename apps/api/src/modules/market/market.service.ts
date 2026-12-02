@@ -6,9 +6,9 @@ import type { ChatEvent, DealStatus, DealView, ErrandEvent, ListingView, MarketT
 import type { Hex } from "viem";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
-import { decryptText, encryptText } from "../../common/crypto";
+import { decryptText, encryptText, keyedHash } from "../../common/crypto";
 import { EVENTS } from "../../common/events";
-import type { AccountDeletedEvent, ErrandChangedEvent } from "../../common/events";
+import type { AccountDeletedEvent, ErrandChangedEvent, PeerTurnEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
@@ -24,7 +24,7 @@ import { PeerService } from "../peer/peer.service";
 import { UsersService } from "../users/users.service";
 import { ESCROW_PORT, EscrowUnknownError } from "./escrow-port";
 import type { EscrowCall, EscrowPort } from "./escrow-port";
-import { PUSH, SYSTEM_LINES } from "./market-copy";
+import { PUSH } from "./market-copy";
 import { priceFor } from "./market-pricing";
 import { listingHash, marketQuoteHash } from "./market-terms";
 import { MarketRepository } from "./market.repository";
@@ -42,9 +42,11 @@ export const JOBS = {
   release: "deal.release",
   refundUnopened: "deal.refundUnopened",
   reconcile: "market.reconcile",
+  photoCleanup: "market.photoCleanup",
 } as const;
 
 const HOUR = 3_600_000;
+const DAY_MS = 24 * HOUR;
 export const CONFIRM_WINDOW_MS = 2 * HOUR; // 판매자 확인 2시간, 구매자 결제 2시간 (market.md)
 export const SHIP_GRACE_MS = HOUR; // 건넬 기한 = 약속 시각 + 1시간
 export const AUTO_RECEIVE_MS = HOUR; // 건넸어 뒤 1시간 동안 구매자가 아무것도 안 누르면 받음
@@ -61,6 +63,16 @@ const MAX_SHIP_AHEAD_MS = 30 * 24 * HOUR;
 /** 거래 상태의 순서: 체인(에스크로) 상태 숫자와 같다 (0 열기 전, 1 Funded, 2 Shipped, 3 Received, 4 Disputed, 5 Released, 6 Refunded). */
 const RANK: Readonly<Record<string, number>> = { seller_agreed: 0, funded: 1, handed: 2, received: 3, disputed: 4, released: 5, refunded: 6 }; // 에스크로 open이 받는 shipBy 상한 (30일)
 const MAX_PHOTOS = 10;
+/** 하루에 새로 만들 수 있는 매물, 구하기 수 (한계 가격을 바꿔 가며 떠보는 길을 좁힌다, Q-43). */
+export const MAX_DRAFTS_PER_DAY = 10;
+/** 한 매물이 하루에 시도할 수 있는 거래 수. */
+export const MAX_DEALS_PER_LISTING_PER_DAY = 5;
+/** 한 사람이 한 시간에 올릴 수 있는 사진 수. */
+export const MAX_PHOTOS_PER_HOUR = 30;
+/** 올린 지 이 시간이 지나도 어디에도 안 붙은 사진은 지운다. */
+export const ORPHAN_PHOTO_AFTER_MS = 24 * 3_600_000;
+/** 가격 상한: 에스크로 금액은 uint128이다. 1조원(10^30 aokrw)이면 충분하다. */
+export const MAX_PRICE_AOKRW = 10n ** 30n;
 const PHOTO_URL_TTL_SEC = 300;
 
 type Side = "seller" | "buyer";
@@ -69,7 +81,8 @@ type Ctx = { deal: DealRow; listing: ListingRow; want: WantRow; seller: ErrandRe
 export type ListingDraftInput = { title: string; body: string; photoIds: string[]; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slots: string[]; category: string };
 export type WantDraftInput = { summary: string; conditions: string[]; ceilingAokrw: bigint; area: string; category: string };
 
-const sealKey = (config: AppConfig): string => "market-limit:" + config.phoneEncKey;
+/** 한계 가격을 봉하는 키: 서버 비밀에서 쓰임 이름으로 따로 뽑는다 (HMAC 도메인 분리, 다른 암호화 값과 키가 겹치지 않는다). */
+const sealKey = (config: AppConfig): string => keyedHash(config.phoneEncKey, "market-limit", "seal");
 const tokens = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2);
 
 /**
@@ -117,6 +130,7 @@ export class MarketService implements OnModuleInit {
     this.jobs.register(JOBS.release, async (p: { dealId: string }) => this.onRelease(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.refundUnopened, async (p: { dealId: string }) => this.onRefundUnopened(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.reconcile, async () => this.runReconcile(), { cron: "*/5 * * * *" });
+    this.jobs.register(JOBS.photoCleanup, async () => void (await this.cleanOrphanPhotos()), { cron: "17 * * * *" });
   }
 
   // ============================================================ 평판, 보기
@@ -189,7 +203,7 @@ export class MarketService implements OnModuleInit {
     const mine = await this.repo.wantsOfUser(userId);
     for (const w of mine) {
       const deal = await this.repo.dealsOfErrands([w.errandId]);
-      if (deal.some((d) => d.listingId === listingId)) return true;
+      if (deal.some((d) => d.listingId === listingId && d.status !== "failed" && d.status !== "refunded")) return true;
     }
     return false;
   }
@@ -242,11 +256,12 @@ export class MarketService implements OnModuleInit {
       this.logger.error("사진 저장소 설정 없음: PHOTO_STORE_ENDPOINT, PHOTO_STORE_BUCKET, PHOTO_STORE_ACCESS_KEY, PHOTO_STORE_SECRET_KEY");
       throw new AppError("INTERNAL", "사진 저장소 설정이 없다 (PHOTO_STORE_*)");
     }
+    if ((await this.repo.countPhotosSince(userId, new Date(this.clock.nowMs() - HOUR))) >= MAX_PHOTOS_PER_HOUR) throw new AppError("MARKET_PHOTO_INVALID", "한 시간에 올릴 수 있는 사진 수를 넘었다");
     const clean = cleanPhoto(file);
     const id = uuidv7();
     const objectKey = "market/" + userId + "/" + id + (clean.type === "jpeg" ? ".jpg" : ".png");
     await this.photos.put(objectKey, clean.bytes, clean.contentType);
-    await this.repo.insertPhoto({ id, userId, objectKey, w: clean.width, h: clean.height });
+    await this.repo.insertPhoto({ id, userId, objectKey, w: clean.width, h: clean.height, createdAt: new Date(this.clock.nowMs()) });
     return { id, url: this.photos.signedUrl(objectKey, PHOTO_URL_TTL_SEC, this.clock.nowMs()), w: clean.width, h: clean.height };
   }
 
@@ -256,6 +271,16 @@ export class MarketService implements OnModuleInit {
     if (new Set(ids).size !== ids.length) throw new AppError("MARKET_PHOTO_INVALID", "같은 사진이 두 번 있다");
     const rows = await this.repo.photosByIds(ids);
     if (rows.length !== ids.length || rows.some((r) => r.userId !== userId)) throw new AppError("MARKET_PHOTO_INVALID", "내가 올린 사진이 아니다");
+  }
+
+  /** 올린 지 오래됐는데 어느 매물, 이의에도 안 붙은 사진을 저장소와 DB에서 지운다 (올리다 만 초안의 찌꺼기). 지운 수를 돌려준다. */
+  async cleanOrphanPhotos(): Promise<number> {
+    const orphans = await this.repo.orphanPhotos(new Date(this.clock.nowMs() - ORPHAN_PHOTO_AFTER_MS));
+    for (const p of orphans) {
+      if (this.photos !== null) await this.photos.delete(p.objectKey);
+      await this.repo.deletePhoto(p.id);
+    }
+    return orphans.length;
   }
 
   // ============================================================ 초안, 열기, 내리기 (에이전트 도구와 errand-actions가 부른다)
@@ -279,6 +304,8 @@ export class MarketService implements OnModuleInit {
     if (input.title.trim() === "") throw new AppError("VALIDATION", "제목이 비었다");
     if (input.priceShownAokrw <= 0n || input.floorAokrw <= 0n) throw new AppError("VALIDATION", "가격은 0보다 커야 한다");
     if (input.floorAokrw > input.priceShownAokrw) throw new AppError("VALIDATION", "최저가가 보여 줄 가격보다 높다");
+    if (input.priceShownAokrw > MAX_PRICE_AOKRW) throw new AppError("VALIDATION", "가격이 너무 크다");
+    if ((await this.repo.countListingsSince(userId, new Date(this.clock.nowMs() - DAY_MS))) >= MAX_DRAFTS_PER_DAY) throw new AppError("VALIDATION", "하루에 올릴 수 있는 매물 수를 넘었다");
     await this.assertOwnPhotos(userId, input.photoIds, 1);
     return await this.repo.insertListing({
       id: uuidv7(),
@@ -293,6 +320,7 @@ export class MarketService implements OnModuleInit {
       slotsJson: input.slots,
       category: input.category.trim(),
       status: "draft",
+      createdAt: new Date(this.clock.nowMs()),
     });
   }
 
@@ -301,6 +329,8 @@ export class MarketService implements OnModuleInit {
     if (errand.userId !== userId || errand.kind !== "buy") throw new AppError("FORBIDDEN", "내 구매 심부름이 아니다");
     if (input.summary.trim() === "") throw new AppError("VALIDATION", "찾는 것이 비었다");
     if (input.ceilingAokrw <= 0n) throw new AppError("VALIDATION", "최고가는 0보다 커야 한다");
+    if (input.ceilingAokrw > MAX_PRICE_AOKRW) throw new AppError("VALIDATION", "가격이 너무 크다");
+    if ((await this.repo.countWantsSince(userId, new Date(this.clock.nowMs() - DAY_MS))) >= MAX_DRAFTS_PER_DAY) throw new AppError("VALIDATION", "하루에 걸 수 있는 구하기 수를 넘었다");
     return await this.repo.insertWant({
       id: uuidv7(),
       userId,
@@ -311,6 +341,7 @@ export class MarketService implements OnModuleInit {
       area: input.area.trim(),
       category: input.category.trim(),
       status: "draft",
+      createdAt: new Date(this.clock.nowMs()),
     });
   }
 
@@ -403,6 +434,10 @@ export class MarketService implements OnModuleInit {
     const l = await this.repo.listing(listingId);
     if (l === undefined || l.userId !== userId) throw new AppError("NOT_FOUND", "매물이 없다");
     if (l.status !== "draft" && l.status !== "listed") throw new AppError("MARKET_LISTING_CLOSED", "지금은 고칠 수 없다");
+    // 열린 뒤에는 가격(공개 가격, 최저가)을 고치지 못한다: 값을 바꿔 가며 상대 한계를 떠보는 길을 막는다. 바꾸려면 내리고 새로 올린다.
+    if (l.status === "listed" && (patch.priceShown !== undefined || patch.floor !== undefined)) throw new AppError("VALIDATION", "열린 매물은 가격을 고칠 수 없다. 내리고 새로 올려 달라");
+    if (patch.priceShown !== undefined && (patch.priceShown <= 0n || patch.priceShown > MAX_PRICE_AOKRW)) throw new AppError("VALIDATION", "가격이 맞지 않는다");
+    if (patch.floor !== undefined && patch.floor <= 0n) throw new AppError("VALIDATION", "최저가는 0보다 커야 한다");
     const price = patch.priceShown ?? l.priceShown;
     const floor = patch.floor ?? this.unseal(l.floorEnc);
     if (floor > price) throw new AppError("VALIDATION", "최저가가 보여 줄 가격보다 높다");
@@ -432,6 +467,9 @@ export class MarketService implements OnModuleInit {
         if (listing.userId === want.userId) continue;
         if (!this.fits(want, listing, wantTokens)) continue;
         if (await this.peer.isBlocked(want.userId, listing.userId)) continue;
+        // 한 번 시도한 짝(접힌 것 포함)은 다시 맞추지 않는다. 한 매물이 하루에 시도하는 거래 수도 제한한다.
+        if (await this.repo.pairExists(listing.id, want.id)) continue;
+        if ((await this.repo.countDealsOfListingSince(listing.id, new Date(this.clock.nowMs() - DAY_MS))) >= MAX_DEALS_PER_LISTING_PER_DAY) continue;
         if (await this.createDeal(listing, want)) {
           made += 1;
           break;
@@ -459,7 +497,7 @@ export class MarketService implements OnModuleInit {
       return false;
     }
     const dealId = uuidv7();
-    const inserted = await this.repo.insertDeal({ id: dealId, listingId: listing.id, wantId: want.id, sellerErrandId: listing.errandId, buyerErrandId: want.errandId, status: "matched" });
+    const inserted = await this.repo.insertDeal({ id: dealId, listingId: listing.id, wantId: want.id, sellerErrandId: listing.errandId, buyerErrandId: want.errandId, status: "matched", createdAt: new Date(this.clock.nowMs()) });
     if (!inserted) {
       await this.repo.setListingStatus(listing.id, ["matched"], "listed");
       await this.repo.setWantStatus(want.id, ["matched"], "wanting");
@@ -468,12 +506,18 @@ export class MarketService implements OnModuleInit {
     await this.apply(listing.errandId, { type: "progressed", source: "server", substep: "matched" });
     await this.apply(want.errandId, { type: "progressed", source: "server", substep: "matched" });
     const thread = await this.peer.openThread({ template: "market", refId: dealId, errandIds: [listing.errandId, want.errandId] });
-    // 구매자 용이가 조건에서 나온 질문을 한다. 판매자 쪽 차례는 peer.turn 사건으로 agent가 연다.
-    const conditions = want.conditionsJson as string[];
-    const questions = conditions.length === 0 ? [listing.title + " 아직 있나요?"] : conditions.map((c) => c + " 맞나요?");
-    for (const q of questions) await this.peer.say(thread.id, { errandId: want.errandId, role: "yongi" }, q);
+    // 질문은 서버가 짓지 않는다: 구매자 용이(agent)의 차례를 peer.turn 사건으로 열면 구매자 용이가 조건으로 물어 `ask`로 적는다.
+    this.events.emit(EVENTS.peerTurn, { threadId: thread.id, template: "market", refId: dealId, toErrandId: want.errandId } satisfies PeerTurnEvent);
     await this.propose(dealId);
     return true;
+  }
+
+  /** 구매자 쪽 용이의 질문 (agent 도구). 걸러서 적고, 판매자 쪽 차례를 연다. */
+  async ask(dealId: string, text: string): Promise<{ text: string; filtered: boolean }> {
+    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const thread = await this.peer.threadByRef("market", dealId);
+    if (thread === undefined) throw new AppError("NOT_FOUND", "이야기가 없다");
+    return await this.peer.say(thread.id, { errandId: ctx.buyer.id, role: "yongi" }, text);
   }
 
   /** 판매자 쪽 용이의 답 (agent 도구). 상대 한계 가격은 이 길로 지나가지 않는다. */
@@ -497,15 +541,13 @@ export class MarketService implements OnModuleInit {
     const floor = this.unseal(ctx.listing.floorEnc);
     const ceiling = this.unseal(ctx.want.ceilingEnc);
     const result = priceFor(floor, ceiling, ctx.listing.priceShown);
-    if (!result.overlap) return await this.failDeal(ctx, ["matched"], SYSTEM_LINES.priceMismatch, PUSH.failedPrice);
+    if (!result.overlap) return await this.failDeal(ctx, ["matched"], PUSH.failedPrice);
     const meetAt = this.pickSlot(ctx.listing.slotsJson as string[]);
-    if (meetAt === null) return await this.failDeal(ctx, ["matched"], SYSTEM_LINES.noSlot, PUSH.failedTime);
+    if (meetAt === null) return await this.failDeal(ctx, ["matched"], PUSH.failedTime);
     const shipBy = new Date(meetAt.getTime() + SHIP_GRACE_MS);
-    if (shipBy.getTime() > this.clock.nowMs() + MAX_SHIP_AHEAD_MS) return await this.failDeal(ctx, ["matched"], SYSTEM_LINES.noSlot, PUSH.failedTime);
+    if (shipBy.getTime() > this.clock.nowMs() + MAX_SHIP_AHEAD_MS) return await this.failDeal(ctx, ["matched"], PUSH.failedTime);
     const moved = await this.repo.transition(dealId, ["matched"], { status: "proposed", price: result.price, meetAt, place: ctx.listing.area, shipBy });
     if (moved === undefined) return;
-    const thread = await this.peer.threadByRef("market", dealId);
-    if (thread !== undefined) await this.peer.say(thread.id, { errandId: null, role: "system" }, SYSTEM_LINES.matched, { turn: false });
     await this.apply(ctx.seller.id, { type: "card_issued", source: "server" });
     const seller = await this.mustErrand(ctx.seller.id);
     const peerSummary = await this.peerSummary(ctx.buyer.userId);
@@ -580,17 +622,15 @@ export class MarketService implements OnModuleInit {
     const deal = (await this.repo.dealBySellerErrand(errandId)) ?? (await this.repo.dealByBuyerErrand(errandId));
     if (deal === undefined) return;
     if (!["proposed", "seller_agreed"].includes(deal.status)) return;
-    await this.failDeal(await this.ctx(deal), ["proposed", "seller_agreed"], null, PUSH.failedExpired);
+    await this.failDeal(await this.ctx(deal), ["proposed", "seller_agreed"], PUSH.failedExpired);
   }
 
-  /** 거래를 접고(failed) 양쪽 매물, 구하기, 심부름을 다시 연다. `line`이 있으면 이야기에 시스템 줄을 남긴다. */
-  private async failDeal(ctx: Ctx, from: readonly string[], line: string | null, push: { title: string; body: string }): Promise<void> {
+  /** 거래를 접고(failed) 양쪽 매물, 구하기, 심부름을 다시 연다. */
+  private async failDeal(ctx: Ctx, from: readonly string[], push: string): Promise<void> {
     const moved = await this.repo.transition(ctx.deal.id, from, { status: "failed" });
     if (moved === undefined) return;
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "listed");
     await this.repo.setWantStatus(ctx.want.id, ["matched"], "wanting");
-    const thread = await this.peer.threadByRef("market", ctx.deal.id);
-    if (thread !== undefined && line !== null) await this.peer.say(thread.id, { errandId: null, role: "system" }, line, { turn: false });
     await this.apply(ctx.seller.id, { type: "market_reopened", source: "server" });
     await this.apply(ctx.buyer.id, { type: "market_reopened", source: "server" });
     const kind: NotificationKind = "deal_failed";
@@ -604,7 +644,7 @@ export class MarketService implements OnModuleInit {
     if (deal === undefined) return;
     const waiting = stage === "seller" ? "proposed" : "seller_agreed";
     if (deal.status !== waiting) return;
-    await this.failDeal(await this.ctx(deal), [waiting], SYSTEM_LINES.expired, PUSH.failedExpired);
+    await this.failDeal(await this.ctx(deal), [waiting], PUSH.failedExpired);
   }
 
   private async termsOf(ctx: Ctx): Promise<MarketTerms> {
@@ -920,7 +960,7 @@ export class MarketService implements OnModuleInit {
     if (sent.result === "sent") await this.settleRefunded(ctx, true, PUSH.refundedNoShow);
   }
 
-  private async settleRefunded(ctx: Ctx, noShow: boolean, push: { title: string; body: string }): Promise<void> {
+  private async settleRefunded(ctx: Ctx, noShow: boolean, push: string): Promise<void> {
     const moved = await this.repo.transition(ctx.deal.id, ["funded", "disputed"], { status: "refunded", noShow });
     if (moved === undefined) return;
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "withdrawn");
@@ -944,7 +984,7 @@ export class MarketService implements OnModuleInit {
     if (sent.result === "sent") await this.finishReleased(ctx, ["received"], PUSH.released);
   }
 
-  private async finishReleased(ctx: Ctx, from: readonly string[], push: { title: string; body: string }): Promise<void> {
+  private async finishReleased(ctx: Ctx, from: readonly string[], push: string): Promise<void> {
     const moved = await this.repo.transition(ctx.deal.id, from, { status: "released" });
     if (moved === undefined) return;
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "sold");
@@ -997,9 +1037,11 @@ export class MarketService implements OnModuleInit {
     this.events.emit(EVENTS.chatPublish, { userId, event });
   }
 
-  private async push(userId: string, kind: NotificationKind, key: string, text: { title: string; body: string }, errandId: string): Promise<void> {
+  private async push(userId: string, kind: NotificationKind, key: string, body: string, errandId: string): Promise<void> {
     try {
-      await this.notifications.send(userId, kind, key, { title: text.title, body: text.body, deepLink: "errands/" + errandId });
+      // 제목은 받는 사람의 용이 이름 (글을 새로 짓지 않는다)
+      const title = (await this.users.getMe(userId)).user.yongiName ?? "용이";
+      await this.notifications.send(userId, kind, key, { title, body, deepLink: "errands/" + errandId });
     } catch (error) {
       this.logger.warn("푸시 실패 " + kind + ": " + (error instanceof Error ? error.message : String(error)));
     }
