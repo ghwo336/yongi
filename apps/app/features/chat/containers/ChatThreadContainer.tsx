@@ -5,13 +5,15 @@ import { callInterject } from "../../../copy/CallInterject";
 import { home } from "../../../copy/Home";
 import { fill } from "../../../lib/fill";
 import { useMe } from "../../me/hooks/use-me";
+import { useOnline } from "../../net/use-online";
 import { useChatItems } from "../hooks/use-chat-state";
 import { useSendMessage } from "../hooks/use-send-message";
 import type { ChatState } from "../store/chat-state";
 import { ConsentCardContainer } from "./ConsentCardContainer";
 import { SuggestionCardContainer } from "./SuggestionCardContainer";
 import { InfoCardContainer } from "./InfoCardContainer";
-import { LiveCardContainer } from "./LiveCardContainer";
+import type { PausedErrand } from "./LiveCardContainer";
+import { LiveCardContainer, PausedLiveCardContainer, pausedErrandOf } from "./LiveCardContainer";
 import { RatingContainer, ResultBubbleContainer } from "./ResultBubbleContainer";
 
 type Row = { key: string; node: ReactNode };
@@ -26,6 +28,7 @@ export function ChatThreadContainer() {
   const me = useMe();
   const chat = useChatItems();
   const send = useSendMessage();
+  const online = useOnline();
   const user = me.data?.user;
   const state = chat.state;
   if (!user?.yongiName || !state) return null;
@@ -33,7 +36,7 @@ export function ChatThreadContainer() {
   const yongiName = user.yongiName;
   const rows = isEmpty(state)
     ? emptyRows(fill(home.greetingTemplate, { name: user.displayName }), yongiName, (text) => void send(text))
-    : threadRows(state, yongiName);
+    : threadRows(state, yongiName, online ? undefined : pausedErrandOf(state));
 
   return <MessageList items={rows} keyOf={(row) => row.key} renderItem={(row) => row.node} />;
 }
@@ -52,15 +55,29 @@ function emptyRows(greeting: string, yongiName: string, onPrompt: (text: string)
   return rows.reverse();
 }
 
-function threadRows(state: ChatState, yongiName: string): Row[] {
+/**
+ * `paused`가 있으면(끊김, 진행 중 심부름) 그 심부름의 진행 카드 자리를 멈춤 카드로 바꾸고(버튼이 있는 진행 카드는 그대로), 진행 카드가 없으면 맨 아래에 붙인다
+ * (같은 심부름은 그 자리에서 바뀐다, offline.md 보드). 다시 이어지면 서버가 준 카드로 돌아간다.
+ */
+function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand): Row[] {
   const rows: Row[] = [];
+  let pausedPlaced = false;
   for (const item of state.items) {
     if (item.kind === "user") rows.push({ key: item.key, node: <MyBubble text={item.text} {...(item.interjected === true ? { footnote: fill(callInterject.interjectedTemplate, { name: yongiName }) } : {})} /> });
-    else {
+    else if (paused !== undefined && item.event.type === "live_card" && item.event.live.errandId === paused.errandId) {
+      pausedPlaced = true; // 같은 심부름은 진행 카드 하나만 보인다 (두 장이 되지 않게 붙이지 않는다)
+      // 버튼, 넘기기 띠, 중고 거래, 끼어들기가 있는 진행 카드는 그대로 둔다 (끊기면 그 버튼이 비활성으로 보이고, 이어질 때 이어 쓴다)
+      const live = item.event.live;
+      const interactive = (live.actions?.length ?? 0) > 0 || live.handoff !== undefined || live.market !== undefined || live.interject !== undefined;
+      // DR-51: 버튼이 있는 진행 카드의 끊김 모양은 시안 대기
+      if (interactive) rows.push({ key: item.key, node: <LiveCardContainer live={live} /> });
+      else rows.push({ key: item.key, node: <PausedLiveCardContainer paused={paused} /> });
+    } else {
       const node = eventNode(item.key, item.event, yongiName);
       if (node) rows.push({ key: item.key, node });
     }
   }
+  if (paused !== undefined && !pausedPlaced) rows.push({ key: "paused:" + paused.errandId, node: <PausedLiveCardContainer paused={paused} /> });
   if (state.draft !== "") rows.push({ key: "draft", node: <Bubble from="yongi" text={state.draft} speakerLabel={yongiName} /> });
   return rows.reverse();
 }

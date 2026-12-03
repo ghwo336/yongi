@@ -15,6 +15,7 @@ import { home } from "./Home";
 import { login } from "./Login";
 import { notify } from "./Notify";
 import { offline } from "./Offline";
+import { offlinePaid } from "./OfflinePaid";
 import { me, speciesScreen } from "./Me";
 import { serviceDisconnect, services } from "./Services";
 import { deleteAccount } from "./DeleteAccount";
@@ -38,7 +39,7 @@ function strings(value: unknown): string[] {
 
 describe("copy", () => {
   it("글에 em dash, en dash가 없다 (CLAUDE.md 1)", () => {
-    for (const text of strings([common, home, login, notify, pick, start, verify, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, refundReceipt, offline, call, callInterject, refundHandoff, deleteAccount, alerts, alertsOff, services, serviceDisconnect, me, speciesScreen, perms, permsEmpty, paused, pausedHalf, topUp, wallet])) {
+    for (const text of strings([common, home, login, notify, pick, start, verify, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, refundReceipt, offline, offlinePaid, call, callInterject, refundHandoff, deleteAccount, alerts, alertsOff, services, serviceDisconnect, me, speciesScreen, perms, permsEmpty, paused, pausedHalf, topUp, wallet])) {
       expect(text).not.toContain(EM);
       expect(text).not.toContain(EN);
     }

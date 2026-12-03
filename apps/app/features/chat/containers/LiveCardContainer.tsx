@@ -1,9 +1,12 @@
-import type { CardAction, LiveCardView } from "@yongi/shared";
+import { PRE_MONEY_STATUSES } from "@yongi/shared";
+import type { CardAction, ErrandStatus, LiveCardView } from "@yongi/shared";
 import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, Panel, PeerMessage, PillButton, TextButton, TranscriptBubble } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { call } from "../../../copy/Call";
+import { offline } from "../../../copy/Offline";
+import { offlinePaid } from "../../../copy/OfflinePaid";
 import { market as marketCopy } from "../../../copy/Market";
 import { refundHandoff } from "../../../copy/RefundHandoff";
 import { useAnnounceWhenShown } from "../../../lib/announce";
@@ -12,9 +15,11 @@ import { fill } from "../../../lib/fill";
 import { useDeal } from "../../market/hooks/use-market";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
+import { useAnyWindowOpened, useWindowOpened } from "../../sign/sign-record";
 import { callsServer, useCardAction } from "../hooks/use-card-action";
 import { useChatState } from "../hooks/use-chat-state";
-import { cardLife, emptyChatState } from "../store/chat-state";
+import { cardLife, emptyChatState, errandIdOf } from "../store/chat-state";
+import type { ChatState } from "../store/chat-state";
 
 /** 카드 안 자막은 마지막 4줄만 (calls.md, 시안 줄 수). 전체는 상세 */
 const TRANSCRIPT_LINES = 4;
@@ -145,3 +150,80 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
 
 // DR-34: 임시. 카드와 그 아래 띠, 안내 줄을 한 행으로 묶는 틀 (시안 목록 간격 10).
 const styles = StyleSheet.create({ column: { gap: GAP } });
+
+/** 끊김 멈춤 카드가 다루는 "진행 중" 상태: 결제 전 넷과 하는 중, 바깥을 기다리는 중. 끝난 것(done, failed, cancelled)과 막힘(blocked)은 아니다 (추론: 문서가 "진행 중 심부름"만 말한다). */
+const IN_PROGRESS: ReadonlySet<ErrandStatus> = new Set<ErrandStatus>([...PRE_MONEY_STATUSES, "running", "waiting_external"]);
+
+/**
+ * 끊겼을 때 멈춤 카드를 그릴 심부름: 대화에서 심부름 id를 가진 가장 마지막 사건으로 정한다. 서버가 `errand` 사건을 거의 보내지 않아서
+ * 실제로 받는 카드 사건으로 읽는다 (추론, 안전한 쪽으로 틀린다):
+ * - `errand`: 그 상태 (진행 중이 아니면 없음)
+ * - `confirm_card`: 아직 누르지 않은 살아 있는 결제, 전화, 용이끼리, 확인 카드는 결제 전(`awaiting_confirm`). 한도, 취소 카드, 누른 카드(서명 중일 수 있다), 지난 카드는 모른다 = `running`(서명 이후 글)
+ * - `live_card`: 끝(`done`)이면 없음, 그 밖은 `running`
+ * - `blocked`, `result`, `rating`: 끝났거나 막혔다 = 없음
+ * `say`와 내 말은 건너뛴다. 결제 전이어도 서명 창 기록이 있으면 서명 이후 글이 된다 (`PausedLiveCardContainer`).
+ */
+export type PausedErrand = {
+  errandId: string;
+  status: ErrandStatus;
+  /** 다른 심부름 중 아직 안 끝난 것: 진행 카드, 진행 중 errand 사건이 있는 것 */
+  otherRunning: boolean;
+  /** 다른 심부름 중 아직 살아 있는 확인 카드만 있는 것 (서명 창 기록이 있으면 안 끝난 것으로 센다) */
+  otherPending: string[];
+};
+
+export function pausedErrandOf(state: ChatState): PausedErrand | undefined {
+  const target = targetOf(state);
+  if (target === undefined) return undefined;
+  const last = new Map<string, "running" | "pending" | "finished">();
+  for (const item of state.items) {
+    if (item.kind === "user") continue;
+    const event = item.event;
+    if (event.type === "errand") last.set(event.errand.id, IN_PROGRESS.has(event.errand.status) ? (PRE_MONEY_STATUSES as readonly ErrandStatus[]).includes(event.errand.status) ? "pending" : "running" : "finished");
+    else if (event.type === "live_card") last.set(event.live.errandId, event.live.state === "done" ? "finished" : "running");
+    else if (event.type === "confirm_card") last.set(event.card.errandId, cardLife(state, item.key).life === "live" && ["pay", "call", "peer", "none"].includes(event.card.action) ? "pending" : "running");
+    else if (event.type === "blocked" || event.type === "result" || event.type === "rating") last.set(errandIdOf(event) ?? "", "finished");
+  }
+  const others = [...last].filter(([id]) => id !== target.errandId && id !== "");
+  return { ...target, otherRunning: others.some(([, kind]) => kind === "running"), otherPending: others.filter(([, kind]) => kind === "pending").map(([id]) => id) };
+}
+
+function targetOf(state: ChatState): { errandId: string; status: ErrandStatus } | undefined {
+  for (let i = state.items.length - 1; i >= 0; i -= 1) {
+    const item = state.items[i];
+    if (item === undefined || item.kind === "user") continue;
+    const event = item.event;
+    switch (event.type) {
+      case "errand":
+        return IN_PROGRESS.has(event.errand.status) ? { errandId: event.errand.id, status: event.errand.status } : undefined;
+      case "confirm_card": {
+        const { life } = cardLife(state, item.key);
+        const preMoney = life === "live" && ["pay", "call", "peer", "none"].includes(event.card.action);
+        return { errandId: event.card.errandId, status: preMoney ? "awaiting_confirm" : "running" };
+      }
+      case "live_card":
+        return event.live.state === "done" ? undefined : { errandId: event.live.errandId, status: "running" };
+      case "blocked":
+      case "result":
+      case "rating":
+        return undefined;
+      default:
+        continue;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 끊김 멈춤 카드 (offline.md, offline-paid.md): 끊긴 동안 서버가 글을 줄 수 없어 앱이 시안 글로 그린다 (`state: paused`, 누르는 곳 없음).
+ * 결제 전(`PRE_MONEY_STATUSES`)이고 그 심부름으로 서명 창을 연 적이 없을 때만 "돈은 아직 안 나갔어요" (Offline).
+ * 그 밖(서명 창을 연 뒤, 결제 뒤, 기록을 못 읽음)은 "결과는 다시 연결되면 알려 드릴게요" (OfflinePaid).
+ */
+export function PausedLiveCardContainer({ paused }: { paused: PausedErrand }) {
+  const opened = useWindowOpened(paused.errandId);
+  // 다른 심부름이 안 끝났으면(하는 중, 서명 창을 연 확인 카드) 지금 돈이 나가는 중일 수 있어 "안 나갔어요"라고 말하지 않는다
+  const otherOpened = useAnyWindowOpened(paused.otherPending);
+  const preMoney = (PRE_MONEY_STATUSES as readonly ErrandStatus[]).includes(paused.status) && !opened && !paused.otherRunning && !otherOpened;
+  const copy = preMoney ? { title: offline.pausedTitle, sub: offline.pausedSub } : { title: offlinePaid.pausedTitle, sub: offlinePaid.pausedSub };
+  return <LiveCard state="paused" icon="errands" title={copy.title} sub={copy.sub} />;
+}

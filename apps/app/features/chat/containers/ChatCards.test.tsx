@@ -7,7 +7,10 @@ import { renderChatHarness, item } from "../../../testing/chat";
 import { emitRemove, mockRouter, pressAndroidBack, resetRouter } from "../../../testing/router";
 import { useOnlineStore } from "../../net/use-online";
 import { SignContainer } from "../../sign/containers/SignContainer";
+import { SIGN_RECORD_KEY, loadSignRecord, resetSignRecord, wasWindowOpened } from "../../sign/sign-record";
+import type { SecureStorage } from "../../../lib/session";
 import { useSignStore } from "../../sign/sign-store";
+import { memoryStorage } from "../../../testing/render";
 import { useResultHaptics } from "../hooks/use-result-haptics";
 import { ChatThreadContainer } from "./ChatThreadContainer";
 
@@ -72,6 +75,7 @@ function Screen() {
 
 beforeEach(() => {
   resetRouter();
+  resetSignRecord(memoryStorage());
   useSignStore.setState({ current: undefined });
   useOnlineStore.setState({ online: true });
 });
@@ -85,6 +89,12 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
     for (const text of ["김밥 2줄", "7,000원", "어묵", "합계", "9,500원", "주문 서비스 권한 안이에요"]) expect(screen.getByText(text)).toBeTruthy();
     expect(screen.getByRole("button", { name: "다녀와" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "바꿀래" })).toBeTruthy();
+  });
+
+  it("새로 읽은 기록이 비어 있으면 그 심부름은 서명 창을 연 적 없음", async () => {
+    resetSignRecord(memoryStorage());
+    await loadSignRecord();
+    expect(wasWindowOpened("e1")).toBe(false);
   });
 
   it("다녀와 → 확인 → 서명 창 → complete → 카드는 씀, 진행 카드와 다녀옴 말풍선과 영수증 링크 (자동 재시도 없음)", async () => {
@@ -101,6 +111,8 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
     await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(1));
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/errands/e1/confirm")?.body).toEqual({ consentToken: "tok1" });
     expect(app.pouchi.calls.sign).toEqual([{ requestId: "req-1", title: "점심" }]);
+    // 서명 창을 연 심부름 기록 (끊김 멈춤 카드의 근거)
+    expect(wasWindowOpened("e1")).toBe(true);
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/errands/e1/confirm/complete")?.body).toEqual({ result: { resultHandle: "mock-result:req-1" } });
     expect(app.haptics.impactLight).toHaveBeenCalledTimes(1);
     // 서명이 끝나면 sign 화면은 스스로 닫히고 카드는 씀(누른 글)
@@ -208,6 +220,75 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
     await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
     await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(1));
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/errands/e1/confirm/complete")?.body).toEqual({ result: {} });
+  });
+
+  describe("서명 창을 연 기록과 창 열기 (SignContainer)", () => {
+    const failingWrite = (): SecureStorage & { data: Record<string, string> } => {
+      const base = memoryStorage();
+      return { ...base, data: {}, setItemAsync: async () => Promise.reject(new Error("full")) };
+    };
+    async function openSign() {
+      const view = await renderChatHarness(<Screen />, { history: history(payCard), handlers: { "POST /api/errands/e1/confirm": { body: signStep("req-1") } } });
+      await waitFor(() => expect(screen.getByRole("button", { name: "다녀와" })).toBeTruthy());
+      mockRouter.back.mockClear();
+      return view;
+    }
+
+    it("기록 저장이 실패하면 파우치 창을 열지 않고 글 없이 닫는다 (다시 켜도 거짓 안내가 없다)", async () => {
+      const storage = failingWrite();
+      resetSignRecord(storage);
+      const { app } = await openSign();
+      await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
+      await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+      expect(app.pouchi.calls.sign).toEqual([]); // 창이 열린 적 없다
+      expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(0);
+      // 앱을 다시 켠다: 기록에는 없지만 창이 열린 적도 없으므로 "연 적 없음"이 맞다
+      resetSignRecord(storage);
+      await loadSignRecord();
+      expect(wasWindowOpened("e1")).toBe(false);
+      expect(app.pouchi.calls.sign).toEqual([]);
+      // 카드는 살아 있다 (같은 키로 다시 누를 수 있다)
+      expect(screen.getByRole("button", { name: "다녀와" })).not.toBeDisabled();
+    });
+
+    it("기록을 남기는 동안 뒤로를 누르면 기록이 끝나도 창을 열지 않는다", async () => {
+      let release: () => void = () => undefined;
+      let writing = false;
+      const base = memoryStorage();
+      resetSignRecord({
+        ...base,
+        setItemAsync: (key, value) =>
+          new Promise<void>((resolve) => {
+            writing = true;
+            release = () => void base.setItemAsync(key, value).then(resolve);
+          }),
+      });
+      const { app } = await openSign();
+      await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
+      await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/sign"));
+      await waitFor(() => expect(writing).toBe(true));
+      await act(async () => void emitRemove("GO_BACK")); // 서명 취소로 닫힘
+      await act(async () => release());
+      await act(async () => undefined);
+      expect(app.pouchi.calls.sign).toEqual([]);
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    });
+
+    it("기록은 파우치 창을 열기 전에 남는다 (순서)", async () => {
+      const base = memoryStorage();
+      const order: string[] = [];
+      resetSignRecord({ ...base, setItemAsync: async (key, value) => { order.push("saved"); await base.setItemAsync(key, value); } });
+      const { app } = await openSign();
+      const original = app.pouchi.openSignRequest.bind(app.pouchi);
+      app.pouchi.openSignRequest = jest.fn(async (input) => {
+        order.push("open");
+        return original(input);
+      });
+      await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
+      await waitFor(() => expect(order).toContain("open"));
+      expect(order).toEqual(["saved", "open"]);
+      expect(JSON.parse((await base.getItemAsync(SIGN_RECORD_KEY)) ?? "[]")).toEqual(["e1"]);
+    });
   });
 
   describe("서명 화면이 닫히는 길 (스스로, 쓸기, 안드로이드 뒤로, 끝난 뒤)", () => {
@@ -500,12 +581,12 @@ describe("막힘 카드 (Blocked, BlockedMore, BlockedMore2, NoFunds)", () => {
     expect(app.haptics.impactLight).toHaveBeenCalledTimes(1);
   });
 
-  it("본인 인증 안 됨: verify-identity 화면이 아직 없어 열지 않는다", async () => {
+  it("본인 인증 안 됨: verify-identity를 쌓아 연다 (카드는 그대로)", async () => {
     const kyc = blockedCard({ say: "본인 인증을 해야 돈을 쓸 수 있어용.", primary: { label: "인증하러 가기", action: { do: "open", to: "verify-identity" } }, secondary: { label: "나중에", action: { do: "decline" } } });
     await renderChatHarness(<Screen />, { history: [item("e1", { type: "blocked", errandId: "e1", code: "CHAIN_KYC", card: kyc })] });
     await waitFor(() => expect(screen.getByRole("button", { name: "인증하러 가기" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "인증하러 가기" }));
-    expect(mockRouter.push).not.toHaveBeenCalled();
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/verify-identity" });
     expect(screen.getByRole("button", { name: "인증하러 가기" })).not.toBeDisabled();
   });
 

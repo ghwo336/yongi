@@ -22,8 +22,8 @@ function setup() {
   return app;
 }
 
-async function renderVerify(app = setup()) {
-  const view = await renderWithApp(<VerifyContainer />, app, { me: meReply() });
+async function renderVerify(app = setup(), stacked = false) {
+  const view = await renderWithApp(<VerifyContainer stacked={stacked} />, app, { me: meReply() });
   return { app, ...view };
 }
 
@@ -120,5 +120,71 @@ describe("VerifyContainer", () => {
     await act(async () => undefined);
     expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
     expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  describe("쌓이는 verify-identity (stacked)", () => {
+    it("나중에 버튼이 없고 시안 글은 그대로", async () => {
+      await renderVerify(setup(), true);
+      expect(screen.getByText("본인 인증을 해 주세요")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "카카오로 인증하기" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "나중에" })).toBeNull();
+    });
+
+    it("인증이 끝나면 다음 단계가 아니라 router.back()", async () => {
+      const { app, queryClient } = await renderVerify(setup(), true);
+      await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+      await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+      expect(app.mockApi.count("POST /api/identity/complete")).toBe(1);
+      expect(queryClient.getQueryData<ReturnType<typeof meReply>>(meKey)?.identity.verified).toBe(true);
+      expect(mockRouter.push).not.toHaveBeenCalled();
+      expect(mockRouter.replace).not.toHaveBeenCalled();
+    });
+
+    it("start 응답이 오기 전에 뒤로 나갔으면 늦게 와도 인증 창을 열지 않고 back을 다시 부르지 않는다", async () => {
+      const { app } = await renderVerify(setup(), true);
+      let release: () => void = () => undefined;
+      app.mockApi.on("POST /api/identity/start", () => new Promise((resolve) => (release = () => resolve({ body: { url: "u" } }))));
+      await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+      await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+      await act(async () => release());
+      await act(async () => undefined);
+      expect(app.identity.open).not.toHaveBeenCalled();
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    });
+
+    it("인증 창에 다녀오는 동안 뒤로 나갔으면 complete 뒤 back을 다시 부르지 않는다", async () => {
+      const { app } = await renderVerify(setup(), true);
+      let finish: (value: Record<string, string> | null) => void = () => undefined;
+      app.identity.open.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+      await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+      await waitFor(() => expect(app.identity.open).toHaveBeenCalled());
+      await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
+      await act(async () => finish({ code: "ok" }));
+      await act(async () => undefined);
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    });
+
+    it("뒤로(머리, 안드로이드, 쓸기)는 로그아웃 없이 router.back() 한 번", async () => {
+      const { app } = await renderVerify(setup(), true);
+      await act(async () => pressAndroidBack());
+      expect(emitRemove("POP").blocked).toBe(false); // 쓸기, 안드로이드 뒤로는 막지 않는다 (기본 동작)
+      await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
+      await fireEvent.press(screen.getByRole("button", { name: "뒤로" })); // 두 번 눌러도 한 번
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+      expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
+      expect(app.pouchi.calls.logout).toBe(0);
+    });
+
+    it("인증 진행 중이어도 뒤로 갈 수 있다 (로그아웃 없음)", async () => {
+      const { app } = await renderVerify(setup(), true);
+      let release: () => void = () => undefined;
+      app.mockApi.on("POST /api/identity/start", () => new Promise((resolve) => (release = () => resolve({ body: { url: "u" } }))));
+      await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+      await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+      expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
+      await act(async () => release());
+    });
   });
 });
