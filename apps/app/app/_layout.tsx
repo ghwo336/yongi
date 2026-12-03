@@ -53,7 +53,8 @@ export default function RootLayout() {
         <AppRoot services={services} queryClient={queryClient}>
           <StatusBar style="dark" />
           <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="sign" options={{ presentation: "fullScreenModal", gestureEnabled: false }} />
+            {/* Y-27: iOS 쓸기로 닫을 수 있다. 쓸어 닫음은 SignContainer의 useBackAction이 받아 취소 버튼, 안드로이드 뒤로와 같이 처리한다 */}
+            <Stack.Screen name="sign" options={{ presentation: "fullScreenModal", gestureEnabled: true }} />
             <Stack.Screen name="grant/[serviceId]" options={{ presentation: "formSheet" }} />
             <Stack.Screen name="errands/[id]/cancel" options={{ presentation: "formSheet" }} />
             <Stack.Screen name="market/dispute/[id]" options={{ presentation: "formSheet" }} />
