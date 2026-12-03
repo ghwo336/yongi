@@ -230,10 +230,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     }
     case "signDone": {
       const key = state.busy?.errandId === action.errandId ? state.busy.key : pressedCardKey(state, action.errandId);
-      const signCancelled = { ...state.signCancelled };
-      delete signCancelled[action.errandId]; // 취소로 나갔다가 승인이 늦게 닿았다: 취소 줄은 쓰지 않는다
-      const ended = key === undefined ? state : endPress(state, key, "used");
-      return releaseBusy({ ...ended, signCancelled });
+      return releaseBusy(key === undefined ? state : endPress(state, key, "used"));
     }
     case "draftToken":
       return { ...state, draft: state.draft + action.text };

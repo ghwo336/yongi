@@ -320,24 +320,24 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
       expect(mockRouter.back).toHaveBeenCalledTimes(1);
     });
 
-    it("창이 떠 있을 때 쓸기: 서명 취소 한 줄, 한 번만 닫는다", async () => {
+    it("창이 떠 있을 때 쓸기: 취소 줄 없이 한 번만 닫고 카드는 눌린 채 둔다 (결과를 모른다)", async () => {
       const { app } = await openSign();
       app.pouchi.openSignRequest = jest.fn(() => new Promise(() => undefined));
       await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
       await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/sign"));
       await act(async () => void emitRemove("GO_BACK"));
-      await waitFor(() => expect(screen.getByText(CANCEL_LINE)).toBeTruthy());
-      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+      expect(screen.queryByText(CANCEL_LINE)).toBeNull();
     });
 
-    it("창이 떠 있을 때 안드로이드 뒤로: 서명 취소 한 줄, 한 번만 닫는다", async () => {
+    it("창이 떠 있을 때 안드로이드 뒤로: 취소 줄 없이 한 번만 닫고 카드는 눌린 채 둔다 (결과를 모른다)", async () => {
       const { app } = await openSign();
       app.pouchi.openSignRequest = jest.fn(() => new Promise(() => undefined));
       await fireEvent.press(screen.getByRole("button", { name: "다녀와" }));
       await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/sign"));
       await act(async () => pressAndroidBack());
-      await waitFor(() => expect(screen.getByText(CANCEL_LINE)).toBeTruthy());
-      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+      expect(screen.queryByText(CANCEL_LINE)).toBeNull();
     });
 
     it("응답을 못 받아 쥔 결과는 이어지면 같은 키로 다시 묻고, 닫는다 (끊김 뒤 이어짐)", async () => {
