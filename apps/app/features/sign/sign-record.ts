@@ -60,21 +60,50 @@ export function loadSignRecord(): Promise<void> {
   return loading;
 }
 
-/** 서명 창을 열기 직전에 남긴다. 저장이 실패해도 이번 실행 동안은 메모리에 있다. */
-export async function markWindowOpened(errandId: string): Promise<void> {
-  const current = useSignRecord.getState().opened;
-  if (!current.includes(errandId)) useSignRecord.setState({ opened: [...current, errandId].slice(-SIGN_RECORD_MAX) });
-  await loadSignRecord();
-  const merged = useSignRecord.getState().opened;
-  if (!merged.includes(errandId)) useSignRecord.setState({ opened: [...merged, errandId].slice(-SIGN_RECORD_MAX) });
-  writes = writes.then(async () => {
-    try {
-      await storage.setItemAsync(SIGN_RECORD_KEY, JSON.stringify(useSignRecord.getState().opened));
-    } catch {
-      // 저장 실패: 다음에 못 읽으면 lost로 안전한 쪽
-    }
+/** 읽기와 쓰기에 주는 시간. 넘기면 실패로 본다 (서명 창을 열지 않는다) */
+export const SIGN_RECORD_TIMEOUT_MS = 3000;
+
+const withTimeout = <T,>(work: Promise<T>, fallback: T): Promise<T> =>
+  new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), SIGN_RECORD_TIMEOUT_MS);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
   });
-  await writes;
+
+/**
+ * 서명 창을 열기 직전에 남긴다. 기기에 남겼으면 true. 남기지 못했으면(저장 실패, 시간 초과) false: 부른 쪽은 창을 열면 안 된다
+ * (앱이 다시 켜졌을 때 기록에 없어 "돈은 아직 안 나갔어요"라고 잘못 말하게 되기 때문). 다시 눌러서 다시 시도한다.
+ * 같은 심부름을 다시 남기면 가장 최근 자리로 옮긴다. 기록을 못 읽은 상태(lost)에서는 덮어쓰지 않는다 (남은 기록을 깨뜨리지 않는다).
+ * 읽을 수 없으면 어차피 모두 "연 적 있음"이라 안전하므로 true.
+ */
+export function markWindowOpened(errandId: string): Promise<boolean> {
+  const put = (): void => {
+    const rest = useSignRecord.getState().opened.filter((id) => id !== errandId);
+    useSignRecord.setState({ opened: [...rest, errandId].slice(-SIGN_RECORD_MAX) });
+  };
+  put();
+  return withTimeout(
+    (async () => {
+      await loadSignRecord();
+      put(); // 읽는 동안 합쳐진 기록 안에서도 가장 최근으로
+      if (useSignRecord.getState().status === "lost") return true;
+      const task = writes.then(async () => {
+        await storage.setItemAsync(SIGN_RECORD_KEY, JSON.stringify(useSignRecord.getState().opened));
+      });
+      writes = task.catch(() => undefined);
+      await task;
+      return true;
+    })(),
+    false,
+  );
 }
 
 /** 이 심부름으로 서명 창을 연 적이 있나. 읽기 전, 읽기 실패는 참 (안전한 쪽). 읽기 API (순수). */

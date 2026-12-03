@@ -113,7 +113,19 @@ export function SignContainer() {
       if (sign.mode !== "request" || Date.now() >= sign.expiresAtMs) return close(c, "aborted");
       windowOpen.current = true;
       // 서명 창을 연 심부름 기록 (끊김 카드가 "돈은 아직 안 나갔어요"를 가르는 근거). 창을 열기 전에 남긴다
-      if (c.complete.kind === "errand") await markWindowOpened(c.complete.errandId);
+      // 남기지 못하면(저장 실패, 시간 초과) 창을 열지 않는다: 다시 켠 뒤 "돈은 아직 안 나갔어요"라고 잘못 말하지 않게 (글 없이 닫는다)
+      if (c.complete.kind === "errand") {
+        const saved = await markWindowOpened(c.complete.errandId);
+        if (gone.current) {
+          // 기록을 남기는 동안 뒤로를 눌러 이미 닫혔다: 창을 열지 않는다
+          windowOpen.current = false;
+          return;
+        }
+        if (!saved) {
+          windowOpen.current = false;
+          return close(c, "aborted");
+        }
+      }
       let result: SignResult = {};
       try {
         const outcome = await pouchi.openSignRequest({ requestId: sign.requestId, title: sign.title });
