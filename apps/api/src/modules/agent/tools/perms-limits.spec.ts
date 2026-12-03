@@ -7,7 +7,7 @@ import { permsLimitsSource } from "./perms-limits";
 const perm = (over: object = {}) => ({
   serviceId: "order-mock",
   name: "주문 서비스",
-  icon: "order",
+  icon: "order" as const,
   enabled: true,
   perTxCap: wonToAokrw(30_000n).toString(),
   periodLimit: wonToAokrw(100_000n).toString(),
