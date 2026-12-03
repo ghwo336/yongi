@@ -10,7 +10,9 @@
     "dev": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.pouchi --env-file-if-exists=.env.escrow src/main.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate-cli.ts",
-    "pouchi:fetch-sdk": "node ../../vendor/pouchi/fetch-sdk.mjs"
+    "pouchi:fetch-sdk": "node ../../vendor/pouchi/fetch-sdk.mjs",
+    "db:seed": "tsx --env-file-if-exists=.env src/db/seed-cli.ts",
+    "llm:bench": "tsx --env-file-if-exists=.env src/modules/agent/bench/llm-bench-cli.ts"
   },
   "devDependencies": {
     "@nestjs/testing": "^12.6.3",
