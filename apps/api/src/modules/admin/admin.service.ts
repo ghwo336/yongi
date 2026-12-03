@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import type { AdminNumber } from "@yongi/shared";
+import type { AdminNumber, MockServiceId, MockSwitches } from "@yongi/shared";
 import { uuidv7 } from "../../common/ids";
 import { CallsService } from "../calls/calls.service";
 import { MocksService } from "../mocks/mocks.service";
@@ -11,7 +11,6 @@ const ACTOR = "admin";
 
 /**
  * admin: 운영자: 번호 목록, 목 서비스 스위치. 번호 목록 변경은 모두 audit_log에 남긴다 (번호 원문은 기록에도 넣지 않고 끝 4자리와 이름만).
- * 아직 없는 것: 목 서비스 스위치 경로.
  */
 @Injectable()
 export class AdminService {
@@ -68,5 +67,12 @@ export class AdminService {
     const updated = await this.calls.patchNumber(id, patch);
     await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "number.patch", target: id, detailJson: { ...patch } });
     return updated;
+  }
+
+  /** 목 서비스 스위치 바꾸기 (일부만 줘도 된다, 다음 요청부터 적용). 바꾼 칸을 audit_log에 남긴다. */
+  async setMockSwitches(serviceId: MockServiceId, patch: Partial<MockSwitches>): Promise<MockSwitches> {
+    const switches = await this.mocks.setSwitches(serviceId, patch);
+    await this.repo.insertAudit({ id: uuidv7(), actor: ACTOR, action: "mock.switches", target: serviceId, detailJson: { ...patch } });
+    return switches;
   }
 }

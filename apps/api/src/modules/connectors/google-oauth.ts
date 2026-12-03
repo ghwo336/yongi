@@ -1,0 +1,73 @@
+/**
+ * 구글 OAuth 토큰 교환과 폐기 (서버만 한다: 클라이언트 시크릿은 서버에만 있다, google-calendar.md).
+ * 포트로 두어 시험은 가짜를 넣는다 (시험에서 구글을 부르지 않는다). 기본 구현만 fetch를 쓴다.
+ */
+export const GOOGLE_OAUTH = "GOOGLE_OAUTH";
+
+export type GoogleTokens = { accessToken: string; refreshToken?: string; expiresInSec: number; scopes: string[] };
+
+/** `rejected`: 구글이 코드를 받아 주지 않았다 (만료, 이미 씀, 검증값 불일치). `unavailable`: 닿지 않았다. */
+export class GoogleOAuthError extends Error {
+  constructor(readonly kind: "rejected" | "unavailable", message: string) {
+    super(message);
+    this.name = "GoogleOAuthError";
+  }
+}
+
+export interface GoogleOAuthPort {
+  exchange(args: { code: string; codeVerifier: string; redirectUri: string; clientId: string; clientSecret: string }): Promise<GoogleTokens>;
+  /** 토큰 폐기. 실패해도 던지지 않고 false (끊기는 이미 사용자 쪽에서 끝났다). */
+  revoke(token: string): Promise<boolean>;
+}
+
+const TOKEN_URL = "https://oauth2.googleapis.com/token";
+const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+const TIMEOUT_MS = 8000;
+
+/** 실제 구글 호출. 자동으로 다시 부르지 않는다. 응답 본문과 토큰은 로그와 오류 글에 넣지 않는다. */
+export class FetchGoogleOAuth implements GoogleOAuthPort {
+  async exchange(args: { code: string; codeVerifier: string; redirectUri: string; clientId: string; clientSecret: string }): Promise<GoogleTokens> {
+    let res: Response;
+    try {
+      res = await fetch(TOKEN_URL, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: args.code,
+          code_verifier: args.codeVerifier,
+          redirect_uri: args.redirectUri,
+          client_id: args.clientId,
+          client_secret: args.clientSecret,
+        }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch {
+      throw new GoogleOAuthError("unavailable", "구글에 닿지 않았다");
+    }
+    if (res.status >= 500 || res.status === 429) throw new GoogleOAuthError("unavailable", "구글이 지금 답하지 못한다");
+    if (!res.ok) throw new GoogleOAuthError("rejected", "구글이 코드를 받아 주지 않았다");
+    const body = (await res.json().catch(() => null)) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; scope?: unknown } | null;
+    if (body === null || typeof body.access_token !== "string" || typeof body.expires_in !== "number") throw new GoogleOAuthError("unavailable", "구글 응답 모양이 다르다");
+    return {
+      accessToken: body.access_token,
+      ...(typeof body.refresh_token === "string" ? { refreshToken: body.refresh_token } : {}),
+      expiresInSec: body.expires_in,
+      scopes: typeof body.scope === "string" ? body.scope.split(" ").filter((s) => s !== "") : [],
+    };
+  }
+
+  async revoke(token: string): Promise<boolean> {
+    try {
+      const res = await fetch(REVOKE_URL, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+}

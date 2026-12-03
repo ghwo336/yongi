@@ -61,4 +61,9 @@ export class ErrandActionsController {
   resume(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.errandsResume) params: { id: string }): Promise<{ next: "new_card"; card: ConfirmCard }> {
     return this.actions.resume(user.userId, params.id);
   }
+
+  @Api(API_ROUTES.errandsRate)
+  async rate(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.errandsRate) params: { id: string }, @RouteBody(API_ROUTES.errandsRate) body: { face: 1 | 2 | 3 }): Promise<void> {
+    await this.actions.rate(user.userId, params.id, body.face);
+  }
 }
