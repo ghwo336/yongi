@@ -140,20 +140,50 @@ describe("VerifyContainer", () => {
       expect(mockRouter.replace).not.toHaveBeenCalled();
     });
 
-    it("뒤로(머리, 안드로이드, 쓸기)는 로그아웃 없이 router.back(), 진행 중이어도 간다", async () => {
+    it("start 응답이 오기 전에 뒤로 나갔으면 늦게 와도 인증 창을 열지 않고 back을 다시 부르지 않는다", async () => {
       const { app } = await renderVerify(setup(), true);
-      await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
-      expect(mockRouter.back).toHaveBeenCalledTimes(1);
-      await act(async () => pressAndroidBack());
-      expect(mockRouter.back).toHaveBeenCalledTimes(1); // 안드로이드 뒤로는 기본 동작(막지 않음)
-      expect(emitRemove("POP").blocked).toBe(false); // 쓸기도 막지 않는다
       let release: () => void = () => undefined;
       app.mockApi.on("POST /api/identity/start", () => new Promise((resolve) => (release = () => resolve({ body: { url: "u" } }))));
       await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
       await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
-      expect(mockRouter.back).toHaveBeenCalledTimes(2);
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+      await act(async () => release());
+      await act(async () => undefined);
+      expect(app.identity.open).not.toHaveBeenCalled();
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    });
+
+    it("인증 창에 다녀오는 동안 뒤로 나갔으면 complete 뒤 back을 다시 부르지 않는다", async () => {
+      const { app } = await renderVerify(setup(), true);
+      let finish: (value: Record<string, string> | null) => void = () => undefined;
+      app.identity.open.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+      await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+      await waitFor(() => expect(app.identity.open).toHaveBeenCalled());
+      await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
+      await act(async () => finish({ code: "ok" }));
+      await act(async () => undefined);
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    });
+
+    it("뒤로(머리, 안드로이드, 쓸기)는 로그아웃 없이 router.back() 한 번", async () => {
+      const { app } = await renderVerify(setup(), true);
+      await act(async () => pressAndroidBack());
+      expect(emitRemove("POP").blocked).toBe(false); // 쓸기, 안드로이드 뒤로는 막지 않는다 (기본 동작)
+      await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
+      await fireEvent.press(screen.getByRole("button", { name: "뒤로" })); // 두 번 눌러도 한 번
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
       expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
       expect(app.pouchi.calls.logout).toBe(0);
+    });
+
+    it("인증 진행 중이어도 뒤로 갈 수 있다 (로그아웃 없음)", async () => {
+      const { app } = await renderVerify(setup(), true);
+      let release: () => void = () => undefined;
+      app.mockApi.on("POST /api/identity/start", () => new Promise((resolve) => (release = () => resolve({ body: { url: "u" } }))));
+      await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+      await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+      expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
       await act(async () => release());
     });
   });

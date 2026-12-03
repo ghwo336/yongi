@@ -31,6 +31,8 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
   const logout = useLogout();
   const goNext = useGoNext();
   const [busy, setBusy] = useState<Busy>(null);
+  // 쌓이는 화면에서 뒤로 나갔다: 그 뒤에 늦게 온 응답으로 인증 창을 열거나 router.back()을 다시 부르지 않는다
+  const left = useRef(false);
   // 안드로이드 뒤로, iOS 쓸기, 머리의 뒤로 모두 로그아웃 후 Start (navigation.md). back은 아래에서 정의된다
   const backRef = useRef<() => Promise<void>>(async () => undefined);
   const { release } = useBackAction(() => void backRef.current(), !stacked);
@@ -50,11 +52,15 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
   const verifyNow = () =>
     run("verify", async () => {
       const { url } = await identityStart.mutateAsync();
+      if (left.current) return;
       const result = await identity.open(url);
       if (result === null) return;
       await identityComplete.mutateAsync(result);
       if (stacked) {
-        router.back();
+        if (!left.current) {
+          left.current = true;
+          router.back();
+        }
         return;
       }
       await goNext({ beforeLeave: release });
@@ -65,7 +71,11 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
       await goNext({ beforeLeave: release });
     });
   const back = (): Promise<void> | void => {
-    if (stacked) return router.back();
+    if (stacked) {
+      if (left.current) return;
+      left.current = true;
+      return router.back();
+    }
     return run("logout", async () => {
       await logout.mutateAsync();
       release();

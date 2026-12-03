@@ -56,8 +56,9 @@ describe("나 탭 (Me, MeNew)", () => {
     await renderMe();
     await waitFor(() => expect(screen.getByText("카카오로 됨")).toBeTruthy());
     mockRouter.push.mockClear();
-    const row = screen.queryByRole("button", { name: /본인 인증/ });
-    if (row) await fireEvent.press(row);
+    // 됨이면 줄에 누르는 동작이 없다 (버튼이 아니라 글로만 있다)
+    expect(screen.queryByRole("button", { name: /본인 인증/ })).toBeNull();
+    expect(screen.getByText("본인 인증")).toBeTruthy();
     expect(mockRouter.push).not.toHaveBeenCalled();
   });
 
