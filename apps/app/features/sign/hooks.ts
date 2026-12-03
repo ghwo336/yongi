@@ -1,8 +1,8 @@
-import { API_ROUTES, AppError } from "@yongi/shared";
+import { API_ROUTES } from "@yongi/shared";
 import type { ServiceId, SignResult } from "@yongi/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
-import { hasPendingIdempotencyKey } from "../../lib/idempotency";
+import { forgetIdempotencyKey } from "../../lib/idempotency";
 import { runKeyed } from "../../lib/keyed";
 import { useServices } from "../../lib/services";
 import { resetSendMessageState } from "../chat/hooks/use-send-message";
@@ -31,6 +31,9 @@ export function usePauseComplete() {
   return useCallback(
     async (result: SignResult) => {
       const done = await runKeyed("pause-complete:" + JSON.stringify(result), (key) => api.call(API_ROUTES.permsPauseComplete, { body: { result }, idempotencyKey: key }));
+      // 판정이 끝났다: 멈추기, 깨우기 누름에서 응답을 잃어 남은 키는 옛 일의 것이다
+      forgetIdempotencyKey("pause-prepare:true");
+      forgetIdempotencyKey("pause-prepare:false");
       void queryClient.invalidateQueries({ queryKey: ["perms"] });
       return done;
     },
@@ -49,25 +52,16 @@ export function useDeleteAccountPrepare() {
 /**
  * `DELETE /me { result }` (204). 성공하면 이 기기의 세션 토큰을 지우고 쿼리 캐시를 비운다. 이동(Start로 replace)은 부르는 쪽이 한다.
  * 서버가 오류로 답했으면 아무것도 지우지 않는다. 응답을 네트워크 오류로 못 받으면 같은 키로 한 번만 다시 묻는다.
- * 첫 요청이 서버에 닿아 계정을 지웠다면 서버는 세션을 모두 거두므로, 다시 묻는 요청은 세션 거절(AUTH_REQUIRED)로 돌아온다:
- * 응답을 잃은 뒤(같은 호출 안의 다시 묻기, 또는 사람이 다시 눌러 이어진 같은 키)에 온 이 거절만 첫 요청의 성공으로 읽는다. 그 밖의 거절은 오류다.
+ * 응답을 잃은 뒤 세션 거절(AUTH_REQUIRED)이 오면 지워졌다고 단정하지 않는다: 지우기가 끝나 세션이 거두어진 것인지, 세션이 그냥 끝난 것인지
+ * 구분할 코드가 아직 없다 (제안: scratchpad shared-proposal-server.md). 그래서 실패로 두고(기존 실패 길), 세션 거절 처리(Start로 보내 다시 로그인)가 이어진다.
+ * 계정이 지워졌다면 다시 로그인할 때 알게 된다.
  */
 export function useDeleteAccount() {
   const { api, session } = useServices();
   const queryClient = useQueryClient();
   return useCallback(
     async (result: SignResult) => {
-      const operation = "delete-account:" + JSON.stringify(result);
-      const carried = hasPendingIdempotencyKey(operation); // 앞선 누름이 응답을 못 받고 끝났다
-      let attempts = 0;
-      try {
-        await runKeyed(operation, (key) => {
-          attempts += 1;
-          return api.call(API_ROUTES.meDelete, { body: { result }, idempotencyKey: key });
-        });
-      } catch (error) {
-        if (!((carried || attempts >= 2) && error instanceof AppError && error.code === "AUTH_REQUIRED")) throw error;
-      }
+      await runKeyed("delete-account:" + JSON.stringify(result), (key) => api.call(API_ROUTES.meDelete, { body: { result }, idempotencyKey: key }));
       await session.clear();
       queryClient.clear();
       resetSendMessageState();

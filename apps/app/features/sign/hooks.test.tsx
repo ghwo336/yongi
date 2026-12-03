@@ -3,7 +3,7 @@ import { renderHook } from "@testing-library/react-native";
 import type { ReactNode } from "react";
 import { createTestApp } from "../../testing/render";
 import type { TestApp } from "../../testing/render";
-import { resetIdempotencyKeys } from "../../lib/idempotency";
+import { IDEMPOTENCY_KEY_TTL_MS, hasPendingIdempotencyKey, resetIdempotencyKeys } from "../../lib/idempotency";
 import { createQueryClient, ServicesProvider } from "../../lib/services";
 import { usePausePrepare } from "../errands/hooks/use-errand-actions";
 import { useWakeComplete, useWakePrepare } from "../onboarding/hooks/use-wake";
@@ -125,20 +125,21 @@ describe("계정 지우기", () => {
     expect(seen[1]?.key).toBe(seen[0]?.key);
   });
 
-  it("DELETE /me: 응답을 못 받고 다시 물었더니 세션 거절이면 첫 요청의 성공으로 읽고 세션을 지운다", async () => {
+  it("DELETE /me: 응답을 못 받고 다시 물었더니 세션 거절이면 지워졌다고 단정하지 않는다 (오류로 던지고 세션은 건드리지 않는다)", async () => {
     const app = createTestApp();
     const seen: Seen[] = [];
     app.mockApi.on("DELETE /api/me", ({ headers }) => {
       seen.push({ key: headers["Idempotency-Key"], auth: headers.Authorization });
-      if (seen.length === 1) throw new Error("connection reset"); // 서버는 처리했지만 응답을 잃었다
-      return { status: 401, body: { error: { code: "AUTH_REQUIRED", message: "세션이 없다" } } }; // 세션은 이미 거두어졌다
+      if (seen.length === 1) throw new Error("connection reset");
+      return { status: 401, body: { error: { code: "AUTH_REQUIRED", message: "세션이 없다" } } };
     });
     await app.session.set("tok");
     const result = await hook(app, useDeleteAccount);
-    await result.current({ resultHandle: "h4" });
+    await expect(result.current({ resultHandle: "h4" })).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
     expect(seen).toHaveLength(2);
     expect(seen[1]?.key).toBe(seen[0]?.key);
-    expect(await app.session.get()).toBeNull();
+    expect(app.session.get()).toBe("tok"); // 세션 거절 처리(Start로)는 api 클라이언트의 onAuthRequired가 한다
+    expect(app.onAuthRequired).toHaveBeenCalled();
   });
 
   it("DELETE /me: 첫 요청이 곧바로 세션 거절이면 (응답을 잃은 적 없음) 오류이고 세션을 지우지 않는다", async () => {
@@ -160,20 +161,56 @@ describe("계정 지우기", () => {
     expect(app.mockApi.count("DELETE /api/me")).toBe(1);
     expect(await app.session.get()).toBe("tok");
   });
+});
 
-  it("DELETE /me: 두 번 다 못 받았다가 사람이 다시 눌렀더니 세션 거절이면 앞선 응답 손실의 성공으로 읽는다", async () => {
+describe("남은 키의 수명과 반대 방향", () => {
+  it("응답을 못 받아 남은 키는 10분 안에는 같은 키로 보낸다", async () => {
     const app = createTestApp();
-    let calls = 0;
-    app.mockApi.on("DELETE /api/me", () => {
-      calls += 1;
-      if (calls <= 2) throw new Error("offline");
-      return { status: 401, body: { error: { code: "AUTH_REQUIRED", message: "x" } } };
+    const seen = flaky(app, "POST /api/perms/pause/prepare", { body: STEP }, 2);
+    const result = await hook(app, usePausePrepare);
+    const now = Date.now();
+    const spy = jest.spyOn(Date, "now").mockReturnValue(now);
+    await expect(result.current(true)).rejects.toMatchObject({ name: "ApiNetworkError" }); // 요청 둘이 다 끊겼다
+    spy.mockReturnValue(now + IDEMPOTENCY_KEY_TTL_MS - 1);
+    expect(await result.current(true)).toEqual(STEP);
+    spy.mockRestore();
+    expect(seen).toHaveLength(3);
+    expect(new Set(seen.map((x) => x.key)).size).toBe(1);
+  });
+
+  it("10분이 지나면 남은 키를 버리고 새 키로 보낸다", async () => {
+    const app = createTestApp();
+    const seen = flaky(app, "POST /api/perms/pause/prepare", { body: STEP }, 2);
+    const result = await hook(app, usePausePrepare);
+    const now = Date.now();
+    const spy = jest.spyOn(Date, "now").mockReturnValue(now);
+    await expect(result.current(true)).rejects.toMatchObject({ name: "ApiNetworkError" });
+    spy.mockReturnValue(now + IDEMPOTENCY_KEY_TTL_MS);
+    expect(await result.current(true)).toEqual(STEP);
+    spy.mockRestore();
+    expect(seen).toHaveLength(3);
+    expect(seen[2]?.key).not.toBe(seen[0]?.key);
+  });
+
+  it("깨우기(반대 방향)가 서버에 닿으면 멈추기에서 남은 키를 버린다. 판정이 끝나도 둘 다 버린다", async () => {
+    const app = createTestApp();
+    const seen = flaky(app, "POST /api/perms/pause/prepare", { body: STEP }, 2);
+    const result = await hook(app, usePausePrepare);
+    await expect(result.current(true)).rejects.toMatchObject({ name: "ApiNetworkError" });
+    expect(hasPendingIdempotencyKey("pause-prepare:true")).toBe(true);
+    await result.current(false); // 서버에 닿음
+    expect(hasPendingIdempotencyKey("pause-prepare:true")).toBe(false);
+    await result.current(true);
+    expect(seen[seen.length - 1]?.key).not.toBe(seen[0]?.key); // 새 누름은 새 키
+    // 판정 성공도 두 방향을 모두 비운다
+    app.mockApi.on("POST /api/perms/pause/prepare", () => {
+      throw new Error("offline");
     });
-    await app.session.set("tok");
-    const result = await hook(app, useDeleteAccount);
-    await expect(result.current({ resultHandle: "h5" })).rejects.toMatchObject({ name: "ApiNetworkError" });
-    expect(await app.session.get()).toBe("tok");
-    await result.current({ resultHandle: "h5" });
-    expect(await app.session.get()).toBeNull();
+    await result.current(true).catch(() => undefined);
+    expect(hasPendingIdempotencyKey("pause-prepare:true")).toBe(true);
+    app.mockApi.on("POST /api/perms/pause/complete", { body: PAUSED });
+    const complete = await hook(app, usePauseComplete);
+    await complete.current({});
+    expect(hasPendingIdempotencyKey("pause-prepare:true")).toBe(false);
   });
 });

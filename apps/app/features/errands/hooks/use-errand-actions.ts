@@ -116,7 +116,12 @@ export function usePausePrepare() {
   const { api } = useServices();
   // 응답을 네트워크 오류로 못 받으면 같은 키로 한 번만 다시 묻는다 (서버가 첫 서명 지시를 돌려준다: 새 서명 요청이 아니다)
   return useCallback(
-    (paused: boolean) => runKeyed("pause-prepare:" + String(paused), (key) => api.call(API_ROUTES.permsPausePrepare, { body: { paused }, idempotencyKey: key })),
+    async (paused: boolean) => {
+      const result = await runKeyed("pause-prepare:" + String(paused), (key) => api.call(API_ROUTES.permsPausePrepare, { body: { paused }, idempotencyKey: key }));
+      // 반대 방향 누름이 서버에 닿았으니, 응답을 잃어 남은 반대쪽 키는 옛 일의 것이다: 버린다 (다음 누름은 새 키)
+      forgetIdempotencyKey("pause-prepare:" + String(!paused));
+      return result;
+    },
     [api],
   );
 }
