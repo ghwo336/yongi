@@ -3,6 +3,7 @@ import { API_ROUTES } from "@yongi/shared";
 import type { RequestBody, ResponseBody } from "@yongi/shared";
 import { useCallback } from "react";
 import { forgetIdempotencyKey, idempotencyKeyFor } from "../../../lib/idempotency";
+import { runKeyed } from "../../../lib/keyed";
 import { askAgainOnceOnNetworkError } from "../../../lib/retry";
 import { useServices } from "../../../lib/services";
 
@@ -113,7 +114,11 @@ export function useCancel() {
 /** `POST /perms/pause/prepare { paused: false }` (막힘 카드 "다시 깨우기", 서명은 sign 화면) */
 export function usePausePrepare() {
   const { api } = useServices();
-  return useCallback((paused: boolean) => api.call(API_ROUTES.permsPausePrepare, { body: { paused } }), [api]);
+  // 응답을 네트워크 오류로 못 받으면 같은 키로 한 번만 다시 묻는다 (서버가 첫 서명 지시를 돌려준다: 새 서명 요청이 아니다)
+  return useCallback(
+    (paused: boolean) => runKeyed("pause-prepare:" + String(paused), (key) => api.call(API_ROUTES.permsPausePrepare, { body: { paused }, idempotencyKey: key })),
+    [api],
+  );
 }
 
 /** `POST /errands/:id/cancel/prepare` (취소 시트가 열릴 때 한 번. 응답을 네트워크 오류로 못 받으면 같은 키로 한 번 더). */
