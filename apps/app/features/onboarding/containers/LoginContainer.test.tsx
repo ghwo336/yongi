@@ -3,11 +3,13 @@ import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
 import { createMockPouchi } from "@yongi/pouchi-native/mock";
 import { emitRemove, mockRouter, pressAndroidBack, resetRouter } from "../../../testing/router";
+import { useOnlineStore } from "../../net/use-online";
 import { LoginContainer } from "./LoginContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
 
 beforeEach(resetRouter);
+afterEach(() => useOnlineStore.setState({ online: true }));
 
 function setup(me = meReply()) {
   return createTestApp({
@@ -56,6 +58,17 @@ describe("LoginContainer", () => {
     await act(async () => undefined);
     expect(mockRouter.replace).not.toHaveBeenCalled();
     expect(app.session.get()).toBeNull();
+  });
+
+  it("끊김이면 파우치 다시 열기가 비활성이다", async () => {
+    const app = setup();
+    app.pouchi.queueLogin("cancelled");
+    await renderWithApp(<LoginContainer />, app);
+    await waitFor(() => expect(app.pouchi.calls.login).toBe(1));
+    await act(async () => useOnlineStore.setState({ online: false }));
+    expect(screen.getByRole("button", { name: "파우치 다시 열기" })).toBeDisabled();
+    await fireEvent.press(screen.getByRole("button", { name: "파우치 다시 열기" }));
+    expect(app.pouchi.calls.login).toBe(1);
   });
 
   describe("뒤로 = 로그인 취소 후 Start", () => {

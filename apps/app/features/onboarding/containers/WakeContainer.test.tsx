@@ -2,11 +2,13 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
 import { emitRemove, pressAndroidBack, focus, mockRouter, resetRouter } from "../../../testing/router";
+import { useOnlineStore } from "../../net/use-online";
 import { WakeContainer } from "./WakeContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
 
 beforeEach(resetRouter);
+afterEach(() => useOnlineStore.setState({ online: true }));
 
 const STEPS = ["꽃용이 신분증 만들기", "한 번에 쓸 돈 정하기 (50,000원)", "심부름 길 열기"];
 const baseMe = () => meReply({ verified: true, species: "flower", yongiName: "꽃용이" });
@@ -139,5 +141,30 @@ describe("WakeContainer", () => {
     await fireEvent.press(screen.getByRole("button", { name: "나중에" }));
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/"));
     expect(app.mockApi.requests.find((r) => r.key === "PATCH /api/me")?.body).toEqual({ wakeDeferred: true });
+  });
+
+  it("파우치로 깨우기를 누르면 가볍게 진동한다 (한 번), 나중에는 진동하지 않는다", async () => {
+    const { app } = await renderWake();
+    await fireEvent.press(screen.getByRole("button", { name: "파우치로 깨우기" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/agent/wake/prepare")).toBe(1));
+    expect(app.haptics.impactLight).toHaveBeenCalledTimes(1);
+  });
+
+  it("나중에는 진동하지 않는다", async () => {
+    const { app } = await renderWake();
+    await fireEvent.press(screen.getByRole("button", { name: "나중에" }));
+    await waitFor(() => expect(app.mockApi.count("PATCH /api/me")).toBe(1));
+    expect(app.haptics.impactLight).not.toHaveBeenCalled();
+  });
+
+  it("끊김이면 두 버튼 비활성, 눌러도 서버를 부르지 않는다", async () => {
+    useOnlineStore.setState({ online: false });
+    const { app } = await renderWake();
+    expect(screen.getByRole("button", { name: "파우치로 깨우기" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "나중에" })).toBeDisabled();
+    await fireEvent.press(screen.getByRole("button", { name: "파우치로 깨우기" }));
+    await act(async () => undefined);
+    expect(app.mockApi.count("POST /api/agent/wake/prepare")).toBe(0);
+    expect(app.haptics.impactLight).not.toHaveBeenCalled();
   });
 });

@@ -43,6 +43,7 @@ describe("이의 걸기 시트 (DisputeSheet)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "사진 1" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "이의 걸기" }));
     await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+    expect(app.haptics.impactLight).toHaveBeenCalledTimes(1); // 보내기 성공에 가벼운 진동 하나
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/market/deals/d1/dispute")?.body).toEqual({ reason: "broken", note: "전원이 안 켜져요", photoIds: ["up1"] });
   });
 
@@ -62,6 +63,7 @@ describe("이의 걸기 시트 (DisputeSheet)", () => {
     await fireEvent.press(screen.getByRole("button", { name: "이의 걸기" }));
     await waitFor(() => expect(app.mockApi.count("POST /api/market/deals/d1/dispute")).toBe(1));
     await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+    expect(app.haptics.impactLight).not.toHaveBeenCalled(); // 실패는 진동하지 않는다
   });
 
   it("응답을 못 받고 다시 누르면 같은 키, 내용이 바뀌면 다른 키 (이의 내용에 키가 묶인다)", async () => {

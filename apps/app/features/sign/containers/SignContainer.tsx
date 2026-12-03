@@ -28,7 +28,7 @@ import type { SignCurrent } from "../sign-store";
 export function SignContainer() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { pouchi } = useServices();
+  const { pouchi, haptics } = useServices();
   const me = useMe();
   const online = useOnline();
   const dispatch = useChatDispatch();
@@ -86,7 +86,11 @@ export function SignContainer() {
             useSignStore.getState().replaceStep(response.step);
             return;
           }
-        } else if (c.complete.kind === "perms") await permsComplete(c.complete.serviceId, result);
+        } else if (c.complete.kind === "perms") {
+          const { perm } = await permsComplete(c.complete.serviceId, result);
+          // 체인 스위치가 바뀐 것이 판정됐다 (내 권한 스위치): 선택 진동. 서명 취소나 값이 그대로면 진동 없음 (feedback.md)
+          if (c.complete.enabledBefore !== undefined && perm.enabled !== c.complete.enabledBefore) haptics.selection();
+        }
         else if (c.complete.kind === "deleteAccount") await deleteAccount(result);
         else await pauseComplete(result);
         pendingResult.current = undefined;
@@ -102,7 +106,7 @@ export function SignContainer() {
         if (!gone.current) setBusy(false);
       }
     },
-    [confirmComplete, permsComplete, pauseComplete, deleteAccount, close],
+    [confirmComplete, permsComplete, pauseComplete, deleteAccount, close, haptics],
   );
 
   const openWindow = useCallback(

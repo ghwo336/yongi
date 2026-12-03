@@ -3,11 +3,13 @@ import { meKey } from "../../me/hooks/use-me";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
 import { emitRemove, pressAndroidBack, focus, mockRouter, resetRouter } from "../../../testing/router";
+import { useOnlineStore } from "../../net/use-online";
 import { VerifyContainer } from "./VerifyContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
 
 beforeEach(resetRouter);
+afterEach(() => useOnlineStore.setState({ online: true }));
 
 function setup() {
   const app = createTestApp({
@@ -35,6 +37,16 @@ describe("VerifyContainer", () => {
     expect(screen.getByText("인증했다는 결과만 마루 체인에 남아요")).toBeTruthy();
     expect(screen.getByRole("button", { name: "카카오로 인증하기" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "나중에" })).toBeTruthy();
+  });
+
+  it("끊김이면 인증하기와 나중에 비활성, 눌러도 서버를 부르지 않는다", async () => {
+    useOnlineStore.setState({ online: false });
+    const { app } = await renderVerify();
+    expect(screen.getByRole("button", { name: "카카오로 인증하기" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "나중에" })).toBeDisabled();
+    await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+    await act(async () => undefined);
+    expect(app.mockApi.count("POST /api/identity/start")).toBe(0);
   });
 
   it("카카오로 인증하기: start, 인증 창, complete 뒤 다음 단계(Pick)로", async () => {

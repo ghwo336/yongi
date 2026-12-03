@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { useEffect, useRef } from "react";
 import { login } from "../../../copy/Login";
 import { useMe } from "../../me/hooks/use-me";
+import { useOnline } from "../../net/use-online";
 import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
 import { useLogin, useLogout } from "../hooks/use-session";
@@ -25,6 +26,7 @@ export function LoginContainer() {
   const opening = useRef(false);
   // 뒤로 나갔다: 그 뒤에 늦게 온 결과로 이동하거나 파우치 창을 다시 열지 않는다
   const left = useRef(false);
+  const online = useOnline();
   const { release } = useBackAction(() => cancel());
 
   const cancel = (): void => {
@@ -64,7 +66,7 @@ export function LoginContainer() {
   }, []);
 
   return (
-    <OnboardingFrame centered gap={24} bottom={<TextButton tone="muted" label={login.retry} onPress={() => void open()} />}>
+    <OnboardingFrame centered gap={24} bottom={<TextButton tone="muted" label={login.retry} disabled={!online} onPress={() => void open()} />}>
       <SignWait species="flower" title={login.title} desc={login.desc} />
     </OnboardingFrame>
   );

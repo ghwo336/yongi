@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { ME } from "../../../testing/chat";
 import type { MockHandler } from "../../../testing/mock-api";
@@ -58,14 +58,14 @@ describe("내 권한 탭 (Perms)", () => {
     expect(screen.getByRole("button", { name: "모두 멈추기" })).toBeTruthy();
   });
 
-  it("스위치: prepare { enabled } 뒤 서명 화면 (complete는 perms 경로). 값은 먼저 바꾸지 않는다 (진동 impact light)", async () => {
+  it("스위치: prepare { enabled } 뒤 서명 화면 (complete는 perms 경로). 값은 먼저 바꾸지 않는다 (누른 순간 진동 없음)", async () => {
     const { app } = await renderPerms(view(), { "POST /api/perms/reservation-mock/prepare": { body: { next: "sign", step: sign } } });
     await waitFor(() => expect(screen.getByRole("switch", { name: "예약 서비스 권한" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("switch", { name: "예약 서비스 권한" }));
     await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/sign"));
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/perms/reservation-mock/prepare")?.body).toEqual({ enabled: false });
-    expect(useSignStore.getState().current?.complete).toEqual({ kind: "perms", serviceId: "reservation-mock" });
-    expect(app.haptics.impactLight).toHaveBeenCalledTimes(1);
+    expect(useSignStore.getState().current?.complete).toEqual({ kind: "perms", serviceId: "reservation-mock", enabledBefore: true });
+    expect(app.haptics.impactLight).not.toHaveBeenCalled(); // 누른 순간에는 진동하지 않는다 (판정 때 선택 진동)
   });
 
   it("켜려는데 한도가 없으면(next grant) 쓸 돈 정하기 시트로", async () => {
@@ -197,5 +197,61 @@ describe("모두 멈추기 서명을 취소하면 (PausedHalf로)", () => {
     await fireEvent.press(screen.getByRole("button", { name: "모두 멈추기" }));
     await waitFor(() => expect(screen.getByText("앱에서는 멈췄어요")).toBeTruthy());
     expect(screen.getByRole("button", { name: "파우치로 마저 멈추기" })).toBeTruthy();
+  });
+});
+
+describe("체인 스위치 판정 진동 (feedback.md: selection)", () => {
+  function Host() {
+    const current = useSignStore((store) => store.current);
+    return (
+      <>
+        <PermsTabContainer />
+        {current ? <SignContainer /> : null}
+      </>
+    );
+  }
+  async function toggleWith(judgedEnabled: boolean) {
+    const app = createTestApp({
+      handlers: {
+        "GET /api/me": { body: ME },
+        "GET /api/perms": { body: view() },
+        "POST /api/perms/reservation-mock/prepare": { body: { next: "sign", step: sign } },
+        "POST /api/perms/reservation-mock/complete": { body: { perm: perm("reservation-mock", "예약 서비스", { enabled: judgedEnabled }) } },
+      },
+    });
+    await renderWithApp(<Host />, app, { me: ME });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "예약 서비스 권한" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("switch", { name: "예약 서비스 권한" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/perms/reservation-mock/complete")).toBe(1));
+    return app;
+  }
+
+  it("판정이 스위치 값을 바꿨으면 선택 진동 한 번", async () => {
+    const app = await toggleWith(false);
+    await waitFor(() => expect(app.haptics.selection).toHaveBeenCalledTimes(1));
+    expect(app.haptics.impactLight).not.toHaveBeenCalled();
+  });
+
+  it("판정 값이 그대로면 진동하지 않는다", async () => {
+    const app = await toggleWith(true);
+    await act(async () => undefined);
+    expect(app.haptics.selection).not.toHaveBeenCalled();
+  });
+
+  it("서명을 취소하면 진동하지 않는다", async () => {
+    const app = createTestApp({
+      handlers: {
+        "GET /api/me": { body: ME },
+        "GET /api/perms": { body: view() },
+        "POST /api/perms/reservation-mock/prepare": { body: { next: "sign", step: sign } },
+      },
+    });
+    app.pouchi.queueSign("cancelled");
+    await renderWithApp(<Host />, app, { me: ME });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "예약 서비스 권한" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("switch", { name: "예약 서비스 권한" }));
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalled());
+    expect(app.haptics.selection).not.toHaveBeenCalled();
+    expect(app.haptics.impactLight).not.toHaveBeenCalled();
   });
 });

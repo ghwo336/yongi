@@ -8,6 +8,7 @@ import { waking } from "../../../copy/Waking";
 import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
 import { useMe, useUpdateMe } from "../../me/hooks/use-me";
+import { useOnline } from "../../net/use-online";
 import { useBackAction } from "../hooks/use-back-action";
 import { leaveOnboarding } from "../leave-onboarding";
 import { useWakeComplete, useWakePrepare } from "../hooks/use-wake";
@@ -24,11 +25,12 @@ import { StatusLine } from "../layout/StatusLine";
  */
 export function WakeContainer() {
   const router = useRouter();
-  const { pouchi } = useServices();
+  const { pouchi, haptics } = useServices();
   const me = useMe();
   const updateMe = useUpdateMe();
   const prepare = useWakePrepare();
   const complete = useWakeComplete();
+  const online = useOnline();
   const [busy, setBusy] = useState(false);
 
   // 안드로이드 뒤로, iOS 쓸기는 "나중에". 판정 중(Waking)에는 막는다 (navigation.md). defer는 아래에서 정의된다
@@ -45,7 +47,8 @@ export function WakeContainer() {
   };
 
   const wakeNow = async (): Promise<void> => {
-    if (busy) return;
+    if (busy || !online) return;
+    haptics.impactLight(); // 돈, 서명이 시작되는 주 버튼 (feedback.md 진동 표)
     setBusy(true);
     try {
       const step = await prepare.mutateAsync(undefined);
@@ -88,8 +91,8 @@ export function WakeContainer() {
           <StatusLine text={waking.status} />
         ) : (
           <>
-            <BlockButton size="md" label={wake.cta} onPress={() => void wakeNow()} />
-            <TextButton tone="muted" label={common.later} onPress={() => void defer()} />
+            <BlockButton size="md" label={wake.cta} disabled={!online} onPress={() => void wakeNow()} />
+            <TextButton tone="muted" label={common.later} disabled={!online} onPress={() => void defer()} />
           </>
         )
       }

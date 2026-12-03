@@ -89,10 +89,10 @@ function ListView({ data, refreshing, onRefresh }: { data: PermsView; refreshing
     if (serviceId === undefined || working.current || !online) return;
     working.current = true;
     setBusyService(perm.serviceId);
-    haptics.impactLight();
+    // 누른 순간에는 진동하지 않는다: 체인 스위치가 바뀐 것이 판정되면 SignContainer가 선택 진동 (feedback.md)
     try {
       const result = await prepare(serviceId, { enabled });
-      if (result.next === "sign") start({ step: result.step, complete: { kind: "perms", serviceId } });
+      if (result.next === "sign") start({ step: result.step, complete: { kind: "perms", serviceId, enabledBefore: perm.enabled } });
       else router.push({ pathname: "/grant/[serviceId]", params: { serviceId } });
     } catch {
       // 서버가 거절했거나 응답을 못 받았다: 값은 원래 그대로 (자동 재시도 없음)
