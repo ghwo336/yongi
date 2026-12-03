@@ -11,7 +11,7 @@ export function useLogin() {
     mutationFn: async (body: RequestBody<typeof API_ROUTES.authPouchiSession>) => {
       const { sessionToken, user } = await api.call(API_ROUTES.authPouchiSession, { body });
       await session.set(sessionToken);
-      return user;
+      return { user, sessionToken };
     },
   });
 }

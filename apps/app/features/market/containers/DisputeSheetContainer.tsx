@@ -22,7 +22,7 @@ const REASONS: readonly DisputeReason[] = ["not_as_described", "broken", "missin
 export function DisputeSheetContainer({ id }: { id: string }) {
   const router = useRouter();
   const online = useOnline();
-  const { links, haptics } = useServices();
+  const { links } = useServices();
   const deal = useDeal(id);
   const action = useDealAction();
   const uploads = usePhotoUploads();
@@ -51,7 +51,6 @@ export function DisputeSheetContainer({ id }: { id: string }) {
     setBusy(true);
     try {
       await action.dispute(id, { reason, ...(note.trim() !== "" ? { note: note.trim() } : {}), ...(uploads.readyIds.length > 0 ? { photoIds: uploads.readyIds } : {}) });
-      haptics.impactLight(); // 보내기 성공 (dispute-sheet.md 진동, feedback.md)
       sending.current = false;
       close();
       sending.current = true; // 닫힐 때까지 다시 누르지 못한다

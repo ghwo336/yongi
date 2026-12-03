@@ -31,7 +31,7 @@ async function setup() {
   const app = createTestApp({
     handlers: {
       "GET /api/me": { body: meReply({ species: "flower" }) },
-      "POST /api/errands/e1/complete": { body: {} },
+      "POST /api/errands/e1/confirm/complete": { body: {} },
     },
   });
   const held = createMockPouchi({}, true);
@@ -46,8 +46,8 @@ async function setup() {
 const cancelled = (view: Awaited<ReturnType<typeof setup>>["view"]) => view.queryClient.getQueryData<ChatState>(chatKey)?.signCancelled ?? {};
 
 describe("SignContainer 닫기 (Y-27)", () => {
-  it("iOS 쓸기(GO_BACK)는 서명 취소다: 대화 카드에 취소 표시, 한 번 닫는다", async () => {
-    const { held, view } = await setup();
+  it("화면 지우기 동작(GO_BACK)은 서명 취소다: 대화 카드에 취소 표시, 한 번 닫는다", async () => {
+    const { view } = await setup();
     expect(screen.getByText("20,000원")).toBeTruthy();
     let blocked = false;
     await act(async () => void (blocked = emitRemove("GO_BACK").blocked));
@@ -55,29 +55,36 @@ describe("SignContainer 닫기 (Y-27)", () => {
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
     expect(cancelled(view)).toEqual({ e1: true });
     expect(useSignStore.getState().current).toBeUndefined();
-    // 늦게 온 창 결과로 서버에 complete를 보내지 않는다
-    await act(async () => held.settle());
-    await act(async () => undefined);
   });
 
-  it("안드로이드 뒤로도 쓸기와 같은 결과다", async () => {
+  it("안드로이드 뒤로는 같은 취소다", async () => {
     const { app, view } = await setup();
     await act(async () => pressAndroidBack());
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
     expect(cancelled(view)).toEqual({ e1: true });
-    expect(app.mockApi.count("POST /api/errands/e1/complete")).toBe(0);
+    expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(0);
   });
 
-  it("쓸기 뒤 늦게 온 승인 결과로 complete를 보내지 않는다", async () => {
-    const { app, held } = await setup();
-    await act(async () => void emitRemove("GO_BACK"));
+  it("뒤로 나간 뒤 승인이 늦게 닿으면 버리지 않고 complete를 한 번 보내며, 취소 줄은 쓰지 않는다", async () => {
+    const { app, held, view } = await setup();
+    await act(async () => pressAndroidBack());
+    expect(cancelled(view)).toEqual({ e1: true });
     await act(async () => held.settle());
-    await act(async () => undefined);
-    expect(app.mockApi.count("POST /api/errands/e1/complete")).toBe(0);
+    await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(1));
+    expect(cancelled(view)).toEqual({});
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
   });
 
-  it("쓸기 두 번은 한 번만 처리한다", async () => {
+  it("뒤로 나간 뒤 창이 취소로 끝나면 complete를 보내지 않는다", async () => {
+    const { app, held } = await setup();
+    held.queueSign("cancelled");
+    await act(async () => pressAndroidBack());
+    await act(async () => held.settle());
+    await act(async () => undefined);
+    expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(0);
+  });
+
+  it("뒤로 두 번은 한 번만 처리한다", async () => {
     const { view } = await setup();
     await act(async () => void emitRemove("GO_BACK"));
     await act(async () => void emitRemove("GO_BACK"));

@@ -3,10 +3,10 @@ import { useRouter } from "expo-router";
 import { useEffect, useRef } from "react";
 import { login } from "../../../copy/Login";
 import { useMe } from "../../me/hooks/use-me";
-import { useOnline } from "../../net/use-online";
 import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
-import { useLogin, useLogout } from "../hooks/use-session";
+import { useLogin } from "../hooks/use-session";
+import { API_ROUTES } from "@yongi/shared";
 import { useServices } from "../../../lib/services";
 import { OnboardingFrame } from "../layout/OnboardingFrame";
 
@@ -18,24 +18,37 @@ import { OnboardingFrame } from "../layout/OnboardingFrame";
  */
 export function LoginContainer() {
   const router = useRouter();
-  const { pouchi } = useServices();
+  const { api, pouchi, session } = useServices();
   const loginMutation = useLogin();
-  const logout = useLogout();
   const me = useMe({ enabled: false });
   const goNext = useGoNext();
   const opening = useRef(false);
   // 뒤로 나갔다: 그 뒤에 늦게 온 결과로 이동하거나 파우치 창을 다시 열지 않는다
   const left = useRef(false);
-  const online = useOnline();
+  // 서버가 파우치 결과를 확인하는 중: 이때 뒤로는 막는다 (결과가 닿아 세션이 만들어지는 중에 나가지 않는다)
+  const verifying = useRef(false);
   const { release } = useBackAction(() => cancel());
 
   const cancel = (): void => {
-    if (left.current) return;
+    if (left.current || verifying.current) return;
     left.current = true;
     void pouchi.logout().catch(() => undefined);
     release();
     if (router.canGoBack()) router.back();
     else router.replace("/start");
+  };
+
+  /**
+   * 나간 뒤에 닿은 세션(A) 정리: 서버에서는 A만 거두고, 이 기기에 저장된 세션은 A일 때만 지운다.
+   * 그 사이 새로 로그인한 세션(B)이나 파우치 창, 캐시는 건드리지 않는다.
+   */
+  const revokeLate = async (token: string): Promise<void> => {
+    try {
+      await api.call(API_ROUTES.authLogout, { token });
+    } catch {
+      // 서버 세션은 스스로 만료된다
+    }
+    if (session.get() === token) await session.clear();
   };
 
   const open = async (): Promise<void> => {
@@ -44,14 +57,22 @@ export function LoginContainer() {
     try {
       const result = await pouchi.login();
       if (left.current) return;
-      await loginMutation.mutateAsync(result);
+      verifying.current = true;
+      let created: { sessionToken: string };
+      try {
+        created = await loginMutation.mutateAsync(result);
+      } finally {
+        verifying.current = false;
+      }
       if (left.current) {
-        // 나간 뒤에 서버 세션이 만들어졌다: 지운다 (사용자는 로그인을 취소했다)
-        await logout.mutateAsync();
+        await revokeLate(created.sessionToken);
         return;
       }
       await me.refetch();
-      if (left.current) return;
+      if (left.current) {
+        await revokeLate(created.sessionToken);
+        return;
+      }
       await goNext({ replace: true, beforeLeave: release });
     } catch {
       // 창을 닫음, 서버 검증 실패: 화면 그대로
@@ -66,7 +87,7 @@ export function LoginContainer() {
   }, []);
 
   return (
-    <OnboardingFrame centered gap={24} bottom={<TextButton tone="muted" label={login.retry} disabled={!online} onPress={() => void open()} />}>
+    <OnboardingFrame centered gap={24} bottom={<TextButton tone="muted" label={login.retry} onPress={() => void open()} />}>
       <SignWait species="flower" title={login.title} desc={login.desc} />
     </OnboardingFrame>
   );

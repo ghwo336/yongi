@@ -2,6 +2,8 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { ME } from "../../../testing/chat";
 import type { MockHandler } from "../../../testing/mock-api";
+import { ScrollView } from "react-native";
+import { emitTabRepress } from "../../layout/tab-press";
 import { mockRouter, resetRouter } from "../../../testing/router";
 import { useOnlineStore } from "../../net/use-online";
 import { useSignStore } from "../../sign/sign-store";
@@ -56,6 +58,17 @@ describe("내 권한 탭 (Perms)", () => {
     expect(screen.getAllByTestId("usage-bar")).toHaveLength(2);
     expect(screen.getByRole("switch", { name: "예약 서비스 권한" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "모두 멈추기" })).toBeTruthy();
+  });
+
+  it("내 권한 탭을 다시 누르면 맨 위로 스크롤한다", async () => {
+    const spy = jest.spyOn(ScrollView.prototype, "scrollTo").mockImplementation(() => undefined);
+    await renderPerms(view());
+    await waitFor(() => expect(screen.getByRole("switch", { name: "예약 서비스 권한" })).toBeTruthy());
+    emitTabRepress("me");
+    expect(spy).not.toHaveBeenCalled();
+    emitTabRepress("perms");
+    expect(spy).toHaveBeenCalledWith({ y: 0, animated: true });
+    spy.mockRestore();
   });
 
   it("스위치: prepare { enabled } 뒤 서명 화면 (complete는 perms 경로). 값은 먼저 바꾸지 않는다 (누른 순간 진동 없음)", async () => {

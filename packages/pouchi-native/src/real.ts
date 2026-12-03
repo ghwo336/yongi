@@ -45,6 +45,8 @@ export function createNativePouchi(deps: RealPouchiDeps = {}): PouchiNative {
   const allowNonHttps = deps.allowNonHttpsReturn ?? (typeof __DEV__ !== "undefined" && __DEV__);
   let config: PouchiConfig | undefined;
   let busySince: number | undefined;
+  /** 이 작업이 창을 열기 전에 logout(취소)이 왔다: 키를 받아 오는 동안 취소해도 창이 뜨지 않게 native.open 직전에 본다 */
+  let cancelRequested = false;
   const now = deps.now ?? (() => Date.now());
   const busyTimeout = deps.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS;
   const platform = deps.platform ?? { os: Platform.OS, version: Platform.Version };
@@ -62,6 +64,7 @@ export function createNativePouchi(deps: RealPouchiDeps = {}): PouchiNative {
     // 오래 끝나지 않은 창은 잠금만 푼다 (다시 열지는 않는다: 사람이 다시 누를 때만)
     const mine = now();
     busySince = mine;
+    cancelRequested = false;
     try {
       return await work();
     } finally {
@@ -86,6 +89,7 @@ export function createNativePouchi(deps: RealPouchiDeps = {}): PouchiNative {
       keyX: key.x,
       keyY: key.y,
     };
+    if (cancelRequested) throw Object.assign(new Error("창을 열기 전에 취소됐다"), { code: "SHEET_CANCELLED" });
     return native.open(flow, transferIntentId, nativeConfig);
   };
 
@@ -131,6 +135,7 @@ export function createNativePouchi(deps: RealPouchiDeps = {}): PouchiNative {
 
     async logout(): Promise<void> {
       // 파우치 브리지에는 로그아웃 함수가 없다 (미확인: 금고 쪽 세션). 우리 세션 폐기는 서버가 하고, 여기서는 열린 창만 닫는다.
+      if (busySince !== undefined) cancelRequested = true;
       const native = load();
       if (native !== null && native.isSdkInstalled()) native.cancel();
     },

@@ -230,7 +230,10 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     }
     case "signDone": {
       const key = state.busy?.errandId === action.errandId ? state.busy.key : pressedCardKey(state, action.errandId);
-      return releaseBusy(key === undefined ? state : endPress(state, key, "used"));
+      const signCancelled = { ...state.signCancelled };
+      delete signCancelled[action.errandId]; // 취소로 나갔다가 승인이 늦게 닿았다: 취소 줄은 쓰지 않는다
+      const ended = key === undefined ? state : endPress(state, key, "used");
+      return releaseBusy({ ...ended, signCancelled });
     }
     case "draftToken":
       return { ...state, draft: state.draft + action.text };
@@ -251,6 +254,8 @@ function addEvent(state: ChatState, eventId: string, event: StoredChatEvent): Ch
     const index = state.items.findIndex((item) => item.kind !== "user" && item.event.type === "live_card" && item.event.live.errandId === event.live.errandId);
     const same = state.items[index];
     if (same && same.kind !== "user") {
+      // 위로 넘겨 받은 옛 쪽의 같은 심부름 진행 카드가 더 새로운 것을 덮지 않는다 (진행 중이 다녀옴 위에 되살아나지 않게)
+      if (same.kind === "event" && eventId <= (same.latestEventId ?? same.eventId)) return state;
       const items = [...state.items];
       items[index] = same.kind === "event" ? { ...same, event, latestEventId: eventId } : { kind: "event", key: eventId, eventId, event };
       return { ...state, items: normalize(items), lastEventId: bigger(state.lastEventId, eventId) };

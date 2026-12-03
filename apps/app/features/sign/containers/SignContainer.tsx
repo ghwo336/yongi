@@ -21,7 +21,7 @@ import type { SignCurrent } from "../sign-store";
  * 파우치 서명 기다림 (pouchi-sign.md, pouchi-sign-pay.md): 전체 화면 모달, 뜨자마자 파우치 창을 연다. 요약 줄은 서버가 준 `summary` 그대로.
  * 창에서 돌아오면 결과를 서버에 보내고 스스로 닫힌다. 성공을 이 화면에 그리지 않는다 (판정은 서버, 대화의 진행 카드와 다녀옴 말풍선).
  * - approved, unknown(결과 모름): complete를 부른다 (unknown은 서버가 찾는다). 응답이 또 `next: sign`이면 같은 화면에서 요약을 바꿔 다음 창을 연다.
- * - cancelled, rejected, 안드로이드 뒤로, iOS 쓸기: 서명 취소. 대화 카드에서 왔으면 그 카드에 한 줄, 그 밖은 그대로 닫는다.
+ * - cancelled, rejected, 안드로이드 뒤로(iOS 쓸어 닫기는 DR-52 대기): 서명 취소. 대화 카드에서 왔으면 그 카드에 한 줄, 그 밖은 그대로 닫는다.
  * - 파우치가 바쁨(BUSY), 서명 만료: 글 없이 닫는다 (사용자가 취소한 것이 아니다).
  * 자동 재시도는 없다 (CLAUDE.md 9): complete가 네트워크 오류를 두 번 받으면 결과를 쥐고 있다가 "파우치 다시 열기"를 누르면 같은 키로 complete만 다시 묻는다 (창을 새로 열지 않는다).
  */
@@ -133,7 +133,16 @@ export function SignContainer() {
       let result: SignResult = {};
       try {
         const outcome = await pouchi.openSignRequest({ requestId: sign.requestId, title: sign.title });
-        if (gone.current) return;
+        if (gone.current) {
+          // 창이 떠 있는 동안 뒤로를 눌러 나갔는데 승인이 닿았다: 조용히 버리지 않고 같은 키로 complete를 한 번 보내 서버가 판정하게 한다
+          // (held 길과 같다). 취소 줄은 쓰지 않는다. 계정 지우기는 사용자가 취소했으니 보내지 않는다.
+          if ((outcome.status === "approved" || outcome.status === "unknown") && c.complete.kind !== "deleteAccount") {
+            const errandId = errandOf(c);
+            if (errandId !== undefined) dispatch({ type: "signDone", errandId });
+            void complete(c, outcome.resultHandle ? { resultHandle: outcome.resultHandle } : {});
+          }
+          return;
+        }
         if (outcome.status === "cancelled" || outcome.status === "rejected") return close(c, "cancelled");
         result = outcome.resultHandle ? { resultHandle: outcome.resultHandle } : {};
       } catch (error) {
@@ -145,7 +154,7 @@ export function SignContainer() {
       }
       await complete(c, result);
     },
-    [pouchi, close, complete],
+    [pouchi, close, complete, dispatch],
   );
 
   // 처음 뜰 때, 그리고 서명이 둘일 때 다음 step이 오면 창을 연다

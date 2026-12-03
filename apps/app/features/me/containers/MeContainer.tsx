@@ -1,12 +1,14 @@
 import { ListGroup, MenuRow, YongiProfile, color } from "@yongi/ui";
 import { explorer } from "@yongi/shared";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import type { ComponentRef } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { me as copy } from "../../../copy/Me";
 import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
 import { ReadState } from "../../layout/ReadState";
+import { useTabRepress } from "../../layout/tab-press";
 import { useLogout } from "../../onboarding/hooks/use-session";
 import { useMarketMine } from "../../market/hooks/use-market";
 import { useWallet } from "../../wallet/hooks/use-wallet";
@@ -27,6 +29,9 @@ export function MeContainer() {
   const mineMarket = useMarketMine(); // 중고 줄의 값만 (못 읽어도 나 탭은 그대로)
   const logout = useLogout();
   const [leaving, setLeaving] = useState(false);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  // 나 탭을 다시 누르면 맨 위로 (me.md "탭 다시 누름")
+  useTabRepress("me", () => scroll.current?.scrollTo({ y: 0, animated: true }));
   const user = me.data?.user;
   const query = { isPending: me.isPending || stats.isPending || wallet.isPending, isError: me.isError || stats.isError || wallet.isError, isFetching: me.isFetching || stats.isFetching || wallet.isFetching, refetch: () => Promise.all([me.refetch(), stats.refetch(), wallet.refetch()]) };
   const ready = user !== undefined && stats.data !== undefined && wallet.data !== undefined;
@@ -46,7 +51,7 @@ export function MeContainer() {
     <View style={styles.screen}>
       <ReadState query={query} hasData={ready}>
         {ready && user.yongiName && user.species ? (
-          <ScrollView testID="me-scroll" refreshControl={<RefreshControl refreshing={query.isFetching && !query.isPending} onRefresh={() => void query.refetch()} />}>
+          <ScrollView ref={scroll} testID="me-scroll" refreshControl={<RefreshControl refreshing={query.isFetching && !query.isPending} onRefresh={() => void query.refetch()} />}>
             <View style={styles.profile}>
               <YongiProfile
                 species={user.species}

@@ -38,6 +38,23 @@ describe("대화 리듀서", () => {
     expect(ids(state)).toEqual(["e0", "e1", "e2", "e3"]);
   });
 
+  it("옛 쪽의 같은 심부름 진행 카드는 더 새로운 진행 카드를 덮지 않는다 (다녀옴 위에 하는 중이 되살아나지 않는다)", () => {
+    const live = (state: string): StoredChatEvent => ({ type: "live_card", live: { errandId: "e1", state, title: state } } as unknown as StoredChatEvent);
+    const titleOf = (s: ChatState) => {
+      const item = s.items.find((i) => i.kind === "event" && i.event.type === "live_card");
+      return item && item.kind === "event" && item.event.type === "live_card" ? item.event.live.title : undefined;
+    };
+    let state = chatReducer(emptyChatState, { type: "history", messages: [hist("e5", live("done"))] });
+    state = chatReducer(state, { type: "olderPage", messages: [hist("e2", live("paying"))], nextCursor: "e2" });
+    expect(titleOf(state)).toBe("done");
+    expect(state.items.filter((i) => i.kind === "event")).toHaveLength(1);
+    // 더 새로운 것은 그 자리에서 바뀐다
+    state = chatReducer(state, { type: "event", eventId: "e9", event: live("refunded") });
+    expect(titleOf(state)).toBe("refunded");
+    state = chatReducer(state, { type: "olderPage", messages: [hist("e7", live("paying"))] });
+    expect(titleOf(state)).toBe("refunded");
+  });
+
   it("처음부터 다음 쪽이 없으면 끝", () => {
     const state = chatReducer(emptyChatState, { type: "olderInit" });
     expect(state.olderDone).toBe(true);

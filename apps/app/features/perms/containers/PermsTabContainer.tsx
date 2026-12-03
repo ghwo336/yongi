@@ -4,6 +4,7 @@ import { ServiceId } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import type { ComponentRef } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { ReactNode } from "react";
 import { paused as pausedCopy, pausedHalf as pausedHalfCopy, perms as copy, permsEmpty as emptyCopy } from "../../../copy/Perms";
@@ -11,6 +12,7 @@ import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
 import { usePausePrepare } from "../../errands/hooks/use-errand-actions";
 import { ReadState } from "../../layout/ReadState";
+import { useTabRepress } from "../../layout/tab-press";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
 import { useSignStore } from "../../sign/sign-store";
@@ -37,10 +39,13 @@ export function PermsTabContainer() {
 type FrameProps = { right?: ReactNode; children: ReactNode; refreshing: boolean; onRefresh: () => void };
 
 function Frame({ right, children, refreshing, onRefresh }: FrameProps) {
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  // 내 권한 탭을 다시 누르면 맨 위로 (perms.md "탭 다시 누름")
+  useTabRepress("perms", () => scroll.current?.scrollTo({ y: 0, animated: true }));
   return (
     <>
       <TabTitle title={copy.title} {...(right !== undefined ? { right } : {})} />
-      <ScrollView testID="perms-scroll" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
+      <ScrollView ref={scroll} testID="perms-scroll" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         {children}
       </ScrollView>
     </>
