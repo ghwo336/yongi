@@ -1,7 +1,7 @@
-import { Module } from "@nestjs/common";
+import { Logger, Module } from "@nestjs/common";
 import { API_ROUTES, ConnectionViewSchema, ServiceViewSchema } from "@yongi/shared";
 import type { Address } from "@yongi/shared";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { callRoute, startApp } from "../../../test/harness";
 import type { TestApp } from "../../../test/harness";
 import { testConfig } from "../../../test/config";
@@ -43,8 +43,8 @@ describe("연결 (실제 Postgres, 구글은 가짜 포트)", () => {
   let oauth: FakeOAuth;
   let userId: string;
   const clock = { nowMs: () => NOW };
-  const make = (google: boolean): ConnectionsService =>
-    new ConnectionsService(new ConnectionsRepository(t.db), oauth, testConfig(google ? { google: GOOGLE } : {}), clock as never);
+  const make = (google: boolean | { clientId: string; tokenKey: string }): ConnectionsService =>
+    new ConnectionsService(new ConnectionsRepository(t.db), oauth, testConfig(google === false ? {} : { google: google === true ? GOOGLE : google }), clock as never);
 
   beforeAll(async () => {
     t = await createTestDb();
@@ -63,6 +63,25 @@ describe("연결 (실제 Postgres, 구글은 가짜 포트)", () => {
   it("설정이 없으면 구글을 부르지 않고 설정 없음으로 거절한다", async () => {
     await expect(make(false).exchangeGoogle(userId, body)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", message: expect.stringContaining("설정 없음") });
     expect(oauth.exchanges).toEqual([]);
+  });
+
+  it("설치형(iOS) 클라이언트: 시크릿 없이도 교환하고 시크릿 칸을 보내지 않는다", async () => {
+    const { connection } = await make({ clientId: "ios-cid", tokenKey: KEY }).exchangeGoogle(userId, { ...body, redirectUri: "com.googleusercontent.apps.x:/oauthredirect" });
+    expect(connection.status).toBe("connected");
+    expect(oauth.exchanges[0]).toMatchObject({ clientId: "ios-cid", redirectUri: "com.googleusercontent.apps.x:/oauthredirect" });
+    expect(oauth.exchanges[0]).not.toHaveProperty("clientSecret");
+  });
+
+  it("구글이 클라이언트를 알아보지 못하면(401, invalid_client) 사용자 오류가 아니라 서비스 불가로 보내고 설정 불일치를 로그에 남긴다", async () => {
+    const log = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    oauth.next = new GoogleOAuthError("misconfigured", "x");
+    await expect(make(true).exchangeGoogle(userId, body)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(log).toHaveBeenCalledTimes(1);
+    const text = String(log.mock.calls[0]?.[0]);
+    expect(text).toContain("구글 클라이언트 설정 불일치");
+    for (const secret of ["c", "v"]) expect(text.split(/\W+/)).not.toContain(secret + "x");
+    expect(await t.db.select().from(connections)).toHaveLength(0);
+    log.mockRestore();
   });
 
   it("교환하면 토큰은 암호화해 저장하고 응답에는 id, 서비스, 상태만 있다", async () => {

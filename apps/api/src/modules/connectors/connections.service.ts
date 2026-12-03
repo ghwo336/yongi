@@ -31,7 +31,7 @@ const ALLOWED_SCOPES: ReadonlySet<string> = new Set([
 
 /**
  * 사용자 계정 연결 (구글 캘린더)과 서비스 목록 읽기. 토큰은 암호화 칸에만 두고 응답, 로그에 내지 않는다.
- * 구글 설정(클라이언트 ID, 시크릿, 토큰 키)이 없으면 연결은 `SERVICE_UNAVAILABLE`("설정 없음")로 거절한다. 구글은 설정이 있을 때만 부른다.
+ * 구글 설정(클라이언트 ID, 토큰 키. 시크릿은 웹 클라이언트일 때만)이 없으면 연결은 `SERVICE_UNAVAILABLE`("설정 없음")로 거절한다. 구글은 설정이 있을 때만 부른다.
  */
 @Injectable()
 export class ConnectionsService {
@@ -70,11 +70,13 @@ export class ConnectionsService {
   /** 코드를 받아 서버가 토큰을 교환하고 암호화 저장한다. 설정이 없으면 구글을 부르지 않는다. */
   async exchangeGoogle(userId: string, body: { code: string; codeVerifier: string; redirectUri: string }): Promise<{ connection: ConnectionView }> {
     const google = this.config.google;
-    if (google === undefined) throw new AppError("SERVICE_UNAVAILABLE", "설정 없음: GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, CONNECTION_TOKEN_KEY (구글 연결)");
+    if (google === undefined) throw new AppError("SERVICE_UNAVAILABLE", "설정 없음: GOOGLE_OAUTH_CLIENT_ID, CONNECTION_TOKEN_KEY (구글 연결)");
     let tokens;
     try {
-      tokens = await this.oauth.exchange({ ...body, clientId: google.clientId, clientSecret: google.clientSecret });
+      tokens = await this.oauth.exchange({ ...body, clientId: google.clientId, ...(google.clientSecret === undefined ? {} : { clientSecret: google.clientSecret }) });
     } catch (error) {
+      // 토큰, 본문, 코드는 로그에 넣지 않는다
+      if (error instanceof GoogleOAuthError && error.kind === "misconfigured") this.log.error("구글 클라이언트 설정 불일치 (GOOGLE_OAUTH_CLIENT_ID, 앱의 클라이언트 ID, 시크릿 유무 확인)");
       if (error instanceof GoogleOAuthError && error.kind === "rejected") throw new AppError("VALIDATION", "구글 연결 코드가 맞지 않거나 만료됐다. 다시 연결해 주세요");
       throw new AppError("SERVICE_UNAVAILABLE", "지금은 구글에 못 가용");
     }

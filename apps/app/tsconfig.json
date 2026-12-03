@@ -5,5 +5,5 @@
     "types": ["jest", "node"],
     "lib": ["ES2023"]
   },
-  "include": ["app", "features", "lib", "copy", "testing", "jest.setup.ts"]
+  "include": ["app.config.ts", "app", "features", "lib", "copy", "testing", "jest.setup.ts"]
 }

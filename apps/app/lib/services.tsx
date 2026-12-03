@@ -3,6 +3,7 @@ import { createContext, useContext } from "react";
 import type { ReactNode } from "react";
 import type { ApiClient } from "./api";
 import type { ClipboardAdapter, HapticsAdapter, LinksAdapter } from "./device";
+import type { GoogleAuthAdapter } from "./google-auth";
 import type { IdentityAdapter } from "./identity";
 import type { PhotosAdapter } from "./photos";
 import type { PouchiAdapter } from "./pouchi";
@@ -18,6 +19,7 @@ export type AppServices = {
   pouchi: PouchiAdapter;
   push: PushAdapter;
   identity: IdentityAdapter;
+  google: GoogleAuthAdapter;
   haptics: HapticsAdapter;
   clipboard: ClipboardAdapter;
   links: LinksAdapter;
