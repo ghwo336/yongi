@@ -6,6 +6,7 @@ import type { TestDb } from "../../../test/db";
 import { callRoute, startApp } from "../../../test/harness";
 import type { TestApp } from "../../../test/harness";
 import { DbModule, PG_POOL } from "../../db/db.module";
+import { BRIDGE_FETCH } from "../calls/bridge-client";
 import { ChainReader } from "../chain/chain-reader";
 import { JobsService } from "../jobs/jobs.service";
 import { HealthModule } from "./health.module";
@@ -19,9 +20,16 @@ describe("health (통합, 의존을 하나씩 죽여 본다)", () => {
     await t.drop();
   });
 
-  type Deps = { rpc?: "ok" | "down"; queue?: "ok" | "down"; db?: "ok" | "down" };
+  type Deps = { rpc?: "ok" | "down"; queue?: "ok" | "down"; db?: "ok" | "down"; bridge?: "up" | "down" | "sick" | "slow"; bridgeUrl?: string };
+  const pinged: Array<{ url: string; method: string | undefined; headers: unknown }> = [];
   async function withApp<T>(deps: Deps, run: (app: TestApp) => Promise<T>): Promise<T> {
-    const app = await startApp({ imports: [DbModule, fakeSessionModule({}), HealthModule], config: { databaseUrl: t.url } }, (b) => {
+    const app = await startApp({ imports: [DbModule, fakeSessionModule({}), HealthModule], config: { databaseUrl: t.url, bridge: { sharedSecret: "test-bridge-secret", ...(deps.bridge === undefined && deps.bridgeUrl === undefined ? {} : { url: deps.bridgeUrl ?? "http://bridge.test:8080" }) } } }, (b) => {
+      b.overrideProvider(BRIDGE_FETCH).useValue((url: URL, init?: RequestInit) => {
+        pinged.push({ url: String(url), method: init?.method, headers: init?.headers });
+        if (deps.bridge === "down") return Promise.reject(new Error("connect ECONNREFUSED"));
+        if (deps.bridge === "slow") return Promise.reject(Object.assign(new Error("timeout"), { name: "TimeoutError" }));
+        return Promise.resolve(new Response(deps.bridge === "sick" ? "{}" : "{\"ok\":true}", { status: deps.bridge === "sick" ? 503 : 200 }));
+      });
       b.overrideProvider(ChainReader).useValue({
         latestBlock: async () => {
           if (deps.rpc === "down") throw new Error("rpc down");
@@ -85,5 +93,28 @@ describe("health (통합, 의존을 하나씩 죽여 본다)", () => {
       const { data } = await callRoute(app, API_ROUTES.healthDeep, { token: "test-admin-key" });
       expect(data).toMatchObject({ ok: false, db: false });
     });
+  });
+
+  it("브리지: 주소가 있고 GET /health가 200이면 true, 서명이나 본문 없이 한 번만 묻는다", async () => {
+    pinged.length = 0;
+    await withApp({ bridge: "up" }, async (app) => {
+      const { data } = await callRoute(app, API_ROUTES.healthDeep, { token: "test-admin-key" });
+      expect(data).toMatchObject({ ok: true, bridge: true });
+    });
+    expect(pinged).toEqual([{ url: "http://bridge.test:8080/health", method: "GET", headers: undefined }]);
+  });
+
+  it("브리지: 연결 실패, 시간 초과, 200이 아닌 응답, 주소 없음은 모두 false (ok는 그대로)", async () => {
+    for (const bridge of ["down", "slow", "sick"] as const) {
+      await withApp({ bridge }, async (app) => {
+        const { data } = await callRoute(app, API_ROUTES.healthDeep, { token: "test-admin-key" });
+        expect(data, bridge).toMatchObject({ ok: true, bridge: false });
+      });
+    }
+    pinged.length = 0;
+    await withApp({}, async (app) => {
+      expect((await callRoute(app, API_ROUTES.healthDeep, { token: "test-admin-key" })).data).toMatchObject({ bridge: false });
+    });
+    expect(pinged).toEqual([]);
   });
 });

@@ -97,6 +97,11 @@ export class CallsService implements OnModuleInit {
     this.jobs.register(JOB_CALLS_RETENTION, async () => void (await this.purgeOldLines()), { cron: CALLS_RETENTION_CRON, retryLimit: 0 });
   }
 
+  /** 브리지가 살아 있나 (`/health/deep`용, 전화를 걸지 않는다). */
+  bridgePing(): Promise<boolean> {
+    return this.bridge.ping();
+  }
+
   /**
    * 통화 자막 보관 기간(30일)이 지난 줄을 지운다 (privacy.md). 통화 행과 요약은 남는다. 지운 줄 수를 돌려준다.
    * 멱등: 두 번 돌아도 남는 것이 같다. 줄 내용은 로그에 쓰지 않는다 (수만 적는다).
