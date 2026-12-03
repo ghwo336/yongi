@@ -15,7 +15,7 @@ import { DB } from "../../db/db.module";
 import { EVENTS } from "../../common/events";
 import type { PeerTurnEvent } from "../../common/events";
 import { UsersService } from "../users/users.service";
-import { MASKED, filterLine } from "./filter-line";
+import { MASKED, containsRealName, filterLine } from "./filter-line";
 import type { FilteredText } from "./filter-line";
 import type { PeerTemplate } from "./peer-template";
 import { PeerController } from "./peer.controller";
@@ -355,5 +355,121 @@ describe("막기 경로 (GET, POST, DELETE /peer/blocks)", () => {
     expect((await app.call("GET", "/peer/blocks")).status).toBe(401);
     const byUser = await app.call("POST", "/peer/blocks", { token: "t0", body: { userId: users[1] as string } });
     expect(byUser.status).toBe(400);
+  });
+});
+
+describe("containsRealName: 실명을 알리는 말 (best effort)", () => {
+  const names = [
+    "제 이름은 김철수입니다",
+    "제 이름은 김철수",
+    "이름은 박민준이에요",
+    "내 이름은 이영희야",
+    "이름: 최수진",
+    "이름이 홍길동이라고 합니다",
+    "성함 홍길동",
+    "성함은 정다은 입니다",
+    "성명 강하늘",
+    "본명은 윤서연이에요",
+    "실명 임지후",
+    "예금주 한지민",
+    "받는 분 오세훈 님",
+    "보내는 분: 서지안",
+    "입금자 신유나입니다",
+    "저는 김철수입니다",
+    "전 김철수예요",
+    "저 홍길동이라고 해요",
+    "제가 박민준이라고 합니다",
+    "나는 이영희이다",
+    "김철수입니다",
+    "홍길동이에요",
+    "박민준이라고 합니다",
+    "안녕하세요 김철수입니다",
+    "안녕하세요, 이영희예요",
+    "남궁민수입니다",
+    "황보지훈이에요",
+    "제 이름은　김철수입니다", // 전각 공백
+    "제 이름은 김철수님",
+    "제 이름은 김철수씨",
+    "제 이름은 김철수.",
+  ];
+  for (const text of names) {
+    it("가린다: " + text, () => {
+      expect(containsRealName(text), text).toBe(true);
+      expect(filterLine(text)).toEqual({ text: MASKED, filtered: true });
+    });
+  }
+
+  const ordinary = [
+    // 평범한 글
+    "안녕하세요 에어팟 아직 있나요?",
+    "정말 좋아요",
+    "최고예요",
+    "이름이 이쁘네요",
+    "이름이 이쁘다",
+    "이름은 김치야",
+    "이름은 뭐예요?",
+    "이름 좀 알려 주세요",
+    "성함이 어떻게 되세요?",
+    "제 이름은 비밀이에요",
+    "받는 분 있나요?",
+    "예금주 확인해도 되나요",
+    "저는 내일 저녁에 가능합니다",
+    "전 괜찮아요",
+    "저는 학생입니다",
+    "김씨 아저씨가 샀어요",
+    // 낱말, 가게, 음식
+    "김치",
+    "김치입니다",
+    "김치찌개 먹었어요",
+    "이마트",
+    "이마트입니다",
+    "이마트에서 샀어요",
+    "저는 이마트에서 샀어요",
+    "박스",
+    "박스 포함 9만원이에요",
+    "박스입니다",
+    "고구마입니다",
+    "이어폰이에요",
+    "신라면입니다",
+    "상품 이름은 에어팟 프로예요",
+    "제품 이름은 아이폰 13입니다",
+    "모델명 갤럭시 버즈예요",
+    // 장소
+    "강남역에서 만나요",
+    "정자동입니다",
+    "정자동이에요",
+    "서울역이에요",
+    "여기는 합정역 2번 출구예요",
+    "한강공원 앞이에요",
+    "서초구입니다",
+    // 가격, 숫자, 시간
+    "이천원입니다",
+    "이만원이에요",
+    "삼만원이에요",
+    "95,000원이에요",
+    "이번주입니다",
+    "이번주 토요일이에요",
+    "오늘 저녁 7시예요",
+    "배송비 3,000원이에요",
+    "정가 12만원입니다",
+    "최저가입니다",
+    "최고가입니다",
+    "정품이에요",
+    "정말이에요",
+    "직거래입니다",
+    "택배 거래입니다",
+    "상태 좋음입니다",
+    "새 상품입니다",
+  ];
+  for (const text of ordinary) {
+    it("그대로 둔다: " + text, () => {
+      expect(containsRealName(text), text).toBe(false);
+      expect(filterLine(text).filtered, text).toBe(false);
+    });
+  }
+
+  it("연락처 거르기는 그대로 (실명 거르기가 더해져도 같은 말은 같은 결과)", () => {
+    expect(filterLine("010-1234-5678로 연락 주세요").filtered).toBe(true);
+    expect(filterLine("케이스 흠집은 어느 정도예요?").filtered).toBe(false);
   });
 });

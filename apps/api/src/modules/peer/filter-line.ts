@@ -2,6 +2,7 @@
  * 용이끼리 말 거르기 (safety/privacy.md "중고 거래", peer.md). 전화번호, 이메일, 링크, 계좌, 메신저 아이디, "따로 연락" 같은 말이
  * 한 줄에 하나라도 있으면 그 줄 전체를 `[가려짐]`으로 바꾼다. 원문은 어디에도 저장하지 않는다.
  * 저장소는 `FilteredText`만 받는다 (이 함수를 거치지 않은 글이 DB에 들어갈 수 없게).
+ * 실명(한국 이름) 알림도 거른다 (`containsRealName`): 이름을 알리는 꼴("제 이름은 김철수", "김철수입니다", "성함 홍길동")만 본다. 한계는 그 함수 위 주석.
  * 글은 먼저 정규화한다: 전각 숫자와 글자(０１０), 숨은 글자(영폭 공백), 하이픈 대신 쓰는 글자(ㅡ, 긴 줄)를 맞춘 뒤 본다.
  */
 declare const filteredBrand: unique symbol;
@@ -152,9 +153,52 @@ export function containsContact(raw: string): boolean {
   return false;
 }
 
+/**
+ * 실명을 알리는 말 (best effort). 한국 이름 꼴: 흔한 성 한 글자(또는 두 글자 성) + 이름 두 글자, 모두 한글.
+ * 잡는 꼴 셋:
+ *  1) 이름을 알리는 말 뒤: "제 이름은 김철수", "성함 홍길동", "이름: 박민준", "예금주 이영희", "받는 분 최수진"
+ *  2) 자기소개: "저는 김철수입니다", "전 김철수예요", "저 홍길동이라고 해요"
+ *  3) 줄 처음(또는 인사 뒤)의 "김철수입니다", "홍길동이에요", "박민준이라고 합니다"
+ * 이름 뒤는 끝(공백, 문장부호)이거나 입니다, 예요, 이라고, 씨, 님 같은 꼴이어야 한다 ("이름은 이쁘네요"의 이쁘네는 뒤에 한글이 이어져 아니다).
+ * 못 잡는 것 (한계): 성 없이 이름만("이름은 철수"), 두 글자 이름(김산), 흔치 않은 성, 영문 이름(Kim Chulsoo), 자모나 숫자, 글자를 띄거나 섞어 쓴 이름("김 철 수", "김ㅊㅓㄹ수"),
+ * 이름을 알리는 말 없이 이름만 던지는 말("김철수"), 대화 밖에서 이미 알려진 이름. 성으로 시작하는 낱말(이마트, 고구마, 정자동)은 잘못 잡지 않으려고 낱말 목록과 장소 끝말로 거른다:
+ * 목록에 없는 낱말이 "이름은 ... 예요" 꼴로 오면 잘못 가려질 수 있다 (줄 전체가 가려질 뿐 말이 새지는 않는다).
+ */
+const SURNAME = "(?:남궁|황보|제갈|선우|독고|사공|서문|[김이박최정강조윤장임한오서신권황안송류전홍고문양손배백허유남심노하곽성차주우구민진지엄채원천방공현함변염여추도소석선설마길연])";
+const NAME = "(" + SURNAME + "[가-힣]{2})";
+const NAME_END = "(?:$|[^가-힣]|(?=입니다|이에요|예요|이라고|라고|이고|이야|이다|이며|이랍니다|씨|님|야))";
+const NAME_CUES = "(?:이름|성함|성명|본명|실명|예금주|입금자|수령인|받는\\s*분|보내는\\s*분)";
+const NAME_FORMS: readonly RegExp[] = [
+  new RegExp(NAME_CUES + "\\s*(?:은|는|이|가|도)?\\s*[:=\\-]?\\s*" + NAME + NAME_END),
+  new RegExp("(?:^|[\\s,.!?~])(?:저는|전|저|제가|나는|난|내가)\\s*" + NAME + "\\s*(?:입니다|이에요|예요|이라고\\s*(?:해요|합니다|불러)|라고\\s*(?:해요|합니다|불러)|이야|이다)"),
+  new RegExp("^\\s*(?:안녕하세요[,.!~\\s]*)?" + NAME + "\\s*(?:입니다|이에요|예요|이라고\\s*(?:해요|합니다|불러)|라고\\s*(?:해요|합니다|불러))"),
+];
+/** 성으로 시작하지만 이름이 아닌 흔한 낱말 (잘못 가리지 않으려고). 목록은 시험의 오탐 모음과 함께 늘린다. */
+const NOT_A_NAME = new Set(["이마트", "고구마", "신라면", "이어폰", "정수기", "조명등", "오렌지", "서랍장", "우체국", "신발장", "강아지", "마스크", "송아지", "문구점", "안경테", "정자동", "서초동", "역삼동", "논현동", "신사동", "잠실동", "합정동", "성수동", "한남동", "상암동", "망원동", "연남동", "삼성동", "대치동", "방배동", "반포동", "청담동", "분당동", "판교동", "구로동", "신림동", "서현동", "수내동"]);
+/** 성 글자로 시작하는 흔한 낱말 머리 (이번주, 서울역, 최고가, 직거래 같은 말). */
+const COMMON_STEM = /^(?:이번|이쪽|이곳|이것|이런|이미|이제|이후|이상|이하|이전|이내|오늘|오전|오후|오래|한번|한참|전혀|전부|전체|정말|정도|정확|조금|조심|주말|주로|주변|서로|서울|신품|신상|신청|최근|최대|최소|최저|최고|안전|안녕|안심|우선|우리|우편|고장|고객|고급|문의|문제|문자|방금|방문|배송|배터|배달|공유|공원|공동|공식|강남|강동|강서|강북|현금|현재|현장|한국|하나|하루|유료|유통|유지|양호|양도|양쪽|사용|사진|사이|선물|선착|선택|성공|성능|소장|소형|손상|연락|연결|여기|여러|구매|구입|구성|가격|거래|택배)/;
+/** 장소와 가게를 나타내는 끝말 (강남역, 서초구, 이마트점). 동 이름은 홍길동 같은 이름과 겹쳐 낱말 목록에서 하나씩 거른다. */
+const PLACE_END = /[역구시군읍면로길점몰교산]$/;
+/** 이름이 아닌 말로 끝나는 꼴 (이쁘다, 이쁘네, 좋아요, 김치야). 이름은 보통 이 글자로 끝나지 않는다. */
+const WORD_END = /[다요네까죠야]$/;
+/** 한글로 쓴 금액이나 수량 (이천원, 이만원, 이십개). */
+const NUMBER_WORD = /^[일이삼사오육칠팔구십백천만]{2}[원개명대]$|^[일이삼사오육칠팔구십백천만]{3}$/;
+const isCommonWord = (name: string): boolean => NOT_A_NAME.has(name) || COMMON_STEM.test(name) || PLACE_END.test(name) || WORD_END.test(name) || NUMBER_WORD.test(name);
+
+export function containsRealName(raw: string): boolean {
+  const text = normalizeForFilter(raw.trim());
+  if (text === "") return false;
+  for (const form of NAME_FORMS) {
+    const m = form.exec(text);
+    const name = m?.[1];
+    if (name !== undefined && !isCommonWord(name)) return true;
+  }
+  return false;
+}
+
 export function filterLine(raw: string): FilterResult {
   const text = raw.trim();
   if (text === "") return { text: "" as FilteredText, filtered: false };
-  if (containsContact(text)) return { text: MASKED as FilteredText, filtered: true };
+  if (containsContact(text) || containsRealName(text)) return { text: MASKED as FilteredText, filtered: true };
   return { text: text as FilteredText, filtered: false };
 }
