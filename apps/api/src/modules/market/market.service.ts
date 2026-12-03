@@ -126,6 +126,7 @@ export class MarketService implements OnModuleInit {
       money: "escrow",
       afterwards: "3일 이의, 별점",
       reputationOf: (userId) => this.reputation(userId),
+      participantsOf: (dealId) => this.participantsOf(dealId),
     });
     this.jobs.register(JOBS.match, async () => void (await this.runMatch()), { cron: "* * * * *" });
     this.jobs.register(JOBS.confirmTimeout, async (p: { dealId: string; stage: Side }) => this.onConfirmTimeout(p.dealId, p.stage), { retryLimit: 0 });
@@ -560,6 +561,8 @@ export class MarketService implements OnModuleInit {
     const ctx = await this.ctx(await this.mustDeal(dealId));
     const thread = await this.peer.threadByRef("market", dealId);
     if (thread === undefined) throw new AppError("NOT_FOUND", "이야기가 없다");
+    // 막기가 걸린 이야기는 가림 검사까지 가지 않는다: 가려졌는지 여부로도 막혔다는 신호가 새지 않게 같은 빈 글로 끝낸다 (peer.say도 같은 결과)
+    if (await this.peer.isThreadBlocked(thread)) return { text: "", filtered: false };
     const leaks = mentionsAmount(text, this.unseal(side === "seller" ? ctx.listing.floorEnc : ctx.want.ceilingEnc));
     if (leaks) {
       this.logger.warn("용이 말에 한계 가격이 나와 가렸다 deal=" + dealId);
@@ -1193,6 +1196,20 @@ export class MarketService implements OnModuleInit {
   /** 에스크로 호출의 유일한 길. 운영자 키가 없거나 체인이 거절하면 AppError. */
   private async send(call: EscrowCall): Promise<Hex> {
     return await this.escrow.send(call);
+  }
+
+  /** 거래의 두 사용자 (peer의 막기가 이미 열린 이야기에도 먹게). 거래나 심부름이 없으면 undefined. */
+  private async participantsOf(dealId: string): Promise<readonly [string, string] | undefined> {
+    const deal = await this.repo.deal(dealId);
+    if (deal === undefined) return undefined;
+    const [seller, buyer] = await Promise.all([this.errands.find(deal.sellerErrandId), this.errands.find(deal.buyerErrandId)]);
+    return seller === null || buyer === null ? undefined : [seller.userId, buyer.userId];
+  }
+
+  /** 이 거래의 두 사용자 사이에 막기가 걸려 있나 (용이끼리 차례를 돌리기 전에 본다: 막힌 이야기는 모델을 부르지 않는다). */
+  async isDealBlocked(dealId: string): Promise<boolean> {
+    const participants = await this.participantsOf(dealId);
+    return participants !== undefined && (await this.peer.isBlocked(participants[0], participants[1]));
   }
 
   private async mustDeal(dealId: string): Promise<DealRow> {

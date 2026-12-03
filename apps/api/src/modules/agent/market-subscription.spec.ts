@@ -103,6 +103,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     answer: vi.fn(async (_deal: string, t: string) => ({ text: t, filtered: false })),
     ask: vi.fn(async (_deal: string, t: string) => ({ text: t, filtered: false })),
     getDeal: vi.fn(),
+    isDealBlocked: vi.fn(async (_deal: string) => false),
     mine: vi.fn(),
     unusedPhotoIds: vi.fn(async () => ["p1"]),
   };
@@ -264,6 +265,17 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       expect(llm.requests[0]?.system).toContain("아이폰 13");
       expect(llm.requests[0]?.system).not.toMatch(/최고가는 [0-9]|9만|90,?000/);
       expect(market.ask).toHaveBeenCalledWith("deal-1", "배터리 효율이 90% 이상인가요?");
+    });
+
+    it("막기가 걸린 거래는 구매자, 판매자 어느 쪽 차례든 모델도 market.ask도 안 부른다", async () => {
+      market.isDealBlocked.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+      market.getDeal.mockResolvedValue(buyDeal([{ from: "system", text: "매칭됐어요" }]));
+      const idle = new RecordedLlmProvider([]);
+      await followUps(idle).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: buyErrand });
+      await followUps(idle).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: sellErrand });
+      expect(idle.requests).toHaveLength(0);
+      expect(market.ask).not.toHaveBeenCalled();
+      expect(market.isDealBlocked).toHaveBeenCalledWith("deal-1");
     });
 
     it("한 번만 묻는다: 내가 이미 말한 이야기, 판매자 쪽 차례, 중고 아닌 이야기는 모델도 market.ask도 안 부른다. 모델 글이 비면 적지 않는다", async () => {

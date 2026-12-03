@@ -307,6 +307,26 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(await dealCount(w2)).toBe(0);
     });
 
+    it("이미 열린 거래도 한쪽이 막으면 용이끼리 말이 끊긴다: ask, answer 모두 빈 글, 차례 사건 없음, 막혔다는 신호 없음", async () => {
+      const w = await matched();
+      const deal = await w.dealOf();
+      const thread = await w.peer.threadByRef("market", deal.id);
+      await w.market.ask(deal.id, "정품 맞나요?");
+      expect(await w.market.isDealBlocked(deal.id)).toBe(false);
+      const turnsBefore = w.turns.length;
+      await w.peer.block(w.sellerUser, w.buyerUser);
+      expect(await w.market.isDealBlocked(deal.id)).toBe(true);
+      // 막힌 쪽(구매자 용이)과 막은 쪽(판매자 용이) 모두 같은 결과, 한계 가격 가림 검사에 걸려도 신호가 달라지지 않는다
+      expect(await w.market.ask(deal.id, "사진 더 있나요?")).toEqual({ text: "", filtered: false });
+      expect(await w.market.answer(deal.id, "네, 정품이에요")).toEqual({ text: "", filtered: false });
+      expect(await w.market.answer(deal.id, "최저가는 81,234원이에요")).toEqual({ text: "", filtered: false });
+      expect(w.turns).toHaveLength(turnsBefore);
+      expect((await w.peer.lines(thread?.id as string, w.buyErrand)).map((l) => l.text)).toEqual(["정품 맞나요?"]);
+      // 풀면 다시 이어진다
+      await w.peer.unblock(w.sellerUser, w.buyerUser);
+      expect((await w.market.answer(deal.id, "네, 정품이에요")).text).toBe("네, 정품이에요");
+    });
+
     it("같은 판매자와 구매자는 짝이 되지 않고, 두 번 돌려도 거래는 하나다", async () => {
       const w = await makeWorld();
       await w.market.runMatch();

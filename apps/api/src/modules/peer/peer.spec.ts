@@ -34,7 +34,10 @@ const fakeTemplate: PeerTemplate = {
   money: "none",
   afterwards: "시험",
   reputationOf: async () => ({ deals: 2, stars: 4.5, noShows: 0, verified: false }),
+  participantsOf: async (refId) => participants.get(refId),
 };
+/** 가짜 템플릿의 이야기(refId) -> 두 사용자. 시험이 채운 것만 막기를 본다. */
+const participants = new Map<string, readonly [string, string]>();
 
 describe("filterLine: 걸러야 하는 말", () => {
   const blocked = [
@@ -192,6 +195,37 @@ describe("PeerService (실제 Postgres)", () => {
     expect(turns).toHaveLength(0);
     const { e1: stranger } = await pair();
     await expect(svc.say(th.id, { errandId: stranger, role: "yongi" }, "끼어들기")).rejects.toThrow(/참여한 심부름/);
+  });
+
+  it("이미 열린 이야기도 한쪽이 상대를 막으면 말이 끊긴다 (어느 쪽이 막아도, 알리지 않고, 차례도 안 연다)", async () => {
+    const { u1, u2, e1, e2 } = await pair();
+    participants.set("deal-blk", [u1, u2]);
+    const th = await svc.openThread({ template: FAKE, refId: "deal-blk", errandIds: [e1, e2] });
+    turns.length = 0;
+    await svc.say(th.id, { errandId: e1, role: "yongi" }, "열린 이야기 첫 줄");
+    expect(turns).toHaveLength(1);
+    await svc.block(u1, u2);
+    expect(await svc.isThreadBlocked(th)).toBe(true);
+    // 막은 쪽의 용이, 막힌 쪽의 용이, 시스템 줄 모두 적히지 않는다. 결과는 같은 빈 글 (막혔다는 신호가 없다)
+    for (const from of [{ errandId: e1, role: "yongi" as const }, { errandId: e2, role: "yongi" as const }, { errandId: null, role: "system" as const }]) {
+      expect(await svc.say(th.id, from, "막힌 뒤의 말")).toEqual({ text: "", filtered: false });
+    }
+    expect(turns).toHaveLength(1);
+    expect((await svc.lines(th.id, e2)).map((l) => l.text)).toEqual(["열린 이야기 첫 줄"]);
+    // 반대로 막은 경우도 같다, 풀면 다시 이어진다
+    await svc.unblock(u1, u2);
+    await svc.block(u2, u1);
+    expect(await svc.say(th.id, { errandId: e2, role: "yongi" }, "또 막힌 말")).toEqual({ text: "", filtered: false });
+    await svc.unblock(u2, u1);
+    expect(await svc.say(th.id, { errandId: e2, role: "yongi" }, "풀린 뒤의 말")).toEqual({ text: "풀린 뒤의 말", filtered: false });
+  });
+
+  it("참여자를 알려 주지 않는 템플릿은 막기를 보지 않는다 (이름으로 분기하지 않고 템플릿이 준 값만)", async () => {
+    const { u1, u2, e1, e2 } = await pair();
+    const th = await svc.openThread({ template: FAKE, refId: "deal-unknown", errandIds: [e1, e2] });
+    await svc.block(u1, u2);
+    expect(await svc.isThreadBlocked(th)).toBe(false);
+    expect((await svc.say(th.id, { errandId: e1, role: "yongi" }, "그대로 간다")).text).toBe("그대로 간다");
   });
 
   it("lines: 보는 심부름 기준으로 mine, theirs, system", async () => {
