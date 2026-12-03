@@ -1,5 +1,6 @@
 import { AuthRequest, CodeChallengeMethod, Prompt, ResponseType } from "expo-auth-session";
 import type { AuthSessionResult } from "expo-auth-session";
+import { Platform } from "react-native";
 import { maybeCompleteAuthSession } from "expo-web-browser";
 import { GOOGLE_CALENDAR_SCOPES, googleRedirectUri } from "./google-client";
 
@@ -35,6 +36,8 @@ const defaultPrompt: GoogleAuthPrompt = (request) => request.promptAsync(DISCOVE
 export function createGoogleAuth(clientId: string | undefined, prompt: GoogleAuthPrompt = defaultPrompt): GoogleAuthAdapter {
   return {
     async authorize() {
+      // iOS 설치형 클라이언트만 있다. 안드로이드는 따로 클라이언트가 필요해 열지 않는다 (리디렉트가 앱 라우터로 들어가는 것을 막는다)
+      if (Platform.OS !== "ios") throw new GoogleAuthUnavailableError("구글 연결은 아직 iOS만 된다");
       const redirectUri = googleRedirectUri(clientId);
       if (clientId === undefined || redirectUri === undefined) throw new GoogleAuthUnavailableError();
       const request = new AuthRequest({

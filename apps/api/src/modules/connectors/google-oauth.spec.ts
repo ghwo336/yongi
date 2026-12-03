@@ -28,6 +28,15 @@ describe("FetchGoogleOAuth (fetch를 가짜로 바꾼다, 구글을 부르지 �
     expect(sent.get("client_secret")).toBe("s");
   });
 
+  it("401이거나 invalid_client이면 misconfigured (사용자 코드 문제가 아니다)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 401 })));
+    await expect(new FetchGoogleOAuth().exchange(args)).rejects.toMatchObject({ kind: "misconfigured" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "invalid_client" }), { status: 400 })));
+    await expect(new FetchGoogleOAuth().exchange(args)).rejects.toMatchObject({ kind: "misconfigured" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 })));
+    await expect(new FetchGoogleOAuth().exchange(args)).rejects.toMatchObject({ kind: "rejected" });
+  });
+
   it("구글이 거절하면 rejected, 닿지 않으면 unavailable", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 400 })));
     await expect(new FetchGoogleOAuth().exchange(args)).rejects.toMatchObject({ kind: "rejected" });

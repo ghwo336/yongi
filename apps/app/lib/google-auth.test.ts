@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import type { AuthRequest } from "expo-auth-session";
 import { GoogleAuthUnavailableError, createGoogleAuth } from "./google-auth";
 
@@ -41,5 +42,21 @@ describe("기기 구글 로그인 (PKCE 인가 코드)", () => {
   it("오류나 코드 없는 성공은 던진다", async () => {
     await expect(createGoogleAuth(ID, fakePrompt({ type: "error", params: {}, errorCode: "x", authentication: null })).authorize()).rejects.toThrow();
     await expect(createGoogleAuth(ID, fakePrompt({ type: "success", params: {} })).authorize()).rejects.toThrow();
+  });
+
+  it("결과가 error이면 코드가 params에 있어도 던지고 null이 아니다 (서버를 부르지 않는다)", async () => {
+    await expect(createGoogleAuth(ID, fakePrompt({ type: "error", params: { code: "c" }, errorCode: "x", authentication: null })).authorize()).rejects.toThrow();
+  });
+
+  it("iOS가 아니면 창을 열지 않고 던진다 (안드로이드는 아직 없다)", async () => {
+    const prompt = fakePrompt({ type: "success", params: { code: "c" } });
+    const before = Platform.OS;
+    Object.defineProperty(Platform, "OS", { value: "android", configurable: true });
+    try {
+      await expect(createGoogleAuth(ID, prompt).authorize()).rejects.toBeInstanceOf(GoogleAuthUnavailableError);
+    } finally {
+      Object.defineProperty(Platform, "OS", { value: before, configurable: true });
+    }
+    expect(prompt).not.toHaveBeenCalled();
   });
 });

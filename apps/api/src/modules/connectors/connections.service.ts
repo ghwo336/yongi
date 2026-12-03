@@ -75,6 +75,8 @@ export class ConnectionsService {
     try {
       tokens = await this.oauth.exchange({ ...body, clientId: google.clientId, ...(google.clientSecret === undefined ? {} : { clientSecret: google.clientSecret }) });
     } catch (error) {
+      // 토큰, 본문, 코드는 로그에 넣지 않는다
+      if (error instanceof GoogleOAuthError && error.kind === "misconfigured") this.log.error("구글 클라이언트 설정 불일치 (GOOGLE_OAUTH_CLIENT_ID, 앱의 클라이언트 ID, 시크릿 유무 확인)");
       if (error instanceof GoogleOAuthError && error.kind === "rejected") throw new AppError("VALIDATION", "구글 연결 코드가 맞지 않거나 만료됐다. 다시 연결해 주세요");
       throw new AppError("SERVICE_UNAVAILABLE", "지금은 구글에 못 가용");
     }

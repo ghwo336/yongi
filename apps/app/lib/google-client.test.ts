@@ -25,7 +25,7 @@ describe("구글 설치형 클라이언트 값", () => {
   });
 });
 
-describe("app.config.ts (prebuild 때 URL 스킴)", () => {
+describe("app.config.ts (prebuild 때 iOS URL 스킴)", () => {
   const base = { name: "yongi", slug: "yongi", scheme: "yongi" };
   const saved = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
   afterEach(() => {
@@ -33,13 +33,21 @@ describe("app.config.ts (prebuild 때 URL 스킴)", () => {
     else process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID = saved;
   });
 
-  it("ID가 비면 설정을 그대로 둔다", () => {
+  it("ID가 없거나 비었거나 공백이거나 모양이 다르면 설정을 그대로 둔다", () => {
     delete process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
     expect(appConfig({ config: base })).toEqual(base);
+    for (const bad of ["", "  ", "abc"]) {
+      process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID = bad;
+      expect(appConfig({ config: base })).toEqual(base);
+    }
   });
 
-  it("ID가 있으면 뒤집은 스킴을 앱 스킴에 더한다", () => {
+  it("ID가 있으면 뒤집은 스킴을 iOS infoPlist에만 더하고 최상위 scheme은 문자열 그대로", () => {
     process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID = ID;
-    expect(appConfig({ config: base }).scheme).toEqual(["yongi", "com.googleusercontent.apps.1234567890-abcdef"]);
+    const out = appConfig({ config: { ...base, ios: { bundleIdentifier: "com.hojae.yongi.dev" } } });
+    expect(out.scheme).toBe("yongi");
+    expect(out.ios?.bundleIdentifier).toBe("com.hojae.yongi.dev");
+    expect(out.ios?.infoPlist?.CFBundleURLTypes).toEqual([{ CFBundleURLSchemes: ["com.googleusercontent.apps.1234567890-abcdef"] }]);
+    expect(out.android).toBeUndefined();
   });
 });

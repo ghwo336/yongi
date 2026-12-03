@@ -6,9 +6,12 @@ export const GOOGLE_OAUTH = "GOOGLE_OAUTH";
 
 export type GoogleTokens = { accessToken: string; refreshToken?: string; expiresInSec: number; scopes: string[] };
 
-/** `rejected`: 구글이 코드를 받아 주지 않았다 (만료, 이미 씀, 검증값 불일치). `unavailable`: 닿지 않았다. */
+/**
+ * `rejected`: 구글이 코드를 받아 주지 않았다 (만료, 이미 씀, 검증값 불일치). `unavailable`: 닿지 않았다.
+ * `misconfigured`: 구글이 우리 클라이언트를 알아보지 못했다 (401, invalid_client): 사용자 탓이 아니라 서버 설정 불일치.
+ */
 export class GoogleOAuthError extends Error {
-  constructor(readonly kind: "rejected" | "unavailable", message: string) {
+  constructor(readonly kind: "rejected" | "unavailable" | "misconfigured", message: string) {
     super(message);
     this.name = "GoogleOAuthError";
   }
@@ -47,6 +50,7 @@ export class FetchGoogleOAuth implements GoogleOAuthPort {
       throw new GoogleOAuthError("unavailable", "구글에 닿지 않았다");
     }
     if (res.status >= 500 || res.status === 429) throw new GoogleOAuthError("unavailable", "구글이 지금 답하지 못한다");
+    if (res.status === 401 || (!res.ok && (await res.clone().json().then((b: { error?: unknown }) => b.error === "invalid_client", () => false)))) throw new GoogleOAuthError("misconfigured", "구글이 클라이언트를 알아보지 못했다");
     if (!res.ok) throw new GoogleOAuthError("rejected", "구글이 코드를 받아 주지 않았다");
     const body = (await res.json().catch(() => null)) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; scope?: unknown } | null;
     if (body === null || typeof body.access_token !== "string" || typeof body.expires_in !== "number") throw new GoogleOAuthError("unavailable", "구글 응답 모양이 다르다");

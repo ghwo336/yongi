@@ -225,6 +225,18 @@ describe("먼저 제안 (Calendar, CalendarConnected, CalendarExpired)", () => {
     expect(app.mockApi.count("POST /api/connections/google/exchange")).toBe(1);
   });
 
+  it("연결 끊김 카드: 창이 떠 있는 동안 나중에는 비활성이고, 창 오류는 서버를 부르지 않는다", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", expiredCard())] });
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 연결" })).toBeTruthy());
+    let finish: (() => void) | undefined;
+    app.google.authorize.mockImplementationOnce(() => new Promise((_resolve, reject) => void (finish = () => reject(new Error("창 오류")))));
+    await fireEvent.press(screen.getByRole("button", { name: "다시 연결" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "나중에" })).toBeDisabled());
+    finish?.();
+    await waitFor(() => expect(screen.getByRole("button", { name: "나중에" })).not.toBeDisabled());
+    expect(app.mockApi.requests.filter((r) => r.key.startsWith("POST"))).toHaveLength(0);
+  });
+
   it("연결 끊김 카드: 끊김이면 다시 연결은 비활성", async () => {
     useOnlineStore.setState({ online: false });
     await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", expiredCard())] });
