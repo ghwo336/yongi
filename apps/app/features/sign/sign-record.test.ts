@@ -1,4 +1,5 @@
 import type { SecureStorage } from "../../lib/session";
+import { act } from "@testing-library/react-native";
 import { memoryStorage } from "../../testing/render";
 import { SIGN_RECORD_KEY, SIGN_RECORD_LOST, SIGN_RECORD_MAX, SIGN_RECORD_TIMEOUT_MS, loadSignRecord, markWindowOpened, resetSignRecord, useSignRecord, wasWindowOpened } from "./sign-record";
 
@@ -107,23 +108,39 @@ describe("서명 창을 연 기록", () => {
     expect(await markWindowOpened("a")).toBe(false);
   });
 
-  it("앞의 쓰기가 멈춰 있어도 이번은 false로 끝나고 다음 시도는 막히지 않는다", async () => {
+  it("앞의 쓰기(W1)가 멈춰 있으면 다음 남기기는 쓰지 않고 false, W1이 끝나면 다음부터 정상 (옛 쓰기가 새 목록을 덮지 않는다)", async () => {
     jest.useFakeTimers();
     try {
       const data: Record<string, string> = {};
-      let hang = true;
-      resetSignRecord({ getItemAsync: async () => null, setItemAsync: (key, value) => (hang ? new Promise<void>(() => undefined) : Promise.resolve(void (data[key] = value))), deleteItemAsync: async () => undefined });
-      const first = markWindowOpened("a");
+      const writes: string[] = [];
+      let finishW1: () => void = () => undefined;
+      let first = true;
+      resetSignRecord({
+        getItemAsync: async () => null,
+        setItemAsync: (key, value) => {
+          writes.push(value);
+          if (first) {
+            first = false;
+            return new Promise<void>((resolve) => (finishW1 = () => resolve(void (data[key] = value))));
+          }
+          data[key] = value;
+          return Promise.resolve();
+        },
+        deleteItemAsync: async () => undefined,
+      });
+      const a = markWindowOpened("a");
       await jest.advanceTimersByTimeAsync(SIGN_RECORD_TIMEOUT_MS + 1);
-      expect(await first).toBe(false);
-      const second = markWindowOpened("b"); // 앞의 멈춘 쓰기 뒤에 서 있으면 영영 못 쓴다
-      await jest.advanceTimersByTimeAsync(SIGN_RECORD_TIMEOUT_MS + 1);
-      expect(await second).toBe(false);
-      hang = false;
-      const third = markWindowOpened("c");
+      expect(await a).toBe(false); // W1 멈춤
+      const b = markWindowOpened("b");
       await jest.advanceTimersByTimeAsync(10);
-      expect(await third).toBe(true);
-      expect(JSON.parse(data[SIGN_RECORD_KEY] ?? "[]")).toContain("c");
+      expect(await b).toBe(false); // 바로 실패, 쓰지 않았다
+      expect(writes).toHaveLength(1);
+      await act(async () => finishW1());
+      const c = markWindowOpened("c");
+      await jest.advanceTimersByTimeAsync(10);
+      expect(await c).toBe(true);
+      expect(writes).toHaveLength(2);
+      expect(JSON.parse(data[SIGN_RECORD_KEY] ?? "[]")).toEqual(["a", "b", "c"]); // 메모리 목록 그대로, 늦은 W1이 덮어쓴 것이 아니다
     } finally {
       jest.useRealTimers();
     }

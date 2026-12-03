@@ -24,13 +24,14 @@ export const useSignRecord = create<RecordState>(() => ({ status: "idle", opened
 
 let storage: SecureStorage = SecureStore;
 let loading: Promise<void> | undefined;
-let writes: Promise<void> = Promise.resolve();
+/** 쓰기가 진행 중인가 (한 번에 하나만) */
+let writing = false;
 
 /** 시험용: 저장소를 바꾸고 기록을 처음 상태로 */
 export function resetSignRecord(next: SecureStorage = SecureStore): void {
   storage = next;
   loading = undefined;
-  writes = Promise.resolve();
+  writing = false;
   useSignRecord.setState({ status: "idle", opened: [] });
 }
 
@@ -96,19 +97,16 @@ export function markWindowOpened(errandId: string): Promise<boolean> {
     (async () => {
       await loadSignRecord();
       put(); // 읽는 동안 합쳐진 기록 안에서도 가장 최근으로
-      // 앞의 쓰기가 오래 끝나지 않으면 이번은 실패로 하고 줄을 비운다 (멈춘 쓰기 하나가 뒤의 모든 결제를 막지 않게)
-      const previous = writes;
-      if (!(await withTimeout(previous.then(() => true), false))) {
-        if (writes === previous) writes = Promise.resolve();
-        return false;
-      }
+      // 앞의 쓰기가 아직 안 끝났으면 쓰지 않고 실패로 한다 (멈춘 쓰기가 나중에 끝나며 더 새 목록을 옛 목록으로 덮지 못하게). 끝나면 다음부터 정상
+      if (writing) return false;
       // 못 읽은 상태(lost, 일시적 읽기 실패일 수 있다)에서는 목록 대신 "잃음" 표시를 남긴다. 다음에 읽을 때도 항상 lost라서 모두 "연 적 있음"으로 남는다
       const lost = useSignRecord.getState().status === "lost";
-      const task = previous.then(async () => {
+      writing = true;
+      try {
         await storage.setItemAsync(SIGN_RECORD_KEY, lost ? SIGN_RECORD_LOST : JSON.stringify(useSignRecord.getState().opened));
-      });
-      writes = task.catch(() => undefined);
-      await task;
+      } finally {
+        writing = false;
+      }
       return true;
     })(),
     false,
