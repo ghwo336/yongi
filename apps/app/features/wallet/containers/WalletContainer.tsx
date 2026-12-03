@@ -2,6 +2,7 @@ import { BalanceCard, FactNote, SectionLabel, TopBar, TxRow, color, fontFamily, 
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { common } from "../../../copy/common";
 import { wallet as copy } from "../../../copy/Wallet";
 import { useServices } from "../../../lib/services";
 import { ReadState } from "../../layout/ReadState";
@@ -54,7 +55,7 @@ export function WalletContainer() {
               {data.recent.length === 0 ? (
                 <Text style={styles.empty}>{copy.empty}</Text>
               ) : (
-                data.recent.map((tx, index) => <TxRow key={String(index)} title={tx.title} at={tx.at} amount={tx.amount} direction={tx.direction} />)
+                data.recent.map((tx, index) => <TxRow key={String(index)} title={tx.title} at={tx.at} amount={tx.amount} direction={tx.direction} directionLabels={common.txDirection} />)
               )}
             </View>
             <FactNote icon="shield" tone="muted" size={12} text={copy.note} />

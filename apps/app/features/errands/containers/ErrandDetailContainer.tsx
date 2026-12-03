@@ -42,7 +42,7 @@ export function ErrandDetailContainer({ id }: { id: string }) {
                 {data.errand.detail ? <Text style={styles.subtitle}>{data.errand.detail.subtitle}</Text> : null}
                 {data.errand.detail?.mockNote !== undefined ? <FactNote icon="info" tone="muted" size={12} text={data.errand.detail.mockNote} /> : null}
               </View>
-              {data.errand.detail && data.errand.detail.steps.length > 0 ? <StepTimeline steps={data.errand.detail.steps} /> : null}
+              {data.errand.detail && data.errand.detail.steps.length > 0 ? <StepTimeline steps={data.errand.detail.steps} stateLabels={common.stepState} /> : null}
               {data.call && data.call.transcript.length > 0 ? (
                 <View style={styles.transcript}>
                   {data.call.transcript.map((line, index) => (

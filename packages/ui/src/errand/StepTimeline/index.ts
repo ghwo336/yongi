@@ -1,2 +1,2 @@
 export { StepTimeline } from "./StepTimeline";
-export type { StepTimelineProps, TimelineStep } from "./StepTimeline";
+export type { StepTimelineProps, StepTimelineStateLabels, TimelineStep } from "./StepTimeline";

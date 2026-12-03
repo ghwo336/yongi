@@ -14,4 +14,8 @@ export const common = {
   /** 열차 줄 읽기 낱말 (tech/app/ui/errand/TrainLeg.md "서울 08:00 출발, 부산 10:40 도착, KTX") */
   trainDep: "출발",
   trainArr: "도착",
+  /** StepTimeline 줄 읽기 낱말 (tech/app/ui/errand/StepTimeline.md "각 줄에 상태") */
+  stepState: { done: "끝남", now: "지금", todo: "아직" },
+  /** TxRow 읽기 낱말 (tech/app/ui/money/TxRow.md "{이름}, {금액} 나감") */
+  txDirection: { in: "들어옴", out: "나감" },
 } as const;

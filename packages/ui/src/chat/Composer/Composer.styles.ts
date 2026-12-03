@@ -8,6 +8,10 @@ import { color, fontSize, radius, shadow, size } from "../../tokens";
 export const MIC = 40;
 export const SEND = 36;
 export const ICON = 18;
+/** 터치 영역 44 이상 (ui/base/_index.md). 보이는 크기는 그대로 두고 눌림 영역만 넓힌다: 마이크 40 -> 44, 보내기 36 -> 44. */
+export const TOUCH = 44;
+export const MIC_HIT_SLOP = (TOUCH - MIC) / 2;
+export const SEND_HIT_SLOP = (TOUCH - SEND) / 2;
 export const SEND_STROKE = 2;
 
 export const styles = StyleSheet.create({
