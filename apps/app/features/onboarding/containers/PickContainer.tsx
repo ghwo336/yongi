@@ -8,6 +8,7 @@ import { common } from "../../../copy/common";
 import { pick } from "../../../copy/Pick";
 import { KeyboardAvoider } from "../../../lib/keyboard";
 import { useMe, useUpdateMe } from "../../me/hooks/use-me";
+import { useOnline } from "../../net/use-online";
 import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
 import { OnboardingFrame } from "../layout/OnboardingFrame";
@@ -28,6 +29,7 @@ export function PickContainer() {
   const updateMe = useUpdateMe();
   const goNext = useGoNext();
   const initialSpecies = me.data?.user.species ?? DEFAULT_SPECIES;
+  const online = useOnline();
   const [selected, setSelected] = useState<Species>(initialSpecies);
   const [nameDraft, setNameDraft] = useState(me.data?.user.yongiName ?? pick.speciesNames[initialSpecies]);
   const [nameEdited, setNameEdited] = useState(me.data?.user.yongiName !== undefined);
@@ -63,7 +65,7 @@ export function PickContainer() {
         <OnboardingFrame
           gap={22}
           head={<TopBar backLabel={common.back} onBack={canGoBack ? () => router.back() : undefined} />}
-          bottom={<BlockButton size="md" label={pick.cta} busy={saving} disabled={nameDraft.trim() === ""} onPress={() => void save()} />}
+          bottom={<BlockButton size="md" label={pick.cta} busy={saving} disabled={!online || nameDraft.trim() === ""} onPress={() => void save()} />}
         >
           <View style={styles.intro}>
             <ScreenTitle text={pick.title.join("\n")} />

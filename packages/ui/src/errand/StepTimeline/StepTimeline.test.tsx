@@ -19,6 +19,13 @@ describe("StepTimeline", () => {
     expect(screen.getByLabelText("방문")).toBeTruthy();
   });
 
+  test("상태 낱말을 받으면 줄마다 이름, 상태, 시간 순으로 읽힌다", async () => {
+    await render(<StepTimeline steps={steps} stateLabels={{ done: "끝남", now: "지금", todo: "아직" }} />);
+    expect(screen.getByLabelText("쓸 돈 정함, 끝남, 오후 5:24")).toBeTruthy();
+    expect(screen.getByLabelText("가게가 확인함, 지금, 오후 5:31")).toBeTruthy();
+    expect(screen.getByLabelText("방문, 아직")).toBeTruthy();
+  });
+
   test("끝남은 채운 점, 지금은 꽃색 점과 600, 아직은 빈 점과 회색 글", async () => {
     await render(<StepTimeline steps={steps} />);
     expect(screen.getByTestId("step-dot-done", HIDDEN)).toHaveStyle({ backgroundColor: color.ink });

@@ -6,6 +6,7 @@ import { common } from "../../../copy/common";
 import { verify } from "../../../copy/Verify";
 import { useServices } from "../../../lib/services";
 import { useUpdateMe } from "../../me/hooks/use-me";
+import { useOnline } from "../../net/use-online";
 import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
 import { useIdentityComplete, useIdentityStart } from "../hooks/use-identity";
@@ -30,6 +31,7 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
   const updateMe = useUpdateMe();
   const logout = useLogout();
   const goNext = useGoNext();
+  const online = useOnline();
   const [busy, setBusy] = useState<Busy>(null);
   // 쌓이는 화면에서 뒤로 나갔다: 그 뒤에 늦게 온 응답으로 인증 창을 열거나 router.back()을 다시 부르지 않는다
   const left = useRef(false);
@@ -91,8 +93,8 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
       head={<TopBar backLabel={common.back} onBack={() => void back()} />}
       bottom={
         <>
-          <BlockButton size="md" label={verify.cta} busy={busy === "verify"} disabled={busy !== null && busy !== "verify"} onPress={() => void verifyNow()} />
-          {stacked ? null : <TextButton tone="muted" label={common.later} busy={busy === "defer"} disabled={busy !== null && busy !== "defer"} onPress={() => void defer()} />}
+          <BlockButton size="md" label={verify.cta} busy={busy === "verify"} disabled={!online || (busy !== null && busy !== "verify")} onPress={() => void verifyNow()} />
+          {stacked ? null : <TextButton tone="muted" label={common.later} busy={busy === "defer"} disabled={!online || (busy !== null && busy !== "defer")} onPress={() => void defer()} />}
         </>
       }
     >

@@ -40,6 +40,17 @@ describe("Composer", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  test("눌림 영역은 보이는 크기를 두고 44 이상으로 넓힌다 (마이크 40, 보내기 36)", async () => {
+    const { rerender } = await render(<Composer {...base} value="" />);
+    const mic = screen.getByRole("button", { name: "말로 시키기" });
+    expect(mic.props.hitSlop).toBe(2);
+    expect(40 + 2 * 2).toBeGreaterThanOrEqual(44);
+    await rerender(<Composer {...base} value="점심" />);
+    const send = screen.getByRole("button", { name: "보내기" });
+    expect(send.props.hitSlop).toBe(4);
+    expect(36 + 4 * 2).toBeGreaterThanOrEqual(44);
+  });
+
   test("글을 쓰면 onChange", async () => {
     const onChange = jest.fn();
     await render(<Composer {...base} value="" onChange={onChange} />);

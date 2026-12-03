@@ -5,7 +5,7 @@ import { TextInput } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { useYongiTheme } from "../../base/theme";
 import { color } from "../../tokens";
-import { ICON, SEND_STROKE, styles } from "./Composer.styles";
+import { ICON, MIC_HIT_SLOP, SEND_HIT_SLOP, SEND_STROKE, styles } from "./Composer.styles";
 
 export type ComposerProps = {
   value: string;
@@ -49,12 +49,13 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
           accessibilityRole="button"
           accessibilityLabel={sendLabel}
           onPress={submit}
+          hitSlop={SEND_HIT_SLOP}
           style={[styles.send, { backgroundColor: theme.accent }]}
         >
           <Icon name="send" size={ICON} color="bg" strokeWidth={SEND_STROKE} />
         </Pressable>
       ) : (
-        <Pressable accessibilityRole="button" accessibilityLabel={micLabel} onPress={() => input.current?.focus()} style={styles.mic}>
+        <Pressable accessibilityRole="button" accessibilityLabel={micLabel} onPress={() => input.current?.focus()} hitSlop={MIC_HIT_SLOP} style={styles.mic}>
           <Icon name="mic" size={ICON} color="bg" />
         </Pressable>
       )}

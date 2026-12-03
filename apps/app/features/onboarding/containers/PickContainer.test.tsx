@@ -3,11 +3,13 @@ import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
 import { act } from "@testing-library/react-native";
 import { emitRemove, pressAndroidBack, mockRouter, resetRouter } from "../../../testing/router";
+import { useOnlineStore } from "../../net/use-online";
 import { PickContainer } from "./PickContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
 
 beforeEach(resetRouter);
+afterEach(() => useOnlineStore.setState({ online: true }));
 
 async function renderPick(me = meReply({ verified: true })) {
   const app = createTestApp({
@@ -84,5 +86,13 @@ describe("PickContainer", () => {
   it("Pick(뒤로 있음)에서는 뒤로를 가로채지 않는다", async () => {
     await renderPick();
     expect(emitRemove("GO_BACK").blocked).toBe(false);
+  });
+
+  it("끊김이면 저장 버튼 비활성 (누르는 종 카드와 이름은 그대로 바꿀 수 있다)", async () => {
+    useOnlineStore.setState({ online: false });
+    const { app } = await renderPick();
+    expect(screen.getByRole("button", { name: "이 용이로 할게요" })).toBeDisabled();
+    await act(async () => undefined);
+    expect(app.mockApi.count("PATCH /api/me")).toBe(0);
   });
 });

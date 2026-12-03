@@ -1,11 +1,12 @@
 import { ErrandRow, LiveCard, PulseDots, SectionLabel, SegmentTabs, TabTitle, YongiAvatar, YongiNotice, color, fontFamily, fontSize } from "@yongi/ui";
 import type { ErrandView } from "@yongi/shared";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 import type { ReactNode } from "react";
 import { errands as copy } from "../../../copy/Errands";
 import { ReadState } from "../../layout/ReadState";
+import { useTabRepress } from "../../layout/tab-press";
 import { useMe } from "../../me/hooks/use-me";
 import { useErrands, usePrefetchErrand } from "../hooks/use-errands";
 import type { ErrandTab } from "../hooks/use-errands";
@@ -46,6 +47,9 @@ export function ErrandListContainer() {
   const [tab, setTab] = useState<ErrandTab>("all");
   const query = useErrands(tab);
   const prefetch = usePrefetchErrand();
+  const listRef = useRef<FlatList<Row>>(null);
+  // 심부름 내역 탭을 다시 누르면 맨 위로 (errands.md "탭 다시 누름")
+  useTabRepress("errands", () => listRef.current?.scrollToOffset({ offset: 0, animated: true }));
   const species = me.data?.user.species;
   const errands = query.data?.pages.flatMap((page) => page.errands);
   const open = (id: string): void => {
@@ -104,6 +108,7 @@ export function ErrandListContainer() {
             ) : null
           ) : (
             <FlatList<Row>
+              ref={listRef}
               testID="errand-list"
               data={errands ? toRows(errands) : []}
               keyExtractor={(row) => row.key}

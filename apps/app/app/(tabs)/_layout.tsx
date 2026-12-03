@@ -1,5 +1,6 @@
 import { Tabs } from "expo-router";
 import { ChatTabBarContainer } from "../../features/chat/containers/ChatTabBarContainer";
+import { emitTabRepress } from "../../features/layout/tab-press";
 import { useTabsBack } from "../../features/layout/use-tabs-back";
 import { useErrandSync } from "../../features/chat/hooks/use-errand-sync";
 import { useResultHaptics } from "../../features/chat/hooks/use-result-haptics";
@@ -17,6 +18,11 @@ export default function TabsLayout() {
     <Tabs
       tabBar={(props) => (
         <ChatTabBarContainer active={TAB_OF(props.state.routes[props.state.index]?.name)} onSelect={(tab) => {
+            // 지금 탭을 다시 누르면 그 탭이 맨 위(대화는 맨 아래)로 스크롤한다
+            if (tab === TAB_OF(props.state.routes[props.state.index]?.name)) {
+              emitTabRepress(tab);
+              return;
+            }
             const route = props.state.routes.find((candidate) => candidate.name === ROUTE_OF[tab]);
             if (route) props.navigateToTab(route.key);
           }}

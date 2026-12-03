@@ -3,6 +3,8 @@ import { createTestApp, renderWithApp } from "../../../testing/render";
 import { ME } from "../../../testing/chat";
 import type { MockHandler } from "../../../testing/mock-api";
 import { mockRouter, resetRouter } from "../../../testing/router";
+import { ScrollView } from "react-native";
+import { emitTabRepress } from "../../layout/tab-press";
 import { useOnlineStore } from "../../net/use-online";
 import { MeContainer } from "./MeContainer";
 import { SpeciesContainer } from "./SpeciesContainer";
@@ -29,6 +31,17 @@ describe("나 탭 (Me, MeNew)", () => {
     await renderMe();
     await waitFor(() => expect(screen.getByText("호재님 심부름 23번 다녀왔어용")).toBeTruthy());
     for (const text of ["꽃용이", "지갑", "54,000원", "본인 인증", "카카오로 됨", "용이 바꾸기", "알림", "마루 체인 기록", "연결된 서비스", "로그아웃", "계정 지우기"]) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+  });
+
+  it("나 탭을 다시 누르면 맨 위로 스크롤한다", async () => {
+    const spy = jest.spyOn(ScrollView.prototype, "scrollTo").mockImplementation(() => undefined);
+    await renderMe();
+    await waitFor(() => expect(screen.getByText("호재님 심부름 23번 다녀왔어용")).toBeTruthy());
+    emitTabRepress("perms");
+    expect(spy).not.toHaveBeenCalled();
+    emitTabRepress("me");
+    expect(spy).toHaveBeenCalledWith({ y: 0, animated: true });
+    spy.mockRestore();
   });
 
   it("중고 거래 줄: 인증한 사람에게만, 값은 파는 중 N, 누르면 내 중고 거래", async () => {

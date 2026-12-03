@@ -43,6 +43,7 @@ describe("이의 걸기 시트 (DisputeSheet)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "사진 1" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "이의 걸기" }));
     await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+    expect(app.haptics.impactLight).not.toHaveBeenCalled(); // feedback.md 표에 이의 걸기 진동은 없다
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/market/deals/d1/dispute")?.body).toEqual({ reason: "broken", note: "전원이 안 켜져요", photoIds: ["up1"] });
   });
 

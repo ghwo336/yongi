@@ -53,6 +53,7 @@ export default function RootLayout() {
         <AppRoot services={services} queryClient={queryClient}>
           <StatusBar style="dark" />
           <Stack screenOptions={{ headerShown: false }}>
+            {/* Y-27: iOS 쓸어 닫기는 표시 방식 변경이 필요해 DR-52 대기 */}
             <Stack.Screen name="sign" options={{ presentation: "fullScreenModal", gestureEnabled: false }} />
             <Stack.Screen name="grant/[serviceId]" options={{ presentation: "formSheet" }} />
             <Stack.Screen name="errands/[id]/cancel" options={{ presentation: "formSheet" }} />

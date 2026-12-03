@@ -1,12 +1,16 @@
-import { Bubble, MessageList, PromptChip, SectionLabel } from "@yongi/ui";
+import { Bubble, MessageList, PromptChip, PulseDots, SectionLabel } from "@yongi/ui";
 import type { StoredChatEvent } from "@yongi/shared";
+import { useRef } from "react";
 import type { ReactNode } from "react";
+import { StyleSheet, View } from "react-native";
+import type { FlatList } from "react-native";
 import { callInterject } from "../../../copy/CallInterject";
 import { home } from "../../../copy/Home";
 import { fill } from "../../../lib/fill";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
-import { useChatItems } from "../hooks/use-chat-state";
+import { useTabRepress } from "../../layout/tab-press";
+import { useChatItems, useLoadOlderChat } from "../hooks/use-chat-state";
 import { useSendMessage } from "../hooks/use-send-message";
 import type { ChatState } from "../store/chat-state";
 import { ConsentCardContainer } from "./ConsentCardContainer";
@@ -29,6 +33,10 @@ export function ChatThreadContainer() {
   const chat = useChatItems();
   const send = useSendMessage();
   const online = useOnline();
+  const older = useLoadOlderChat();
+  const listRef = useRef<FlatList<Row>>(null);
+  // 대화 탭을 다시 누르면 맨 아래(마지막 메시지)로 (navigation.md "탭 다시 누름", 뒤집힌 목록이라 offset 0)
+  useTabRepress("chat", () => listRef.current?.scrollToOffset({ offset: 0, animated: true }));
   const user = me.data?.user;
   const state = chat.state;
   if (!user?.yongiName || !state) return null;
@@ -38,8 +46,26 @@ export function ChatThreadContainer() {
     ? emptyRows(fill(home.greetingTemplate, { name: user.displayName }), yongiName, (text) => void send(text))
     : threadRows(state, yongiName, online ? undefined : pausedErrandOf(state));
 
-  return <MessageList items={rows} keyOf={(row) => row.key} renderItem={(row) => row.node} />;
+  return (
+    <MessageList
+      items={rows}
+      keyOf={(row) => row.key}
+      renderItem={(row) => row.node}
+      listRef={listRef}
+      onEndReached={older.loadOlder}
+      footer={
+        older.loading ? (
+          <View style={styles.olderFooter}>
+            <PulseDots size={8} count={3} tone="accent" />
+          </View>
+        ) : undefined
+      }
+    />
+  );
 }
+
+// 옛 기록을 가져오는 동안 목록 위 끝 가운데 점 (conversation.md, StateLoading 보드 "목록 다음 쪽": 심부름 목록 끝 점과 같은 값)
+const styles = StyleSheet.create({ olderFooter: { alignItems: "center", paddingVertical: 16 } });
 
 function isEmpty(state: ChatState): boolean {
   return state.items.length === 0 && state.draft === "";

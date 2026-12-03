@@ -4,6 +4,7 @@ import { ServiceId } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import type { ComponentRef } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { ReactNode } from "react";
 import { paused as pausedCopy, pausedHalf as pausedHalfCopy, perms as copy, permsEmpty as emptyCopy } from "../../../copy/Perms";
@@ -11,6 +12,7 @@ import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
 import { usePausePrepare } from "../../errands/hooks/use-errand-actions";
 import { ReadState } from "../../layout/ReadState";
+import { useTabRepress } from "../../layout/tab-press";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
 import { useSignStore } from "../../sign/sign-store";
@@ -37,10 +39,13 @@ export function PermsTabContainer() {
 type FrameProps = { right?: ReactNode; children: ReactNode; refreshing: boolean; onRefresh: () => void };
 
 function Frame({ right, children, refreshing, onRefresh }: FrameProps) {
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  // 내 권한 탭을 다시 누르면 맨 위로 (perms.md "탭 다시 누름")
+  useTabRepress("perms", () => scroll.current?.scrollTo({ y: 0, animated: true }));
   return (
     <>
       <TabTitle title={copy.title} {...(right !== undefined ? { right } : {})} />
-      <ScrollView testID="perms-scroll" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
+      <ScrollView ref={scroll} testID="perms-scroll" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         {children}
       </ScrollView>
     </>
@@ -89,10 +94,10 @@ function ListView({ data, refreshing, onRefresh }: { data: PermsView; refreshing
     if (serviceId === undefined || working.current || !online) return;
     working.current = true;
     setBusyService(perm.serviceId);
-    haptics.impactLight();
+    // 누른 순간에는 진동하지 않는다: 체인 스위치가 바뀐 것이 판정되면 SignContainer가 선택 진동 (feedback.md)
     try {
       const result = await prepare(serviceId, { enabled });
-      if (result.next === "sign") start({ step: result.step, complete: { kind: "perms", serviceId } });
+      if (result.next === "sign") start({ step: result.step, complete: { kind: "perms", serviceId, enabledBefore: perm.enabled } });
       else router.push({ pathname: "/grant/[serviceId]", params: { serviceId } });
     } catch {
       // 서버가 거절했거나 응답을 못 받았다: 값은 원래 그대로 (자동 재시도 없음)

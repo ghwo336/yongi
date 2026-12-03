@@ -21,14 +21,14 @@ import type { SignCurrent } from "../sign-store";
  * 파우치 서명 기다림 (pouchi-sign.md, pouchi-sign-pay.md): 전체 화면 모달, 뜨자마자 파우치 창을 연다. 요약 줄은 서버가 준 `summary` 그대로.
  * 창에서 돌아오면 결과를 서버에 보내고 스스로 닫힌다. 성공을 이 화면에 그리지 않는다 (판정은 서버, 대화의 진행 카드와 다녀옴 말풍선).
  * - approved, unknown(결과 모름): complete를 부른다 (unknown은 서버가 찾는다). 응답이 또 `next: sign`이면 같은 화면에서 요약을 바꿔 다음 창을 연다.
- * - cancelled, rejected, 안드로이드 뒤로, iOS 쓸기: 서명 취소. 대화 카드에서 왔으면 그 카드에 한 줄, 그 밖은 그대로 닫는다.
+ * - cancelled, rejected, 안드로이드 뒤로(iOS 쓸어 닫기는 DR-52 대기): 서명 취소. 대화 카드에서 왔으면 그 카드에 한 줄, 그 밖은 그대로 닫는다.
  * - 파우치가 바쁨(BUSY), 서명 만료: 글 없이 닫는다 (사용자가 취소한 것이 아니다).
  * 자동 재시도는 없다 (CLAUDE.md 9): complete가 네트워크 오류를 두 번 받으면 결과를 쥐고 있다가 "파우치 다시 열기"를 누르면 같은 키로 complete만 다시 묻는다 (창을 새로 열지 않는다).
  */
 export function SignContainer() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { pouchi } = useServices();
+  const { pouchi, haptics } = useServices();
   const me = useMe();
   const online = useOnline();
   const dispatch = useChatDispatch();
@@ -42,6 +42,8 @@ export function SignContainer() {
   const completing = useRef(false);
   const pendingResult = useRef<SignResult | undefined>(undefined);
   const gone = useRef(false);
+  /** 파우치 창이 떠 있는 동안 뒤로를 눌러 나갔다: 결과를 모르니 취소 줄도, 취소 표시도 쓰지 않는다 (창이 취소, 거절로 끝나면 그때 쓴다) */
+  const leftDuringWindow = useRef(false);
   /** 결과를 쥔 까닭이 응답을 못 받은 네트워크 오류인가 (이어지면 같은 키로 한 번 다시 묻는다) */
   const heldByNetwork = useRef(false);
   const backHandler = useRef<() => void>(() => undefined);
@@ -74,7 +76,7 @@ export function SignContainer() {
   const complete = useCallback(
     async (c: SignCurrent, result: SignResult): Promise<void> => {
       completing.current = true;
-      setBusy(true);
+      if (!gone.current) setBusy(true); // 화면이 이미 닫혔으면 상태를 바꾸지 않는다
       try {
         if (c.complete.kind === "errand") {
           const response = await confirmComplete({ errandId: c.complete.errandId, result, ...(c.step.sign.mode === "request" ? { requestId: c.step.sign.requestId } : {}) });
@@ -86,7 +88,11 @@ export function SignContainer() {
             useSignStore.getState().replaceStep(response.step);
             return;
           }
-        } else if (c.complete.kind === "perms") await permsComplete(c.complete.serviceId, result);
+        } else if (c.complete.kind === "perms") {
+          const { perm } = await permsComplete(c.complete.serviceId, result);
+          // 체인 스위치가 바뀐 것이 판정됐다 (내 권한 스위치): 선택 진동. 서명 취소나 값이 그대로면 진동 없음 (feedback.md)
+          if (c.complete.enabledBefore !== undefined && perm.enabled !== c.complete.enabledBefore) haptics.selection();
+        }
         else if (c.complete.kind === "deleteAccount") await deleteAccount(result);
         else await pauseComplete(result);
         pendingResult.current = undefined;
@@ -102,7 +108,7 @@ export function SignContainer() {
         if (!gone.current) setBusy(false);
       }
     },
-    [confirmComplete, permsComplete, pauseComplete, deleteAccount, close],
+    [confirmComplete, permsComplete, pauseComplete, deleteAccount, close, haptics],
   );
 
   const openWindow = useCallback(
@@ -129,7 +135,18 @@ export function SignContainer() {
       let result: SignResult = {};
       try {
         const outcome = await pouchi.openSignRequest({ requestId: sign.requestId, title: sign.title });
-        if (gone.current) return;
+        if (gone.current) {
+          // 창이 떠 있는 동안 뒤로를 눌러 나갔다 (그때는 카드의 눌림 상태를 그대로 뒀다, held 길과 같다).
+          // 승인, 결과 모름: 조용히 버리지 않고 같은 키로 complete를 한 번 보내 서버가 판정하게 한다. 계정 지우기는 사용자가 취소했으니 보내지 않는다.
+          // 취소, 거절: 이제야 서명 취소다 (그 카드에 한 줄). 결과가 끝내 안 오면 카드는 눌린 채로 서버 sign_watch가 판정한다.
+          if (outcome.status === "approved" || outcome.status === "unknown") {
+            if (c.complete.kind !== "deleteAccount") void complete(c, outcome.resultHandle ? { resultHandle: outcome.resultHandle } : {});
+          } else if (leftDuringWindow.current) {
+            const errandId = errandOf(c);
+            if (errandId !== undefined) dispatch({ type: "signCancelled", errandId });
+          }
+          return;
+        }
         if (outcome.status === "cancelled" || outcome.status === "rejected") return close(c, "cancelled");
         result = outcome.resultHandle ? { resultHandle: outcome.resultHandle } : {};
       } catch (error) {
@@ -141,13 +158,14 @@ export function SignContainer() {
       }
       await complete(c, result);
     },
-    [pouchi, close, complete],
+    [pouchi, close, complete, dispatch],
   );
 
   // 처음 뜰 때, 그리고 서명이 둘일 때 다음 step이 오면 창을 연다
   const stepId = current?.step.sign.mode === "request" ? current.step.sign.requestId : current ? "calls" : undefined;
   useEffect(() => {
     if (current === undefined) return;
+    leftDuringWindow.current = false;
     gone.current = false; // 새 서명 (같은 화면에서 이어지는 다음 서명도 포함)
     // 서명이 둘이면 앞 complete가 끝나 busy가 풀린 뒤에 연다
     void Promise.resolve().then(() => openWindow(current));
@@ -190,6 +208,12 @@ export function SignContainer() {
         return;
       }
       if (resend) void complete(current, held);
+      close(current, "held");
+      return;
+    }
+    // 파우치 창이 떠 있으면 결과를 아직 모른다: 취소 줄 없이 닫고 카드의 눌림 상태는 그대로 둔다 (held 길과 같다)
+    if (windowOpen.current) {
+      leftDuringWindow.current = true;
       close(current, "held");
       return;
     }

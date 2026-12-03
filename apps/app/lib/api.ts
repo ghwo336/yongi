@@ -14,7 +14,7 @@ export type PlainRoute = RouteDef & { response: { status: 200; schema: z.ZodType
 type Params<R> = R extends { params: infer P extends z.ZodType } ? { params: z.infer<P> } : unknown;
 type Query<R> = R extends { query: infer Q extends z.ZodType } ? { query?: z.infer<Q> } : unknown;
 type Body<R> = R extends { body: infer B extends z.ZodType } ? { body: z.infer<B> } : unknown;
-type Extras = { idempotencyKey?: string; signal?: AbortSignal; /** multipart 경로(사진)의 본문 */ formData?: FormData };
+type Extras = { idempotencyKey?: string; /** 저장된 세션 대신 이 토큰으로 보낸다 (남은 옛 세션 하나만 서버에서 거둘 때). 이 토큰의 401은 onAuthRequired를 부르지 않는다 */ token?: string; signal?: AbortSignal; /** multipart 경로(사진)의 본문 */ formData?: FormData };
 
 export type RouteInput<R> = Params<R> & Query<R> & Body<R> & Extras;
 type CallArgs<R> = Record<never, never> extends RouteInput<R> ? [input?: RouteInput<R>] : [input: RouteInput<R>];
@@ -77,8 +77,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   async function call(route: PlainRoute, input: CallInput = {}): Promise<unknown> {
     const url = options.baseUrl + buildPath(route, input.params) + buildQuery(input.query);
     // 토큰을 실어 보냈을 때만 401이 "세션 거절"이다 (세션을 읽기 전에 나간 요청의 401로 로그아웃하지 않는다)
-    const tokenSent = options.getToken() !== null;
-    const requestHeaders = headers(input.idempotencyKey ? { [IDEMPOTENCY_KEY_HEADER]: input.idempotencyKey } : {});
+    const tokenSent = input.token === undefined && options.getToken() !== null;
+    const requestHeaders = headers({ ...(input.idempotencyKey ? { [IDEMPOTENCY_KEY_HEADER]: input.idempotencyKey } : {}), ...(input.token !== undefined ? { Authorization: "Bearer " + input.token } : {}) });
     let body: string | FormData | undefined;
     if (route.multipart) {
       // Content-Type은 붙이지 않는다 (fetch가 경계값과 함께 정한다)

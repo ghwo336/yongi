@@ -224,6 +224,40 @@ describe("실제 구현: 로그아웃", () => {
   });
 });
 
+describe("실제 구현: 키를 받아 오는 동안 취소", () => {
+  it("창을 열기 전에 logout이 오면 창을 열지 않고 로그인은 LOGIN_CANCELLED", async () => {
+    const native = fakeNative();
+    let releaseKeys: () => void = () => undefined;
+    const slowKeys = jest.fn(() => new Promise<Awaited<ReturnType<typeof keysOk>>>((resolve) => (releaseKeys = () => void keysOk().then(resolve))));
+    const { pouchi } = make(native, slowKeys as never);
+    const pending = pouchi.login();
+    await tick();
+    await pouchi.logout();
+    releaseKeys();
+    await expect(pending).rejects.toMatchObject({ code: "LOGIN_CANCELLED" });
+    expect(native.opens).toHaveLength(0);
+    // 다음 로그인은 영향받지 않는다
+    const again = pouchi.login();
+    await tick();
+    releaseKeys();
+    await expect(again).resolves.toMatchObject({ kind: "session_handle" });
+    expect(native.opens).toHaveLength(1);
+  });
+
+  it("서명 창도 같다: 열기 전에 취소되면 cancelled", async () => {
+    const native = fakeNative();
+    let releaseKeys: () => void = () => undefined;
+    const slowKeys = jest.fn(() => new Promise<Awaited<ReturnType<typeof keysOk>>>((resolve) => (releaseKeys = () => void keysOk().then(resolve))));
+    const { pouchi } = make(native, slowKeys as never);
+    const pending = pouchi.openSignRequest({ requestId: SERVER_REQUEST_ID, title: "t" });
+    await tick();
+    await pouchi.logout();
+    releaseKeys();
+    await expect(pending).resolves.toEqual({ status: "cancelled" });
+    expect(native.opens).toHaveLength(0);
+  });
+});
+
 describe("서버와 같은 글자 모양", () => {
   it("서버가 만든 글자와 같게 묶는다 (한글 포함)", () => {
     expect(encodeBridgeHandle({ envelope: "a.b.c", codeVerifier: "vv-한글", requestId: "p1.eyJ0IjoidGktMSJ9.mac" })).toBe(SERVER_HANDLE);
