@@ -43,8 +43,8 @@ describe("연결 (실제 Postgres, 구글은 가짜 포트)", () => {
   let oauth: FakeOAuth;
   let userId: string;
   const clock = { nowMs: () => NOW };
-  const make = (google: boolean): ConnectionsService =>
-    new ConnectionsService(new ConnectionsRepository(t.db), oauth, testConfig(google ? { google: GOOGLE } : {}), clock as never);
+  const make = (google: boolean | { clientId: string; tokenKey: string }): ConnectionsService =>
+    new ConnectionsService(new ConnectionsRepository(t.db), oauth, testConfig(google === false ? {} : { google: google === true ? GOOGLE : google }), clock as never);
 
   beforeAll(async () => {
     t = await createTestDb();
@@ -63,6 +63,13 @@ describe("연결 (실제 Postgres, 구글은 가짜 포트)", () => {
   it("설정이 없으면 구글을 부르지 않고 설정 없음으로 거절한다", async () => {
     await expect(make(false).exchangeGoogle(userId, body)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", message: expect.stringContaining("설정 없음") });
     expect(oauth.exchanges).toEqual([]);
+  });
+
+  it("설치형(iOS) 클라이언트: 시크릿 없이도 교환하고 시크릿 칸을 보내지 않는다", async () => {
+    const { connection } = await make({ clientId: "ios-cid", tokenKey: KEY }).exchangeGoogle(userId, { ...body, redirectUri: "com.googleusercontent.apps.x:/oauthredirect" });
+    expect(connection.status).toBe("connected");
+    expect(oauth.exchanges[0]).toMatchObject({ clientId: "ios-cid", redirectUri: "com.googleusercontent.apps.x:/oauthredirect" });
+    expect(oauth.exchanges[0]).not.toHaveProperty("clientSecret");
   });
 
   it("교환하면 토큰은 암호화해 저장하고 응답에는 id, 서비스, 상태만 있다", async () => {

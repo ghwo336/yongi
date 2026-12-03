@@ -15,7 +15,7 @@ export class GoogleOAuthError extends Error {
 }
 
 export interface GoogleOAuthPort {
-  exchange(args: { code: string; codeVerifier: string; redirectUri: string; clientId: string; clientSecret: string }): Promise<GoogleTokens>;
+  exchange(args: { code: string; codeVerifier: string; redirectUri: string; clientId: string; clientSecret?: string }): Promise<GoogleTokens>;
   /** 토큰 폐기. 실패해도 던지지 않고 false (끊기는 이미 사용자 쪽에서 끝났다). */
   revoke(token: string): Promise<boolean>;
 }
@@ -26,7 +26,7 @@ const TIMEOUT_MS = 8000;
 
 /** 실제 구글 호출. 자동으로 다시 부르지 않는다. 응답 본문과 토큰은 로그와 오류 글에 넣지 않는다. */
 export class FetchGoogleOAuth implements GoogleOAuthPort {
-  async exchange(args: { code: string; codeVerifier: string; redirectUri: string; clientId: string; clientSecret: string }): Promise<GoogleTokens> {
+  async exchange(args: { code: string; codeVerifier: string; redirectUri: string; clientId: string; clientSecret?: string }): Promise<GoogleTokens> {
     let res: Response;
     try {
       res = await fetch(TOKEN_URL, {
@@ -38,7 +38,8 @@ export class FetchGoogleOAuth implements GoogleOAuthPort {
           code_verifier: args.codeVerifier,
           redirect_uri: args.redirectUri,
           client_id: args.clientId,
-          client_secret: args.clientSecret,
+          // 설치형(iOS) 클라이언트는 시크릿이 없다: 있을 때만 보낸다
+          ...(args.clientSecret === undefined || args.clientSecret === "" ? {} : { client_secret: args.clientSecret }),
         }),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });

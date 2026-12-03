@@ -27,8 +27,11 @@ export type AppConfig = {
   /** 목 가게 정산 EOA 키 (테스트넷 전용). 없으면 목 환불을 거절한다. */
   mockShopKeys?: Record<string, string>;
   adminApiKey?: string;
-  /** 구글 OAuth 클라이언트 (세 값이 다 있을 때만 있다). 없으면 구글 연결은 설정 없음으로 거절한다. 시크릿은 서버에만 둔다. */
-  google?: { clientId: string; clientSecret: string; tokenKey: string };
+  /**
+   * 구글 OAuth 클라이언트 (클라이언트 ID와 토큰 키가 있을 때만 있다). 없으면 구글 연결은 설정 없음으로 거절한다.
+   * 설치형(iOS) 클라이언트는 시크릿이 없다: `clientSecret`은 있을 때만 토큰 교환에 보낸다. 시크릿은 서버에만 둔다.
+   */
+  google?: { clientId: string; clientSecret?: string; tokenKey: string };
   /** 중고 사진 저장소(S3 호환). 넷이 다 있을 때만 있다. 없으면 사진 올리기는 설정 없음으로 거절한다. */
   photoStore?: { endpoint: string; bucket: string; accessKey: string; secretKey: string };
   /** 중고 에스크로 운영자 서명 키 (테스트넷 전용, Y-17). 값은 로그, DB, 응답에 쓰지 않는다. 없으면 에스크로 상태 바꾸기는 설정 없음으로 거절한다. */
@@ -90,9 +93,15 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     bridge: { sharedSecret: e.BRIDGE_SHARED_SECRET, url: e.CALL_BRIDGE_URL },
     ...(e.MOCK_SHOP_KEYS === undefined ? {} : { mockShopKeys: MockShopKeysSchema.parse(JSON.parse(e.MOCK_SHOP_KEYS)) as Record<string, string> }),
     adminApiKey: e.ADMIN_API_KEY,
-    ...(e.GOOGLE_OAUTH_CLIENT_ID === undefined || e.GOOGLE_OAUTH_CLIENT_SECRET === undefined || e.CONNECTION_TOKEN_KEY === undefined
+    ...(e.GOOGLE_OAUTH_CLIENT_ID === undefined || e.CONNECTION_TOKEN_KEY === undefined
       ? {}
-      : { google: { clientId: e.GOOGLE_OAUTH_CLIENT_ID, clientSecret: e.GOOGLE_OAUTH_CLIENT_SECRET, tokenKey: e.CONNECTION_TOKEN_KEY } }),
+      : {
+          google: {
+            clientId: e.GOOGLE_OAUTH_CLIENT_ID,
+            ...(e.GOOGLE_OAUTH_CLIENT_SECRET === undefined ? {} : { clientSecret: e.GOOGLE_OAUTH_CLIENT_SECRET }),
+            tokenKey: e.CONNECTION_TOKEN_KEY,
+          },
+        }),
     ...(e.PHOTO_STORE_ENDPOINT === undefined || e.PHOTO_STORE_BUCKET === undefined || e.PHOTO_STORE_ACCESS_KEY === undefined || e.PHOTO_STORE_SECRET_KEY === undefined
       ? {}
       : { photoStore: { endpoint: e.PHOTO_STORE_ENDPOINT, bucket: e.PHOTO_STORE_BUCKET, accessKey: e.PHOTO_STORE_ACCESS_KEY, secretKey: e.PHOTO_STORE_SECRET_KEY } }),

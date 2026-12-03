@@ -16,6 +16,12 @@ describe("앱 설정", () => {
     });
   });
 
+  it("구글 iOS 클라이언트 ID는 [선택]: 없어도 읽히고, 있으면 공백 없이 담긴다", () => {
+    expect(readAppConfig(FULL, true).googleIosClientId).toBeUndefined();
+    expect(readAppConfig({ ...FULL, EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: "  " }, true)).not.toHaveProperty("googleIosClientId");
+    expect(readAppConfig({ ...FULL, EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: " 1-a.apps.googleusercontent.com " }, true).googleIosClientId).toBe("1-a.apps.googleusercontent.com");
+  });
+
   it("비면 비어 있는 이름을 말하고 멈춘다", () => {
     const attempt = () => readAppConfig({ ...FULL, EXPO_PUBLIC_POUCHI_TENANT_ID: "", EXPO_PUBLIC_API_URL: undefined });
     expect(attempt).toThrow(ConfigError);

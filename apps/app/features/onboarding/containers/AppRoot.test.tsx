@@ -40,6 +40,7 @@ describe("루트 틀: 저장된 세션으로 앱을 켠다", () => {
       pouchi: { login: jest.fn(), openSignRequest: jest.fn(), logout: jest.fn() },
       push: { hasAsked: async () => true, requestPermission: async () => ({ granted: false, platform: "ios" as const }), isGranted: async () => false, openSettings: async () => undefined, onOpened: () => () => undefined, initialOpened: async () => undefined },
       identity: { open: async () => null },
+      google: { authorize: async () => null },
       haptics: { impactLight: jest.fn(), success: jest.fn(), warning: jest.fn(), selection: jest.fn() },
       clipboard: { copy: async () => undefined },
       links: { openExternal: async () => undefined, openTel: async () => undefined },

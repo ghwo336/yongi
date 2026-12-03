@@ -181,18 +181,54 @@ describe("먼저 제안 (Calendar, CalendarConnected, CalendarExpired)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "잡아 줘" })).toBeDisabled());
   });
 
-  it("연결 끊김 카드: 줄은 서버 글. 다시 연결(connect)은 이 앱에 구글 로그인이 없어 서버를 부르지 않는다. 나중에는 dismiss", async () => {
-    const expired = suggestion("s2", {
+  const expiredCard = () =>
+    suggestion("s2", {
       say: "구글 캘린더 연결이 끊겼어용. 다시 연결할까용?",
       offer: undefined,
       lines: [{ label: "연결", value: "구글 캘린더" }, { label: "멈춘 일", value: "일정 보고 미리 챙기기" }],
       primary: { label: "다시 연결", action: { do: "connect", serviceId: "google-calendar" } },
       secondary: { label: "나중에", action: { do: "dismiss" } },
     });
-    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", expired)] });
+
+  it("연결 끊김 카드: 다시 연결은 구글 창 뒤 교환(POST)을 한 번 부르고 목록을 다시 읽고 씀으로 둔다. 진동 없음", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, {
+      history: [item("e01", expiredCard())],
+      handlers: { "POST /api/connections/google/exchange": { body: { connection: { id: "c1", serviceId: "google-calendar", status: "connected" } } }, "GET /api/services": { body: { services: [] } } },
+    });
     await waitFor(() => expect(screen.getByText("일정 보고 미리 챙기기")).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "다시 연결" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/connections/google/exchange")).toBe(1));
+    expect(app.mockApi.requests.find((r) => r.key === "POST /api/connections/google/exchange")?.body).toEqual({ code: "auth-code", codeVerifier: "verifier", redirectUri: "com.googleusercontent.apps.test:/oauthredirect" });
+    expect(app.google.authorize).toHaveBeenCalledTimes(1);
+    expect(app.haptics.impactLight).not.toHaveBeenCalled();
+  });
+
+  it("연결 끊김 카드: 창을 닫으면 서버를 부르지 않고 카드는 살아 있다", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", expiredCard())] });
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 연결" })).toBeTruthy());
+    app.google.authorize.mockResolvedValueOnce(null);
+    await fireEvent.press(screen.getByRole("button", { name: "다시 연결" }));
+    await waitFor(() => expect(app.google.authorize).toHaveBeenCalledTimes(1));
     expect(app.mockApi.requests.filter((r) => r.key.startsWith("POST"))).toHaveLength(0);
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 연결" })).not.toBeDisabled());
+  });
+
+  it("연결 끊김 카드: 교환이 실패하면 자동으로 다시 보내지 않고 카드는 그대로", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, {
+      history: [item("e01", expiredCard())],
+      handlers: { "POST /api/connections/google/exchange": { status: 400, body: { error: { code: "VALIDATION", message: "x" } } } },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 연결" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "다시 연결" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/connections/google/exchange")).toBe(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 연결" })).not.toBeDisabled());
+    expect(app.mockApi.count("POST /api/connections/google/exchange")).toBe(1);
+  });
+
+  it("연결 끊김 카드: 끊김이면 다시 연결은 비활성", async () => {
+    useOnlineStore.setState({ online: false });
+    await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", expiredCard())] });
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 연결" })).toBeDisabled());
   });
 });
 

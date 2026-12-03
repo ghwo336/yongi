@@ -1,6 +1,7 @@
 import { createApiClient } from "./api";
 import type { AppConfig } from "./config";
 import { clipboard, haptics, links } from "./device";
+import { createGoogleAuth } from "./google-auth";
 import { identity } from "./identity";
 import { photos } from "./photos";
 import { pouchi } from "./pouchi";
@@ -18,6 +19,7 @@ export function createAppServices(config: AppConfig, onAuthRequired: () => void)
     pouchi,
     push,
     identity,
+    google: createGoogleAuth(config.googleIosClientId),
     haptics,
     clipboard,
     links,

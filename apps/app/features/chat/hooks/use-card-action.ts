@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import { useCallback } from "react";
 import { Keyboard } from "react-native";
 import { useServices } from "../../../lib/services";
+import { useConnectGoogle } from "../../services/hooks/use-service-list";
 import { useDealAction } from "../../market/hooks/use-market";
 import { useAcceptSuggestion, useAnswer, useCancel, useSubscriptionCancel, useConfirm, useDecline, useDismissSuggestion, useHandoff, useHangup, usePausePrepare, useRate, useResume } from "../../errands/hooks/use-errand-actions";
 import { useOnlineStore } from "../../net/use-online";
@@ -28,7 +29,7 @@ export type CardPress = {
 };
 
 /** 서버나 파우치를 부르는 종류 (끊김이면 못 누른다). `focus`, `open`, `dial`은 서버를 부르지 않는다 (conversation.md "보내기"). */
-const CALLS_SERVER: ReadonlySet<CardAction["do"]> = new Set(["confirm", "decline", "send", "resume", "rate", "cancel", "unpause", "answer", "pick", "hangup", "handoff", "accept", "dismiss", "market"]);
+const CALLS_SERVER: ReadonlySet<CardAction["do"]> = new Set(["confirm", "decline", "send", "resume", "rate", "cancel", "unpause", "answer", "pick", "hangup", "handoff", "accept", "dismiss", "market", "connect"]);
 
 export const callsServer = (action: CardAction): boolean => CALLS_SERVER.has(action.do);
 
@@ -48,7 +49,7 @@ export function routeFor(to: AppRoute, id: string | undefined): { pathname: stri
  * 카드 버튼의 `CardAction` 실행 한 곳 (structure.md "대화 카드" 표). 화면마다 버튼 동작을 따로 정하지 않는다.
  * 눌린 버튼 하나만 busy, 결과가 오면 푼다. 결제와 전화는 자동으로 다시 하지 않는다 (CLAUDE.md 9): 서버가 오류로 답했거나
  * 네트워크 오류가 두 번이면 카드는 살아 있는 채로 busy만 풀고, 사람이 다시 누르면 같은 키로 다시 한다.
- * 만든 종류: confirm, decline, focus, send, open, resume, rate, cancel, unpause. answer, pick, hangup, handoff, dial, accept, dismiss. 나머지(connect: 기기 구글 로그인 모듈이 없다)는 그 단계의 화면과 함께 만든다.
+ * 만든 종류: confirm, decline, focus, send, open, resume, rate, cancel, unpause. answer, pick, hangup, handoff, dial, accept, dismiss.
  */
 export function useCardAction(errandId: string) {
   const { haptics, links } = useServices();
@@ -69,6 +70,7 @@ export function useCardAction(errandId: string) {
   const acceptSuggestion = useAcceptSuggestion();
   const dismissSuggestion = useDismissSuggestion();
   const send = useSendMessage();
+  const googleConnect = useConnectGoogle();
 
   return useCallback(
     async (action: CardAction, press: CardPress): Promise<void> => {
@@ -284,10 +286,17 @@ export function useCardAction(errandId: string) {
           }
           return;
         }
+        case "connect": {
+          // 만료된 구글 연결 "다시 연결" (calendar-expired.md): 구글 창이 떠 있는 동안 busy, 창을 닫거나 실패하면 카드 그대로 busy만 푼다. 1차는 구글 캘린더만
+          if (action.serviceId !== "google-calendar") return;
+          dispatch({ type: "pressed", ...base, busy: true });
+          end((await googleConnect.connect()) ? "used" : "live");
+          return;
+        }
         default:
-          return; // 이 단계에서 만들지 않은 종류 (connect)
+          return;
       }
     },
-    [queryClient, dispatch, router, haptics, links, confirm, decline, resume, rate, cancel, cancelSubscription, pausePrepare, answer, hangup, handoff, acceptSuggestion, dismissSuggestion, deal, send, errandId],
+    [queryClient, dispatch, router, haptics, links, confirm, decline, resume, rate, cancel, cancelSubscription, pausePrepare, answer, hangup, handoff, acceptSuggestion, dismissSuggestion, deal, send, googleConnect.connect, errandId],
   );
 }

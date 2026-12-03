@@ -53,6 +53,45 @@ describe("연결된 서비스 (Services)", () => {
     expect(mockRouter.push).not.toHaveBeenCalled();
   });
 
+  it("연결 버튼은 구글 캘린더 행만: 누르면 구글 창, 교환 한 번, 목록 다시 읽기. 다른 connectable 행은 누를 수 없다", async () => {
+    const disconnected = { services: [row("google-calendar", "구글 캘린더", "일정과 메일", { connectable: true, connected: false }), row("gmail", "Gmail", "일정과 메일", { connectable: true, connected: false })] };
+    const { app } = await renderIt(<ServiceListContainer />, {
+      "GET /api/services": { body: disconnected },
+      "POST /api/connections/google/exchange": { body: { connection: { id: "c1", serviceId: "google-calendar", status: "connected" } } },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "구글 캘린더, 연결" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "Gmail, 연결" }));
+    expect(app.google.authorize).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "구글 캘린더, 연결" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/connections/google/exchange")).toBe(1));
+    expect(app.mockApi.requests.find((r) => r.key === "POST /api/connections/google/exchange")?.body).toEqual({ code: "auth-code", codeVerifier: "verifier", redirectUri: "com.googleusercontent.apps.test:/oauthredirect" });
+    await waitFor(() => expect(app.mockApi.count("GET /api/services")).toBeGreaterThanOrEqual(2));
+  });
+
+  it("창을 닫으면 서버를 부르지 않고, 설정이 없어 실패해도 화면은 그대로 busy만 푼다", async () => {
+    const disconnected = { services: [row("google-calendar", "구글 캘린더", "일정과 메일", { connectable: true, connected: false })] };
+    const { app } = await renderIt(<ServiceListContainer />, { "GET /api/services": { body: disconnected } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "구글 캘린더, 연결" })).toBeTruthy());
+    app.google.authorize.mockResolvedValueOnce(null);
+    await fireEvent.press(screen.getByRole("button", { name: "구글 캘린더, 연결" }));
+    await waitFor(() => expect(app.google.authorize).toHaveBeenCalledTimes(1));
+    app.google.authorize.mockRejectedValueOnce(new Error("설정 없음"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "구글 캘린더, 연결" })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("button", { name: "구글 캘린더, 연결" }));
+    await waitFor(() => expect(app.google.authorize).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "구글 캘린더, 연결" })).not.toBeDisabled());
+    expect(app.mockApi.requests.filter((r) => r.key.startsWith("POST"))).toHaveLength(0);
+  });
+
+  it("끊김이면 연결을 누를 수 없다", async () => {
+    useOnlineStore.setState({ online: false });
+    const disconnected = { services: [row("google-calendar", "구글 캘린더", "일정과 메일", { connectable: true, connected: false })] };
+    const { app } = await renderIt(<ServiceListContainer />, { "GET /api/services": { body: disconnected } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "구글 캘린더, 연결" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "구글 캘린더, 연결" }));
+    expect(app.google.authorize).not.toHaveBeenCalled();
+  });
+
   it("불러오기 실패는 불러오지 못했어요", async () => {
     await renderIt(<ServiceListContainer />, { "GET /api/services": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
     await waitFor(() => expect(screen.getByText("불러오지 못했어요")).toBeTruthy());
