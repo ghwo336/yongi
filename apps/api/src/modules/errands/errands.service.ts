@@ -168,6 +168,16 @@ export class ErrandsService {
     return toRecord(await this.mustOwn(userId, errandId));
   }
 
+  /**
+   * 다녀온 뒤 얼굴 평가 (1 별로, 2 그저 그래, 3 좋아). 평가를 받는 심부름(주문)이 끝났을 때만, 심부름 하나에 한 번.
+   * 같은 심부름에 또 오면 먼저 한 평가를 그대로 두고 성공으로 답한다 (멱등, 누른 얼굴이 달라도 처음 것이 남는다).
+   */
+  async rate(userId: string, errandId: string, face: 1 | 2 | 3): Promise<void> {
+    const errand = toRecord(await this.mustOwn(userId, errandId));
+    if (errand.kind !== "order" || errand.status !== "done") throw new AppError("VALIDATION", "끝난 주문만 평가할 수 있다");
+    await this.repo.insertRating({ errandId, userId, face });
+  }
+
   /** 사용자 없이 찾는다 (작업과 인덱서용. 사용자 요청은 `get`을 쓴다). 없으면 null. */
   async find(errandId: string): Promise<ErrandRecord | null> {
     if (!UUID.test(errandId)) return null;

@@ -120,6 +120,20 @@
       "when": 1796195234578,
       "tag": "0016_mushy_squadron_sinister",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796272099573,
+      "tag": "0017_cloudy_gorilla_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796274258079,
+      "tag": "0018_purple_rocket_racer",
+      "breakpoints": true
     }
   ]
 }

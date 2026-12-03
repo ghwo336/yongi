@@ -9,6 +9,7 @@ import { ErrandsModule } from "../errands/errands.module";
 import { MarketModule } from "../market/market.module";
 import { PeerModule } from "../peer/peer.module";
 import { PermsModule } from "../perms/perms.module";
+import { PermsService } from "../perms/perms.service";
 import { SubscriptionsModule } from "../subscriptions/subscriptions.module";
 import { UsersModule } from "../users/users.module";
 import { AgentFollowUps } from "./follow-ups";
@@ -18,7 +19,8 @@ import type { LlmProvider } from "./llm/llm-provider";
 import { OpenAiLlmProvider } from "./llm/openai-llm.provider";
 import { RecordedLlmProvider } from "./llm/recorded-llm.provider";
 import { AgentToolRegistry } from "./tools/registry";
-import { AgentToolsRegistrar, unknownLimitsProvider } from "./tools/register";
+import { permsLimitsSource } from "./tools/perms-limits";
+import { AgentToolsRegistrar, LIMITS_SOURCE } from "./tools/register";
 
 /**
  * LLM 계획 루프와 도구. 의존: connectors, errands, errand-actions, perms, users, calls, market, peer, cards, subscriptions.
@@ -31,7 +33,8 @@ import { AgentToolsRegistrar, unknownLimitsProvider } from "./tools/register";
     AgentToolRegistry,
     AgentToolsRegistrar,
     AgentFollowUps,
-    unknownLimitsProvider,
+    // get_limits는 perms가 체인에서 읽은 값을 쓴다 (못 읽으면 known:false)
+    { provide: LIMITS_SOURCE, inject: [PermsService], useFactory: (perms: PermsService) => permsLimitsSource(perms) },
     {
       provide: LLM_PROVIDER,
       inject: [APP_CONFIG],

@@ -211,6 +211,82 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
     await expect(svc.globalPrepare("u", 30_000n * WON)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
   });
 
+  it("같은 Idempotency-Key로 다시 물으면 같은 서명 요청 (새 요청 없음). 키가 없으면 예전처럼 매번 새 요청, 키나 내용이 다르면 다른 요청", async () => {
+    const a = await svc.pausePrepare("u", true, "key-0000001");
+    const b = await svc.pausePrepare("u", true, "key-0000001");
+    expect(b.sign).toEqual(a.sign);
+    expect(pouchi.list()).toHaveLength(1);
+    const other = await svc.pausePrepare("u", true, "key-0000002");
+    expect(other.sign.mode === "request" && a.sign.mode === "request" && other.sign.requestId !== a.sign.requestId).toBe(true);
+    // 같은 키라도 내용(멈추기 대 깨우기)이 다르면 옛 내용의 요청을 돌려주지 않는다
+    const wake = await svc.pausePrepare("u", false, "key-0000001");
+    expect(wake.sign.mode === "request" && a.sign.mode === "request" && wake.sign.requestId !== a.sign.requestId).toBe(true);
+    const n = pouchi.list().length;
+    await svc.pausePrepare("u", true);
+    await svc.pausePrepare("u", true);
+    expect(pouchi.list()).toHaveLength(n + 2);
+    // 한도 서명도 같은 규칙
+    status["order-mock"] = { ...unset, enabled: true, perTxCap: 1n * WON, periodLimit: 10n * WON, windowSec: 60, expiresAtMs: NOW + DAY };
+    const p1 = await svc.prepare("u", "order-mock", { enabled: false }, "key-0000003");
+    const p2 = await svc.prepare("u", "order-mock", { enabled: false }, "key-0000003");
+    expect(p2).toEqual(p1);
+    const g1 = await svc.buildPauseSign("u", "key-0000004");
+    expect(await svc.buildPauseSign("u", "key-0000004")).toEqual(g1);
+  });
+
+  it("HTTP: Idempotency-Key를 실은 prepare, complete는 다시 실행하지 않고 첫 결과 (멈춤: 통화 끊기와 서버 멈춤은 한 번, 한도: 알림 한 번). 키 없이는 매번 실행", async () => {
+    const app = await startApp({ controllers: [PermsController], providers: [{ provide: PermsService, useValue: svc }], imports: [fakeSessionModule({ tok: authUser("u", WALLET) })] });
+    try {
+      const headers = { "Idempotency-Key": "press-0000001" };
+      callsStub.hangupAll.mockClear();
+      const first = await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true }, headers });
+      const again = await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true }, headers });
+      expect(again.status).toBe(200);
+      expect(again.json).toEqual(first.json);
+      // 서버 상태(통화 끊기)는 매번, 서명 요청은 하나
+      expect(callsStub.hangupAll).toHaveBeenCalledTimes(2);
+      expect(pouchi.list()).toHaveLength(1);
+      // 키 없이 두 번: 매번 실행 (예전 동작)
+      await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true } });
+      await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true } });
+      expect(callsStub.hangupAll).toHaveBeenCalledTimes(4);
+      // 모양이 이상한 키는 없는 것으로 본다 (실행은 한다)
+      await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true }, headers: { "Idempotency-Key": "x" } });
+      await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true }, headers: { "Idempotency-Key": "x" } });
+      expect(callsStub.hangupAll).toHaveBeenCalledTimes(6);
+      // 시나리오: 멈춤 응답을 잃은 앱이 키를 쥔 채 깨우고, 같은 키로 다시 멈춤을 누른다. 캐시된 서명 지시가 와도 서버 멈춤은 다시 켜진다
+      const pauseKey = { "Idempotency-Key": "press-pause-001" };
+      const p1 = await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true }, headers: pauseKey });
+      expect(serverPaused).toBe(true);
+      await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: false }, headers: { "Idempotency-Key": "press-wake-0001" } });
+      await app.call("POST", "/perms/pause/complete", { token: "tok", body: { result: {} } });
+      expect(serverPaused).toBe(false);
+      const p2 = await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true }, headers: pauseKey });
+      expect(p2.json).toEqual(p1.json);
+      expect(serverPaused).toBe(true);
+      // 늦게 온 같은 키의 깨우기 다시 묻기는 그 뒤의 멈춤 다음에 깨우기 의도를 되살리지 못한다 (서버 멈춤이 체인 해제만으로 풀리지 않는다)
+      const wakeKey = { "Idempotency-Key": "press-wake-0002" };
+      await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: false }, headers: wakeKey });
+      await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true } });
+      await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: false }, headers: wakeKey }); // 다시 묻기 (기억된 결과)
+      paused = false;
+      expect((await app.call("POST", "/perms/pause/complete", { token: "tok", body: { result: {} } })).status).toBe(200);
+      expect(serverPaused).toBe(true);
+      // complete: 한도가 서명으로 바뀐 것을 처음 본 응답이 첫 결과다. 같은 키로 다시 물으면 알림도 한 번
+      status["order-mock"] = { ...unset, enabled: true, perTxCap: 1n * WON, periodLimit: 10n * WON, windowSec: 60, expiresAtMs: NOW + DAY };
+      const h2 = { "Idempotency-Key": "press-0000002" };
+      const c1 = await app.call("POST", "/perms/order-mock/complete", { token: "tok", body: { result: {} }, headers: h2 });
+      const c2 = await app.call("POST", "/perms/order-mock/complete", { token: "tok", body: { result: {} }, headers: h2 });
+      expect(c2.json).toEqual(c1.json);
+      expect(changed).toHaveLength(1);
+      // 서버가 오류로 답한 일은 기억하지 않는다 (사람이 같은 키로 다시 누르면 다시 실행)
+      const bad = await app.call("POST", "/perms/order-mock/prepare", { token: "tok", body: { enabled: true, perTxCap: "999999999999999999999999999999999999999999" }, headers: { "Idempotency-Key": "press-0000003" } });
+      expect(bad.status).toBeGreaterThanOrEqual(400);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("HTTP: GET /perms가 경로 스키마를 통과하고 고정 경로(pause)가 :serviceId에 걸리지 않는다, 세션 없으면 401", async () => {
     const app = await startApp({ controllers: [PermsController], providers: [{ provide: PermsService, useValue: svc }], imports: [fakeSessionModule({ tok: authUser("u", WALLET) })] });
     try {

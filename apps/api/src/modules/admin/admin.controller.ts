@@ -1,6 +1,6 @@
 import { Controller, Inject } from "@nestjs/common";
 import { API_ROUTES } from "@yongi/shared";
-import type { AdminNumber } from "@yongi/shared";
+import type { AdminNumber, MockServiceId, MockSwitches } from "@yongi/shared";
 import { Api, RouteBody, RouteParams } from "../../common/api.decorator";
 import { AdminService } from "./admin.service";
 
@@ -32,5 +32,10 @@ export class AdminController {
   @Api(API_ROUTES.adminNumbersPatch)
   async patch(@RouteParams(API_ROUTES.adminNumbersPatch) params: { id: string }, @RouteBody(API_ROUTES.adminNumbersPatch) body: { active?: boolean; label?: string; placeRef?: string | null }): Promise<{ number: AdminNumber }> {
     return { number: await this.admin.patchNumber(params.id, body) };
+  }
+
+  @Api(API_ROUTES.adminMocks)
+  async mocks(@RouteParams(API_ROUTES.adminMocks) params: { serviceId: MockServiceId }, @RouteBody(API_ROUTES.adminMocks) body: Partial<MockSwitches>): Promise<{ switches: MockSwitches }> {
+    return { switches: await this.admin.setMockSwitches(params.serviceId, body) };
   }
 }

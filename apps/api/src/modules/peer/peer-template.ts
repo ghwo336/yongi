@@ -19,4 +19,9 @@ export type PeerTemplate = {
   afterwards: string;
   /** 상대에게 보이는 평판 (peerView 재료). */
   reputationOf(userId: string): Promise<Reputation>;
+  /**
+   * 이야기(`refId`)에 참여한 두 사용자. 막기가 이미 열린 이야기에도 먹도록 peer가 쓴다 (`isBlocked`). 모르면 undefined (막기를 보지 않는다).
+   * 한쪽이 상대를 막으면 그 이야기의 말은 양쪽 어디로도 가지 않는다.
+   */
+  participantsOf?(refId: string): Promise<readonly [string, string] | undefined>;
 };

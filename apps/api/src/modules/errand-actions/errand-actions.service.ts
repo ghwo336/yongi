@@ -1293,6 +1293,22 @@ export class ErrandActionsService implements OnModuleInit {
     await this.errands.setLastCard(errandId, card);
   }
 
+  /** `POST /errands/:id/rate`: 얼굴 평가 (errands가 저장한다). 돈과 상태에 닿지 않는다. */
+  async rate(userId: string, errandId: string, face: 1 | 2 | 3): Promise<void> {
+    await this.errands.rate(userId, errandId, face);
+  }
+
+  /** 사용자의 심부름 하나를 화면 모양으로 (제안 수락을 두 번 눌렀을 때 첫 심부름을 돌려준다). */
+  async viewOf(userId: string, errandId: string): Promise<{ errand: ErrandView }> {
+    return { errand: this.cards.view(await this.errands.get(userId, errandId)) };
+  }
+
+  /** 먼저 제안을 수락했다: 심부름 하나를 만들어 planning에서 시작한다. 결제와 전화는 이어지는 확인 카드에서만 시작한다. */
+  async startFromSuggestion(userId: string, input: { kind: ErrandKind; serviceId?: string }): Promise<{ errand: ErrandView }> {
+    const created = await this.errands.create({ userId, kind: input.kind, ...(input.serviceId === undefined ? {} : { serviceId: input.serviceId }), source: "user" });
+    await this.errands.applyEvent(created.id, { type: "planning_started", source: "user" });
+    return { errand: this.cards.view(await this.mustGet(created.id)) };
+  }
   /**
    * `POST /errands/:id/decline`: 돈이 나가기 전 심부름을 그만둔다. 서명 창이 열려 있을 수 있는 심부름은 그만둘 수 없다:
    * 그만뒀는데 사용자가 승인하면 돈이 나가기 때문이다 (파우치에는 요청을 거두는 호출이 없다). 체인에 결제가 이미 있어도 그만둘 수 없다 (판정이 먼저).

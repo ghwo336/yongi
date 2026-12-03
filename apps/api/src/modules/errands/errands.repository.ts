@@ -3,7 +3,7 @@ import type { ErrandStatus } from "@yongi/shared";
 import { and, asc, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
-import { errandEvents, errands } from "../../db/schema";
+import { errandEvents, errandRatings, errands } from "../../db/schema";
 
 export type ErrandRow = typeof errands.$inferSelect;
 export type ErrandEventRow = typeof errandEvents.$inferSelect;
@@ -199,5 +199,11 @@ export class ErrandsRepository {
       // 심부름을 가리키는 consents는 외래 키 CASCADE
       await tx.delete(errands).where(eq(errands.userId, userId));
     });
+  }
+
+  /** 평가 한 번 남기기: 이미 있으면 그대로 두고 false (먼저 한 평가가 남는다). */
+  async insertRating(row: typeof errandRatings.$inferInsert): Promise<boolean> {
+    const inserted = await this.db.insert(errandRatings).values(row).onConflictDoNothing().returning({ errandId: errandRatings.errandId });
+    return inserted.length > 0;
   }
 }

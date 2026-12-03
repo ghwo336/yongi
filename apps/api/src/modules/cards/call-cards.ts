@@ -1,5 +1,5 @@
 import type { ChatEvent, ConfirmCard, FactLine, LiveCardView } from "@yongi/shared";
-import { formatKstTime, kstParts, withParticle } from "@yongi/shared";
+import { CALL_HOURS_KST, formatKstTime, kstParts, withParticle } from "@yongi/shared";
 import type { ErrandRecord, StoredCall } from "./errand-record";
 
 /**
@@ -7,8 +7,7 @@ import type { ErrandRecord, StoredCall } from "./errand-record";
  * 보드가 없는 끝(자동응답 못 넘김, 대기 상한)은 errors.md의 용이 말과 NoAnswer 보드의 버튼을 그대로 썼다 (시안 요청 대상).
  */
 
-/** 가게에 전화할 수 있는 시간대 (consent.md 기본 9시~21시). 글은 보드의 "오전 9시부터 오후 9시까지". */
-export const CALL_HOURS = { startHour: 9, endHour: 21 } as const;
+/** 가게에 전화할 수 있는 시간대는 shared 설정 `CALL_HOURS_KST` 하나가 원본이다 (consent.md 기본 9시~21시). 아래 글은 보드의 "오전 9시부터 오후 9시까지"이고, 값이 바뀌면 시험이 어긋남을 잡는다. */
 const HOURS_TEXT = "오전 9시부터 오후 9시까지";
 const KST_OFFSET_MS = 9 * 3600_000;
 const DAY_MS = 24 * 3600_000;
@@ -16,15 +15,15 @@ const DAY_MS = 24 * 3600_000;
 /** 지금 이후 가장 가까운 시간대 시작 (KST 9시) 시각. 지금이 시간대 안이면 지금. */
 export function nextCallWindowStartMs(nowMs: number): number {
   const p = kstParts(nowMs);
-  if (p.hour >= CALL_HOURS.startHour && p.hour < CALL_HOURS.endHour) return nowMs;
+  if (p.hour >= CALL_HOURS_KST.startHour && p.hour < CALL_HOURS_KST.endHour) return nowMs;
   const dayStart = Math.floor((nowMs + KST_OFFSET_MS) / DAY_MS) * DAY_MS - KST_OFFSET_MS;
-  const today = dayStart + CALL_HOURS.startHour * 3600_000;
+  const today = dayStart + CALL_HOURS_KST.startHour * 3600_000;
   return nowMs < today ? today : today + DAY_MS;
 }
 
 export function inCallWindow(ms: number): boolean {
   const h = kstParts(ms).hour;
-  return h >= CALL_HOURS.startHour && h < CALL_HOURS.endHour;
+  return h >= CALL_HOURS_KST.startHour && h < CALL_HOURS_KST.endHour;
 }
 
 /** "1분 42초", "18초", "2분". */

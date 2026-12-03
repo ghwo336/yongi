@@ -37,9 +37,9 @@ export class AccountService implements OnModuleInit {
   }
 
   /** `POST /me/delete/prepare`: 지울 수 있으면 체인 멈춤 서명 (서버 멈춤은 켜지 않는다). */
-  async prepareDelete(userId: string): Promise<SignStep> {
+  async prepareDelete(userId: string, idempotencyKey?: string): Promise<SignStep> {
     await this.assertDeletable(userId);
-    return this.perms.buildPauseSign(userId);
+    return this.perms.buildPauseSign(userId, idempotencyKey);
   }
 
   /**

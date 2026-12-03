@@ -78,6 +78,8 @@ export class AgentFollowUps {
     const errand = await this.deps.errands.find(event.toErrandId);
     if (errand === null || (errand.kind !== "sell" && errand.kind !== "buy")) return;
     try {
+      // 막기가 걸린 거래: 차례를 돌리지 않는다 (모델도 안 부른다). 어느 쪽에도 막혔다고 알리지 않는다
+      if (await this.deps.market.isDealBlocked(event.refId)) return;
       if (errand.kind === "sell") {
         for await (const _ of this.agent.runTurn(errand.userId, { kind: "peer_turn", side: "seller", threadId: event.threadId, dealId: event.refId }, [])) void _;
         return;

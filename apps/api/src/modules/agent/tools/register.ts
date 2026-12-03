@@ -17,7 +17,7 @@ import { AgentToolRegistry } from "./registry";
 import { unknownLimits } from "./get-limits.tool";
 import type { LimitsSource, ToolDeps } from "./tool";
 
-/** 한도 읽기 길 (perms가 읽기 함수를 주면 그것으로 바꾼다). 지금은 모른다고만 한다. */
+/** 한도 읽기 길. agent 모듈이 perms의 읽기(`perms-limits.ts`)로 채운다. `unknownLimitsProvider`는 읽을 길이 없는 시험용이다. */
 export const LIMITS_SOURCE = "AGENT_LIMITS_SOURCE";
 export const unknownLimitsProvider = { provide: LIMITS_SOURCE, useValue: unknownLimits };
 

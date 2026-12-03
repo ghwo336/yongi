@@ -49,7 +49,7 @@ describe("account 지우기 (가짜 perms, errands, market, auth, users, jobs)",
   it("prepare는 체인 멈춤 서명만 준다 (서버 멈춤을 켜지 않는다: users에 쓰지 않는다)", async () => {
     const { svc, perms, users } = make();
     expect(await svc.prepareDelete("u1")).toEqual(STEP);
-    expect(perms.buildPauseSign).toHaveBeenCalledWith("u1");
+    expect(perms.buildPauseSign).toHaveBeenCalledWith("u1", undefined);
     expect(users.remove).not.toHaveBeenCalled();
   });
 
@@ -88,6 +88,35 @@ describe("account 지우기 (가짜 perms, errands, market, auth, users, jobs)",
       const blocked = await app.call("DELETE", "/me", { token: "tok", body: { result: {} } });
       expect(blocked.status).toBeGreaterThanOrEqual(400);
       expect((blocked.json as { error: { code: string } }).error.code).toBe("ACCOUNT_HAS_RUNNING_ERRAND");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("HTTP: 같은 Idempotency-Key로 다시 물으면 prepare도 DELETE도 첫 결과 (서명 요청, 세션 거둠, 작업 넣기는 한 번). 서버가 오류로 답한 것은 기억하지 않는다", async () => {
+    const m = make({ paused: true });
+    @Module({ controllers: [AccountController], providers: [{ provide: AccountService, useValue: m.svc }] })
+    class TestModule {}
+    const app = await startApp({ imports: [TestModule, fakeSessionModule({ tok: authUser("u1", W) })] });
+    try {
+      const headers = { "Idempotency-Key": "press-0000001" };
+      const a = await app.call("POST", "/me/delete/prepare", { token: "tok", headers });
+      const b = await app.call("POST", "/me/delete/prepare", { token: "tok", headers });
+      expect(b.json).toEqual(a.json);
+      expect(m.perms.buildPauseSign).toHaveBeenCalledTimes(1);
+      expect(m.perms.buildPauseSign).toHaveBeenCalledWith("u1", "press-0000001");
+      const d1 = await app.call("DELETE", "/me", { token: "tok", body: { result: {} }, headers: { "Idempotency-Key": "press-0000002" } });
+      const d2 = await app.call("DELETE", "/me", { token: "tok", body: { result: {} }, headers: { "Idempotency-Key": "press-0000002" } });
+      expect([d1.status, d2.status]).toEqual([204, 204]);
+      expect(m.auth.revokeAll).toHaveBeenCalledTimes(1);
+      expect(m.jobs.enqueue).toHaveBeenCalledTimes(1);
+      // 막혀서 오류로 답한 DELETE는 같은 키로 다시 눌러도 다시 실행한다
+      m.errands.hasRunning.mockResolvedValue(true);
+      const h3 = { "Idempotency-Key": "press-0000003" };
+      expect((await app.call("DELETE", "/me", { token: "tok", body: { result: {} }, headers: h3 })).status).toBeGreaterThanOrEqual(400);
+      m.errands.hasRunning.mockResolvedValue(false);
+      expect((await app.call("DELETE", "/me", { token: "tok", body: { result: {} }, headers: h3 })).status).toBe(204);
+      expect(m.auth.revokeAll).toHaveBeenCalledTimes(2);
     } finally {
       await app.close();
     }

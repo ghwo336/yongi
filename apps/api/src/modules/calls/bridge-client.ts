@@ -8,6 +8,8 @@ import type { AppConfig } from "../../config/config";
 
 export const BRIDGE_FETCH = "CALL_BRIDGE_FETCH";
 export const BRIDGE_TIMEOUT_MS = 8000;
+/** 상태 점검 핑의 시간 제한 (`/health/deep`이 느려지지 않게 짧게). */
+export const BRIDGE_PING_TIMEOUT_MS = 2000;
 
 /**
  * 브리지가 받았는지 모르는 실패 (연결 실패, 시간 초과). 거절 응답과 다르다: 전화가 이미 걸렸을 수 있다.
@@ -35,6 +37,21 @@ export class BridgeClient {
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(BRIDGE_FETCH) private readonly doFetch: typeof fetch,
   ) {}
+
+  /**
+   * 브리지가 살아 있나 (`GET /health`, 서명 없음, 비밀도 안 싣는다). 주소가 없거나 시간 안에 못 닿거나 200이 아니면 false.
+   * 던지지 않고 다시 부르지도 않는다 (상태 점검은 한 번만 묻는다). 전화를 걸지도 않는다.
+   */
+  async ping(): Promise<boolean> {
+    const { url } = this.config.bridge;
+    if (url === undefined) return false;
+    try {
+      const res = await this.doFetch(new URL(url.replace(/\/+$/, "") + "/health"), { method: "GET", signal: AbortSignal.timeout(BRIDGE_PING_TIMEOUT_MS) });
+      return res.status === 200;
+    } catch {
+      return false;
+    }
+  }
 
   async post(path: string, body?: unknown): Promise<void> {
     const { url, sharedSecret } = this.config.bridge;

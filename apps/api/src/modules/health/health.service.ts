@@ -9,15 +9,14 @@ export type DeepHealth = { ok: boolean; db: boolean; rpcLastBlockAtMs?: number; 
 
 /**
  * 살아 있음과 의존 상태 (DB, RPC, 브리지, 큐). 공개 경로는 `{ ok }`만 내보내고 버전, 주소, 키 이름을 내보내지 않는다.
- * 브리지 핑은 calls 모듈이 핑을 갖는 단계 3 전까지 `false`다 (1a 뼈대).
+ * 브리지 핑은 calls 모듈의 브리지 클라이언트가 짧은 시간 제한(2초)으로 `GET /health`를 한 번 묻는다. 주소가 없거나 못 닿으면 `false`.
  */
 @Injectable()
 export class HealthService {
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
     @Inject(ChainReader) private readonly chain: ChainReader,
-    // 브리지 핑은 단계 3에서 calls가 갖는다 (의존은 모듈 표대로 미리 주입해 둔다)
-    @Inject(CallsService) protected readonly calls: CallsService,
+    @Inject(CallsService) private readonly calls: CallsService,
     @Inject(JobsService) private readonly jobs: JobsService,
   ) {}
 
@@ -35,11 +34,15 @@ export class HealthService {
       (n) => n,
       () => -1,
     );
+    const bridge = await this.calls.bridgePing().then(
+      (up) => up,
+      () => false,
+    );
     return {
       ok: db && backlog >= 0,
       db,
       ...(rpc === undefined ? {} : { rpcLastBlockAtMs: rpc }),
-      bridge: false,
+      bridge,
       queueBacklog: Math.max(backlog, 0),
     };
   }

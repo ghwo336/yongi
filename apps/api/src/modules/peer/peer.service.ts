@@ -73,13 +73,21 @@ export class PeerService {
     return filterLine(text);
   }
 
+  /** 이 이야기의 두 사용자 사이에 막기가 걸려 있나 (어느 쪽이 막았든). 참여자를 모르는 템플릿이면 false. */
+  async isThreadBlocked(thread: ThreadView): Promise<boolean> {
+    const participants = await this.template(thread.template).participantsOf?.(thread.refId);
+    return participants !== undefined && (await this.repo.blockedEitherWay(participants[0], participants[1]));
+  }
+
   /**
    * 한 줄을 적는다. 반드시 filterLine을 거친다 (원문은 저장하지 않는다).
    * 용이의 말이면 상대 쪽 차례를 `peer.turn` 사건으로 연다 (`turn: false`로 끌 수 있다).
+   * 두 사용자 사이에 막기가 걸려 있으면 말은 어디에도 적지 않고 차례도 열지 않는다. 어느 쪽에도 막혔다고 알리지 않고 빈 글로 조용히 끝난다.
    */
   async say(threadId: string, from: SayFrom, text: string, options: { turn?: boolean } = {}): Promise<{ text: string; filtered: boolean }> {
     const thread = await this.thread(threadId);
     if (from.errandId !== null && !thread.errandIds.includes(from.errandId)) throw new AppError("FORBIDDEN", "이 이야기에 참여한 심부름이 아니다");
+    if (await this.isThreadBlocked(thread)) return { text: "", filtered: false };
     const result = this.filterLine(text);
     if (result.text === "") return { text: "", filtered: false };
     await this.repo.insertLine({ id: uuidv7(), threadId, fromErrandId: from.errandId, role: from.role, text: result.text, filtered: result.filtered });

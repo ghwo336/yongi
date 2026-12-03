@@ -66,6 +66,26 @@ describe("LLM_PROVIDER=openai", () => {
 // verify-allow: R5 시험용 가짜 값 (비밀 아님)
 const POUCHI_REAL = { POUCHI_TENANT_ID: "t", POUCHI_APP_KEY: "k", POUCHI_API_URL: "https://pouchi.invalid", POUCHI_APP_ID: "app.example.test", POUCHI_APP_ORIGIN: "https://app.example.test" };
 
+describe("구글 연결 설정", () => {
+  it("세 값이 다 있어야 설정이 생기고, 하나라도 비면 없다 (연결은 설정 없음으로 거절된다)", () => {
+    const full = { GOOGLE_OAUTH_CLIENT_ID: "cid", GOOGLE_OAUTH_CLIENT_SECRET: "sec", CONNECTION_TOKEN_KEY: "k".repeat(32) };
+    expect(loadConfig({ ...GOOD, ...full }).google).toEqual({ clientId: "cid", clientSecret: "sec", tokenKey: "k".repeat(32) });
+    for (const name of Object.keys(full)) expect(loadConfig({ ...GOOD, ...full, [name]: "" }).google).toBeUndefined();
+    expect(loadConfig(GOOD).google).toBeUndefined();
+  });
+
+  it("연결 토큰 키가 32자보다 짧으면 그 이름을 말하고 뜨지 않는다", () => {
+    const env = { ...GOOD, GOOGLE_OAUTH_CLIENT_ID: "cid", GOOGLE_OAUTH_CLIENT_SECRET: "sec", CONNECTION_TOKEN_KEY: "k".repeat(31) };
+    try {
+      loadConfig(env);
+      expect.unreachable("던져야 한다");
+    } catch (e) {
+      expect((e as ConfigError).names).toEqual(["CONNECTION_TOKEN_KEY"]);
+    }
+    expect(loadConfig({ ...env, CONNECTION_TOKEN_KEY: "k".repeat(32) }).google?.tokenKey).toHaveLength(32);
+  });
+});
+
 describe("loadConfig", () => {
   it("필수 값이 다 있으면 설정을 만든다 (선택 값은 비어도 된다)", () => {
     const cfg = loadConfig({ ...GOOD, ADMIN_API_KEY: "", WORKER: "" });

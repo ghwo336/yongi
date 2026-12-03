@@ -22,7 +22,7 @@ import { UsersService } from "../users/users.service";
 import { ChainReader } from "../chain/chain-reader";
 import { REFUND_QUESTIONS } from "../cards/refund-cards";
 import { BridgeClient, BridgeIndeterminateError } from "./bridge-client";
-import { CALL_LIMITS, JOB_CALL_START_SCHEDULED, JOB_SHARE_SWEEP, SHARE_CARD_STALE_MS } from "./call-limits";
+import { CALL_LIMITS, CALL_LINE_RETENTION_MS, CALLS_RETENTION_CRON, JOB_CALL_START_SCHEDULED, JOB_CALLS_RETENTION, JOB_SHARE_SWEEP, SHARE_CARD_STALE_MS } from "./call-limits";
 import type { CallBlockCode } from "./call-limits";
 import { CallsRepository } from "./calls.repository";
 import { maskShared, SHARE_FIELDS } from "./share-catalog";
@@ -93,6 +93,23 @@ export class CallsService implements OnModuleInit {
   onModuleInit(): void {
     this.jobs.register<{ errandId: string }>(JOB_CALL_START_SCHEDULED, async (p) => void (await this.startScheduled(p.errandId)));
     this.jobs.register(JOB_SHARE_SWEEP, async () => void (await this.sweepShare()), { cron: "*/10 * * * *", retryLimit: 0 });
+    // 이름이 calls.로 시작해 자동 재시도는 0이다 (jobs 규칙). 지우기는 멱등이고 매일 다시 돌아 놓친 날은 다음 날 따라잡는다
+    this.jobs.register(JOB_CALLS_RETENTION, async () => void (await this.purgeOldLines()), { cron: CALLS_RETENTION_CRON, retryLimit: 0 });
+  }
+
+  /** 브리지가 살아 있나 (`/health/deep`용, 전화를 걸지 않는다). */
+  bridgePing(): Promise<boolean> {
+    return this.bridge.ping();
+  }
+
+  /**
+   * 통화 자막 보관 기간(30일)이 지난 줄을 지운다 (privacy.md). 통화 행과 요약은 남는다. 지운 줄 수를 돌려준다.
+   * 멱등: 두 번 돌아도 남는 것이 같다. 줄 내용은 로그에 쓰지 않는다 (수만 적는다).
+   */
+  async purgeOldLines(): Promise<number> {
+    const deleted = await this.repo.deleteLinesBefore(new Date(this.clock.nowMs() - CALL_LINE_RETENTION_MS));
+    if (deleted > 0) this.logger.log("보관 기간이 지난 통화 자막을 지웠다 lines=" + deleted);
+    return deleted;
   }
 
   /** 끝난 전화 심부름(그만둠, 못 감, 다녀옴)이면 동의한 정보 값을 지운다 (그만두기, 미뤄 둔 전화 거절을 포함: 그 경로를 소유한 모듈을 고치지 않고 사건으로 받는다). */

@@ -104,16 +104,16 @@ describe("계정 지우기: 결과를 쥐고 뒤로 (delete-account.md)", () => 
       "POST /api/me/delete/prepare": { body: step },
       "DELETE /api/me": () => {
         attempts += 1;
-        if (attempts <= 1) throw new TypeError("network lost");
+        if (attempts <= 2) throw new TypeError("network lost"); // 한 번 누름의 두 번(처음과 같은 키로 다시 묻기)이 다 끊긴다
         return { status: 204 };
       },
     });
     await fireEvent.press(screen.getByRole("button", { name: "계정 지우기" }));
-    await waitFor(() => expect(attempts).toBe(1));
+    await waitFor(() => expect(attempts).toBe(2));
     await waitFor(() => expect(screen.getByRole("button", { name: "파우치 다시 열기" })).not.toBeDisabled());
     await act(async () => void emitRemove("GO_BACK"));
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/start"));
-    expect(app.mockApi.count("DELETE /api/me")).toBe(2);
+    expect(app.mockApi.count("DELETE /api/me")).toBe(3); // 누름 하나는 두 번까지, 뒤로 가며 한 번 더 (같은 키)
   });
 
   it("다시 물었는데 실패하면 지우기 화면으로 돌아온다 (Start로 가지 않는다)", async () => {
@@ -124,7 +124,7 @@ describe("계정 지우기: 결과를 쥐고 뒤로 (delete-account.md)", () => 
       },
     });
     await fireEvent.press(screen.getByRole("button", { name: "계정 지우기" }));
-    await waitFor(() => expect(app.mockApi.count("DELETE /api/me")).toBe(1));
+    await waitFor(() => expect(app.mockApi.count("DELETE /api/me")).toBe(2)); // 누름 하나에 두 번까지만 (세 번째 자동 재시도 없음)
     await waitFor(() => expect(screen.getByRole("button", { name: "파우치 다시 열기" })).not.toBeDisabled());
     await act(async () => pressAndroidBack()); // 맨 위 화면(서명)만 받는다
     await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));

@@ -159,6 +159,12 @@ export class CallsRepository {
   }
 
   // ---- 줄
+  /** 기준 시각보다 오래된 자막 줄을 지우고 지운 줄 수를 돌려준다 (통화 행과 요약은 건드리지 않는다). */
+  async deleteLinesBefore(cutoff: Date): Promise<number> {
+    const deleted = await this.db.delete(callLines).where(lt(callLines.at, cutoff)).returning({ id: callLines.id });
+    return deleted.length;
+  }
+
   /** 같은 (통화, seq)는 한 번만 (사건을 다시 처리해도 줄이 늘지 않는다). */
   async insertLine(row: typeof callLines.$inferInsert): Promise<void> {
     await this.db.insert(callLines).values(row).onConflictDoNothing();
