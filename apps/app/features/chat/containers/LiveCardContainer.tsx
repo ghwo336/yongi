@@ -1,9 +1,12 @@
-import type { CardAction, LiveCardView } from "@yongi/shared";
+import { PRE_MONEY_STATUSES } from "@yongi/shared";
+import type { CardAction, ErrandStatus, LiveCardView } from "@yongi/shared";
 import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, Panel, PeerMessage, PillButton, TextButton, TranscriptBubble } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { call } from "../../../copy/Call";
+import { offline } from "../../../copy/Offline";
+import { offlinePaid } from "../../../copy/OfflinePaid";
 import { market as marketCopy } from "../../../copy/Market";
 import { refundHandoff } from "../../../copy/RefundHandoff";
 import { useAnnounceWhenShown } from "../../../lib/announce";
@@ -12,9 +15,11 @@ import { fill } from "../../../lib/fill";
 import { useDeal } from "../../market/hooks/use-market";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
+import { useWindowOpened } from "../../sign/sign-record";
 import { callsServer, useCardAction } from "../hooks/use-card-action";
 import { useChatState } from "../hooks/use-chat-state";
 import { cardLife, emptyChatState } from "../store/chat-state";
+import type { ChatState } from "../store/chat-state";
 
 /** 카드 안 자막은 마지막 4줄만 (calls.md, 시안 줄 수). 전체는 상세 */
 const TRANSCRIPT_LINES = 4;
@@ -145,3 +150,30 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
 
 // DR-34: 임시. 카드와 그 아래 띠, 안내 줄을 한 행으로 묶는 틀 (시안 목록 간격 10).
 const styles = StyleSheet.create({ column: { gap: GAP } });
+
+/** 끊김 멈춤 카드가 다루는 "진행 중" 상태: 결제 전 넷과 하는 중, 바깥을 기다리는 중. 끝난 것(done, failed, cancelled)과 막힘(blocked)은 아니다 (추론: 문서가 "진행 중 심부름"만 말한다). */
+const IN_PROGRESS: ReadonlySet<ErrandStatus> = new Set<ErrandStatus>([...PRE_MONEY_STATUSES, "running", "waiting_external"]);
+
+/** 대화에서 마지막으로 안 심부름(`errand` 사건)이 진행 중이면 그 id와 상태. 없으면 Banner만 (offline.md 상태 표). */
+export function pausedErrandOf(state: ChatState): { errandId: string; status: ErrandStatus } | undefined {
+  for (let i = state.items.length - 1; i >= 0; i -= 1) {
+    const item = state.items[i];
+    if (item?.kind === "event" && item.event.type === "errand") {
+      const { id, status } = item.event.errand;
+      return IN_PROGRESS.has(status) ? { errandId: id, status } : undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 끊김 멈춤 카드 (offline.md, offline-paid.md): 끊긴 동안 서버가 글을 줄 수 없어 앱이 시안 글로 그린다 (`state: paused`, 누르는 곳 없음).
+ * 결제 전(`PRE_MONEY_STATUSES`)이고 그 심부름으로 서명 창을 연 적이 없을 때만 "돈은 아직 안 나갔어요" (Offline).
+ * 그 밖(서명 창을 연 뒤, 결제 뒤, 기록을 못 읽음)은 "결과는 다시 연결되면 알려 드릴게요" (OfflinePaid).
+ */
+export function PausedLiveCardContainer({ errandId, status }: { errandId: string; status: ErrandStatus }) {
+  const opened = useWindowOpened(errandId);
+  const preMoney = (PRE_MONEY_STATUSES as readonly ErrandStatus[]).includes(status) && !opened;
+  const copy = preMoney ? { title: offline.pausedTitle, sub: offline.pausedSub } : { title: offlinePaid.pausedTitle, sub: offlinePaid.pausedSub };
+  return <LiveCard state="paused" icon="errands" title={copy.title} sub={copy.sub} />;
+}
