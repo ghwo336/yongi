@@ -2,7 +2,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
 import type { Address, PermsPrepareResult, PermsView, ServiceId, ServicePerm, SignStep } from "@yongi/shared";
 import { AppError, DEFAULT_PER_TX_LIMIT_AOKRW, DEFAULT_SERVICE_PERIOD_LIMIT_AOKRW, DEFAULT_SERVICE_WINDOW_SEC, formatKstDate, formatWon, onchainServiceId } from "@yongi/shared";
-import { encodeFunctionData } from "viem";
+import { encodeFunctionData, encodePacked, keccak256 } from "viem";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
 import { EVENTS } from "../../common/events";
@@ -68,7 +68,7 @@ export class PermsService {
    * `POST /perms/:serviceId/prepare`: 받은 칸과 체인 현재 값으로 `setServiceLimit` 전체 인자를 채워 서명 지시를 만든다.
    * 한도를 안 정한 서비스를 값 없이 켜려고 하면 `grant` (판단은 서버). 서비스 한 번에 한도가 전역 한도보다 크면 거절한다.
    */
-  async prepare(userId: string, serviceId: ServiceId, body: PrepareBody): Promise<PermsPrepareResult> {
+  async prepare(userId: string, serviceId: ServiceId, body: PrepareBody, idempotencyKey?: string): Promise<PermsPrepareResult> {
     const wallet = await this.users.walletOf(userId);
     const current = await this.chain.router.serviceStatus(wallet, serviceId);
     const hasValues = body.perTxCap !== undefined || body.periodLimit !== undefined || body.windowSec !== undefined || body.expiresAtMs !== undefined;
@@ -109,6 +109,7 @@ export class PermsService {
         { label: "합쳐서 쓸 돈", value: formatWon(next.periodLimit) + "까지" },
         ...(next.expiresAtMs > 0 ? [{ label: "끝나는 날", value: formatKstDate(next.expiresAtMs) + "까지" }] : []),
       ],
+      idempotencyKey,
     );
     return { next: "sign", step };
   }
@@ -149,11 +150,11 @@ export class PermsService {
   private readonly beforePrepare = new Map<string, string>();
 
   /** `POST /perms/global/prepare`: 모든 agent id의 `TransferLimit`. 호출이 여럿이면 서명 묶음이 필요해 1b(N3) 전에는 거절한다. */
-  async globalPrepare(userId: string, perTxLimitAokrw: bigint): Promise<SignStep> {
+  async globalPrepare(userId: string, perTxLimitAokrw: bigint, idempotencyKey?: string): Promise<SignStep> {
     const calls = await this.agents.buildGlobalLimitCalls(userId, perTxLimitAokrw);
     const [call] = calls;
     if (call === undefined || calls.length > 1) throw new AppError("SERVICE_UNAVAILABLE", "용이 신분증이 둘 이상이면 서명을 한 번에 묶어야 한다 (스파이크 N3)");
-    return this.sign(userId, call, "한 번에 쓸 돈 정하기 (" + formatWon(perTxLimitAokrw) + ")", [{ label: "한 번에", value: formatWon(perTxLimitAokrw) + "까지", tone: "strong" }]);
+    return this.sign(userId, call, "한 번에 쓸 돈 정하기 (" + formatWon(perTxLimitAokrw) + ")", [{ label: "한 번에", value: formatWon(perTxLimitAokrw) + "까지", tone: "strong" }], idempotencyKey);
   }
 
   async globalComplete(userId: string): Promise<{ global: PermsView["global"] }> {
@@ -164,7 +165,7 @@ export class PermsService {
    * `POST /perms/pause/prepare`: 멈춤은 서버 멈춤을 먼저 즉시 켠 뒤 체인 멈춤 서명을 청한다 (서명을 취소해도 서버 멈춤은 남는다).
    * 깨우기는 서명만 청하고 서버 멈춤은 complete가 체인에서 풀림을 본 뒤에 푼다. 진행 중 통화 끊기는 calls 모듈이 생기면 여기서 부른다 (지금은 없다).
    */
-  async pausePrepare(userId: string, paused: boolean): Promise<SignStep> {
+  async pausePrepare(userId: string, paused: boolean, idempotencyKey?: string): Promise<SignStep> {
     if (paused) {
       this.pendingWake.delete(userId);
       await this.users.setServerPaused(userId, true);
@@ -178,18 +179,20 @@ export class PermsService {
       { to: this.chain.routerAddress(), value: 0n, data: encodeFunctionData({ abi: ERRAND_ROUTER_ABI, functionName: "setPaused", args: [paused] }) },
       paused ? "모두 멈추기" : "다시 깨우기",
       [],
+      idempotencyKey,
     );
   }
 
   /**
    * 계정 지우기의 체인 멈춤 서명 (account가 부른다): `setPaused(true)` 서명만 청한다. 서버 멈춤은 켜지 않는다 (서명을 취소하면 아무것도 바뀌지 않는다, account.md).
    */
-  async buildPauseSign(userId: string): Promise<SignStep> {
+  async buildPauseSign(userId: string, idempotencyKey?: string): Promise<SignStep> {
     return this.sign(
       userId,
       { to: this.chain.routerAddress(), value: 0n, data: encodeFunctionData({ abi: ERRAND_ROUTER_ABI, functionName: "setPaused", args: [true] }) },
       "모두 멈추기",
       [],
+      idempotencyKey,
     );
   }
 
@@ -260,9 +263,14 @@ export class PermsService {
     };
   }
 
-  private async sign(userId: string, call: { to: Address; value: bigint; data: `0x${string}` }, title: string, summary: SignStep["summary"]): Promise<SignStep> {
+  /**
+   * 서명 지시. 앱이 `Idempotency-Key`를 실어 왔으면 서명 요청의 멱등 키를 (사용자, 앱 키, 호출 내용)으로 정한다: 같은 일을 같은 키로 다시 물으면 파우치가 같은 서명 요청을 준다 (새 요청이 아니다).
+   * 키가 없으면 예전처럼 매번 새 요청이다. 호출 내용을 키에 넣어 같은 키로 다른 내용이 와도 옛 내용의 요청을 돌려주지 않는다.
+   */
+  private async sign(userId: string, call: { to: Address; value: bigint; data: `0x${string}` }, title: string, summary: SignStep["summary"], idempotencyKey?: string): Promise<SignStep> {
     const appId = await this.users.pouchiAppIdOf(userId);
-    return this.payment.buildSign(call, { idempotencyKey: "perms:" + uuidv7(), title, summary, walletId: await this.users.pouchiWalletIdOf(userId), ...(appId === undefined ? {} : { appId }) });
+    const requestKey = idempotencyKey === undefined ? "perms:" + uuidv7() : "perms:" + userId + ":" + idempotencyKey + ":" + keccak256(encodePacked(["address", "uint256", "bytes"], [call.to, call.value, call.data])).slice(2, 18);
+    return this.payment.buildSign(call, { idempotencyKey: requestKey, title, summary, walletId: await this.users.pouchiWalletIdOf(userId), ...(appId === undefined ? {} : { appId }) });
   }
 }
 
