@@ -1,7 +1,8 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
-import { mockRouter, resetRouter } from "../../../testing/router";
+import { createMockPouchi } from "@yongi/pouchi-native/mock";
+import { emitRemove, mockRouter, pressAndroidBack, resetRouter } from "../../../testing/router";
 import { LoginContainer } from "./LoginContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
@@ -55,5 +56,64 @@ describe("LoginContainer", () => {
     await act(async () => undefined);
     expect(mockRouter.replace).not.toHaveBeenCalled();
     expect(app.session.get()).toBeNull();
+  });
+
+  describe("뒤로 = 로그인 취소 후 Start", () => {
+    function holdWindow(app: ReturnType<typeof setup>) {
+      const held = createMockPouchi({}, true);
+      held.configure({ apiUrl: "x", tenantId: "t", returnUrl: "r", chainId: 1 });
+      app.services.pouchi = held;
+      return held;
+    }
+
+    it("안드로이드 뒤로: 열린 파우치 창을 닫고(logout) Start 쪽으로 돌아간다", async () => {
+      const app = setup();
+      const held = holdWindow(app);
+      await renderWithApp(<LoginContainer />, app);
+      await waitFor(() => expect(held.calls.login).toBe(1));
+      await act(async () => pressAndroidBack());
+      expect(held.calls.logout).toBe(1);
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+      expect(mockRouter.replace).not.toHaveBeenCalled();
+    });
+
+    it("iOS 쓸기(GO_BACK)도 같은 취소이고 두 번 눌러도 한 번만 처리한다", async () => {
+      const app = setup();
+      const held = holdWindow(app);
+      await renderWithApp(<LoginContainer />, app);
+      await waitFor(() => expect(held.calls.login).toBe(1));
+      await act(async () => void emitRemove("GO_BACK"));
+      expect(held.calls.logout).toBe(1);
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+      await act(async () => pressAndroidBack());
+      expect(held.calls.logout).toBe(1);
+    });
+
+    it("나간 뒤에 늦게 온 로그인 결과로는 이동하지 않고 세션도 만들지 않는다", async () => {
+      const app = setup();
+      const held = holdWindow(app);
+      await renderWithApp(<LoginContainer />, app);
+      await waitFor(() => expect(held.calls.login).toBe(1));
+      await act(async () => pressAndroidBack());
+      await act(async () => held.settle());
+      await act(async () => undefined);
+      expect(app.mockApi.count("POST /api/auth/pouchi/session")).toBe(0);
+      expect(mockRouter.replace).not.toHaveBeenCalled();
+      expect(app.session.get()).toBeNull();
+    });
+
+    it("나간 뒤 서버 세션이 만들어졌으면 지운다", async () => {
+      const app = setup();
+      app.mockApi.on("POST /api/auth/logout", { status: 204 });
+      let release: () => void = () => undefined;
+      app.mockApi.on("POST /api/auth/pouchi/session", () => new Promise((resolve) => (release = () => resolve({ body: { sessionToken: "S1", user: meReply().user } }))));
+      await renderWithApp(<LoginContainer />, app);
+      await waitFor(() => expect(app.mockApi.count("POST /api/auth/pouchi/session")).toBe(1));
+      await act(async () => pressAndroidBack());
+      await act(async () => release());
+      await waitFor(() => expect(app.mockApi.count("POST /api/auth/logout")).toBe(1));
+      expect(app.session.get()).toBeNull();
+      expect(mockRouter.replace).not.toHaveBeenCalled();
+    });
   });
 });

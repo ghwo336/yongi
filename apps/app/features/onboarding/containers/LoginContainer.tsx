@@ -1,31 +1,56 @@
 import { SignWait, TextButton } from "@yongi/ui";
+import { useRouter } from "expo-router";
 import { useEffect, useRef } from "react";
 import { login } from "../../../copy/Login";
 import { useMe } from "../../me/hooks/use-me";
+import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
-import { useLogin } from "../hooks/use-session";
+import { useLogin, useLogout } from "../hooks/use-session";
 import { useServices } from "../../../lib/services";
 import { OnboardingFrame } from "../layout/OnboardingFrame";
 
 /**
  * Login: 파우치 로그인 대기 (login.md). 화면이 뜨자마자 파우치 창을 한 번 연다 (Start가 아니라 이 화면이 연다).
  * 창을 닫았거나 서버 검증이 실패하면 화면 그대로 두고 "파우치 다시 열기"로 다시 한다 (안내 줄은 시안에 없다).
+ * 뒤로(안드로이드 뒤로, iOS 쓸기)는 로그인 취소 후 Start (navigation.md "가입 화면에서 뒤로"). 열린 파우치 창을 닫고(`pouchi.logout`)
+ * 화면을 떠난다. 떠난 뒤에 늦게 온 로그인 결과로는 이동하지 않고, 서버 세션이 이미 만들어졌으면 지운다. 머리의 뒤로 버튼은 시안에 없다.
  */
 export function LoginContainer() {
+  const router = useRouter();
   const { pouchi } = useServices();
   const loginMutation = useLogin();
+  const logout = useLogout();
   const me = useMe({ enabled: false });
   const goNext = useGoNext();
   const opening = useRef(false);
+  // 뒤로 나갔다: 그 뒤에 늦게 온 결과로 이동하거나 파우치 창을 다시 열지 않는다
+  const left = useRef(false);
+  const { release } = useBackAction(() => cancel());
+
+  const cancel = (): void => {
+    if (left.current) return;
+    left.current = true;
+    void pouchi.logout().catch(() => undefined);
+    release();
+    if (router.canGoBack()) router.back();
+    else router.replace("/start");
+  };
 
   const open = async (): Promise<void> => {
-    if (opening.current) return;
+    if (opening.current || left.current) return;
     opening.current = true;
     try {
       const result = await pouchi.login();
+      if (left.current) return;
       await loginMutation.mutateAsync(result);
+      if (left.current) {
+        // 나간 뒤에 서버 세션이 만들어졌다: 지운다 (사용자는 로그인을 취소했다)
+        await logout.mutateAsync();
+        return;
+      }
       await me.refetch();
-      await goNext({ replace: true });
+      if (left.current) return;
+      await goNext({ replace: true, beforeLeave: release });
     } catch {
       // 창을 닫음, 서버 검증 실패: 화면 그대로
     } finally {
