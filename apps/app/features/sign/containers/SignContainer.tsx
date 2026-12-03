@@ -13,6 +13,7 @@ import { useBackAction } from "../../onboarding/hooks/use-back-action";
 import { OnboardingFrame } from "../../onboarding/layout/OnboardingFrame";
 import { useOnline } from "../../net/use-online";
 import { useDeleteAccount, usePauseComplete, usePermsComplete } from "../hooks";
+import { markWindowOpened } from "../sign-record";
 import { useSignStore } from "../sign-store";
 import type { SignCurrent } from "../sign-store";
 
@@ -111,6 +112,8 @@ export function SignContainer() {
       // 호출 묶음 서명(길 NB)은 pouchi-native에 아직 API가 없다. 서명 창을 열 수 없어 글 없이 닫는다
       if (sign.mode !== "request" || Date.now() >= sign.expiresAtMs) return close(c, "aborted");
       windowOpen.current = true;
+      // 서명 창을 연 심부름 기록 (끊김 카드가 "돈은 아직 안 나갔어요"를 가르는 근거). 창을 열기 전에 남긴다
+      if (c.complete.kind === "errand") await markWindowOpened(c.complete.errandId);
       let result: SignResult = {};
       try {
         const outcome = await pouchi.openSignRequest({ requestId: sign.requestId, title: sign.title });

@@ -7,7 +7,9 @@ import { renderChatHarness, item } from "../../../testing/chat";
 import { emitRemove, mockRouter, pressAndroidBack, resetRouter } from "../../../testing/router";
 import { useOnlineStore } from "../../net/use-online";
 import { SignContainer } from "../../sign/containers/SignContainer";
+import { loadSignRecord, resetSignRecord, wasWindowOpened } from "../../sign/sign-record";
 import { useSignStore } from "../../sign/sign-store";
+import { memoryStorage } from "../../../testing/render";
 import { useResultHaptics } from "../hooks/use-result-haptics";
 import { ChatThreadContainer } from "./ChatThreadContainer";
 
@@ -72,6 +74,7 @@ function Screen() {
 
 beforeEach(() => {
   resetRouter();
+  resetSignRecord(memoryStorage());
   useSignStore.setState({ current: undefined });
   useOnlineStore.setState({ online: true });
 });
@@ -85,6 +88,12 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
     for (const text of ["김밥 2줄", "7,000원", "어묵", "합계", "9,500원", "주문 서비스 권한 안이에요"]) expect(screen.getByText(text)).toBeTruthy();
     expect(screen.getByRole("button", { name: "다녀와" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "바꿀래" })).toBeTruthy();
+  });
+
+  it("서명 창을 열기 전에는 기록이 없다 (다른 심부름은 연 적 없음)", async () => {
+    resetSignRecord(memoryStorage());
+    await loadSignRecord();
+    expect(wasWindowOpened("e1")).toBe(false);
   });
 
   it("다녀와 → 확인 → 서명 창 → complete → 카드는 씀, 진행 카드와 다녀옴 말풍선과 영수증 링크 (자동 재시도 없음)", async () => {
@@ -101,6 +110,8 @@ describe("확인 카드 (Confirm, Main, OrderLive, OrderDone)", () => {
     await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm/complete")).toBe(1));
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/errands/e1/confirm")?.body).toEqual({ consentToken: "tok1" });
     expect(app.pouchi.calls.sign).toEqual([{ requestId: "req-1", title: "점심" }]);
+    // 서명 창을 연 심부름 기록 (끊김 멈춤 카드의 근거)
+    expect(wasWindowOpened("e1")).toBe(true);
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/errands/e1/confirm/complete")?.body).toEqual({ result: { resultHandle: "mock-result:req-1" } });
     expect(app.haptics.impactLight).toHaveBeenCalledTimes(1);
     // 서명이 끝나면 sign 화면은 스스로 닫히고 카드는 씀(누른 글)
