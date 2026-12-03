@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { createRef } from "react";
-import { AccessibilityInfo, FlatList, Text } from "react-native";
+import { AccessibilityInfo, Text } from "react-native";
+import type { FlatList } from "react-native";
 import { MessageList } from "./MessageList";
 import { LIST_BOTTOM_PAD, LIST_TOP_PAD } from "./MessageList.styles";
 

@@ -3,7 +3,7 @@ import { act, screen, waitFor } from "@testing-library/react-native";
 import { chatKey } from "../../chat/hooks/use-chat-state";
 import type { ChatState } from "../../chat/store/chat-state";
 import { meReply } from "../../../testing/mock-api";
-import { createTestApp, renderWithApp } from "../../../testing/render";
+import { createTestApp, FAKE_CHAIN, renderWithApp } from "../../../testing/render";
 import { emitRemove, mockRouter, pressAndroidBack, resetRouter } from "../../../testing/router";
 import { resetSignRecord } from "../sign-record";
 import { useSignStore } from "../sign-store";
@@ -35,7 +35,7 @@ async function setup() {
     },
   });
   const held = createMockPouchi({}, true);
-  held.configure({ apiUrl: "x", tenantId: "t", returnUrl: "r", chainId: 1 });
+  held.configure({ apiUrl: "x", tenantId: "t", returnUrl: "r", chainId: FAKE_CHAIN });
   app.services.pouchi = held;
   useSignStore.getState().begin({ step: STEP, complete: { kind: "errand", errandId: "e1" } });
   const view = await renderWithApp(<SignContainer />, app, { me: meReply({ species: "flower" }) });

@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
-import { createTestApp, renderWithApp } from "../../../testing/render";
+import { createTestApp, FAKE_CHAIN, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
 import { createMockPouchi } from "@yongi/pouchi-native/mock";
 import { emitRemove, mockRouter, pressAndroidBack, resetRouter } from "../../../testing/router";
@@ -74,7 +74,7 @@ describe("LoginContainer", () => {
   describe("뒤로 = 로그인 취소 후 Start", () => {
     function holdWindow(app: ReturnType<typeof setup>) {
       const held = createMockPouchi({}, true);
-      held.configure({ apiUrl: "x", tenantId: "t", returnUrl: "r", chainId: 1 });
+      held.configure({ apiUrl: "x", tenantId: "t", returnUrl: "r", chainId: FAKE_CHAIN });
       app.services.pouchi = held;
       return held;
     }

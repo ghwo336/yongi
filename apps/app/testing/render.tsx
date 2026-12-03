@@ -16,7 +16,7 @@ import type { ClipboardAdapter, HapticsAdapter, LinksAdapter } from "../lib/devi
 import { createMockApi } from "./mock-api";
 import type { MockApi, MockHandler } from "./mock-api";
 
-const FAKE_CHAIN = 7;
+export const FAKE_CHAIN = 7;
 
 export function memoryStorage(initial: Record<string, string> = {}): SecureStorage {
   const data = { ...initial };

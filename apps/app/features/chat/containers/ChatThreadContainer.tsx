@@ -2,7 +2,8 @@ import { Bubble, MessageList, PromptChip, PulseDots, SectionLabel } from "@yongi
 import type { StoredChatEvent } from "@yongi/shared";
 import { useRef } from "react";
 import type { ReactNode } from "react";
-import { FlatList, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import type { FlatList } from "react-native";
 import { callInterject } from "../../../copy/CallInterject";
 import { home } from "../../../copy/Home";
 import { fill } from "../../../lib/fill";
