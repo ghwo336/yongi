@@ -55,7 +55,7 @@ function emptyRows(greeting: string, yongiName: string, onPrompt: (text: string)
 }
 
 /**
- * `paused`가 있으면(끊김, 진행 중 심부름) 그 심부름의 진행 카드 자리를 멈춤 카드로 바꾸고, 진행 카드가 없으면 맨 아래에 붙인다
+ * `paused`가 있으면(끊김, 진행 중 심부름) 그 심부름의 진행 카드 자리를 멈춤 카드로 바꾸고(버튼이 있는 진행 카드는 그대로), 진행 카드가 없으면 맨 아래에 붙인다
  * (같은 심부름은 그 자리에서 바뀐다, offline.md 보드). 다시 이어지면 서버가 준 카드로 돌아간다.
  */
 function threadRows(state: ChatState, yongiName: string, paused?: { errandId: string; status: ErrandStatus }): Row[] {
@@ -64,8 +64,12 @@ function threadRows(state: ChatState, yongiName: string, paused?: { errandId: st
   for (const item of state.items) {
     if (item.kind === "user") rows.push({ key: item.key, node: <MyBubble text={item.text} {...(item.interjected === true ? { footnote: fill(callInterject.interjectedTemplate, { name: yongiName }) } : {})} /> });
     else if (paused !== undefined && item.event.type === "live_card" && item.event.live.errandId === paused.errandId) {
-      pausedPlaced = true;
-      rows.push({ key: item.key, node: <PausedLiveCardContainer errandId={paused.errandId} status={paused.status} /> });
+      pausedPlaced = true; // 같은 심부름은 진행 카드 하나만 보인다 (두 장이 되지 않게 붙이지 않는다)
+      // 버튼, 넘기기 띠, 중고 거래, 끼어들기가 있는 진행 카드는 그대로 둔다 (끊기면 그 버튼이 비활성으로 보이고, 이어질 때 이어 쓴다)
+      const live = item.event.live;
+      const interactive = (live.actions?.length ?? 0) > 0 || live.handoff !== undefined || live.market !== undefined || live.interject !== undefined;
+      if (interactive) rows.push({ key: item.key, node: <LiveCardContainer live={live} /> });
+      else rows.push({ key: item.key, node: <PausedLiveCardContainer errandId={paused.errandId} status={paused.status} /> });
     } else {
       const node = eventNode(item.key, item.event, yongiName);
       if (node) rows.push({ key: item.key, node });

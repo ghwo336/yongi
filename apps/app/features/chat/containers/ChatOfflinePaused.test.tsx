@@ -86,6 +86,17 @@ describe("끊김 멈춤 카드 (Offline, OfflinePaid)", () => {
     expect(screen.queryByText(NOT_SENT)).toBeNull();
   });
 
+  it("버튼이 있는 진행 카드(통화 그만 기다릴래 등)는 그대로 두고 멈춤 카드를 더 붙이지 않는다", async () => {
+    const withButton: ChatHistoryItem["event"] = {
+      type: "live_card",
+      live: { errandId: "a1", state: "calling", icon: "phone", title: "전화하는 중", startedAtMs: 1, callRef: "c1", actions: [{ label: "그만 기다릴래", action: { do: "hangup" } }] },
+    };
+    await renderOffline([mine, item("e1", withButton)]);
+    expect(screen.getByText("전화하는 중")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "그만 기다릴래" })).toBeDisabled();
+    expect(screen.queryByText("잠깐 멈췄어요")).toBeNull();
+  });
+
   it("끝난 진행 카드, 다녀옴, 막힘이 마지막이면 Banner만", async () => {
     await renderOffline([mine, item("e1", liveEvent("a1", "done"))]);
     expect(screen.getByText("인터넷이 끊겼어요. 다시 연결되면 이어서 할게용.")).toBeTruthy();
