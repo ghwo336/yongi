@@ -500,12 +500,12 @@ describe("막힘 카드 (Blocked, BlockedMore, BlockedMore2, NoFunds)", () => {
     expect(app.haptics.impactLight).toHaveBeenCalledTimes(1);
   });
 
-  it("본인 인증 안 됨: verify-identity 화면이 아직 없어 열지 않는다", async () => {
+  it("본인 인증 안 됨: verify-identity를 쌓아 연다 (카드는 그대로)", async () => {
     const kyc = blockedCard({ say: "본인 인증을 해야 돈을 쓸 수 있어용.", primary: { label: "인증하러 가기", action: { do: "open", to: "verify-identity" } }, secondary: { label: "나중에", action: { do: "decline" } } });
     await renderChatHarness(<Screen />, { history: [item("e1", { type: "blocked", errandId: "e1", code: "CHAIN_KYC", card: kyc })] });
     await waitFor(() => expect(screen.getByRole("button", { name: "인증하러 가기" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "인증하러 가기" }));
-    expect(mockRouter.push).not.toHaveBeenCalled();
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/verify-identity" });
     expect(screen.getByRole("button", { name: "인증하러 가기" })).not.toBeDisabled();
   });
 

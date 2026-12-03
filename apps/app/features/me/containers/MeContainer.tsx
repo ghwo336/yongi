@@ -16,7 +16,7 @@ import { useMe } from "../hooks/use-me";
 /**
  * 나 탭 (me.md, me-new.md): 용이 프로필, 지갑, 본인 인증, 설정으로 가는 목록. 읽기는 `GET /me`, `/errands/stats`, `/wallet` 셋 (같은 캐시).
  * 다녀온 심부름이 0이면 처음 글, 인증이 안 되었으면 "아직 안 했어요"(꽃색). 글은 서버가 준 값 그대로 (이름, 잔액, 인증 방법).
- * 아직 화면이 없는 줄(본인 인증 쌓기)은 누르면 아무 일도 하지 않는다 (보고). 로그아웃은 확인 창 없이 Start로.
+ * 본인 인증 줄은 안 됨일 때만 쌓이는 `/verify-identity`로 간다 (me.md, 됨이면 아무 일도 하지 않는다). 로그아웃은 확인 창 없이 Start로.
  */
 export function MeContainer() {
   const router = useRouter();
@@ -70,7 +70,7 @@ export function MeContainer() {
                 <MenuRow
                   icon="idCard"
                   label={copy.identity}
-                  {...(me.data?.identity.verified ? (me.data.identity.methodLabel !== undefined ? { value: me.data.identity.methodLabel } : {}) : { value: copy.identityNone, valueTone: "accent" as const })}
+                  {...(me.data?.identity.verified ? (me.data.identity.methodLabel !== undefined ? { value: me.data.identity.methodLabel } : {}) : { value: copy.identityNone, valueTone: "accent" as const, onPress: () => router.push("/verify-identity") })}
                 />
               </ListGroup>
               <ListGroup>

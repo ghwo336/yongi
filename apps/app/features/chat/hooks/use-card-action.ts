@@ -33,7 +33,7 @@ const CALLS_SERVER: ReadonlySet<CardAction["do"]> = new Set(["confirm", "decline
 export const callsServer = (action: CardAction): boolean => CALLS_SERVER.has(action.do);
 
 /** 화면이 있는 목적지 (AVAILABLE_TABS처럼, 화면이 생기는 단계에서 더한다). 나머지는 눌러도 열지 않는다 */
-const ROUTES_WITH_SCREEN: ReadonlySet<AppRoute> = new Set<AppRoute>(["me/topup", "errands/[id]", "grant/[serviceId]", "market/dispute/[id]", "me/market"]);
+const ROUTES_WITH_SCREEN: ReadonlySet<AppRoute> = new Set<AppRoute>(["me/topup", "errands/[id]", "grant/[serviceId]", "market/dispute/[id]", "me/market", "verify-identity"]);
 
 /** `open`의 `to`를 expo-router 경로와 칸 값으로 (structure.md "대화 카드" 표). 동적 칸이 있는데 `id`가 없으면 열지 않는다 (서버 버그). */
 export function routeFor(to: AppRoute, id: string | undefined): { pathname: string; params?: Record<string, string> } | undefined {

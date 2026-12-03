@@ -45,6 +45,22 @@ describe("나 탭 (Me, MeNew)", () => {
     expect(screen.queryByText("중고 거래")).toBeNull();
   });
 
+  it("본인 인증 줄: 안 됨이면 쌓이는 verify-identity로, 됨이면 아무 일 없음", async () => {
+    await renderMe({}, { ...ME, identity: { verified: false } });
+    await waitFor(() => expect(screen.getByText("아직 안 했어요")).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: /본인 인증/ }));
+    expect(mockRouter.push).toHaveBeenCalledWith("/verify-identity");
+  });
+
+  it("본인 인증 줄: 됨이면 눌러도 아무 일 없다", async () => {
+    await renderMe();
+    await waitFor(() => expect(screen.getByText("카카오로 됨")).toBeTruthy());
+    mockRouter.push.mockClear();
+    const row = screen.queryByRole("button", { name: /본인 인증/ });
+    if (row) await fireEvent.press(row);
+    expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+
   it("처음(심부름 0, 인증 안 됨): 처음 글과 아직 안 했어요", async () => {
     await renderMe({ "GET /api/errands/stats": { body: { doneCount: 0 } } }, { ...ME, identity: { verified: false } });
     await waitFor(() => expect(screen.getByText("아직 함께 다녀온 심부름이 없어용")).toBeTruthy());

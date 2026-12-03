@@ -22,8 +22,8 @@ function setup() {
   return app;
 }
 
-async function renderVerify(app = setup()) {
-  const view = await renderWithApp(<VerifyContainer />, app, { me: meReply() });
+async function renderVerify(app = setup(), stacked = false) {
+  const view = await renderWithApp(<VerifyContainer stacked={stacked} />, app, { me: meReply() });
   return { app, ...view };
 }
 
@@ -120,5 +120,41 @@ describe("VerifyContainer", () => {
     await act(async () => undefined);
     expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
     expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  describe("쌓이는 verify-identity (stacked)", () => {
+    it("나중에 버튼이 없고 시안 글은 그대로", async () => {
+      await renderVerify(setup(), true);
+      expect(screen.getByText("본인 인증을 해 주세요")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "카카오로 인증하기" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "나중에" })).toBeNull();
+    });
+
+    it("인증이 끝나면 다음 단계가 아니라 router.back()", async () => {
+      const { app, queryClient } = await renderVerify(setup(), true);
+      await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+      await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+      expect(app.mockApi.count("POST /api/identity/complete")).toBe(1);
+      expect(queryClient.getQueryData<ReturnType<typeof meReply>>(meKey)?.identity.verified).toBe(true);
+      expect(mockRouter.push).not.toHaveBeenCalled();
+      expect(mockRouter.replace).not.toHaveBeenCalled();
+    });
+
+    it("뒤로(머리, 안드로이드, 쓸기)는 로그아웃 없이 router.back(), 진행 중이어도 간다", async () => {
+      const { app } = await renderVerify(setup(), true);
+      await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+      await act(async () => pressAndroidBack());
+      expect(mockRouter.back).toHaveBeenCalledTimes(1); // 안드로이드 뒤로는 기본 동작(막지 않음)
+      expect(emitRemove("POP").blocked).toBe(false); // 쓸기도 막지 않는다
+      let release: () => void = () => undefined;
+      app.mockApi.on("POST /api/identity/start", () => new Promise((resolve) => (release = () => resolve({ body: { url: "u" } }))));
+      await fireEvent.press(screen.getByRole("button", { name: "카카오로 인증하기" }));
+      await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
+      expect(mockRouter.back).toHaveBeenCalledTimes(2);
+      expect(app.mockApi.count("POST /api/auth/logout")).toBe(0);
+      expect(app.pouchi.calls.logout).toBe(0);
+      await act(async () => release());
+    });
   });
 });
