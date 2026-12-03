@@ -18,6 +18,13 @@ export const JOB_CALL_START_SCHEDULED = "calls.start_scheduled";
 
 /** 동의한 정보 값이 남았는지 점검하는 작업 (10분마다): 끝난 심부름, 죽은 확인 카드, 끝났다는 사건이 안 온 통화의 값을 지운다. */
 export const JOB_SHARE_SWEEP = "calls.share_sweep";
+/** 보관 기간이 지난 통화 자막을 지우는 작업 (매일, 멱등: 같은 날 두 번 돌아도 결과가 같다). 요약(`summary_json`)과 통화 행은 남긴다. */
+export const JOB_CALLS_RETENTION = "calls.retention";
+/** 통화 자막 `call_lines` 보관 기간: 30일 (data-model.md 보관 표, privacy.md. Claude 제안, 법무 확인 전 기본값). */
+export const CALL_LINE_RETENTION_MS = 30 * 24 * 3600_000;
+/** 매일 KST 04:30 (UTC 19:30, 큐의 cron은 UTC). 통화가 드문 새벽. */
+export const CALLS_RETENTION_CRON = "30 19 * * *";
+
 /** 확인 카드가 이 시간(토큰 만료 5분 + 여유) 지나도 안 눌렸으면 값을 지운다. */
 export const SHARE_CARD_STALE_MS = 60 * 60_000;
 
