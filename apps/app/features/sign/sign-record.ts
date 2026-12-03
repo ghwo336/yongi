@@ -14,6 +14,8 @@ import type { SecureStorage } from "../../lib/session";
  */
 export const SIGN_RECORD_KEY = "yongi.sign_opened";
 export const SIGN_RECORD_MAX = 40;
+/** 못 읽은 기록 위에 남기는 표시. 목록이 아니라서 `parse`가 항상 lost로 읽는다 */
+export const SIGN_RECORD_LOST = '{"lost":true}';
 
 type Status = "idle" | "loading" | "ready" | "lost";
 type RecordState = { status: Status; opened: string[] };
@@ -63,7 +65,7 @@ export function loadSignRecord(): Promise<void> {
 /** 읽기와 쓰기에 주는 시간. 넘기면 실패로 본다 (서명 창을 열지 않는다) */
 export const SIGN_RECORD_TIMEOUT_MS = 3000;
 
-const withTimeout = <T,>(work: Promise<T>, fallback: T): Promise<T> =>
+const withTimeout = <T>(work: Promise<T>, fallback: T): Promise<T> =>
   new Promise<T>((resolve) => {
     const timer = setTimeout(() => resolve(fallback), SIGN_RECORD_TIMEOUT_MS);
     work.then(
@@ -81,8 +83,8 @@ const withTimeout = <T,>(work: Promise<T>, fallback: T): Promise<T> =>
 /**
  * 서명 창을 열기 직전에 남긴다. 기기에 남겼으면 true. 남기지 못했으면(저장 실패, 시간 초과) false: 부른 쪽은 창을 열면 안 된다
  * (앱이 다시 켜졌을 때 기록에 없어 "돈은 아직 안 나갔어요"라고 잘못 말하게 되기 때문). 다시 눌러서 다시 시도한다.
- * 같은 심부름을 다시 남기면 가장 최근 자리로 옮긴다. 기록을 못 읽은 상태(lost)에서는 덮어쓰지 않는다 (남은 기록을 깨뜨리지 않는다).
- * 읽을 수 없으면 어차피 모두 "연 적 있음"이라 안전하므로 true.
+ * 같은 심부름을 다시 남기면 가장 최근 자리로 옮긴다. 기록을 못 읽은 상태(lost)에서는 "잃음" 표시를 남긴다 (이후 읽기도 계속 lost = 모두 "연 적 있음").
+ * 표시도 못 남기면 false.
  */
 export function markWindowOpened(errandId: string): Promise<boolean> {
   const put = (): void => {
@@ -94,9 +96,16 @@ export function markWindowOpened(errandId: string): Promise<boolean> {
     (async () => {
       await loadSignRecord();
       put(); // 읽는 동안 합쳐진 기록 안에서도 가장 최근으로
-      if (useSignRecord.getState().status === "lost") return true;
-      const task = writes.then(async () => {
-        await storage.setItemAsync(SIGN_RECORD_KEY, JSON.stringify(useSignRecord.getState().opened));
+      // 앞의 쓰기가 오래 끝나지 않으면 이번은 실패로 하고 줄을 비운다 (멈춘 쓰기 하나가 뒤의 모든 결제를 막지 않게)
+      const previous = writes;
+      if (!(await withTimeout(previous.then(() => true), false))) {
+        if (writes === previous) writes = Promise.resolve();
+        return false;
+      }
+      // 못 읽은 상태(lost, 일시적 읽기 실패일 수 있다)에서는 목록 대신 "잃음" 표시를 남긴다. 다음에 읽을 때도 항상 lost라서 모두 "연 적 있음"으로 남는다
+      const lost = useSignRecord.getState().status === "lost";
+      const task = previous.then(async () => {
+        await storage.setItemAsync(SIGN_RECORD_KEY, lost ? SIGN_RECORD_LOST : JSON.stringify(useSignRecord.getState().opened));
       });
       writes = task.catch(() => undefined);
       await task;
@@ -120,4 +129,15 @@ export function useWindowOpened(errandId: string | undefined): boolean {
   const status = useSignRecord((s) => s.status);
   const opened = useSignRecord((s) => (errandId !== undefined ? s.opened.includes(errandId) : false));
   return errandId === undefined || status !== "ready" || opened;
+}
+
+/** 이 중 하나라도 서명 창을 연 적이 있나 (빈 목록은 거짓). 읽기 전, 읽기 실패는 참 (안전한 쪽) */
+export function useAnyWindowOpened(errandIds: readonly string[]): boolean {
+  useEffect(() => {
+    void loadSignRecord();
+  }, []);
+  const status = useSignRecord((s) => s.status);
+  const opened = useSignRecord((s) => s.opened);
+  if (errandIds.length === 0) return false;
+  return status !== "ready" || errandIds.some((id) => opened.includes(id));
 }
