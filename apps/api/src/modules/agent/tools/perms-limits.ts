@@ -1,5 +1,5 @@
 import { formatWon } from "@yongi/shared";
-import { PermsService } from "../../perms/perms.service";
+import type { PermsService } from "../../perms/perms.service";
 import type { LimitsReading, LimitsSource } from "./tool";
 
 /**
