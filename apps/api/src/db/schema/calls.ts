@@ -70,7 +70,7 @@ export const callLines = pgTable(
     text: text("text").notNull(),
     at: timestamp("at", { withTimezone: true }).notNull(),
   },
-  (t) => [index("call_lines_call_idx").on(t.callId, t.at), uniqueIndex("call_lines_call_seq_uniq").on(t.callId, t.seq)],
+  (t) => [index("call_lines_call_idx").on(t.callId, t.at), uniqueIndex("call_lines_call_seq_uniq").on(t.callId, t.seq), index("call_lines_at_idx").on(t.at)],
 );
 
 /** 운영자 행동 기록 (admin 모듈이 쓴다): 번호 목록 변경 등. */

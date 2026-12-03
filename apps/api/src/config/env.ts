@@ -65,7 +65,11 @@ const shape = {
     BRIDGE_SHARED_SECRET: blank,
     GOOGLE_OAUTH_CLIENT_SECRET: blank,
     GOOGLE_OAUTH_CLIENT_ID: blank,
-    CONNECTION_TOKEN_KEY: blank,
+    /** [선택] 연결 토큰 암호화 키. 있으면 32자 이상 (짧은 키는 뜨지 않는다). */
+    CONNECTION_TOKEN_KEY: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+      z.string().min(32, { error: "32자 이상이어야 한다" }).optional(),
+    ),
     TRANSPORT_TIMETABLE_API_KEY: blank,
     EXPO_ACCESS_TOKEN: blank,
     ADMIN_API_KEY: blank,

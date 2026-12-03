@@ -18,9 +18,16 @@ import { GOOGLE_DISCONNECT, SERVICE_CATALOG } from "./service-catalog";
 
 const PROVIDER = "google-calendar" as const;
 const KEY_VERSION = "v1";
-/** 읽기 전용 범위만 받는다 (1차는 쓰기 범위를 쓰지 않는다, google-calendar.md). */
-const isCalendarScope = (s: string): boolean => s.includes("/auth/calendar");
-const isReadOnlyScope = (s: string): boolean => s.endsWith(".readonly");
+/** 받아도 되는 범위는 이 목록뿐이다 (1차는 읽기 전용, 쓰기 범위 금지, google-calendar.md). 목록 밖 범위가 하나라도 오면 거절한다. */
+const CALENDAR_SCOPES: readonly string[] = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events.readonly"];
+const ALLOWED_SCOPES: ReadonlySet<string> = new Set([
+  "openid",
+  "email",
+  "profile",
+  "https://www.googleapis.com/auth/userinfo.email",
+  "https://www.googleapis.com/auth/userinfo.profile",
+  ...CALENDAR_SCOPES,
+]);
 
 /**
  * 사용자 계정 연결 (구글 캘린더)과 서비스 목록 읽기. 토큰은 암호화 칸에만 두고 응답, 로그에 내지 않는다.
@@ -71,9 +78,9 @@ export class ConnectionsService {
       if (error instanceof GoogleOAuthError && error.kind === "rejected") throw new AppError("VALIDATION", "구글 연결 코드가 맞지 않거나 만료됐다. 다시 연결해 주세요");
       throw new AppError("SERVICE_UNAVAILABLE", "지금은 구글에 못 가용");
     }
-    const calendarScopes = tokens.scopes.filter(isCalendarScope);
-    if (calendarScopes.length === 0 || calendarScopes.some((s) => !isReadOnlyScope(s))) {
-      // 읽기 전용이 아닌 범위가 왔다: 받아 둔 토큰을 바로 폐기하고 저장하지 않는다
+    const calendarScopes = tokens.scopes.filter((s) => CALENDAR_SCOPES.includes(s));
+    if (calendarScopes.length === 0 || tokens.scopes.some((s) => !ALLOWED_SCOPES.has(s))) {
+      // 목록 밖 범위가 왔거나 일정 읽기 범위가 없다: 받아 둔 토큰을 바로 폐기하고 저장하지 않는다
       await this.oauth.revoke(tokens.refreshToken ?? tokens.accessToken);
       throw new AppError("VALIDATION", "일정 읽기 권한만 받을 수 있다");
     }
@@ -82,7 +89,7 @@ export class ConnectionsService {
       id: uuidv7(),
       userId,
       provider: PROVIDER,
-      scopes: calendarScopes,
+      scopes: tokens.scopes,
       tokenEnc: sealed,
       keyVersion: KEY_VERSION,
       status: "connected",

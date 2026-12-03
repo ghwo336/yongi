@@ -101,6 +101,19 @@ describe("연결 (실제 Postgres, 구글은 가짜 포트)", () => {
     expect(await t.db.select().from(connections)).toEqual([]);
   });
 
+  it("목록 밖 범위(쓰기, 메일, 낯선 범위)가 하나라도 섞이면 거절하고 폐기한다. 일정 읽기 범위가 없어도 거절", async () => {
+    for (const scopes of [[READ_SCOPE, "https://www.googleapis.com/auth/gmail.readonly"], [READ_SCOPE, "https://www.googleapis.com/auth/calendar.events"], ["openid", "email"], [READ_SCOPE, "https://www.googleapis.com/auth/calendar.readonlyX"]]) {
+      oauth.revoked.length = 0;
+      oauth.next = { accessToken: "a", refreshToken: "r-x", expiresInSec: 60, scopes };
+      await expect(make(true).exchangeGoogle(userId, body), scopes.join(" ")).rejects.toMatchObject({ code: "VALIDATION" });
+      expect(oauth.revoked).toEqual(["r-x"]);
+    }
+    expect(await t.db.select().from(connections)).toEqual([]);
+    oauth.next = { accessToken: "a", refreshToken: "r", expiresInSec: 60, scopes: ["openid", "email", "profile", READ_SCOPE] };
+    await make(true).exchangeGoogle(userId, body);
+    expect(await t.db.select().from(connections)).toHaveLength(1);
+  });
+
   it("서비스 목록: 연결 전에는 구글만 연결 가능, 연결 뒤에는 connectionId와 끊기 글", async () => {
     const svc = make(true);
     const before = await svc.services(userId);
