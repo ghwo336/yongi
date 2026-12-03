@@ -97,6 +97,31 @@ describe("끊김 멈춤 카드 (Offline, OfflinePaid)", () => {
     expect(screen.queryByText("잠깐 멈췄어요")).toBeNull();
   });
 
+  it("A가 돈 나가는 중(진행 카드)인데 B의 새 확인 카드가 마지막이면 B도 서명 이후 글", async () => {
+    const paying: ChatHistoryItem["event"] = { type: "live_card", live: { errandId: "a", state: "paying", icon: "errands", title: "결제 중", startedAtMs: 1 } };
+    await renderOffline([mine, item("e1", confirm("a")), item("e2", paying), item("e3", confirm("b"))]);
+    await waitFor(() => expect(screen.getByText(LATER)).toBeTruthy());
+    expect(screen.queryByText(NOT_SENT)).toBeNull();
+  });
+
+  it("A는 서명 창을 열었고 카드가 아직 살아 있는데 B의 새 확인 카드가 마지막이면 서명 이후 글", async () => {
+    await markWindowOpened("a");
+    await renderOffline([mine, item("e1", confirm("a")), item("e3", confirm("b"))]);
+    await waitFor(() => expect(screen.getByText(LATER)).toBeTruthy());
+    expect(screen.queryByText(NOT_SENT)).toBeNull();
+  });
+
+  it("A는 끝났고(결과) B의 새 확인 카드가 마지막이면 돈은 아직 안 나갔어요", async () => {
+    const done: ChatHistoryItem["event"] = { type: "result", errandId: "a", text: "도착했어용!", receipt: true };
+    await renderOffline([mine, item("e1", confirm("a")), item("e2", done), item("e3", confirm("b"))]);
+    await waitFor(() => expect(screen.getByText(NOT_SENT)).toBeTruthy());
+  });
+
+  it("A도 B도 아직 안 누른 확인 카드이고 기록이 없으면 돈은 아직 안 나갔어요", async () => {
+    await renderOffline([mine, item("e1", confirm("a")), item("e3", confirm("b"))]);
+    await waitFor(() => expect(screen.getByText(NOT_SENT)).toBeTruthy());
+  });
+
   it("끝난 진행 카드, 다녀옴, 막힘이 마지막이면 Banner만", async () => {
     await renderOffline([mine, item("e1", liveEvent("a1", "done"))]);
     expect(screen.getByText("인터넷이 끊겼어요. 다시 연결되면 이어서 할게용.")).toBeTruthy();
