@@ -5,6 +5,8 @@ import { createTestApp, renderWithApp } from "../../../testing/render";
 import { ME } from "../../../testing/chat";
 import { mockRouter, resetRouter } from "../../../testing/router";
 import { useOnlineStore } from "../../net/use-online";
+import { FlatList } from "react-native";
+import { emitTabRepress } from "../../layout/tab-press";
 import { ErrandListContainer, toRows } from "./ErrandListContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
@@ -37,6 +39,17 @@ describe("심부름 내역 (Errands)", () => {
 
   it("묶음 만들기: 하는 중 먼저, 연달아 같은 dayLabel은 제목 하나", () => {
     expect(toRows([lunch, running, coffee, flower]).map((row) => (row.kind === "label" ? "# " + row.text : row.errand.id))).toEqual(["# 하는 중", "e4", "# 오늘", "e1", "# 11월 28일", "e2", "e3"]);
+  });
+
+  it("지금 탭(심부름 내역)을 다시 누르면 맨 위로 스크롤한다 (다른 탭 다시 누름은 무시)", async () => {
+    const spy = jest.spyOn(FlatList.prototype, "scrollToOffset").mockImplementation(() => undefined);
+    await renderList({ body: { errands: [lunch] } });
+    await waitFor(() => expect(screen.getByText("점심, 김밥 외 1개")).toBeTruthy());
+    emitTabRepress("chat");
+    expect(spy).not.toHaveBeenCalled();
+    emitTabRepress("errands");
+    expect(spy).toHaveBeenCalledWith({ offset: 0, animated: true });
+    spy.mockRestore();
   });
 
   it("행을 누르면 상세로 가고 상세를 미리 읽는다", async () => {

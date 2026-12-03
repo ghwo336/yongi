@@ -31,6 +31,10 @@ export type ChatState = {
   held: HeldEvent[];
   /** 파우치에서 취소하고 돌아온 심부름 (그 카드 버튼 아래 한 줄). 다시 누르면 지운다 */
   signCancelled: Record<string, true>;
+  /** 위로 넘길 때 쓰는 커서 (`GET /chat/history?cursor`). 없고 `olderDone`도 아니면 아직 모른다. */
+  olderCursor?: string;
+  /** 더 오래된 기록이 없다 */
+  olderDone?: true;
   localSeq: number;
 };
 
@@ -47,6 +51,10 @@ export function errandIdOf(event: StoredChatEvent): string | undefined {
 
 export type ChatAction =
   | { type: "history"; messages: ChatHistoryItem[] }
+  /** 처음 받은 가장 최근 쪽의 `nextCursor`. 이미 커서를 알면(옛 쪽을 가져온 뒤 다시 읽음) 바꾸지 않는다 */
+  | { type: "olderInit"; nextCursor?: string }
+  /** 위로 넘겨 받은 더 오래된 쪽: 합치고 커서를 옮긴다 (`nextCursor`가 없으면 끝) */
+  | { type: "olderPage"; messages: ChatHistoryItem[]; nextCursor?: string }
   | { type: "event"; eventId: string; event: StoredChatEvent }
   | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string; interjected?: boolean }
   /** 고르는 줄(`pick`)의 answer가 닿았다: 보내는 중 표시를 푼다 */
@@ -120,6 +128,15 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case "history":
       return action.messages.reduce<ChatState>((acc, message) => chatReducer(acc, historyToAction(message)), state);
+    case "olderInit":
+      if (state.olderCursor !== undefined || state.olderDone === true) return state;
+      return action.nextCursor !== undefined ? { ...state, olderCursor: action.nextCursor } : { ...state, olderDone: true };
+    case "olderPage": {
+      const merged = action.messages.reduce<ChatState>((acc, message) => chatReducer(acc, historyToAction(message)), state);
+      const next: ChatState = { ...merged };
+      delete next.olderCursor;
+      return action.nextCursor !== undefined ? { ...next, olderCursor: action.nextCursor } : { ...next, olderDone: true };
+    }
     case "event":
       return addEvent(state, action.eventId, action.event);
     case "userConfirmed":

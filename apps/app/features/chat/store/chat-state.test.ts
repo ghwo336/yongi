@@ -22,6 +22,27 @@ describe("대화 리듀서", () => {
     expect(state.lastEventId).toBe("e2");
   });
 
+  it("옛 쪽: 처음 커서를 기억하고, 옛 쪽을 앞에 합치며 커서를 옮기고, 끝이면 끝 표시", () => {
+    let state = chatReducer(emptyChatState, { type: "history", messages: [hist("e3", say("m3", "c"))] });
+    state = chatReducer(state, { type: "olderInit", nextCursor: "e3" });
+    expect(state.olderCursor).toBe("e3");
+    state = chatReducer(state, { type: "olderPage", messages: [hist("e1", say("m1", "a")), hist("e2", say("m2", "b"))], nextCursor: "e1" });
+    expect(ids(state)).toEqual(["e1", "e2", "e3"]);
+    expect(state.lastEventId).toBe("e3");
+    expect(state.olderCursor).toBe("e1");
+    // 다시 읽은 첫 쪽의 커서로 되돌리지 않는다
+    expect(chatReducer(state, { type: "olderInit", nextCursor: "e3" }).olderCursor).toBe("e1");
+    state = chatReducer(state, { type: "olderPage", messages: [hist("e0", say("m0", "z"))] });
+    expect(state.olderCursor).toBeUndefined();
+    expect(state.olderDone).toBe(true);
+    expect(ids(state)).toEqual(["e0", "e1", "e2", "e3"]);
+  });
+
+  it("처음부터 다음 쪽이 없으면 끝", () => {
+    const state = chatReducer(emptyChatState, { type: "olderInit" });
+    expect(state.olderDone).toBe(true);
+  });
+
   it("같은 eventId는 한 번만 (멱등)", () => {
     let state = chatReducer(emptyChatState, { type: "event", eventId: "e1", event: say("m1", "a") });
     state = chatReducer(state, { type: "event", eventId: "e1", event: say("m1", "a") });

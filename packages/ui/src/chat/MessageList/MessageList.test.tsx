@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import { AccessibilityInfo, Text } from "react-native";
+import { createRef } from "react";
+import { AccessibilityInfo, FlatList, Text } from "react-native";
 import { MessageList } from "./MessageList";
 import { LIST_BOTTOM_PAD, LIST_TOP_PAD } from "./MessageList.styles";
 
@@ -15,6 +16,13 @@ describe("MessageList", () => {
     await render(<MessageList items={items} keyOf={(item) => item.id} renderItem={(item) => <Text>{item.text}</Text>} />);
     expect(screen.getByText("첫째")).toBeTruthy();
     expect(screen.getByText("셋째")).toBeTruthy();
+  });
+
+  test("footer는 목록 끝 자리에, listRef로 스크롤을 다룰 수 있다", async () => {
+    const listRef = createRef<FlatList<Item>>();
+    await render(<MessageList items={items} keyOf={(item) => item.id} renderItem={(item) => <Text>{item.text}</Text>} footer={<Text>끝자리</Text>} listRef={listRef} />);
+    expect(screen.getByText("끝자리")).toBeTruthy();
+    expect(typeof listRef.current?.scrollToOffset).toBe("function");
   });
 
   test("비어 있어도 뜬다", async () => {

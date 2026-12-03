@@ -1,6 +1,6 @@
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { API_ROUTES } from "@yongi/shared";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { useServices } from "../../../lib/services";
 import { emitChatEvent } from "../events";
@@ -38,8 +38,9 @@ export function useChatItems() {
   const query = useQuery({
     queryKey: chatKey,
     queryFn: async (): Promise<ChatState> => {
-      const { messages } = await api.call(API_ROUTES.chatHistory);
-      return chatReducer(queryClient.getQueryData<ChatState>(chatKey) ?? emptyChatState, { type: "history", messages });
+      const { messages, nextCursor } = await api.call(API_ROUTES.chatHistory);
+      const merged = chatReducer(queryClient.getQueryData<ChatState>(chatKey) ?? emptyChatState, { type: "history", messages });
+      return chatReducer(merged, { type: "olderInit", ...(nextCursor !== undefined ? { nextCursor } : {}) });
     },
     staleTime: Infinity,
     gcTime: Infinity,
@@ -70,6 +71,33 @@ export function useChatItems() {
   }, [loaded, api, sse, queryClient, dispatch]);
 
   return { status: query.status, state: query.data, refetch: query.refetch };
+}
+
+/**
+ * 대화 위로 스크롤하면 옛 기록을 더 가져온다 (conversation.md "이어받기", `GET /chat/history?cursor`).
+ * 한 번에 한 쪽만 부르고, 끝이면 부르지 않는다. 실패하면 조용히 멈추고 다시 위로 닿으면 다시 묻는다 (읽기라 자동 재시도 규칙과 무관하고, 사람이 다시 올릴 때만 부른다).
+ */
+export function useLoadOlderChat(): { loadOlder: () => void; loading: boolean } {
+  const { api } = useServices();
+  const queryClient = useQueryClient();
+  const dispatch = useChatDispatch();
+  const inflight = useRef(false);
+  const [loading, setLoading] = useState(false);
+  const loadOlder = useCallback(() => {
+    const cursor = queryClient.getQueryData<ChatState>(chatKey)?.olderCursor;
+    if (cursor === undefined || inflight.current) return;
+    inflight.current = true;
+    setLoading(true);
+    void api
+      .call(API_ROUTES.chatHistory, { query: { cursor } })
+      .then(({ messages, nextCursor }) => dispatch({ type: "olderPage", messages, ...(nextCursor !== undefined ? { nextCursor } : {}) }))
+      .catch(() => undefined)
+      .finally(() => {
+        inflight.current = false;
+        setLoading(false);
+      });
+  }, [api, queryClient, dispatch]);
+  return { loadOlder, loading };
 }
 
 /**
