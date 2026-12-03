@@ -30,9 +30,13 @@ export class PermsController {
 
   @Api(API_ROUTES.permsPausePrepare)
   async pausePrepare(@CurrentUser() user: AuthUser, @RouteBody(API_ROUTES.permsPausePrepare) body: { paused: boolean }, @IdempotencyKey() key?: string): Promise<SignStep> {
-    // 서버 상태(서버 멈춤, 통화 끊기)는 매번 적용하고, 서명 지시만 같은 키로 첫 결과를 돌려준다
-    await this.perms.applyPauseState(user.userId, body.paused);
-    return this.once.once(user.userId, "perms.pause.prepare:" + String(body.paused), key, () => this.perms.pauseSign(user.userId, body.paused, key));
+    // 안전한 쪽(멈춤)의 서버 상태만 매번 적용한다. 깨우기 의도(pendingWake)는 첫 결과 기억 안에서 한 번만 걸어,
+    // 늦게 온 같은 키의 깨우기 요청이 그 뒤의 멈춤 다음에 의도를 되살리지 못하게 한다
+    if (body.paused) await this.perms.applyPauseState(user.userId, true);
+    return this.once.once(user.userId, "perms.pause.prepare:" + String(body.paused), key, async () => {
+      if (!body.paused) await this.perms.applyPauseState(user.userId, false);
+      return this.perms.pauseSign(user.userId, body.paused, key);
+    });
   }
 
   @Api(API_ROUTES.permsPauseComplete)

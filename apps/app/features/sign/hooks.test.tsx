@@ -164,7 +164,7 @@ describe("계정 지우기", () => {
 });
 
 describe("남은 키의 수명과 반대 방향", () => {
-  it("응답을 못 받아 남은 키는 10분 안에는 같은 키로 보낸다", async () => {
+  it("응답을 못 받아 남은 키는 9분 안에는 같은 키로 보낸다", async () => {
     const app = createTestApp();
     const seen = flaky(app, "POST /api/perms/pause/prepare", { body: STEP }, 2);
     const result = await hook(app, usePausePrepare);
@@ -178,7 +178,7 @@ describe("남은 키의 수명과 반대 방향", () => {
     expect(new Set(seen.map((x) => x.key)).size).toBe(1);
   });
 
-  it("10분이 지나면 남은 키를 버리고 새 키로 보낸다", async () => {
+  it("9분이 지나면 남은 키를 버리고 새 키로 보낸다", async () => {
     const app = createTestApp();
     const seen = flaky(app, "POST /api/perms/pause/prepare", { body: STEP }, 2);
     const result = await hook(app, usePausePrepare);

@@ -264,6 +264,14 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
       const p2 = await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true }, headers: pauseKey });
       expect(p2.json).toEqual(p1.json);
       expect(serverPaused).toBe(true);
+      // 늦게 온 같은 키의 깨우기 다시 묻기는 그 뒤의 멈춤 다음에 깨우기 의도를 되살리지 못한다 (서버 멈춤이 체인 해제만으로 풀리지 않는다)
+      const wakeKey = { "Idempotency-Key": "press-wake-0002" };
+      await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: false }, headers: wakeKey });
+      await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true } });
+      await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: false }, headers: wakeKey }); // 다시 묻기 (기억된 결과)
+      paused = false;
+      expect((await app.call("POST", "/perms/pause/complete", { token: "tok", body: { result: {} } })).status).toBe(200);
+      expect(serverPaused).toBe(true);
       // complete: 한도가 서명으로 바뀐 것을 처음 본 응답이 첫 결과다. 같은 키로 다시 물으면 알림도 한 번
       status["order-mock"] = { ...unset, enabled: true, perTxCap: 1n * WON, periodLimit: 10n * WON, windowSec: 60, expiresAtMs: NOW + DAY };
       const h2 = { "Idempotency-Key": "press-0000002" };
