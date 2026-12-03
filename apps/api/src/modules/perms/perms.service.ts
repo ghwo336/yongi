@@ -166,6 +166,15 @@ export class PermsService {
    * 깨우기는 서명만 청하고 서버 멈춤은 complete가 체인에서 풀림을 본 뒤에 푼다. 진행 중 통화 끊기는 calls 모듈이 생기면 여기서 부른다 (지금은 없다).
    */
   async pausePrepare(userId: string, paused: boolean, idempotencyKey?: string): Promise<SignStep> {
+    await this.applyPauseState(userId, paused);
+    return this.pauseSign(userId, paused, idempotencyKey);
+  }
+
+  /**
+   * 멈춤, 깨우기가 서버 쪽에 남기는 상태 (서버 멈춤 켜기, 통화 끊기, 깨우기 의도). 멱등이라 같은 일을 다시 해도 같다.
+   * 같은 키 다시 묻기의 첫 결과 기억(`IdempotencyStore`)에 가두지 않는다: 그 사이 상태가 바뀌었어도(깨운 뒤 다시 멈춤) 멈춤은 늘 켜져야 한다.
+   */
+  async applyPauseState(userId: string, paused: boolean): Promise<void> {
     if (paused) {
       this.pendingWake.delete(userId);
       await this.users.setServerPaused(userId, true);
@@ -174,6 +183,10 @@ export class PermsService {
     } else {
       this.pendingWake.add(userId);
     }
+  }
+
+  /** 멈춤, 깨우기의 체인 서명 지시 (이 부분만 같은 키로 첫 결과를 돌려줄 수 있다). */
+  async pauseSign(userId: string, paused: boolean, idempotencyKey?: string): Promise<SignStep> {
     return this.sign(
       userId,
       { to: this.chain.routerAddress(), value: 0n, data: encodeFunctionData({ abi: ERRAND_ROUTER_ABI, functionName: "setPaused", args: [paused] }) },

@@ -23,7 +23,7 @@ export const IDEMPOTENCY_TTL_MS = 10 * 60_000;
 /** 기억하는 키 수 상한 (넘으면 오래된 것부터 잊는다: 메모리가 끝없이 늘지 않게). */
 export const IDEMPOTENCY_MAX_ENTRIES = 5000;
 
-type Entry = { at: number; result: Promise<unknown> };
+type Entry = { at: number; result: Promise<unknown>; settled: boolean };
 
 /**
  * 같은 사용자의 같은 일(`scope`)을 같은 키로 다시 물으면 다시 실행하지 않고 첫 결과를 돌려준다 (진행 중이면 그 결과를 같이 기다린다).
@@ -43,7 +43,10 @@ export class IdempotencyStore {
     const found = this.entries.get(id);
     if (found !== undefined && now - found.at < IDEMPOTENCY_TTL_MS) return (await found.result) as T;
     const result = run();
-    this.entries.set(id, { at: now, result });
+    const entry: Entry = { at: now, result, settled: false };
+    const settle = (): void => void (entry.settled = true);
+    result.then(settle, settle);
+    this.entries.set(id, entry);
     this.trim(now);
     try {
       return await result;
@@ -55,10 +58,10 @@ export class IdempotencyStore {
 
   private trim(now: number): void {
     if (this.entries.size <= IDEMPOTENCY_MAX_ENTRIES) return;
-    // Map은 넣은 순서대로 돈다: 앞에서부터 기한이 지난 것을, 그래도 넘치면 가장 오래된 것을 지운다
+    // Map은 넣은 순서대로 돈다: 앞에서부터 기한이 지난 것을, 그래도 넘치면 가장 오래된 것을 지운다. 진행 중인 것은 지우지 않는다 (같은 키가 두 번 실행되지 않게)
     for (const [id, entry] of this.entries) {
       if (this.entries.size <= IDEMPOTENCY_MAX_ENTRIES && now - entry.at < IDEMPOTENCY_TTL_MS) break;
-      this.entries.delete(id);
+      if (entry.settled) this.entries.delete(id);
     }
   }
 }

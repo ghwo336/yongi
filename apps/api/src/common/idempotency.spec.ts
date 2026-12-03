@@ -74,4 +74,16 @@ describe("IdempotencyStore: 같은 키로 다시 물으면 첫 결과", () => {
     await store.once("u", "s", "key-000000", run); // 가장 오래된 것은 잊었다
     expect(n).toBe(before + 1);
   });
+
+  it("넘칠 때도 진행 중인 키는 지우지 않는다 (같은 키로 오면 그 결과를 기다린다)", async () => {
+    const { store } = make();
+    let release: (v: string) => void = () => undefined;
+    const slow = vi.fn(() => new Promise<string>((resolve) => (release = resolve)));
+    const inflight = store.once("u", "s", "key-slow-1", slow);
+    for (let i = 0; i < IDEMPOTENCY_MAX_ENTRIES + 5; i++) await store.once("u", "s", "key-" + String(i).padStart(6, "0"), async () => i);
+    const again = store.once("u", "s", "key-slow-1", slow);
+    release("끝");
+    expect(await Promise.all([inflight, again])).toEqual(["끝", "끝"]);
+    expect(slow).toHaveBeenCalledTimes(1);
+  });
 });

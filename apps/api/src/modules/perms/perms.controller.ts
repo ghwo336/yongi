@@ -29,13 +29,16 @@ export class PermsController {
   }
 
   @Api(API_ROUTES.permsPausePrepare)
-  pausePrepare(@CurrentUser() user: AuthUser, @RouteBody(API_ROUTES.permsPausePrepare) body: { paused: boolean }, @IdempotencyKey() key?: string): Promise<SignStep> {
-    return this.once.once(user.userId, "perms.pause.prepare:" + String(body.paused), key, () => this.perms.pausePrepare(user.userId, body.paused, key));
+  async pausePrepare(@CurrentUser() user: AuthUser, @RouteBody(API_ROUTES.permsPausePrepare) body: { paused: boolean }, @IdempotencyKey() key?: string): Promise<SignStep> {
+    // 서버 상태(서버 멈춤, 통화 끊기)는 매번 적용하고, 서명 지시만 같은 키로 첫 결과를 돌려준다
+    await this.perms.applyPauseState(user.userId, body.paused);
+    return this.once.once(user.userId, "perms.pause.prepare:" + String(body.paused), key, () => this.perms.pauseSign(user.userId, body.paused, key));
   }
 
   @Api(API_ROUTES.permsPauseComplete)
-  pauseComplete(@CurrentUser() user: AuthUser, @IdempotencyKey() key?: string): Promise<{ paused: PermsView["paused"] }> {
-    return this.once.once(user.userId, "perms.pause.complete", key, () => this.perms.pauseComplete(user.userId));
+  pauseComplete(@CurrentUser() user: AuthUser): Promise<{ paused: PermsView["paused"] }> {
+    // 체인을 읽어 맞추는 판정이라 매번 실행한다 (기억한 옛 결과가 그 사이 바뀐 체인 멈춤을 가리지 않게. 두 번 불러도 같다)
+    return this.perms.pauseComplete(user.userId);
   }
 
   @Api(API_ROUTES.permsPauseCancel)

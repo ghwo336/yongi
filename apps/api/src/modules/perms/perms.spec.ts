@@ -243,16 +243,27 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
       const again = await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true }, headers });
       expect(again.status).toBe(200);
       expect(again.json).toEqual(first.json);
-      expect(callsStub.hangupAll).toHaveBeenCalledTimes(1);
+      // 서버 상태(통화 끊기)는 매번, 서명 요청은 하나
+      expect(callsStub.hangupAll).toHaveBeenCalledTimes(2);
       expect(pouchi.list()).toHaveLength(1);
       // 키 없이 두 번: 매번 실행 (예전 동작)
       await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true } });
       await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true } });
-      expect(callsStub.hangupAll).toHaveBeenCalledTimes(3);
+      expect(callsStub.hangupAll).toHaveBeenCalledTimes(4);
       // 모양이 이상한 키는 없는 것으로 본다 (실행은 한다)
       await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true }, headers: { "Idempotency-Key": "x" } });
       await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true }, headers: { "Idempotency-Key": "x" } });
-      expect(callsStub.hangupAll).toHaveBeenCalledTimes(5);
+      expect(callsStub.hangupAll).toHaveBeenCalledTimes(6);
+      // 시나리오: 멈춤 응답을 잃은 앱이 키를 쥔 채 깨우고, 같은 키로 다시 멈춤을 누른다. 캐시된 서명 지시가 와도 서버 멈춤은 다시 켜진다
+      const pauseKey = { "Idempotency-Key": "press-pause-001" };
+      const p1 = await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true }, headers: pauseKey });
+      expect(serverPaused).toBe(true);
+      await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: false }, headers: { "Idempotency-Key": "press-wake-0001" } });
+      await app.call("POST", "/perms/pause/complete", { token: "tok", body: { result: {} } });
+      expect(serverPaused).toBe(false);
+      const p2 = await app.call("POST", "/perms/pause/prepare", { token: "tok", body: { paused: true }, headers: pauseKey });
+      expect(p2.json).toEqual(p1.json);
+      expect(serverPaused).toBe(true);
       // complete: 한도가 서명으로 바뀐 것을 처음 본 응답이 첫 결과다. 같은 키로 다시 물으면 알림도 한 번
       status["order-mock"] = { ...unset, enabled: true, perTxCap: 1n * WON, periodLimit: 10n * WON, windowSec: 60, expiresAtMs: NOW + DAY };
       const h2 = { "Idempotency-Key": "press-0000002" };
