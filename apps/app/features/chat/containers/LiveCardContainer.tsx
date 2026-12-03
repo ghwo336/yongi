@@ -154,13 +154,36 @@ const styles = StyleSheet.create({ column: { gap: GAP } });
 /** 끊김 멈춤 카드가 다루는 "진행 중" 상태: 결제 전 넷과 하는 중, 바깥을 기다리는 중. 끝난 것(done, failed, cancelled)과 막힘(blocked)은 아니다 (추론: 문서가 "진행 중 심부름"만 말한다). */
 const IN_PROGRESS: ReadonlySet<ErrandStatus> = new Set<ErrandStatus>([...PRE_MONEY_STATUSES, "running", "waiting_external"]);
 
-/** 대화에서 마지막으로 안 심부름(`errand` 사건)이 진행 중이면 그 id와 상태. 없으면 Banner만 (offline.md 상태 표). */
+/**
+ * 끊겼을 때 멈춤 카드를 그릴 심부름: 대화에서 심부름 id를 가진 가장 마지막 사건으로 정한다. 서버가 `errand` 사건을 거의 보내지 않아서
+ * 실제로 받는 카드 사건으로 읽는다 (추론, 안전한 쪽으로 틀린다):
+ * - `errand`: 그 상태 (진행 중이 아니면 없음)
+ * - `confirm_card`: 아직 누르지 않은 살아 있는 결제, 전화, 용이끼리, 확인 카드는 결제 전(`awaiting_confirm`). 한도, 취소 카드, 누른 카드(서명 중일 수 있다), 지난 카드는 모른다 = `running`(서명 이후 글)
+ * - `live_card`: 끝(`done`)이면 없음, 그 밖은 `running`
+ * - `blocked`, `result`, `rating`: 끝났거나 막혔다 = 없음
+ * `say`와 내 말은 건너뛴다. 결제 전이어도 서명 창 기록이 있으면 서명 이후 글이 된다 (`PausedLiveCardContainer`).
+ */
 export function pausedErrandOf(state: ChatState): { errandId: string; status: ErrandStatus } | undefined {
   for (let i = state.items.length - 1; i >= 0; i -= 1) {
     const item = state.items[i];
-    if (item?.kind === "event" && item.event.type === "errand") {
-      const { id, status } = item.event.errand;
-      return IN_PROGRESS.has(status) ? { errandId: id, status } : undefined;
+    if (item === undefined || item.kind === "user") continue;
+    const event = item.event;
+    switch (event.type) {
+      case "errand":
+        return IN_PROGRESS.has(event.errand.status) ? { errandId: event.errand.id, status: event.errand.status } : undefined;
+      case "confirm_card": {
+        const { life } = cardLife(state, item.key);
+        const preMoney = life === "live" && ["pay", "call", "peer", "none"].includes(event.card.action);
+        return { errandId: event.card.errandId, status: preMoney ? "awaiting_confirm" : "running" };
+      }
+      case "live_card":
+        return event.live.state === "done" ? undefined : { errandId: event.live.errandId, status: "running" };
+      case "blocked":
+      case "result":
+      case "rating":
+        return undefined;
+      default:
+        continue;
     }
   }
   return undefined;

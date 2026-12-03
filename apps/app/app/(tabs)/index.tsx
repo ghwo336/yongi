@@ -1,5 +1,6 @@
 // design: Home.dc.html 2026-11-30b
 // design: Offline.dc.html 2026-11-30b
+// design: OfflinePaid.dc.html 2026-11-30b
 import { ChatHeaderContainer } from "../../features/chat/containers/ChatHeaderContainer";
 import { OfflineBannerContainer } from "../../features/chat/containers/OfflineBannerContainer";
 import { ChatScreenContainer } from "../../features/chat/containers/ChatScreenContainer";
