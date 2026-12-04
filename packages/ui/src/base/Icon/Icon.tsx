@@ -7,7 +7,7 @@ import { DEFAULT_ICON_SIZE, DEFAULT_ICON_STROKE, ICON_VIEW_BOX } from "./Icon.st
 
 export type IconProps = {
   name: IconName;
-  size?: 13 | 14 | 16 | 18 | 20 | 21 | 22 | 26;
+  size?: 13 | 14 | 16 | 18 | 20 | 21 | 22 | 26 | 34;
   color?: ColorToken;
   strokeWidth?: number;
 };

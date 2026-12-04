@@ -133,7 +133,7 @@ export function createNativePouchi(deps: RealPouchiDeps = {}): PouchiNative {
       });
     },
 
-    async signMessage(_message: string): Promise<string> {
+    async signSiweMessage(_message: string): Promise<string> {
       // 지금 iOS, Android 브리지에는 문장 서명이 없다 (pouchi.md 2b: 서명은 owner-call 요청뿐). 네이티브 코드를 지어내지 않는다.
       throw new PouchiError("UNSUPPORTED", "파우치 네이티브 브리지에 문장 서명이 아직 없다");
     },

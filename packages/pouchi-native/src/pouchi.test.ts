@@ -1,4 +1,4 @@
-import { configure, login, logout, openSignRequest, signMessage, PouchiError, setPouchiNative, unavailablePouchi } from "./index";
+import { configure, login, logout, openSignRequest, signSiweMessage, PouchiError, setPouchiNative, unavailablePouchi } from "./index";
 import { createMockPouchi } from "./mock";
 
 const FAKE_CHAIN = 7;
@@ -61,17 +61,17 @@ describe("기본 구현", () => {
     await expect(login()).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
     await expect(openSignRequest({ requestId: "r", title: "t" })).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
     await expect(logout()).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
-    await expect(signMessage("m")).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
+    await expect(signSiweMessage("m")).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
   });
 });
 
 describe("목 문장 서명", () => {
   it("configure 먼저, 가짜 서명을 주고 부른 기록을 남긴다", async () => {
     const mock = createMockPouchi();
-    await expect(mock.signMessage("m")).rejects.toMatchObject({ code: "NOT_CONFIGURED" });
+    await expect(mock.signSiweMessage("m")).rejects.toMatchObject({ code: "NOT_CONFIGURED" });
     mock.configure(CONFIG);
-    await expect(mock.signMessage("m")).resolves.toMatch(/^0x[0-9a-f]+$/);
-    expect(mock.calls.signMessage).toEqual(["m"]);
+    await expect(mock.signSiweMessage("m")).resolves.toMatch(/^0x[0-9a-f]+$/);
+    expect(mock.calls.signSiweMessage).toEqual(["m"]);
   });
 });
 

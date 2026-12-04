@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import type { ApiClient } from "./api";
 import type { ClipboardAdapter, HapticsAdapter, LinksAdapter } from "./device";
 import type { GoogleAuthAdapter } from "./google-auth";
-import type { IdentityAdapter } from "./identity";
 import type { PhotosAdapter } from "./photos";
 import type { PouchiAdapter } from "./pouchi";
 import type { PushAdapter } from "./push";
@@ -18,7 +17,6 @@ export type AppServices = {
   sse: SseTransport;
   pouchi: PouchiAdapter;
   push: PushAdapter;
-  identity: IdentityAdapter;
   google: GoogleAuthAdapter;
   haptics: HapticsAdapter;
   clipboard: ClipboardAdapter;

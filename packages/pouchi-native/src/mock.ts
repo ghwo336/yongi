@@ -13,7 +13,7 @@ export type MockPouchiOptions = {
 
 export type MockPouchi = PouchiNative & {
   /** 부른 기록 (시험용). */
-  readonly calls: { configure: PouchiConfig[]; login: number; sign: SignRequestInput[]; signMessage: string[]; logout: number };
+  readonly calls: { configure: PouchiConfig[]; login: number; sign: SignRequestInput[]; signSiweMessage: string[]; logout: number };
   /** 다음 호출들의 결과를 이어 붙인다. 비면 로그인은 새 세션 핸들, 서명은 approved. */
   queueLogin(...outcomes: MockLoginOutcome[]): void;
   queueSign(...outcomes: MockSignOutcome[]): void;
@@ -29,7 +29,7 @@ export type MockPouchi = PouchiNative & {
 export function createMockPouchi(options: MockPouchiOptions = {}, holdWindow = false): MockPouchi {
   const loginQueue: MockLoginOutcome[] = [...(options.login ?? [])];
   const signQueue: MockSignOutcome[] = [...(options.sign ?? [])];
-  const calls = { configure: [] as PouchiConfig[], login: 0, sign: [] as SignRequestInput[], signMessage: [] as string[], logout: 0 };
+  const calls = { configure: [] as PouchiConfig[], login: 0, sign: [] as SignRequestInput[], signSiweMessage: [] as string[], logout: 0 };
   let configured = false;
   let open = false;
   let release: (() => void) | undefined;
@@ -80,9 +80,9 @@ export function createMockPouchi(options: MockPouchiOptions = {}, holdWindow = f
         leaveWindow();
       }
     },
-    async signMessage(message) {
+    async signSiweMessage(message) {
       requireConfigured();
-      calls.signMessage.push(message);
+      calls.signSiweMessage.push(message);
       await enterWindow();
       try {
         // 가짜 서명 (65바이트 모양, 실제 서명이 아니다). 목 KYC만 받아 준다

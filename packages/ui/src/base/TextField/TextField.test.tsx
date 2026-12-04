@@ -32,6 +32,13 @@ describe("TextField", () => {
     announce.mockRestore();
   });
 
+  test("키보드 종류: 기본은 글자, tel은 전화번호 자판", async () => {
+    await render(<TextField label="전화번호" value="" onChangeText={() => undefined} keyboard="tel" />);
+    expect(screen.getByLabelText("전화번호").props.keyboardType).toBe("phone-pad");
+    await render(<TextField label="이름" value="" onChangeText={() => undefined} />);
+    expect(screen.getByLabelText("이름").props.keyboardType).toBe("default");
+  });
+
   test("여러 줄은 라벨을 그리지 않고 접근성 라벨은 label", async () => {
     await render(<TextField label="자세히" value="" onChangeText={() => undefined} multiline placeholder="적어 주세요" />);
     expect(screen.queryByText("자세히")).toBeNull();

@@ -16,6 +16,10 @@ export type OnboardingFrameProps = {
   gap: number;
   bottom?: ReactNode;
   bottomGap?: number;
+  /** 보드마다 다른 값 (VerifyForm 위 8, 옆 24. VerifyWait 옆 36. VerifyTaken 옆 32. 아래 줄 위 12) */
+  topPad?: number;
+  side?: number;
+  bottomPadTop?: number;
   children: ReactNode;
 };
 
@@ -25,12 +29,22 @@ const BOTTOM_SIDE = 20;
 const BOTTOM_PAD = 40;
 const TOP_CONTENT_PAD = 20;
 
-export function OnboardingFrame({ head, centered, gap, bottom, bottomGap = 4, children }: OnboardingFrameProps) {
+export function OnboardingFrame({ head, centered, gap, bottom, bottomGap = 4, topPad, side, bottomPadTop, children }: OnboardingFrameProps) {
   return (
     <View style={styles.root}>
       {head ?? null}
-      <View style={[styles.content, centered ? styles.centered : styles.top, { gap }]}>{children}</View>
-      {bottom ? <View style={[styles.bottom, { gap: bottomGap }]}>{bottom}</View> : null}
+      <View
+        style={[
+          styles.content,
+          centered ? styles.centered : styles.top,
+          { gap },
+          side === undefined ? null : { paddingHorizontal: side },
+          topPad === undefined ? null : { paddingTop: topPad },
+        ]}
+      >
+        {children}
+      </View>
+      {bottom ? <View style={[styles.bottom, { gap: bottomGap }, bottomPadTop === undefined ? null : { paddingTop: bottomPadTop }]}>{bottom}</View> : null}
     </View>
   );
 }

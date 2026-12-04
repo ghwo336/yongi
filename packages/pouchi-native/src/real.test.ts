@@ -286,7 +286,7 @@ describe("기본 구현 선택", () => {
     const native = fakeNative();
     const pouchi = createNativePouchi({ load: () => native, fetchImpl: keysOk, platform: IOS17 });
     pouchi.configure(CONFIG);
-    await expect(pouchi.signMessage("m")).rejects.toMatchObject({ code: "UNSUPPORTED" });
+    await expect(pouchi.signSiweMessage("m")).rejects.toMatchObject({ code: "UNSUPPORTED" });
   });
 
   it("목은 setPouchiNative로만 들어온다", async () => {
