@@ -43,7 +43,7 @@ export class PermsService {
   /** `GET /perms`: 체인의 한 번에 한도, 서비스별 한도와 창 사용량, 끝난 서비스, 멈춤 두 겹. */
   async read(userId: string): Promise<PermsView> {
     const wallet = await this.users.walletOf(userId);
-    const [globalPerTx, paused] = await Promise.all([this.globalPerTx(wallet), this.pausedView(userId, wallet)]);
+    const [globalPerTx, paused] = await Promise.all([this.globalPerTx(userId), this.pausedView(userId, wallet)]);
     const now = this.clock.nowMs();
     const services: ServicePerm[] = [];
     const ended: ServicePerm[] = [];
@@ -59,7 +59,7 @@ export class PermsService {
   /** `GET /perms/:serviceId`: 아직 안 켠 서비스면 서버 기본 한도로 채운 값 (Grant 시트). */
   async get(userId: string, serviceId: ServiceId): Promise<ServicePerm> {
     const wallet = await this.users.walletOf(userId);
-    const [globalPerTx, paused, status] = await Promise.all([this.globalPerTx(wallet), this.pausedView(userId, wallet), this.chain.router.serviceStatus(wallet, serviceId)]);
+    const [globalPerTx, paused, status] = await Promise.all([this.globalPerTx(userId), this.pausedView(userId, wallet), this.chain.router.serviceStatus(wallet, serviceId)]);
     const now = this.clock.nowMs();
     return toServicePerm(this.service(serviceId), isConfigured(status) ? status : this.defaults(serviceId, status, now), globalPerTx, { paused: paused.chain || paused.server, nowMs: now });
   }
@@ -82,7 +82,7 @@ export class PermsService {
       windowSec: body.windowSec ?? base.windowSec,
       expiresAtMs: body.expiresAtMs ?? base.expiresAtMs,
     };
-    const globalPerTx = await this.globalPerTx(wallet);
+    const globalPerTx = await this.globalPerTx(userId);
     if (next.perTxCap > UINT128_MAX) throw new AppError("VALIDATION", "한 번에 쓸 돈이 너무 크다", { field: "perTxCap" });
     if (next.periodLimit > UINT128_MAX) throw new AppError("VALIDATION", "합쳐서 쓸 돈이 너무 크다", { field: "periodLimit" });
     if (globalPerTx > 0n && next.perTxCap > globalPerTx) throw new AppError("VALIDATION", "서비스 한 번에 쓸 돈은 전체 한 번에 쓸 돈 " + formatWon(globalPerTx) + "을 넘을 수 없다", { field: "perTxCap" });
@@ -158,7 +158,7 @@ export class PermsService {
   }
 
   async globalComplete(userId: string): Promise<{ global: PermsView["global"] }> {
-    return { global: { perTxLimit: (await this.globalPerTx(await this.users.walletOf(userId))).toString() } };
+    return { global: { perTxLimit: (await this.globalPerTx(userId)).toString() } };
   }
 
   /**
@@ -241,8 +241,8 @@ export class PermsService {
   // ---------------------------------------------------------------- 도우미
 
   /** 전역 한 번에 쓸 돈: 모든 agent id의 TransferLimit 중 가장 낮은 값 (낮은 값이 적용된다, wallet-and-limits.md). 없으면 0. */
-  private async globalPerTx(wallet: Address): Promise<bigint> {
-    const ids = await this.chain.identity.agentIds(wallet);
+  private async globalPerTx(userId: string): Promise<bigint> {
+    const ids = await this.agents.agentIdsOf(userId);
     let lowest: bigint | null = null;
     for (const id of ids) {
       const limit = await this.chain.identity.transferLimit(id);

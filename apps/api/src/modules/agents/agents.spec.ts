@@ -28,17 +28,18 @@ const REGISTRY = "0x00000000000000000000000000000000000000e5" as Address;
 
 /** 체인 상태를 시험이 바꿀 수 있는 가짜 읽기. 서명 요청이 승인되면 이 상태를 바꿔 주는 것은 시험이다. */
 function fakeChain() {
+  const hints: bigint[][] = [];
   const state = { ids: [] as bigint[], limits: new Map<bigint, bigint>(), enrolled: false };
   const chain = {
     routerAddress: () => ROUTER,
     identityRegistryAddress: () => REGISTRY,
     identity: {
-      agentIds: async () => [...state.ids],
+      agentIds: async (_w: Address, hint?: readonly bigint[]) => (hints.push([...(hint ?? [])]), [...state.ids]),
       transferLimit: async (id: bigint) => state.limits.get(id) ?? null,
     },
     router: { enrolled: async () => state.enrolled },
   };
-  return { state, chain: chain as unknown as ChainReader };
+  return { state, hints, chain: chain as unknown as ChainReader };
 }
 
 function decodeRequest(pouchi: MockPouchiAdapter, index = -1): { to: Address; data: Hex; value: bigint } {
@@ -118,6 +119,17 @@ describe("AgentsService (깨우기)", () => {
     expect(done.wakeSteps.every((s) => s.state === "done")).toBe(true);
     expect((await svc.status(userId)).awake).toBe(true);
     await expect(svc.prepareWake(userId)).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
+  it("agentIdsOf: agents 행의 agentIds를 힌트로 넘기고, 체인에서 찾은 값이 다르면 행의 agentIds만 맞춘다", async () => {
+    await t.pool.query("update agents set agent_ids = $2 where user_id = $1", [userId, ["3"]]);
+    fake.state.ids = [3n, 8n];
+    expect(await svc.agentIdsOf(userId)).toEqual([3n, 8n]);
+    expect(fake.hints.at(-1)).toEqual([3n]);
+    expect((await t.pool.query("select agent_ids, limit_set from agents where user_id = $1", [userId])).rows[0]).toEqual({ agent_ids: ["3", "8"], limit_set: false });
+    fake.state.ids = [3n, 8n];
+    expect(await svc.agentIdsOf(userId)).toEqual([3n, 8n]);
+    expect(fake.hints.at(-1)).toEqual([3n, 8n]);
   });
 
   it("id가 둘이면 한도가 없는 id마다 서명한다 (모든 id에 있어야 단계가 끝난다, CHAIN_LIMIT_UNSET 방지)", async () => {

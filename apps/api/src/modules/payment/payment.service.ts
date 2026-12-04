@@ -221,13 +221,14 @@ export class PaymentService {
 
   /**
    * 이 지갑이 이 서비스로 한 번에 쓸 수 있는 돈 (진행 카드의 "마루 체인: 한 번에 쓸 돈 ... 안이에요" 줄의 숫자): 서비스 한 번에 한도와 전역 한 번에 한도(모든 agent id 중 가장 낮은 값) 중 정해진 것의 작은 값.
+   * `agentIds`는 부르는 쪽이 agents 서비스에서 미리 읽어 넘긴다 (agents가 payment를 쓰니 payment는 agents를 못 부른다). 없으면 힌트 없이 읽는다.
    * 체인에서 못 읽거나 정한 값이 없으면 0 (화면이 그 줄을 만들지 않는다). 읽기만 한다.
    */
-  async perTxLimit(wallet: Address, serviceId: ServiceId | string): Promise<bigint> {
+  async perTxLimit(wallet: Address, serviceId: ServiceId | string, agentIds?: readonly bigint[]): Promise<bigint> {
     try {
       const status = await this.chain.router.serviceStatus(wallet, serviceId as ServiceId);
       let lowest: bigint | null = status.perTxCap > 0n ? status.perTxCap : null;
-      for (const id of await this.chain.identity.agentIds(wallet)) {
+      for (const id of agentIds ?? (await this.chain.identity.agentIds(wallet))) {
         const limit = await this.chain.identity.transferLimit(id);
         if (limit !== null && limit > 0n && (lowest === null || limit < lowest)) lowest = limit;
       }

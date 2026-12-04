@@ -224,12 +224,12 @@ export class ChainReader {
     /**
      * 이 지갑이 지금 가진 8004 agent id (둘 이상일 수 있다). 모르겠으면 빈 목록이 아니라 오류다: 빈 목록은 register를 한 번 더 부르게 한다.
      * 1. ERC-721 balanceOf가 0이면 없다 (getLogs 없음).
-     * 2. 캐시한 id가 모두 이 지갑 것이고 개수가 balanceOf와 같으면 그대로.
+     * 2. 힌트(`hint`, agents 행의 agentIds)와 캐시한 id 중 이 지갑 것이 모두 확인되고 개수가 balanceOf와 같으면 그대로 (서버를 재시작해 메모리가 비어도 DB 행이 시드가 된다).
      * 3. 아니면 최신 블록부터 거꾸로 IDENTITY_LOG_WINDOW 블록씩 `Registered`(owner 필터)를 읽어, 지금 이 지갑 것인 id가 balanceOf만큼 모이면 멈춘다.
      *    아래쪽 끝은 지갑이 만들어진 블록 (그 전에는 등록할 수 없다. 4337은 만들기와 등록이 같은 블록일 수 있어 그 블록을 포함한다).
      * 4. 끝까지 읽고도 개수가 안 맞으면 (id를 넘겨받았거나 창 상한) 추측하지 않고 SERVICE_UNAVAILABLE.
      */
-    agentIds: async (wallet: Address): Promise<bigint[]> => {
+    agentIds: async (wallet: Address, hint: readonly bigint[] = []): Promise<bigint[]> => {
       const registry = this.settings.config.contracts.identityRegistry;
       const key = wallet.toLowerCase();
       const unsure = (why: string): AppError => new AppError("SERVICE_UNAVAILABLE", "용이 신분증을 확인하지 못했다: " + why);
@@ -247,7 +247,9 @@ export class ChainReader {
         }
         return out;
       };
-      const found = new Set<bigint>(await owned(this.knownAgentIds.get(key) ?? []));
+      // 힌트(DB 캐시 행)와 메모리 캐시는 시작점일 뿐 믿지 않는다: 둘 다 ownerOf로 이 지갑 것인지 다시 확인한다
+      const seed = [...new Set([...hint, ...(this.knownAgentIds.get(key) ?? [])])];
+      const found = new Set<bigint>(await owned(seed));
       if (BigInt(found.size) === balance) return this.rememberAgentIds(key, found);
 
       const head = await this.client.getBlockNumber();

@@ -421,6 +421,22 @@ describe("identity.agentIds (balanceOf, 거꾸로 창 읽기, 닫힌 실패)", (
     expect(count(w.calls, "eth_getLogs")).toBe(before);
   });
 
+  it("서버 재시작(빈 메모리 캐시) 뒤에도 DB 힌트가 맞으면 getLogs 없이 통과, 힌트가 틀리면(ownerOf 다름) 창 읽기로 떨어진다", async () => {
+    // 오래된 등록: 창 상한(400창)보다 먼 블록이라 창 읽기로는 못 찾는다
+    const w = world({ owners: { "3": WALLET }, regs: { "3": 1_100n }, head: 10_000_000n, created: 1_000n });
+    await expect(w.reader.identity.agentIds(WALLET)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    const fresh = world({ owners: { "3": WALLET }, regs: { "3": 1_100n }, head: 10_000_000n, created: 1_000n });
+    expect(await fresh.reader.identity.agentIds(WALLET, [3n])).toEqual([3n]);
+    expect(count(fresh.calls, "eth_getLogs")).toBe(0);
+    // 힌트가 다른 지갑 것이면 믿지 않는다: 창 읽기로 가고 거기서 상한에 걸려 닫힌 실패
+    const wrong = world({ owners: { "3": OTHER, "4": WALLET }, regs: { "4": 1_100n }, head: 10_000_000n, created: 1_000n });
+    await expect(wrong.reader.identity.agentIds(WALLET, [3n])).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(count(wrong.calls, "eth_getLogs")).toBe(IDENTITY_MAX_WINDOWS);
+    // 가까운 등록이면 힌트가 틀려도 창 읽기로 제대로 찾는다
+    const near = world({ owners: { "3": OTHER, "4": WALLET }, regs: { "4": HEAD - 10n } });
+    expect(await near.reader.identity.agentIds(WALLET, [3n])).toEqual([4n]);
+  });
+
   it("캐시한 id가 다른 지갑으로 넘어가면 믿지 않는다 (ownerOf 확인), 개수가 안 맞으면 SERVICE_UNAVAILABLE", async () => {
     const owners: Record<string, Address> = { "3": WALLET };
     const w = world({ owners, regs: { "3": 50_000n } });

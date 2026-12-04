@@ -41,7 +41,7 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
   let svc: PermsService;
   const clock = { nowMs: () => NOW };
   const setServerPaused = vi.fn(async (_u: string, v: boolean) => void (serverPaused = v));
-  const agents = { buildGlobalLimitCalls: vi.fn() };
+  const agents = { buildGlobalLimitCalls: vi.fn(), agentIdsOf: async () => limits.map((_, i) => BigInt(i + 1)) };
   const usersStub = {
     walletOf: async () => WALLET,
     pouchiWalletIdOf: async () => "wallet-1",
