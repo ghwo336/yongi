@@ -92,8 +92,8 @@ describe("배포 파일", () => {
 });
 
 describe("8004 레지스트리 시작 블록", () => {
-  it("아직 모르면 null (0블록부터 훑지 않게 읽는 쪽이 설정 없음 오류로 실패한다)", async () => {
+  it("테스트넷은 레지스트리에 코드가 처음 생긴 블록 (확인: RPC 2026-12-04, 0블록부터 훑지 않는다)", async () => {
     const { TESTNET } = await import("./chain");
-    expect(TESTNET.identityRegistryFromBlock).toBeNull();
+    expect(TESTNET.identityRegistryFromBlock).toBe(6372905);
   });
 });

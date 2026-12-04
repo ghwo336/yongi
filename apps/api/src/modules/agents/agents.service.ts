@@ -56,8 +56,7 @@ export class AgentsService {
    */
   async prepareWake(userId: string, step?: WakeStepId): Promise<SignStep> {
     const row = await this.row(userId);
-    const wallet = row.walletAddress as Address;
-    const snapshot = await this.snapshot(wallet);
+    const snapshot = await this.snapshot(row);
     const states = this.states(this.stepsDone(snapshot));
     const target = step ?? STEP_ORDER.find((id) => states[id] !== "done");
     if (target === undefined) throw new AppError("VALIDATION", "깨우기가 이미 끝났다", { field: "step" });
@@ -72,7 +71,7 @@ export class AgentsService {
   /** 서명 뒤 판정: 체인 값을 읽어 행을 맞춘다. 앱이 보낸 결과는 보지 않는다 (찾는 길일 뿐). */
   async completeWake(userId: string): Promise<AgentView> {
     const row = await this.row(userId);
-    const snapshot = await this.snapshot(row.walletAddress as Address);
+    const snapshot = await this.snapshot(row);
     await this.repo.update(userId, {
       agentIds: snapshot.ids.map((id) => id.toString(10)),
       limitSet: this.allLimitsSet(snapshot),
@@ -84,7 +83,7 @@ export class AgentsService {
   /** 전역 한도(8004 setMetadata TransferLimit)를 모든 agent id에 쓰는 호출들 (perms가 부른다). 모든 id에 써야 CHAIN_LIMIT_UNSET이 안 난다. */
   async buildGlobalLimitCalls(userId: string, perTxLimitAokrw: bigint): Promise<WakeCall[]> {
     const row = await this.row(userId);
-    const ids = (await this.snapshot(row.walletAddress as Address)).ids;
+    const ids = (await this.snapshot(row)).ids;
     if (ids.length === 0) throw new AppError("CHAIN_NOT_ENROLLED", "용이 신분증이 없다");
     return ids.map((id) => this.setLimitCall(id, perTxLimitAokrw));
   }
@@ -101,8 +100,25 @@ export class AgentsService {
     return row;
   }
 
-  private async snapshot(wallet: Address): Promise<{ ids: bigint[]; limits: Array<bigint | null>; enrolled: boolean }> {
-    const ids = await this.chain.identity.agentIds(wallet);
+  /**
+   * 이 사용자의 지금 8004 agent id. agents 행의 agentIds를 힌트로 쓰되 체인(ownerOf, balanceOf)으로 다시 확인한다.
+   * 체인에서 찾은 값이 행과 다르면 행의 agentIds를 맞춘다 (다음 읽기의 시드). 이 모듈의 유일한 읽기 중 쓰기이고, 쓰는 칸은 agentIds뿐이다.
+   * 행이 없으면 NOT_FOUND. perms(전역 한도)와 errand-actions(liveExtras, payment.perTxLimit에 힌트로 넘긴다)가 agentIds를 읽을 때 이 함수를 쓴다. payment는 agents를 못 부르니 직접 읽을 때는 힌트 없이 chain을 부른다.
+   */
+  async agentIdsOf(userId: string): Promise<bigint[]> {
+    return this.syncedIds(await this.row(userId));
+  }
+
+  private async syncedIds(row: AgentRow): Promise<bigint[]> {
+    const ids = await this.chain.identity.agentIds(row.walletAddress as Address, row.agentIds.map((id) => BigInt(id)));
+    const text = ids.map((id) => id.toString(10));
+    if (text.length !== row.agentIds.length || text.some((id, i) => id !== row.agentIds[i])) await this.repo.update(row.userId, { agentIds: text });
+    return ids;
+  }
+
+  private async snapshot(row: AgentRow): Promise<{ ids: bigint[]; limits: Array<bigint | null>; enrolled: boolean }> {
+    const wallet = row.walletAddress as Address;
+    const ids = await this.syncedIds(row);
     const limits: Array<bigint | null> = [];
     for (const id of ids) limits.push(await this.chain.identity.transferLimit(id));
     const enrolled = ids.length === 0 ? false : await this.chain.router.enrolled(wallet);

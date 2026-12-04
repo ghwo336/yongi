@@ -5,7 +5,7 @@ import type { Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { mockRpc, revertError } from "../../../test/mock-rpc";
 import { ERRAND_ROUTER_ABI, MARKET_ESCROW_ABI, PCL_ERRORS_ABI, IDENTITY_REGISTRY_ABI } from "./abi";
-import { ChainReader, MAX_LOG_BLOCK_RANGE } from "./chain-reader";
+import { ChainReader, IDENTITY_LOG_WINDOW, IDENTITY_MAX_WINDOWS, MAX_LOG_BLOCK_RANGE } from "./chain-reader";
 import { decodeChainError } from "./decode-chain-error";
 
 // verify-allow: R10 시험용 가짜 주소 (체인 값 아님)
@@ -257,15 +257,13 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
     expect(ranges).toEqual([[10n, 2_009n], [2_010n, 4_009n], [4_010n, 5_000n]]);
   });
 
-  it("로그는 0블록부터 훑지 않는다: 시작 블록이 설정에 없으면 설정 없음 오류, 있으면 그 값", async () => {
-    const bare = new ChainReader({ config: TESTNET, errandRouter: ROUTER }, mockRpc({}));
-    expect(() => bare.routerFromBlock()).toThrow(/ErrandRouter 배포 블록/);
+  it("8004 로그는 0블록부터 훑지 않는다: 시작 블록이 설정에 없으면 설정 없음 오류", async () => {
+    const bare = new ChainReader({ config: { ...TESTNET, identityRegistryFromBlock: null }, errandRouter: ROUTER }, mockRpc({}));
+    expect(() => bare.identityFromBlock()).toThrow(/시작 블록/);
     await expect(bare.identity.agentIds(WALLET)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("시작 블록") });
-    const seen: unknown[][] = [];
-    const reader = new ChainReader({ config: { ...TESTNET, identityRegistryFromBlock: 77 }, errandRouter: ROUTER, routerFromBlock: 12n }, mockRpc({ eth_getLogs: (p) => (seen.push(p), []) }));
+    const reader = new ChainReader({ config: { ...TESTNET, identityRegistryFromBlock: 77 }, errandRouter: ROUTER, routerFromBlock: 12n }, mockRpc({}));
+    expect(reader.identityFromBlock()).toBe(77n);
     expect(reader.routerFromBlock()).toBe(12n);
-    await reader.identity.agentIds(WALLET);
-    expect((seen[0]?.[0] as { fromBlock: string }).fromBlock).toBe("0x4d");
   });
 
   it("escrow.deal은 에스크로 거래 상태 숫자와 판매자, 금액, 건넬 기한(ms)을 읽는다. 에스크로 주소가 없으면 설정 없음 오류", async () => {
@@ -338,5 +336,160 @@ describe("ChainReader (mock 전송, 실제 네트워크 없음)", () => {
       const result = await reader.simulate([call], WALLET);
       expect(result).toMatchObject({ ok: false, error: { code: "INTERNAL" } });
     });
+  });
+});
+
+
+describe("identity.agentIds (balanceOf, 거꾸로 창 읽기, 닫힌 실패)", () => {
+  const FROM = 1_000;
+  const HEAD = 100_000n;
+  // verify-allow: R10 시험용 가짜 주소 (체인 값 아님)
+  const OTHER = "0x00000000000000000000000000000000000000c3" as Address;
+
+  /** 가짜 8004 레지스트리와 지갑. owners: id -> 주인, regs: id -> 등록한 블록, created: 지갑에 코드가 생긴 블록. */
+  function world(opts: { owners: Record<string, Address>; regs: Record<string, bigint>; created?: bigint; head?: bigint; logsFail?: boolean; ownerOfFails?: boolean; drift?: boolean }) {
+    const reader0 = TESTNET.contracts.identityRegistry as Address;
+    const calls: Array<{ method: string; params: unknown[] }> = [];
+    const windows: Array<[bigint, bigint]> = [];
+    let count0 = 0;
+    const head = opts.head ?? HEAD;
+    const created = opts.created ?? 2_000n;
+    const mine = (): bigint => BigInt(Object.values(opts.owners).filter((o) => o.toLowerCase() === WALLET.toLowerCase()).length);
+    const transport = mockRpc(
+      {
+        eth_blockNumber: () => "0x" + (head + (opts.drift === true ? BigInt(count0++) * 5n : 0n)).toString(16),
+        eth_getCode: (p) => (BigInt(p[1] as string) >= created || p[1] === "latest" ? "0x6001" : "0x"),
+        eth_call: (p) => {
+          const data = (p[0] as { data: Hex }).data;
+          if (data.startsWith("0x70a08231")) return encodeFunctionResult({ abi: IDENTITY_REGISTRY_ABI, functionName: "balanceOf", result: mine() });
+          if (opts.ownerOfFails === true) throw new Error("rpc timeout");
+          const id = BigInt("0x" + data.slice(10));
+          const owner = opts.owners[id.toString()];
+          if (owner === undefined) throw revertError("0x7e273289" as Hex);
+          return encodeFunctionResult({ abi: IDENTITY_REGISTRY_ABI, functionName: "ownerOf", result: owner });
+        },
+        eth_getLogs: (p) => {
+          if (opts.logsFail === true) throw new Error("rpc down");
+          const f = p[0] as { fromBlock: string; toBlock: string };
+          const range: [bigint, bigint] = [BigInt(f.fromBlock), BigInt(f.toBlock)];
+          if (range[1] - range[0] >= IDENTITY_LOG_WINDOW) throw new Error("maximum [from, to] blocks distance: 10000");
+          windows.push(range);
+          return Object.entries(opts.regs)
+            .filter(([, blk]) => blk >= range[0] && blk <= range[1])
+            .map(([id, blk]) => ({
+              address: reader0, blockHash: zeroHash, blockNumber: "0x" + blk.toString(16), logIndex: "0x0",
+              transactionHash: keccak256(toBytes("tx" + id)), transactionIndex: "0x0", removed: false,
+              topics: encodeEventTopics({ abi: IDENTITY_REGISTRY_ABI, eventName: "Registered", args: { agentId: BigInt(id), owner: WALLET } }),
+              data: encodeAbiParameters([{ type: "string" }], ["ipfs://x"]),
+            }));
+        },
+      },
+      calls,
+    );
+    const reader = new ChainReader({ config: { ...TESTNET, identityRegistryFromBlock: FROM }, errandRouter: ROUTER }, transport);
+    return { reader, calls, windows };
+  }
+  const count = (calls: Array<{ method: string }>, m: string): number => calls.filter((c) => c.method === m).length;
+
+  it("balanceOf가 0이면 getLogs 없이 빈 목록", async () => {
+    const w = world({ owners: { "7": OTHER }, regs: {} });
+    expect(await w.reader.identity.agentIds(WALLET)).toEqual([]);
+    expect(count(w.calls, "eth_getLogs")).toBe(0);
+    expect(count(w.calls, "eth_getCode")).toBe(0);
+  });
+
+  it("방금 등록했으면 첫 창에서 찾고 멈춘다 (지갑 생성 블록 탐색도 없다)", async () => {
+    const w = world({ owners: { "42": WALLET }, regs: { "42": HEAD - 5n } });
+    expect(await w.reader.identity.agentIds(WALLET)).toEqual([42n]);
+    expect(w.windows).toEqual([[HEAD - IDENTITY_LOG_WINDOW + 1n, HEAD]]);
+    expect(count(w.calls, "eth_getCode")).toBe(0);
+  });
+
+  it("오래전 등록은 창 10,000 블록씩 거꾸로 읽고, 지갑이 만들어진 블록을 아래쪽 끝으로 쓴다", async () => {
+    const w = world({ owners: { "1": WALLET, "2": WALLET }, regs: { "1": 2_500n, "2": 2_000n }, created: 2_000n });
+    expect(await w.reader.identity.agentIds(WALLET)).toEqual([1n, 2n]);
+    for (const [f, t] of w.windows) expect(t - f).toBeLessThan(IDENTITY_LOG_WINDOW);
+    // 마지막 창은 지갑 생성 블록(2000, 포함)에서 끝난다. 그 아래(1000..1999)는 읽지 않는다
+    expect(w.windows.at(-1)?.[0]).toBe(2_000n);
+    expect(w.windows[0]).toEqual([HEAD - IDENTITY_LOG_WINDOW + 1n, HEAD]);
+    expect(count(w.calls, "eth_getCode")).toBeGreaterThan(1);
+  });
+
+  it("캐시한 id가 모두 이 지갑 것이고 개수가 balanceOf와 같으면 getLogs 없이 돌려준다 (이어 읽기)", async () => {
+    const w = world({ owners: { "3": WALLET }, regs: { "3": 50_000n } });
+    expect(await w.reader.identity.agentIds(WALLET)).toEqual([3n]);
+    const before = count(w.calls, "eth_getLogs");
+    expect(await w.reader.identity.agentIds(WALLET)).toEqual([3n]);
+    expect(count(w.calls, "eth_getLogs")).toBe(before);
+  });
+
+  it("서버 재시작(빈 메모리 캐시) 뒤에도 DB 힌트가 맞으면 getLogs 없이 통과, 힌트가 틀리면(ownerOf 다름) 창 읽기로 떨어진다", async () => {
+    // 오래된 등록: 창 상한(400창)보다 먼 블록이라 창 읽기로는 못 찾는다
+    const w = world({ owners: { "3": WALLET }, regs: { "3": 1_100n }, head: 10_000_000n, created: 1_000n });
+    await expect(w.reader.identity.agentIds(WALLET)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    const fresh = world({ owners: { "3": WALLET }, regs: { "3": 1_100n }, head: 10_000_000n, created: 1_000n });
+    expect(await fresh.reader.identity.agentIds(WALLET, [3n])).toEqual([3n]);
+    expect(count(fresh.calls, "eth_getLogs")).toBe(0);
+    // 힌트가 다른 지갑 것이면 믿지 않는다: 창 읽기로 가고 거기서 상한에 걸려 닫힌 실패
+    const wrong = world({ owners: { "3": OTHER, "4": WALLET }, regs: { "4": 1_100n }, head: 10_000_000n, created: 1_000n });
+    await expect(wrong.reader.identity.agentIds(WALLET, [3n])).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(count(wrong.calls, "eth_getLogs")).toBe(IDENTITY_MAX_WINDOWS);
+    // 가까운 등록이면 힌트가 틀려도 창 읽기로 제대로 찾는다
+    const near = world({ owners: { "3": OTHER, "4": WALLET }, regs: { "4": HEAD - 10n } });
+    expect(await near.reader.identity.agentIds(WALLET, [3n])).toEqual([4n]);
+  });
+
+  it("캐시한 id가 다른 지갑으로 넘어가면 믿지 않는다 (ownerOf 확인), 개수가 안 맞으면 SERVICE_UNAVAILABLE", async () => {
+    const owners: Record<string, Address> = { "3": WALLET };
+    const w = world({ owners, regs: { "3": 50_000n } });
+    expect(await w.reader.identity.agentIds(WALLET)).toEqual([3n]);
+    owners["3"] = OTHER; // 넘겨 줌, 이제 balanceOf 0
+    expect(await w.reader.identity.agentIds(WALLET)).toEqual([]);
+    owners["9"] = WALLET; // 넘겨받음: Registered 로그에는 없다
+    await expect(w.reader.identity.agentIds(WALLET)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", message: expect.stringContaining("1개 중 0개") });
+  });
+
+  it("balanceOf가 로그보다 많으면 (넘겨받은 신분증) 끝까지 읽고 빈 목록으로 어림하지 않고 실패한다", async () => {
+    const w = world({ owners: { "5": WALLET, "6": WALLET }, regs: { "5": 60_000n }, created: 55_000n });
+    await expect(w.reader.identity.agentIds(WALLET)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", message: expect.stringContaining("2개 중 1개") });
+  });
+
+  it("RPC 오류는 빈 목록이 아니라 그대로 오류 (register를 두 번 부르지 않게)", async () => {
+    const w = world({ owners: { "5": WALLET }, regs: { "5": 60_000n }, logsFail: true });
+    await expect(w.reader.identity.agentIds(WALLET)).rejects.toThrow();
+  });
+
+  it("한 번의 읽기는 같은 블록에 고정된다: head를 한 번만 읽고 balanceOf, ownerOf, getLogs가 그 블록을 쓴다 (도중에 새 블록이 와도)", async () => {
+    const w = world({ owners: { "1": WALLET }, regs: { "1": 2_500n }, created: 2_000n, drift: true });
+    expect(await w.reader.identity.agentIds(WALLET)).toEqual([1n]);
+    expect(count(w.calls, "eth_blockNumber")).toBe(1);
+    const head = "0x" + HEAD.toString(16);
+    for (const c of w.calls.filter((c) => c.method === "eth_call")) expect(c.params[1]).toBe(head);
+    for (const c of w.calls.filter((c) => c.method === "eth_getLogs")) expect(BigInt((c.params[0] as { toBlock: string }).toBlock)).toBeLessThanOrEqual(HEAD);
+    for (const c of w.calls.filter((c) => c.method === "eth_getCode")) expect(BigInt(c.params[1] as string)).toBeLessThanOrEqual(HEAD);
+  });
+
+  it("ownerOf가 순간 RPC 오류면 이 지갑 것이 아니라고 보지 않고 SERVICE_UNAVAILABLE (없는 토큰 revert와 다르다)", async () => {
+    const w = world({ owners: { "3": WALLET }, regs: { "3": 50_000n }, ownerOfFails: true });
+    await expect(w.reader.identity.agentIds(WALLET, [3n])).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    // revert(없는 토큰)는 아닌 것으로 본다: 힌트 99는 없는 id
+    const ok = world({ owners: { "3": WALLET }, regs: { "3": HEAD - 5n } });
+    expect(await ok.reader.identity.agentIds(WALLET, [99n])).toEqual([3n]);
+  });
+
+  it("head와 시작 블록 사이가 창 하나보다 작으면 창 하나로 끝낸다", async () => {
+    const head = BigInt(FROM) + 500n;
+    const w = world({ owners: { "1": WALLET }, regs: { "1": BigInt(FROM) + 100n }, head, created: BigInt(FROM) + 50n });
+    expect(await w.reader.identity.agentIds(WALLET)).toEqual([1n]);
+    expect(w.windows).toEqual([[BigInt(FROM), head]]);
+    const none = world({ owners: { "1": WALLET, "2": WALLET }, regs: { "1": BigInt(FROM) + 100n }, head, created: BigInt(FROM) + 50n });
+    await expect(none.reader.identity.agentIds(WALLET)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", message: expect.stringContaining("2개 중 1개") });
+  });
+
+  it("창 수 상한을 넘으면 SERVICE_UNAVAILABLE", async () => {
+    const head = 10_000_000n;
+    const w = world({ owners: { "5": WALLET }, regs: {}, head, created: 1_000n });
+    await expect(w.reader.identity.agentIds(WALLET)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", message: expect.stringContaining(String(IDENTITY_MAX_WINDOWS)) });
+    expect(w.windows).toHaveLength(IDENTITY_MAX_WINDOWS);
   });
 });
