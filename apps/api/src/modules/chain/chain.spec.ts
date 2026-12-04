@@ -347,20 +347,22 @@ describe("identity.agentIds (balanceOf, 거꾸로 창 읽기, 닫힌 실패)", (
   const OTHER = "0x00000000000000000000000000000000000000c3" as Address;
 
   /** 가짜 8004 레지스트리와 지갑. owners: id -> 주인, regs: id -> 등록한 블록, created: 지갑에 코드가 생긴 블록. */
-  function world(opts: { owners: Record<string, Address>; regs: Record<string, bigint>; created?: bigint; head?: bigint; logsFail?: boolean }) {
+  function world(opts: { owners: Record<string, Address>; regs: Record<string, bigint>; created?: bigint; head?: bigint; logsFail?: boolean; ownerOfFails?: boolean; drift?: boolean }) {
     const reader0 = TESTNET.contracts.identityRegistry as Address;
     const calls: Array<{ method: string; params: unknown[] }> = [];
     const windows: Array<[bigint, bigint]> = [];
+    let count0 = 0;
     const head = opts.head ?? HEAD;
     const created = opts.created ?? 2_000n;
     const mine = (): bigint => BigInt(Object.values(opts.owners).filter((o) => o.toLowerCase() === WALLET.toLowerCase()).length);
     const transport = mockRpc(
       {
-        eth_blockNumber: () => "0x" + head.toString(16),
+        eth_blockNumber: () => "0x" + (head + (opts.drift === true ? BigInt(count0++) * 5n : 0n)).toString(16),
         eth_getCode: (p) => (BigInt(p[1] as string) >= created || p[1] === "latest" ? "0x6001" : "0x"),
         eth_call: (p) => {
           const data = (p[0] as { data: Hex }).data;
           if (data.startsWith("0x70a08231")) return encodeFunctionResult({ abi: IDENTITY_REGISTRY_ABI, functionName: "balanceOf", result: mine() });
+          if (opts.ownerOfFails === true) throw new Error("rpc timeout");
           const id = BigInt("0x" + data.slice(10));
           const owner = opts.owners[id.toString()];
           if (owner === undefined) throw revertError("0x7e273289" as Hex);
@@ -455,6 +457,33 @@ describe("identity.agentIds (balanceOf, 거꾸로 창 읽기, 닫힌 실패)", (
   it("RPC 오류는 빈 목록이 아니라 그대로 오류 (register를 두 번 부르지 않게)", async () => {
     const w = world({ owners: { "5": WALLET }, regs: { "5": 60_000n }, logsFail: true });
     await expect(w.reader.identity.agentIds(WALLET)).rejects.toThrow();
+  });
+
+  it("한 번의 읽기는 같은 블록에 고정된다: head를 한 번만 읽고 balanceOf, ownerOf, getLogs가 그 블록을 쓴다 (도중에 새 블록이 와도)", async () => {
+    const w = world({ owners: { "1": WALLET }, regs: { "1": 2_500n }, created: 2_000n, drift: true });
+    expect(await w.reader.identity.agentIds(WALLET)).toEqual([1n]);
+    expect(count(w.calls, "eth_blockNumber")).toBe(1);
+    const head = "0x" + HEAD.toString(16);
+    for (const c of w.calls.filter((c) => c.method === "eth_call")) expect(c.params[1]).toBe(head);
+    for (const c of w.calls.filter((c) => c.method === "eth_getLogs")) expect(BigInt((c.params[0] as { toBlock: string }).toBlock)).toBeLessThanOrEqual(HEAD);
+    for (const c of w.calls.filter((c) => c.method === "eth_getCode")) expect(BigInt(c.params[1] as string)).toBeLessThanOrEqual(HEAD);
+  });
+
+  it("ownerOf가 순간 RPC 오류면 이 지갑 것이 아니라고 보지 않고 SERVICE_UNAVAILABLE (없는 토큰 revert와 다르다)", async () => {
+    const w = world({ owners: { "3": WALLET }, regs: { "3": 50_000n }, ownerOfFails: true });
+    await expect(w.reader.identity.agentIds(WALLET, [3n])).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    // revert(없는 토큰)는 아닌 것으로 본다: 힌트 99는 없는 id
+    const ok = world({ owners: { "3": WALLET }, regs: { "3": HEAD - 5n } });
+    expect(await ok.reader.identity.agentIds(WALLET, [99n])).toEqual([3n]);
+  });
+
+  it("head와 시작 블록 사이가 창 하나보다 작으면 창 하나로 끝낸다", async () => {
+    const head = BigInt(FROM) + 500n;
+    const w = world({ owners: { "1": WALLET }, regs: { "1": BigInt(FROM) + 100n }, head, created: BigInt(FROM) + 50n });
+    expect(await w.reader.identity.agentIds(WALLET)).toEqual([1n]);
+    expect(w.windows).toEqual([[BigInt(FROM), head]]);
+    const none = world({ owners: { "1": WALLET, "2": WALLET }, regs: { "1": BigInt(FROM) + 100n }, head, created: BigInt(FROM) + 50n });
+    await expect(none.reader.identity.agentIds(WALLET)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", message: expect.stringContaining("2개 중 1개") });
   });
 
   it("창 수 상한을 넘으면 SERVICE_UNAVAILABLE", async () => {

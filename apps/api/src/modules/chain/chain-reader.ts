@@ -2,7 +2,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { Address, ServiceId } from "@yongi/shared";
 import { AppError, onchainServiceId } from "@yongi/shared";
 import type { AbiEvent, Hex, Log, PublicClient, TransactionReceipt } from "viem";
-import { decodeEventLog, decodeAbiParameters, defineChain, createPublicClient, TransactionReceiptNotFoundError } from "viem";
+import { BaseError, ContractFunctionRevertedError, decodeEventLog, decodeAbiParameters, defineChain, createPublicClient, TransactionReceiptNotFoundError } from "viem";
 import { EAS_ABI, ERRAND_ROUTER_ABI, IDENTITY_REGISTRY_ABI, MARKET_ESCROW_ABI, REGISTERED_EVENT } from "./abi";
 import { decodeChainError } from "./decode-chain-error";
 import type { DecodedChainError } from "./decode-chain-error";
@@ -230,50 +230,13 @@ export class ChainReader {
      * 4. 끝까지 읽고도 개수가 안 맞으면 (id를 넘겨받았거나 창 상한) 추측하지 않고 SERVICE_UNAVAILABLE.
      */
     agentIds: async (wallet: Address, hint: readonly bigint[] = []): Promise<bigint[]> => {
-      const registry = this.settings.config.contracts.identityRegistry;
-      const key = wallet.toLowerCase();
-      const unsure = (why: string): AppError => new AppError("SERVICE_UNAVAILABLE", "용이 신분증을 확인하지 못했다: " + why);
-      const floor = this.identityFromBlock();
-      const balance = await this.client.readContract({ address: registry, abi: IDENTITY_REGISTRY_ABI, functionName: "balanceOf", args: [wallet] });
-      if (balance === 0n) {
-        this.knownAgentIds.delete(key);
-        return [];
+      try {
+        return await this.readAgentIds(wallet, hint);
+      } catch (e) {
+        if (e instanceof AppError) throw e;
+        // RPC, 네트워크 오류: 빈 목록으로 어림하지 않는다 (register를 두 번 부르게 된다)
+        throw new AppError("SERVICE_UNAVAILABLE", "용이 신분증을 확인하지 못했다: 체인을 읽지 못했다");
       }
-      const owned = async (ids: readonly bigint[]): Promise<bigint[]> => {
-        const out: bigint[] = [];
-        for (const id of ids) {
-          const owner = await this.client.readContract({ address: registry, abi: IDENTITY_REGISTRY_ABI, functionName: "ownerOf", args: [id] }).catch(() => null);
-          if (owner !== null && owner.toLowerCase() === key) out.push(id);
-        }
-        return out;
-      };
-      // 힌트(DB 캐시 행)와 메모리 캐시는 시작점일 뿐 믿지 않는다: 둘 다 ownerOf로 이 지갑 것인지 다시 확인한다
-      const seed = [...new Set([...hint, ...(this.knownAgentIds.get(key) ?? [])])];
-      const found = new Set<bigint>(await owned(seed));
-      if (BigInt(found.size) === balance) return this.rememberAgentIds(key, found);
-
-      const head = await this.client.getBlockNumber();
-      let bottom = floor;
-      let bottomKnown = false;
-      let to = head;
-      for (let windows = 0; to >= bottom; windows++) {
-        if (windows >= IDENTITY_MAX_WINDOWS) throw unsure("훑을 블록이 너무 많다 (" + IDENTITY_MAX_WINDOWS + "창)");
-        if (windows === 1 && !bottomKnown) {
-          // 첫 창에 다 없으면 그제야 지갑이 만들어진 블록을 찾아 아래쪽 끝을 올린다 (이진 탐색, eth_getCode)
-          bottom = await this.firstCodeBlock(wallet, floor, head);
-          bottomKnown = true;
-          if (to < bottom) break;
-        }
-        const from = to - IDENTITY_LOG_WINDOW + 1n > bottom ? to - IDENTITY_LOG_WINDOW + 1n : bottom;
-        const logs = await this.client.getLogs({ address: registry, event: REGISTERED_EVENT, args: { owner: wallet }, fromBlock: from, toBlock: to });
-        const ids: bigint[] = [];
-        for (const log of logs) if (typeof log.args.agentId === "bigint" && !found.has(log.args.agentId)) ids.push(log.args.agentId);
-        for (const id of await owned(ids)) found.add(id);
-        if (BigInt(found.size) === balance) return this.rememberAgentIds(key, found);
-        if (from === bottom) break;
-        to = from - 1n;
-      }
-      throw unsure("지갑이 가진 신분증 " + balance + "개 중 " + found.size + "개만 찾았다 (다른 지갑에서 넘겨받았을 수 있다)");
     },
     /** `TransferLimit` 메타데이터 (abi.encode uint256). 없으면 null. */
     transferLimit: async (agentId: bigint): Promise<bigint | null> => {
@@ -315,6 +278,62 @@ export class ChainReader {
   };
 
   decodeChainError = decodeChainError;
+
+  /** `identity.agentIds`의 본문. 한 번의 읽기 안의 모든 호출을 같은 블록(head)에 고정한다. */
+  private async readAgentIds(wallet: Address, hint: readonly bigint[]): Promise<bigint[]> {
+    const registry = this.settings.config.contracts.identityRegistry;
+    const key = wallet.toLowerCase();
+    const unsure = (why: string): AppError => new AppError("SERVICE_UNAVAILABLE", "용이 신분증을 확인하지 못했다: " + why);
+    const floor = this.identityFromBlock();
+    // 이 읽기의 모든 호출(balanceOf, ownerOf, getLogs, getCode)을 같은 블록에 고정한다: 읽는 도중 새 등록이 끼어도 개수 판정이 섞이지 않는다
+    const head = await this.client.getBlockNumber();
+    const balance = await this.client.readContract({ address: registry, abi: IDENTITY_REGISTRY_ABI, functionName: "balanceOf", args: [wallet], blockNumber: head });
+    if (balance === 0n) {
+      this.knownAgentIds.delete(key);
+      return [];
+    }
+    const owned = async (ids: readonly bigint[]): Promise<bigint[]> => {
+      const out: bigint[] = [];
+      for (const id of ids) {
+        let owner: Address | null = null;
+        try {
+          owner = await this.client.readContract({ address: registry, abi: IDENTITY_REGISTRY_ABI, functionName: "ownerOf", args: [id], blockNumber: head });
+        } catch (e) {
+          // 없는 토큰(컨트랙트 revert)만 "이 지갑 것이 아님". RPC, 네트워크 오류는 그대로 던진다
+          if (!(e instanceof BaseError) || e.walk((x) => x instanceof ContractFunctionRevertedError) === null) throw e;
+        }
+        if (owner !== null && owner.toLowerCase() === key) out.push(id);
+      }
+      return out;
+    };
+    // 힌트(DB 캐시 행)와 메모리 캐시는 시작점일 뿐 믿지 않는다: 둘 다 ownerOf로 이 지갑 것인지 다시 확인한다
+    const seed = [...new Set([...hint, ...(this.knownAgentIds.get(key) ?? [])])];
+    const found = new Set<bigint>(await owned(seed));
+    if (BigInt(found.size) === balance) return this.rememberAgentIds(key, found);
+
+    let bottom = floor;
+    let bottomKnown = false;
+    let to = head;
+    for (let windows = 0; to >= bottom; windows++) {
+      if (windows >= IDENTITY_MAX_WINDOWS) throw unsure("훑을 블록이 너무 많다 (" + IDENTITY_MAX_WINDOWS + "창)");
+      if (windows === 1 && !bottomKnown) {
+        // 첫 창에 다 없으면 그제야 지갑이 만들어진 블록을 찾아 아래쪽 끝을 올린다 (이진 탐색, eth_getCode)
+        bottom = await this.firstCodeBlock(wallet, floor, head);
+        bottomKnown = true;
+        if (to < bottom) break;
+      }
+      const from = to - IDENTITY_LOG_WINDOW + 1n > bottom ? to - IDENTITY_LOG_WINDOW + 1n : bottom;
+      const logs = await this.client.getLogs({ address: registry, event: REGISTERED_EVENT, args: { owner: wallet }, fromBlock: from, toBlock: to });
+      const ids: bigint[] = [];
+      for (const log of logs) if (typeof log.args.agentId === "bigint" && !found.has(log.args.agentId)) ids.push(log.args.agentId);
+      for (const id of await owned(ids)) found.add(id);
+      if (BigInt(found.size) === balance) return this.rememberAgentIds(key, found);
+      if (from === bottom) break;
+      to = from - 1n;
+    }
+    throw unsure("지갑이 가진 신분증 " + balance + "개 중 " + found.size + "개만 찾았다 (다른 지갑에서 넘겨받았을 수 있다)");
+    
+  }
 
   private rememberAgentIds(key: string, ids: Set<bigint>): bigint[] {
     const sorted = [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));

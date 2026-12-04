@@ -103,7 +103,7 @@ export class AgentsService {
   /**
    * 이 사용자의 지금 8004 agent id. agents 행의 agentIds를 힌트로 쓰되 체인(ownerOf, balanceOf)으로 다시 확인한다.
    * 체인에서 찾은 값이 행과 다르면 행의 agentIds를 맞춘다 (다음 읽기의 시드). 이 모듈의 유일한 읽기 중 쓰기이고, 쓰는 칸은 agentIds뿐이다.
-   * 행이 없으면 NOT_FOUND. payment, perms, errand-actions가 agentIds를 읽을 때 이 함수를 쓴다.
+   * 행이 없으면 NOT_FOUND. perms(전역 한도)와 errand-actions(liveExtras, payment.perTxLimit에 힌트로 넘긴다)가 agentIds를 읽을 때 이 함수를 쓴다. payment는 agents를 못 부르니 직접 읽을 때는 힌트 없이 chain을 부른다.
    */
   async agentIdsOf(userId: string): Promise<bigint[]> {
     return this.syncedIds(await this.row(userId));

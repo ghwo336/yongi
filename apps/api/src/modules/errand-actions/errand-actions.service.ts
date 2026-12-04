@@ -14,6 +14,7 @@ import { JOB_CHAIN_LOG } from "../../common/job-names";
 import type { ChatPublishEvent, ErrandAnsweredEvent, ErrandConfirmedEvent, PermsChangedEvent, WalletFundedEvent } from "../../common/events";
 import { CallsService } from "../calls/calls.service";
 import { ASK_ANSWER_WINDOW_MS, RefundCallService } from "../calls/refund-call.service";
+import { AgentsService } from "../agents/agents.service";
 import { CardsService } from "../cards/cards.service";
 import { ReservePickContextSchema, StoredQuoteSchema, SubscriptionPlanSchema } from "../cards/errand-record";
 import type { ErrandRecord, StoredQuote, SubscriptionPlan } from "../cards/errand-record";
@@ -113,6 +114,7 @@ export class ErrandActionsService implements OnModuleInit {
     @Inject(EventEmitter2) private readonly events: EventEmitter2,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(RefundCallService) protected readonly refundCallsPort?: RefundCallService,
+    @Inject(AgentsService) protected readonly agents?: AgentsService,
   ) {}
 
   private get refundCalls(): RefundCallService {
@@ -739,7 +741,9 @@ export class ErrandActionsService implements OnModuleInit {
   /** 예약 진행 카드의 "마루 체인: 한 번에 쓸 돈 ... 안이에요" 줄에 쓰는 체인 값 (읽은 것만). */
   private async liveExtras(errand: ErrandRecord, wallet?: Address): Promise<{ perTxLimitAokrw?: bigint }> {
     if (errand.kind !== "reservation") return {};
-    const perTx = await this.payment.perTxLimit(wallet ?? (await this.users.walletOf(errand.userId)), errand.serviceId ?? "");
+    // agents 행의 id를 힌트로 쓴다 (서버를 재시작해 메모리 캐시가 비어도 오래된 등록을 창 읽기로 찾지 않게). 못 읽으면 줄만 빠진다.
+    const agentIds = await this.agents?.agentIdsOf(errand.userId).catch(() => undefined);
+    const perTx = await this.payment.perTxLimit(wallet ?? (await this.users.walletOf(errand.userId)), errand.serviceId ?? "", agentIds);
     return perTx > 0n ? { perTxLimitAokrw: perTx } : {};
   }
 
