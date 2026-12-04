@@ -15,6 +15,8 @@ export const IDENTITY_REGISTRY_ABI = parseAbi([
   "function register() returns (uint256 agentId)",
   "function setMetadata(uint256 agentId, string key, bytes value)",
   "function getMetadata(uint256 agentId, string key) view returns (bytes)",
+  "function balanceOf(address owner) view returns (uint256)",
+  "function ownerOf(uint256 agentId) view returns (address)",
   "event Registered(uint256 indexed agentId, string agentURI, address indexed owner)",
 ]);
 

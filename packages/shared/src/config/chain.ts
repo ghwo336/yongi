@@ -31,7 +31,8 @@ export type ChainConfig = {
   contracts: ChainContracts;
   /**
    * 8004 IdentityRegistry 로그를 읽기 시작할 블록. 레지스트리는 우리 배포가 아니라 마루가 미리 배포한 것이라 배포 결과 파일에 없다.
-   * 값을 아직 모르면 null이고, 그 동안 이 로그를 읽는 기능(깨우기 상태 읽기)은 설정 없음 오류로 실패한다 (0블록부터 훑지 않는다). (확인 필요: 마루 레지스트리 배포 블록)
+   * 값을 모르면 null이고, 그 동안 이 로그를 읽는 기능(깨우기 상태 읽기)은 설정 없음 오류로 실패한다 (0블록부터 훑지 않는다).
+   * 테스트넷은 이 주소에 코드가 처음 생긴 블록이다 (확인: RPC eth_getCode 이진 탐색, 2026-12-04. 6372904에는 코드가 없다).
    */
   identityRegistryFromBlock: number | null;
 };
@@ -45,7 +46,7 @@ export const TESTNET: ChainConfig = {
   rpcUrl: "https://rpc-testnet.maroo.io",
   wsUrl: "wss://ws-testnet.maroo.io",
   explorerBaseUrl: "https://explorer-testnet.maroo.io",
-  identityRegistryFromBlock: null,
+  identityRegistryFromBlock: 6372905,
   contracts: {
     entryPoint: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
     identityRegistry: "0x8004000000000000000000000000000000000001",

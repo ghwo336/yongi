@@ -175,7 +175,7 @@ describe("AgentsService (깨우기)", () => {
   });
 
   it("8004 시작 블록이 shared 설정에 없으면 깨우기 상태를 읽지 못하고 설정 없음 오류로 실패한다 (0블록부터 훑지 않는다)", async () => {
-    const real = new ChainReader({ config: TESTNET, errandRouter: ROUTER }, mockRpc({}));
+    const real = new ChainReader({ config: { ...TESTNET, identityRegistryFromBlock: null }, errandRouter: ROUTER }, mockRpc({}));
     const s = new AgentsService(new AgentsRepository(t.db), new PaymentService(real, pouchi), real);
     await expect(s.prepareWake(userId)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("설정 없음") });
     await expect(s.completeWake(userId)).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("시작 블록") });
