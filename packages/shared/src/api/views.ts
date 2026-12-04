@@ -216,56 +216,9 @@ export const MeUserSchema = z.object({
 });
 export type MeUser = z.infer<typeof MeUserSchema>;
 
-/**
- * 본인 인증 (마루 KYC 서버를 서버가 대신 부른다, verify.md "데이터". KYC 서버 흐름은 공개 웹 번들에서 읽은 것으로 공식 문서가 아니다).
- * 이름, 전화번호, 생년월일은 이 요청 본문에만 있고 저장, 로그, 오류 글, LLM 어디에도 넣지 않는다.
- * 모양 검사 오류 글에는 입력값을 넣지 않는다 (field 이름만 오른다).
- */
-export const IdentityStartResponseSchema = z.object({ message: z.string().min(1) });
-export type IdentityStartResponse = z.infer<typeof IdentityStartResponseSchema>;
-
-export const IdentitySigninBodySchema = z.object({
-  message: z.string().min(1).max(4000),
-  signature: z.string().min(1).max(1000),
-});
-export type IdentitySigninBody = z.infer<typeof IdentitySigninBodySchema>;
-
-/** 이름: 앞뒤 공백을 뺀 2자 이상 40자 이하 (실명). */
-export const IdentityNameSchema = z.string().trim().min(2).max(40);
-/** 전화번호: 010 휴대전화, 숫자 11자리 (하이픈은 있어도 없어도 된다). 서버가 010-0000-0000 모양으로 맞춰 보낸다. */
-export const IdentityPhoneSchema = z.string().regex(/^010-?\d{4}-?\d{4}$/);
-/** 생년월일: YYYY.MM.DD, 실제 있는 날짜, 1900년 이후, 오늘 이전은 서버가 시계로 한 번 더 본다. */
-export const IdentityBirthSchema = z
-  .string()
-  .regex(/^\d{4}\.\d{2}\.\d{2}$/)
-  .refine((v) => {
-    const [y = 0, m = 0, d = 0] = v.split(".").map(Number);
-    if (y < 1900) return false;
-    const date = new Date(Date.UTC(y, m - 1, d));
-    return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
-  });
-export const IdentityRequestBodySchema = z.object({ name: IdentityNameSchema, phone: IdentityPhoneSchema, birth: IdentityBirthSchema });
-export type IdentityRequestBody = z.infer<typeof IdentityRequestBodySchema>;
-
-/**
- * 요청을 보냈다(sent), 이미 다른 지갑으로 인증했다(taken), KYC 로그인을 잃었다(signin: 서버 재시작이나 시간 지남, 앱이 서명부터 다시 한다).
- * resendCooldownSec: 다시 보내기까지 기다리는 초.
- */
-export const IdentityRequestResponseSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("sent"), resendCooldownSec: z.number().int().min(1).max(600) }),
-  z.object({ status: z.literal("taken"), address: z.string().min(1) }),
-  z.object({ status: z.literal("signin") }),
-]);
-export type IdentityRequestResponse = z.infer<typeof IdentityRequestResponseSchema>;
-
-/** 완료 확인: verified(기록됨), taken(이미 다른 지갑), expired(요청 없음, 시간 지남, KYC 로그인 잃음), pending(아직 승인 안 함). */
-export const IdentityCompleteResponseSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("verified"), identity: IdentityViewSchema }),
-  z.object({ status: z.literal("taken"), address: z.string().min(1) }),
-  z.object({ status: z.literal("expired") }),
-  z.object({ status: z.literal("pending") }),
-]);
-export type IdentityCompleteResponse = z.infer<typeof IdentityCompleteResponseSchema>;
+/** POST /identity/complete의 result. Q-11 전까지 자리: 인증 창이 돌려준 값 그대로. 판정은 서버가 체인 attestation으로. */
+export const IdentityResultSchema = z.record(z.string(), z.string());
+export type IdentityResult = z.infer<typeof IdentityResultSchema>;
 
 export const ConnectionViewSchema = z.object({
   id: z.string().min(1),

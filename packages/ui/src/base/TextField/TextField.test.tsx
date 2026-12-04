@@ -32,6 +32,12 @@ describe("TextField", () => {
     announce.mockRestore();
   });
 
+  test("invalid: 글 없이 danger 테두리만", async () => {
+    await render(<TextField label="가" value="1" onChangeText={() => undefined} help="도움말" invalid />);
+    expect(screen.getByLabelText("가")).toHaveStyle({ borderWidth: 1.5, borderColor: color.danger });
+    expect(screen.getByText("도움말")).toBeTruthy();
+  });
+
   test("키보드 종류: 기본은 글자, tel은 전화번호 자판", async () => {
     await render(<TextField label="전화번호" value="" onChangeText={() => undefined} keyboard="tel" />);
     expect(screen.getByLabelText("전화번호").props.keyboardType).toBe("phone-pad");

@@ -10,7 +10,7 @@ export const MODULE_GRAPH = {
   pouchi: [],
   users: ["identity", "agents"],
   account: ["perms", "errands", "auth", "users", "jobs", "market"],
-  identity: [],
+  identity: ["chain"],
   notifications: ["jobs"],
   jobs: [],
   chain: [],

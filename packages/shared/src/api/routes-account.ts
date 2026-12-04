@@ -8,11 +8,7 @@ import type { RouteDef } from "./route";
 import {
   AgentViewSchema,
   ConnectionViewSchema,
-  IdentityCompleteResponseSchema,
-  IdentityRequestBodySchema,
-  IdentityRequestResponseSchema,
-  IdentitySigninBodySchema,
-  IdentityStartResponseSchema,
+  IdentityResultSchema,
   IdentityViewSchema,
   MeUserSchema,
   NotifySettingsSchema,
@@ -66,17 +62,11 @@ export const ACCOUNT_ROUTES = {
     server: "api", method: "PATCH", path: "/me", auth: "session",
     body: PatchMeBodySchema, response: json(z.object({ user: MeUserSchema })),
   },
-  /** 마루 KYC 로그인용 문장(SIWE)을 받는다. 앱이 파우치로 서명해 identitySignin으로 돌려준다. */
-  identityStart: { server: "api", method: "POST", path: "/identity/start", auth: "session", response: json(IdentityStartResponseSchema) },
-  identitySignin: {
-    server: "api", method: "POST", path: "/identity/signin", auth: "session",
-    body: IdentitySigninBodySchema, response: noContent,
+  identityStart: { server: "api", method: "POST", path: "/identity/start", auth: "session", response: json(z.object({ url: z.string().min(1) })) },
+  identityComplete: {
+    server: "api", method: "POST", path: "/identity/complete", auth: "session",
+    body: z.object({ result: IdentityResultSchema }), response: json(z.object({ identity: IdentityViewSchema })),
   },
-  identityRequest: {
-    server: "api", method: "POST", path: "/identity/request", auth: "session",
-    body: IdentityRequestBodySchema, response: json(IdentityRequestResponseSchema),
-  },
-  identityComplete: { server: "api", method: "POST", path: "/identity/complete", auth: "session", response: json(IdentityCompleteResponseSchema) },
   agentWakePrepare: {
     server: "api", method: "POST", path: "/agent/wake/prepare", auth: "session",
     /** step이 없으면 남은 단계 묶음, 있으면 그 단계만. */

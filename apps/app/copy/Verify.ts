@@ -22,12 +22,8 @@ export const verifyForm = {
   noticeTitle: "이름, 전화번호, 생년월일을 마루 KYC 서버로 보내요",
   noticeDesc: "인증이 끝나면 ‘인증됨’이라는 결과만 마루 체인에 남아요. 입력한 정보는 남지 않아요.",
   cta: "인증 요청 보내기",
-  /** 오류 글. 전화번호는 VerifyFormError 보드. 이름과 생년월일은 보드에 없어 같은 틀로 지었다 (디자인 확인 대기). */
-  errors: {
-    name: "이름 형식이 올바르지 않아요",
-    phone: "전화번호 형식이 올바르지 않아요",
-    birth: "생년월일 형식이 올바르지 않아요",
-  },
+  /** 오류 글은 VerifyFormError 보드의 전화번호 하나뿐이다. 이름과 생년월일은 글 없이 danger 테두리만 (디자인 요청 대기). */
+  errors: { phone: "전화번호 형식이 올바르지 않아요" },
 } as const;
 
 /** VerifyWait 보드 */

@@ -11,6 +11,7 @@ import type { AppServices } from "../lib/services";
 import type { SseTransport } from "../lib/sse";
 import type { PushAdapter } from "../lib/push";
 import type { GoogleAuthAdapter } from "../lib/google-auth";
+import type { KycPayload, KycRequestOutcome, KycVerifyOutcome, MarooKycClient } from "../lib/maroo-kyc";
 import type { PhotosAdapter } from "../lib/photos";
 import type { ClipboardAdapter, HapticsAdapter, LinksAdapter } from "../lib/device";
 import { createMockApi } from "./mock-api";
@@ -37,6 +38,7 @@ export type TestApp = {
   pouchi: MockPouchi;
   services: AppServices;
   push: jest.Mocked<PushAdapter>;
+  kyc: jest.Mocked<MarooKycClient>;
   google: jest.Mocked<GoogleAuthAdapter>;
   haptics: jest.Mocked<HapticsAdapter>;
   clipboard: jest.Mocked<ClipboardAdapter>;
@@ -53,6 +55,7 @@ export function createTestApp(overrides: { handlers?: Record<string, MockHandler
   const pouchi = createMockPouchi();
   pouchi.configure({ apiUrl: "x", tenantId: "t", returnUrl: "r", chainId: FAKE_CHAIN });
   const push: jest.Mocked<PushAdapter> = { hasAsked: jest.fn(async () => false), requestPermission: jest.fn(async () => ({ granted: true, token: "push-token", platform: "ios" as const })), isGranted: jest.fn(async () => true), openSettings: jest.fn(async () => undefined), onOpened: jest.fn((_listener: (deepLink: string) => void) => () => undefined), initialOpened: jest.fn(async () => undefined) };
+  const kyc: jest.Mocked<MarooKycClient> = { login: jest.fn(async (_address: string, sign: (message: string) => Promise<string>) => void (await sign("siwe-message"))), request: jest.fn(async (_payload: KycPayload): Promise<KycRequestOutcome> => ({ kind: "sent" })), verify: jest.fn(async (): Promise<KycVerifyOutcome> => ({ kind: "pending" })) };
   const google: jest.Mocked<GoogleAuthAdapter> = { authorize: jest.fn(async () => ({ code: "auth-code", codeVerifier: "verifier", redirectUri: "com.googleusercontent.apps.test:/oauthredirect" })) };
   const haptics: jest.Mocked<HapticsAdapter> = { impactLight: jest.fn(), success: jest.fn(), warning: jest.fn(), selection: jest.fn() };
   const clipboard: jest.Mocked<ClipboardAdapter> = { copy: jest.fn(async (_text: string) => undefined) };
@@ -64,13 +67,14 @@ export function createTestApp(overrides: { handlers?: Record<string, MockHandler
     sse: overrides.sse ?? (() => new Promise<void>(() => undefined)),
     pouchi,
     push,
+    kyc,
     google,
     haptics,
     clipboard,
     links,
     photos,
   };
-  return { mockApi, session, pouchi, services, push, google, haptics, clipboard, links, photos, onAuthRequired };
+  return { mockApi, session, pouchi, services, push, kyc, google, haptics, clipboard, links, photos, onAuthRequired };
 }
 
 /** 컨테이너를 서비스, 쿼리 캐시와 함께 그린다. */

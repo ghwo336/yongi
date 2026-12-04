@@ -36,7 +36,8 @@ export function IntroView(props: Back & { busy: "verify" | "defer" | "logout" | 
 }
 
 export type FormValues = { name: string; phone: string; birth: string };
-export type FormErrors = Partial<Record<keyof FormValues, string>>;
+/** 틀린 칸. 글은 전화번호만 보드에 있다 (VerifyFormError). 나머지는 danger 테두리만. */
+export type FormErrors = Partial<Record<keyof FormValues, boolean>>;
 
 /** VerifyForm, VerifyFormError 보드: 정보 입력 */
 export function FormView(props: Back & { values: FormValues; errors: FormErrors; busy: boolean; disabled: boolean; onChange: (field: keyof FormValues, text: string) => void; onSubmit: () => void }) {
@@ -57,9 +58,9 @@ export function FormView(props: Back & { values: FormValues; errors: FormErrors;
             <ScreenDesc text={verifyForm.desc} />
           </View>
           {/* 보드의 값 글자는 세 칸 모두 17, 600: TextField의 kind="date"가 그 글자다 (이름과 전화번호도 같게 쓴다) */}
-          <TextField kind="date" label={verifyForm.name.label} help={verifyForm.name.hint} placeholder={verifyForm.name.placeholder} value={values.name} error={errors.name} onChangeText={(t) => props.onChange("name", t)} />
-          <TextField kind="date" keyboard="tel" label={verifyForm.phone.label} placeholder={verifyForm.phone.placeholder} value={values.phone} error={errors.phone} onChangeText={(t) => props.onChange("phone", t)} />
-          <TextField kind="date" keyboard="number" label={verifyForm.birth.label} placeholder={verifyForm.birth.placeholder} value={values.birth} error={errors.birth} onChangeText={(t) => props.onChange("birth", t)} />
+          <TextField kind="date" label={verifyForm.name.label} help={verifyForm.name.hint} placeholder={verifyForm.name.placeholder} value={values.name} invalid={errors.name} onChangeText={(t) => props.onChange("name", t)} />
+          <TextField kind="date" keyboard="tel" label={verifyForm.phone.label} placeholder={verifyForm.phone.placeholder} value={values.phone} error={errors.phone ? verifyForm.errors.phone : undefined} onChangeText={(t) => props.onChange("phone", t)} />
+          <TextField kind="date" keyboard="number" label={verifyForm.birth.label} placeholder={verifyForm.birth.placeholder} value={values.birth} invalid={errors.birth} onChangeText={(t) => props.onChange("birth", t)} />
           <NoticePanel title={verifyForm.noticeTitle} desc={verifyForm.noticeDesc} />
         </ScrollView>
       </OnboardingFrame>

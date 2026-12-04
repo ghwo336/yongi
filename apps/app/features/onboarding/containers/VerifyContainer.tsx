@@ -1,16 +1,16 @@
-import { IdentityBirthSchema, IdentityNameSchema, IdentityPhoneSchema, AppError } from "@yongi/shared";
-import type { IdentityCompleteResponse, IdentityRequestResponse } from "@yongi/shared";
+import { API_ROUTES } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { verifyForm } from "../../../copy/Verify";
 import { useServices } from "../../../lib/services";
+import { MarooKycError } from "../../../lib/maroo-kyc";
+import type { KycRequestOutcome } from "../../../lib/maroo-kyc";
 import { useUpdateMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
 import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
-import { useIdentityComplete, useIdentityRequest, useIdentitySignin, useIdentityStart } from "../hooks/use-identity";
+import { useIdentityComplete } from "../hooks/use-identity";
 import { useLogout } from "../hooks/use-session";
-import { formatBirth, shortAddress } from "../verify/birth";
+import { formatBirth, shortAddress, validateForm } from "../verify/birth";
 import { ExpiredView, FormView, IntroView, TakenView, WaitView } from "../verify/VerifyViews";
 import type { FormErrors, FormValues } from "../verify/VerifyViews";
 
@@ -19,36 +19,29 @@ type Busy = "verify" | "request" | "defer" | "logout" | null;
 
 /** 승인을 확인하는 간격 (Claude 제안: 3초, 수동 확인 버튼 없음) */
 export const POLL_MS = 3000;
-/** 이 시간 안에 승인이 없으면 만료 화면으로 (Claude 제안: 5분) */
+/** 이 시간 안에 확인된 승인이 없으면 만료 화면으로 (Claude 제안: 5분) */
 export const WAIT_LIMIT_MS = 5 * 60_000;
+/** KYC가 다시 보내기 대기 시간을 주지 않을 때 (Claude 제안) */
+export const DEFAULT_RESEND_SEC = 30;
 
-const FIELDS = ["name", "phone", "birth"] as const;
-
-/** 앱이 보내기 전에 잡는 형식 오류 (shared의 서버와 같은 스키마). 미래 날짜도 틀린 것으로 본다. */
-function validate(values: FormValues): FormErrors {
-  const errors: FormErrors = {};
-  if (!IdentityNameSchema.safeParse(values.name).success) errors.name = verifyForm.errors.name;
-  if (!IdentityPhoneSchema.safeParse(values.phone.replace(/\s/g, "")).success) errors.phone = verifyForm.errors.phone;
-  const today = new Date().toISOString().slice(0, 10).replaceAll("-", ".");
-  if (!IdentityBirthSchema.safeParse(values.birth).success || values.birth > today) errors.birth = verifyForm.errors.birth;
-  return errors;
+/** KYC가 받는 전화번호 모양 010-0000-0000 */
+function hyphenPhone(phone: string): string {
+  const d = phone.replace(/\D/g, "");
+  return d.slice(0, 3) + "-" + d.slice(3, 7) + "-" + d.slice(7);
 }
 
 /**
- * Verify: 본인 인증 (verify.md, 가입 흐름의 `(auth)/verify`와 쌓이는 `verify-identity`). 한 라우트에 단계가 여럿이다:
- * 소개 -> (파우치 서명 한 번, 서버가 마루 KYC에 로그인) -> 정보 입력 -> 휴대폰 승인 대기 (자동 확인) -> 다음 단계.
- * 실패 화면: 이미 다른 지갑으로 인증(taken), 요청 없음, 시간 지남(expired).
- * 서버를 부르는 버튼은 누르면 busy, 그동안 나머지는 비활성. 입력한 이름, 전화번호, 생년월일은 이 화면 상태에만 있고 어디에도 저장하지 않는다.
+ * Verify: 본인 인증 (verify.md, 가입 흐름의 `(auth)/verify`와 쌓이는 `verify-identity`). Y-29: 앱이 마루 KYC 서버를 직접 부른다.
+ * 소개 -> (KYC 문장 받기, 파우치 서명 한 번, KYC 로그인) -> 정보 입력 -> 휴대폰 승인 대기 (자동 확인) -> 다음 단계.
+ * 인증됨은 KYC 응답에서 attestation id를 꺼냈을 때만 우리 서버(`identity/complete`)에 넘기고, 서버가 체인에서 판정한다.
+ * 이름, 전화번호, 생년월일은 이 화면 상태와 KYC 호출에만 있다 (우리 서버, 쿼리 캐시, 로그에 없다).
+ * KYC 주소가 없거나 서명 창을 못 열면(실제 브리지에 문장 서명이 아직 없다) 소개 화면 그대로 둔다 (닫힌 쪽).
  * 뒤로: 소개에서는 가입 = 로그아웃 후 Start, 쌓이는 화면 = `router.back()`. 다른 단계에서는 한 단계 전으로 (입력 -> 소개, 대기와 실패 -> 입력).
  * 안드로이드 뒤로와 iOS 쓸기는 가입 흐름에서만 이 규칙을 따른다. 쌓이는 화면은 기본 동작(화면 닫기).
- * 서명 창(파우치)을 못 열면(실제 브리지에 문장 서명이 아직 없다) 소개 화면 그대로 둔다.
  */
 export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {}) {
   const router = useRouter();
-  const { pouchi } = useServices();
-  const identityStart = useIdentityStart();
-  const identitySignin = useIdentitySignin();
-  const identityRequest = useIdentityRequest();
+  const { api, pouchi, kyc } = useServices();
   const identityComplete = useIdentityComplete();
   const updateMe = useUpdateMe();
   const logout = useLogout();
@@ -61,11 +54,26 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
   const [countdown, setCountdown] = useState(0);
   const [resending, setResending] = useState(false);
   const [takenAddress, setTakenAddress] = useState("");
-  // 나갔다: 그 뒤에 늦게 온 응답으로 이동하거나 router.back()을 다시 부르지 않는다
+  // 확인 다시 시작 (goNext가 실패했을 때)
+  const [pollRun, setPollRun] = useState(0);
+  // 나갔다: 그 뒤에 늦게 온 응답으로 이동하거나 서명 창을 열거나 router.back()을 다시 부르지 않는다
   const left = useRef(false);
   const deadline = useRef(0);
+  // KYC가 준 attestation id와 내 지갑 주소 (이 화면 안에서만)
+  const uid = useRef<string | null>(null);
+  const myAddress = useRef("");
+  const stepRef = useRef<Step>("intro");
+  stepRef.current = step;
   const backRef = useRef<() => Promise<void>>(async () => undefined);
   const { release } = useBackAction(() => void backRef.current(), !stacked);
+
+  // 화면이 지워지면(OS 뒤로, 쓸기 포함) 늦은 응답은 아무것도 하지 않는다
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
 
   const run = async (kind: Exclude<Busy, null>, work: () => Promise<void>): Promise<void> => {
     if (busy !== null) return;
@@ -73,19 +81,18 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
     try {
       await work();
     } catch {
-      // 서명 창을 못 엶, 서버 오류: 화면 그대로
+      // KYC 주소 없음, 서명 창을 못 엶, 서버 오류: 화면 그대로
     } finally {
-      setBusy(null);
+      if (!left.current) setBusy(null);
     }
   };
 
-  /** KYC 로그인: 서버가 준 문장을 파우치로 서명해 돌려준다 */
+  /** KYC 로그인: 문장 받기, 파우치 서명, 로그인. 내 지갑 주소는 우리 서버가 이미 아는 값을 쓴다. */
   const signIn = async (): Promise<void> => {
-    const { message } = await identityStart.mutateAsync();
+    const { address } = await api.call(API_ROUTES.walletGet);
     if (left.current) return;
-    const signature = await pouchi.signSiweMessage(message);
-    if (left.current) return;
-    await identitySignin.mutateAsync({ message, signature });
+    myAddress.current = address;
+    await kyc.login(address, (message) => (left.current ? Promise.reject(new Error("left")) : pouchi.signSiweMessage(message)));
   };
 
   const verifyNow = () =>
@@ -95,44 +102,43 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
       setStep("form");
     });
 
-  const startWait = (cooldownSec: number): void => {
+  const startWait = (cooldownSec: number | undefined): void => {
     deadline.current = Date.now() + WAIT_LIMIT_MS;
-    setCountdown(cooldownSec);
+    uid.current = null;
+    setCountdown(cooldownSec ?? DEFAULT_RESEND_SEC);
     setStep("wait");
   };
 
-  /** 요청을 보낸다. KYC 로그인을 잃었으면(signin) 서명부터 한 번 다시 하고 한 번만 다시 보낸다. */
-  const sendRequest = async (): Promise<IdentityRequestResponse | null> => {
-    const body = { name: values.name.trim(), phone: values.phone.replace(/\s/g, ""), birth: values.birth };
-    let result = await identityRequest.mutateAsync(body);
-    if (result.status === "signin") {
+  /** 요청을 보낸다. KYC 로그인을 잃었으면 서명부터 한 번 다시 하고 한 번만 다시 보낸다 (그래도 안 되면 던진다, 반복 없음). */
+  const sendRequest = async (): Promise<KycRequestOutcome | null> => {
+    const payload = { name: values.name.trim(), phone: hyphenPhone(values.phone), birthdate: values.birth };
+    let result: KycRequestOutcome;
+    try {
+      result = await kyc.request(payload);
+    } catch (e) {
+      if (!(e instanceof MarooKycError && e.kind === "unauthorized")) throw e;
       await signIn();
       if (left.current) return null;
-      result = await identityRequest.mutateAsync(body);
+      result = await kyc.request(payload);
     }
     return left.current ? null : result;
   };
 
+  const applyRequest = (result: KycRequestOutcome): void => {
+    if (result.kind === "sent") startWait(result.resendCooldownSec);
+    else {
+      setTakenAddress(result.address);
+      setStep("taken");
+    }
+  };
+
   const submit = () => {
-    const found = validate(values);
+    const found = validateForm(values, Date.now());
     setErrors(found);
     if (Object.keys(found).length > 0) return;
     return run("request", async () => {
-      try {
-        const result = await sendRequest();
-        if (result === null) return;
-        if (result.status === "sent") startWait(result.resendCooldownSec);
-        else if (result.status === "taken") {
-          setTakenAddress(result.address);
-          setStep("taken");
-        }
-      } catch (e) {
-        // 서버가 칸을 짚어 거절하면 그 칸에 보인다 (VerifyFormError)
-        if (e instanceof AppError && e.code === "VALIDATION" && e.field !== undefined && (FIELDS as readonly string[]).includes(e.field)) {
-          const field = e.field as keyof FormValues;
-          setErrors({ [field]: verifyForm.errors[field] });
-        }
-      }
+      const result = await sendRequest();
+      if (result !== null) applyRequest(result);
     });
   };
 
@@ -141,75 +147,102 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
     setResending(true);
     try {
       const result = await sendRequest();
-      if (result === null) return;
-      if (result.status === "sent") startWait(result.resendCooldownSec);
-      else if (result.status === "taken") {
-        setTakenAddress(result.address);
-        setStep("taken");
-      } else setStep("expired");
+      // 기다리는 사이 다른 화면으로 갔으면 아무것도 하지 않는다
+      if (result === null || stepRef.current !== "wait") return;
+      applyRequest(result);
     } catch {
       // 화면 그대로 (사람이 다시 누른다)
     } finally {
-      setResending(false);
+      if (!left.current) setResending(false);
     }
   };
 
+  /** 서버가 체인에서 인증됨을 확인했다: 다음 단계로. 이동이 실패하면 확인을 다시 시작한다. */
   const finish = async (): Promise<void> => {
+    if (left.current) return;
     if (stacked) {
-      if (!left.current) {
-        left.current = true;
-        router.back();
-      }
+      left.current = true;
+      router.back();
       return;
     }
     left.current = true;
-    await goNext({ beforeLeave: release });
+    try {
+      await goNext({ beforeLeave: release });
+    } catch {
+      left.current = false;
+      setPollRun((n) => n + 1);
+    }
   };
-
-  const onComplete = async (result: IdentityCompleteResponse): Promise<void> => {
-    if (result.status === "verified") await finish();
-    else if (result.status === "taken") {
-      setTakenAddress(result.address);
-      setStep("taken");
-    } else if (result.status === "expired") setStep("expired");
-  };
-  // 폴링 효과가 항상 최신 함수를 부른다
-  const onCompleteRef = useRef(onComplete);
-  onCompleteRef.current = onComplete;
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
   const completeRef = useRef(identityComplete.mutateAsync);
   completeRef.current = identityComplete.mutateAsync;
+  const kycRef = useRef(kyc);
+  kycRef.current = kyc;
 
-  // 대기 화면에서만 3초마다 확인. 화면을 떠나거나 단계가 바뀌면 멈춘다. 5분이 지나면 만료 화면.
+  // 대기 화면에서만 3초마다 확인. 화면을 떠나거나 단계가 바뀌면 멈춘다. 5분 안에 확인된 승인이 없으면 만료 화면.
   useEffect(() => {
     if (step !== "wait") return undefined;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const alive = (): boolean => !stopped && !left.current;
+    const next = (): void => {
+      timer = setTimeout(() => void tick(), POLL_MS);
+    };
+    /** KYC가 준 id를 서버에 넘겨 체인 판정을 받는다. 인증됨이 아니면 계속 기다린다. */
+    const confirm = async (attestationUid: string): Promise<boolean> => {
+      try {
+        const { identity } = await completeRef.current({ attestationUid });
+        return identity.verified;
+      } catch {
+        return false;
+      }
+    };
     const tick = async (): Promise<void> => {
-      if (stopped || left.current) return;
+      if (!alive()) return;
       if (Date.now() >= deadline.current) {
         setStep("expired");
         return;
       }
-      let result: IdentityCompleteResponse | null = null;
       try {
-        result = await completeRef.current();
-      } catch {
-        // 닿지 않음: 다음 확인에서 다시 본다 (읽기라 사용자가 보는 오류 없음)
+        if (uid.current === null) {
+          const outcome = await kycRef.current.verify();
+          if (!alive()) return;
+          if (outcome.kind === "expired") {
+            setStep("expired");
+            return;
+          }
+          if (outcome.kind === "taken" && outcome.address.toLowerCase() !== myAddress.current.toLowerCase()) {
+            setTakenAddress(outcome.address);
+            setStep("taken");
+            return;
+          }
+          if (outcome.kind === "verified") uid.current = outcome.attestationUid;
+        }
+        if (uid.current !== null) {
+          const ok = await confirm(uid.current);
+          if (!alive()) return;
+          if (ok) {
+            stopped = true;
+            await finishRef.current();
+            return;
+          }
+        }
+      } catch (e) {
+        // KYC 로그인을 잃었으면 더 확인할 것이 없다. 닿지 않음은 다음 확인에서 다시 본다.
+        if (alive() && e instanceof MarooKycError && (e.kind === "unauthorized" || e.kind === "unconfigured")) {
+          setStep("expired");
+          return;
+        }
       }
-      if (stopped || left.current) return;
-      if (result !== null && result.status !== "pending") {
-        stopped = true;
-        await onCompleteRef.current(result);
-        return;
-      }
-      timer = setTimeout(() => void tick(), POLL_MS);
+      if (alive()) next();
     };
-    timer = setTimeout(() => void tick(), POLL_MS);
+    next();
     return () => {
       stopped = true;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [step]);
+  }, [step, pollRun]);
 
   // 다시 보내기 대기 시간: 1초씩 줄어든다
   useEffect(() => {

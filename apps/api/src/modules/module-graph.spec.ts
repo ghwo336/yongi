@@ -59,8 +59,8 @@ describe("모듈 그래프 상수", () => {
     expect(findCycle({ a: ["b"], b: ["c"], c: ["a"] })).toEqual(["a", "b", "c", "a"]);
   });
 
-  it("바닥 모듈(의존 없음)은 identity, jobs, chain, pouchi 넷이다 (identity는 마루 KYC 서버를 부르고 체인을 읽지 않는다)", () => {
-    expect(MODULE_NAMES.filter((n) => MODULE_GRAPH[n].length === 0).sort()).toEqual(["chain", "identity", "jobs", "pouchi"]);
+  it("바닥 모듈(의존 없음)은 jobs, chain, pouchi 셋이다", () => {
+    expect(MODULE_NAMES.filter((n) => MODULE_GRAPH[n].length === 0).sort()).toEqual(["chain", "jobs", "pouchi"]);
   });
 });
 

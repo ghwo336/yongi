@@ -64,19 +64,8 @@ describe("계정 경로 요청과 응답", () => {
   });
 
   it("본인 인증, 구글 연결", () => {
-    const req = ACCOUNT_ROUTES.identityRequest.body;
-    expect(req.safeParse({ name: "홍길동", phone: "010-1234-5678", birth: "1996.03.21" }).success).toBe(true);
-    expect(req.safeParse({ name: "홍길동", phone: "01012345678", birth: "1996.03.21" }).success).toBe(true);
-    expect(req.safeParse({ name: "홍", phone: "010-1234-5678", birth: "1996.03.21" }).success).toBe(false);
-    expect(req.safeParse({ name: "홍길동", phone: "010-1234-567", birth: "1996.03.21" }).success).toBe(false);
-    expect(req.safeParse({ name: "홍길동", phone: "010-1234-5678", birth: "1996.02.31" }).success).toBe(false);
-    expect(req.safeParse({ name: "홍길동", phone: "010-1234-5678", birth: "1899.01.01" }).success).toBe(false);
-    expect(ACCOUNT_ROUTES.identitySignin.body.safeParse({ message: "m", signature: "0xab" }).success).toBe(true);
-    const complete = ACCOUNT_ROUTES.identityComplete.response.schema;
-    expect(complete.safeParse({ status: "pending" }).success).toBe(true);
-    expect(complete.safeParse({ status: "taken", address: "0xabc" }).success).toBe(true);
-    expect(complete.safeParse({ status: "taken" }).success).toBe(false);
-    expect(complete.safeParse({ status: "verified", identity: { verified: true, methodLabel: "카카오로 됨" } }).success).toBe(true);
+    expect(roundTrip(ACCOUNT_ROUTES.identityComplete.body, { result: { code: "abc" } })).toEqual({ result: { code: "abc" } });
+    expect(ACCOUNT_ROUTES.identityComplete.body.safeParse({ result: { n: 1 } }).success).toBe(false);
     const ex = { code: "c", codeVerifier: "v", redirectUri: "yongi://cb" };
     expect(roundTrip(ACCOUNT_ROUTES.connectionsGoogleExchange.body, ex)).toEqual(ex);
   });
@@ -84,11 +73,11 @@ describe("계정 경로 요청과 응답", () => {
 
 describe("계정 경로 목록 (api.md)", () => {
   const defs: RouteDef[] = Object.values(ACCOUNT_ROUTES);
-  it("스물한 경로", () => {
+  it("열아홉 경로", () => {
     expect(defs.map(routeKey).sort()).toEqual(
       [
         "api POST /auth/pouchi/session", "api POST /auth/logout", "api POST /me/delete/prepare", "api DELETE /me",
-        "api GET /me", "api PATCH /me", "api POST /identity/start", "api POST /identity/signin", "api POST /identity/request", "api POST /identity/complete",
+        "api GET /me", "api PATCH /me", "api POST /identity/start", "api POST /identity/complete",
         "api POST /agent/wake/prepare", "api POST /agent/wake/complete", "api GET /wallet", "api POST /wallet/faucet",
         "api GET /services", "api GET /connections", "api POST /connections/google/exchange", "api DELETE /connections/:id",
         "api POST /push/token", "api GET /notifications/settings", "api PATCH /notifications/settings",
