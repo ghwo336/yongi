@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { TESTNET } from "@yongi/shared";
 import {
@@ -13,6 +14,7 @@ import {
   isLoopbackUrl,
   parseCommonFlags,
   readHiddenLine,
+  readVisibleLine,
   SecretRedactor,
   redactingIo,
   resolveRpc,
@@ -285,5 +287,21 @@ describe("테스트넷만, yes 확인", () => {
     }
     await expect(confirmYes({ prompts: ask("no"), skipForLocalTest: true, localRpc: true })).resolves.toBeUndefined();
     await expect(confirmYes({ prompts: ask("yes"), skipForLocalTest: true, localRpc: false })).rejects.toThrow(/로컬/);
+  });
+});
+
+describe("보이는 한 줄 입력 (yes 확인)", () => {
+  it("한 줄을 받으면 그 글을 돌려준다 (close가 먼저 이겨 EOF로 거절되면 안 된다)", async () => {
+    const tty = Object.assign(new PassThrough(), { isTTY: true });
+    const p = readVisibleLine("yes? ", tty as unknown as NodeJS.ReadStream, fakeOutput().stream);
+    tty.write("yes\n");
+    await expect(p).resolves.toBe("yes");
+  });
+
+  it("줄 없이 입력이 끝나면 EOF로 거절한다", async () => {
+    const tty = Object.assign(new PassThrough(), { isTTY: true });
+    const p = readVisibleLine("yes? ", tty as unknown as NodeJS.ReadStream, fakeOutput().stream);
+    tty.end();
+    await expect(p).rejects.toThrow(/EOF/);
   });
 });

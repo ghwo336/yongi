@@ -201,8 +201,9 @@ export async function readVisibleLine(
   return await new Promise<string>((resolve, reject) => {
     const rl = createInterface({ input, terminal: false });
     rl.once("line", (line) => {
-      rl.close();
+      // resolve 먼저: rl.close()가 close 이벤트를 바로 내서 아래 reject가 먼저 이기면 안 된다
       resolve(line);
+      rl.close();
     });
     rl.once("close", () => reject(new GuardError("입력이 끝났다 (EOF). 아무것도 보내지 않았다")));
   });
