@@ -21,8 +21,14 @@ type Busy = "verify" | "request" | "defer" | "logout" | null;
 export const POLL_MS = 3000;
 /** 이 시간 안에 확인된 승인이 없으면 만료 화면으로 (Claude 제안: 5분) */
 export const WAIT_LIMIT_MS = 5 * 60_000;
+/** 서버가 체인 확인을 못 해 SERVICE_UNAVAILABLE을 줬을 때 같은 id로 다시 묻는 간격 (Claude 제안: 15초) */
+export const BACKOFF_POLL_MS = 15_000;
 /** KYC가 다시 보내기 대기 시간을 주지 않을 때 (Claude 제안) */
 export const DEFAULT_RESEND_SEC = 30;
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
+}
 
 /** KYC가 받는 전화번호 모양 010-0000-0000 */
 function hyphenPhone(phone: string): string {
@@ -124,9 +130,14 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
     return left.current ? null : result;
   };
 
+  const isMine = (address: string): boolean => address.toLowerCase() === myAddress.current.toLowerCase();
+
   const applyRequest = (result: KycRequestOutcome): void => {
     if (result.kind === "sent") startWait(result.resendCooldownSec);
-    else {
+    else if (isMine(result.address)) {
+      // 내 주소로 이미 인증된 상태: 대기로 가서 verify 폴링에서 attestation id를 기다린다
+      if (stepRef.current !== "wait") startWait(undefined);
+    } else {
       setTakenAddress(result.address);
       setStep("taken");
     }
@@ -186,16 +197,20 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const alive = (): boolean => !stopped && !left.current;
+    let delay = POLL_MS;
     const next = (): void => {
-      timer = setTimeout(() => void tick(), POLL_MS);
+      timer = setTimeout(() => void tick(), delay);
     };
     /** KYC가 준 id를 서버에 넘겨 체인 판정을 받는다. 인증됨이 아니면 계속 기다린다. */
-    const confirm = async (attestationUid: string): Promise<boolean> => {
+    const confirm = async (attestationUid: string): Promise<"yes" | "no" | "retry"> => {
       try {
         const { identity } = await completeRef.current({ attestationUid });
-        return identity.verified;
-      } catch {
-        return false;
+        delay = POLL_MS;
+        return identity.verified ? "yes" : "no";
+      } catch (e) {
+        // 서버가 체인을 못 읽는다: 같은 id로 계속 두드리지 않고 간격을 늘린다
+        if (isRecord(e) && e["code"] === "SERVICE_UNAVAILABLE") delay = BACKOFF_POLL_MS;
+        return "retry";
       }
     };
     const tick = async (): Promise<void> => {
@@ -212,7 +227,7 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
             setStep("expired");
             return;
           }
-          if (outcome.kind === "taken" && outcome.address.toLowerCase() !== myAddress.current.toLowerCase()) {
+          if (outcome.kind === "taken" && !isMine(outcome.address)) {
             setTakenAddress(outcome.address);
             setStep("taken");
             return;
@@ -222,8 +237,14 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
         if (uid.current !== null) {
           const ok = await confirm(uid.current);
           if (!alive()) return;
-          if (ok) {
+          if (ok === "no") {
+            // 서버가 체인에서 인증됨으로 보지 않았다: 더 기다려도 같다
+            setStep("expired");
+            return;
+          }
+          if (ok === "yes") {
             stopped = true;
+            void kycRef.current.clear().catch(() => undefined); // KYC 쿠키 정리 (best effort)
             await finishRef.current();
             return;
           }

@@ -5,7 +5,7 @@ import { createTestApp, renderWithApp } from "../../../testing/render";
 import { meReply } from "../../../testing/mock-api";
 import { emitRemove, pressAndroidBack, focus, mockRouter, resetRouter } from "../../../testing/router";
 import { useOnlineStore } from "../../net/use-online";
-import { POLL_MS, VerifyContainer, WAIT_LIMIT_MS } from "./VerifyContainer";
+import { BACKOFF_POLL_MS, POLL_MS, VerifyContainer, WAIT_LIMIT_MS } from "./VerifyContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
 
@@ -363,32 +363,66 @@ describe("대기 (VerifyWait)", () => {
     expect(app.mockApi.count(COMPLETE)).toBe(1);
   });
 
-  it("서버가 체인에서 아직 인증됨이 아니라고 하면 같은 id로 계속 물으며 기다린다 (KYC는 다시 부르지 않는다)", async () => {
+  it("서버가 체인에서 인증됨이 아니라고(verified:false) 하면 확인을 멈추고 만료 화면 (KYC도 서버도 더 부르지 않는다)", async () => {
     const app = setup();
     await toWait(app);
     app.mockApi.on(COMPLETE, { body: { identity: { verified: false } } });
     app.kyc.verify.mockResolvedValue({ kind: "verified", attestationUid: UID });
     await tick(POLL_MS);
-    await tick(POLL_MS);
+    expect(screen.getByText("인증 요청이 만료됐어요")).toBeTruthy();
+    await tick(POLL_MS * 5);
     expect(app.kyc.verify).toHaveBeenCalledTimes(1);
-    expect(app.mockApi.count(COMPLETE)).toBe(2);
+    expect(app.mockApi.count(COMPLETE)).toBe(1);
     expect(mockRouter.push).not.toHaveBeenCalled();
-    app.mockApi.on(COMPLETE, { body: { identity: { verified: true } } });
-    await tick(POLL_MS);
-    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/pick"));
   });
 
-  it("끝내 인증됨이 안 되면 5분 뒤 만료 화면 (모르는 응답을 인증됨으로 보지 않는다)", async () => {
+  it("서버가 SERVICE_UNAVAILABLE이면 같은 id로 계속 부르지 않고 간격을 늘린다 (3초 에서 15초), 되살아나면 넘어간다", async () => {
     const app = setup();
     await toWait(app);
-    app.mockApi.on(COMPLETE, { body: { identity: { verified: false } } });
+    app.mockApi.on(COMPLETE, { status: 503, body: { error: { code: "SERVICE_UNAVAILABLE", message: "x" } } });
     app.kyc.verify.mockResolvedValue({ kind: "verified", attestationUid: UID });
-    await tick(WAIT_LIMIT_MS + POLL_MS);
+    await tick(POLL_MS);
+    expect(app.mockApi.count(COMPLETE)).toBe(1);
+    await tick(POLL_MS * 4);
+    expect(app.mockApi.count(COMPLETE)).toBe(1);
+    expect(screen.getByText("휴대폰에서 승인해 주세요")).toBeTruthy();
+    app.mockApi.on(COMPLETE, { body: { identity: { verified: true } } });
+    await tick(BACKOFF_POLL_MS);
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/pick"));
+    expect(app.kyc.verify).toHaveBeenCalledTimes(1);
+  });
+
+  it("끝내 인증됨이 안 되면 5분 뒤 만료 화면 (서버가 계속 못 답해도)", async () => {
+    const app = setup();
+    await toWait(app);
+    app.mockApi.on(COMPLETE, { status: 503, body: { error: { code: "SERVICE_UNAVAILABLE", message: "x" } } });
+    app.kyc.verify.mockResolvedValue({ kind: "verified", attestationUid: UID });
+    await tick(WAIT_LIMIT_MS + BACKOFF_POLL_MS);
     expect(screen.getByText("인증 요청이 만료됐어요")).toBeTruthy();
     const count = app.mockApi.count(COMPLETE);
-    await tick(POLL_MS * 5);
+    await tick(BACKOFF_POLL_MS * 3);
     expect(app.mockApi.count(COMPLETE)).toBe(count);
-    expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+
+  it("인증됨이 되면 KYC 쿠키를 정리한다 (실패해도 넘어간다)", async () => {
+    const app = setup();
+    await toWait(app);
+    app.kyc.clear.mockRejectedValueOnce(new Error("x"));
+    app.kyc.verify.mockResolvedValue({ kind: "verified", attestationUid: UID });
+    await tick(POLL_MS);
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/pick"));
+    expect(app.kyc.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it("요청 응답이 내 지갑으로 이미 인증이면 taken이 아니라 대기로 가서 확인에서 id를 기다린다", async () => {
+    const app = setup();
+    app.kyc.request.mockResolvedValueOnce({ kind: "taken", address: WALLET.toUpperCase().replace("0X", "0x") });
+    await toWait(app);
+    expect(screen.queryByText("이미 인증한 사람이에요")).toBeNull();
+    app.kyc.verify.mockResolvedValue({ kind: "verified", attestationUid: UID });
+    await tick(POLL_MS);
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/pick"));
+    expect(app.mockApi.requests.find((r) => r.key === COMPLETE)?.body).toEqual({ result: { attestationUid: UID } });
   });
 
   it("5분 동안 KYC가 계속 pending이면 만료 화면, 확인은 멈춘다", async () => {

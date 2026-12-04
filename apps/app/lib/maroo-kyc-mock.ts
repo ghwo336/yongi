@@ -17,5 +17,8 @@ export function createMockMarooKyc(): MarooKycClient {
     async verify(): Promise<KycVerifyOutcome> {
       return { kind: "verified", attestationUid: MOCK_ATTESTATION_UID };
     },
+    async clear(): Promise<void> {
+      return undefined;
+    },
   };
 }

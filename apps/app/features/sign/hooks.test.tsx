@@ -125,6 +125,17 @@ describe("계정 지우기", () => {
     expect(seen[1]?.key).toBe(seen[0]?.key);
   });
 
+  it("DELETE /me가 끝나면 KYC 쿠키를 정리하고 (실패해도 계속) 세션을 지운다", async () => {
+    const app = createTestApp();
+    app.mockApi.on("DELETE /api/me", { status: 204 });
+    app.kyc.clear.mockRejectedValueOnce(new Error("x"));
+    await app.session.set("tok");
+    const result = await hook(app, useDeleteAccount);
+    await result.current({});
+    expect(app.kyc.clear).toHaveBeenCalledTimes(1);
+    expect(await app.session.get()).toBeNull();
+  });
+
   it("DELETE /me: 응답을 못 받고 다시 물었더니 세션 거절이면 지워졌다고 단정하지 않는다 (오류로 던지고 세션은 건드리지 않는다)", async () => {
     const app = createTestApp();
     const seen: Seen[] = [];

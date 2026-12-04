@@ -24,6 +24,8 @@ export type MarooKycClient = {
   login(address: string, sign: (message: string) => Promise<string>): Promise<void>;
   request(payload: KycPayload): Promise<KycRequestOutcome>;
   verify(): Promise<KycVerifyOutcome>;
+  /** KYC 로그인(쿠키) 정리. best effort: 실패해도 던지지 않는다. 로그아웃, 계정 삭제, 인증 완료 때 부른다. */
+  clear(): Promise<void>;
 };
 
 /** unconfigured: 주소가 없다 (닫힌 쪽). unauthorized: KYC 로그인이 없거나 지났다. rejected: KYC가 받아 주지 않았다. unavailable: 닿지 않음, 5xx. */
@@ -104,6 +106,15 @@ export function createMarooKyc(baseUrl: string | undefined, doFetch: FetchLike =
       if (res.status === 401) throw new MarooKycError("unauthorized", "KYC 로그인이 없다");
       if (res.status >= 500 || res.status === 429) throw new MarooKycError("unavailable", "KYC 서버가 지금 답하지 못한다");
       return { kind: "pending" };
+    },
+
+    async clear() {
+      if (base === "") return;
+      try {
+        await call("/auth/logout", {});
+      } catch {
+        // 못 지워도 흐름은 계속
+      }
     },
   };
 }

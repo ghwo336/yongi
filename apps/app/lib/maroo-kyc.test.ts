@@ -85,6 +85,20 @@ describe("마루 KYC 클라이언트 (fetch 가짜, 실제 서버를 부르지 �
   });
 });
 
+describe("clear (쿠키 정리, best effort)", () => {
+  it("POST /api/v1/auth/logout을 쿠키와 함께 부른다", async () => {
+    const { kyc, calls } = make({ status: 200 });
+    await kyc.clear();
+    expect(calls.map((c) => c.url)).toEqual(["https://kyc.example/api/v1/auth/logout"]);
+    expect(calls[0]?.init.credentials).toBe("include");
+  });
+  it("실패, 끊김, 주소 없음이어도 던지지 않는다 (주소가 없으면 부르지도 않는다)", async () => {
+    await expect(make({ status: 500 }).kyc.clear()).resolves.toBeUndefined();
+    await expect(make(new Error("x")).kyc.clear()).resolves.toBeUndefined();
+    await expect(createMarooKyc(undefined).clear()).resolves.toBeUndefined();
+  });
+});
+
 describe("목 KYC (개발 목 모드, 시험)", () => {
   it("로그인에서 서명을 받고, 요청은 받고, 확인은 가짜 id를 준다", async () => {
     const kyc = createMockMarooKyc();
