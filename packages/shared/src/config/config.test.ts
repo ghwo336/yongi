@@ -86,8 +86,10 @@ describe("배포 파일", () => {
     expect("peerPay" in d.contracts).toBe(false);
   });
 
-  it("1a에는 배포가 없다", () => {
-    expect(findDeployment(TESTNET.chainId, "testnet")).toBeUndefined();
+  it("테스트넷 배포 파일을 읽는다 (2026-12-04 배포)", () => {
+    const d = findDeployment(TESTNET.chainId, "testnet");
+    expect(d?.contracts.errandRouter).toBe("0x625C15FD97DeED97d4fe137b04b8bEEE213670Fb");
+    expect(d?.contracts.marketEscrow).toBe("0x6CFbb4ff1c21296265A625b71C30C578B06Dd72d");
   });
 });
 

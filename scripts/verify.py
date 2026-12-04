@@ -208,6 +208,9 @@ SECRET_LINE_PATTERNS = [
 # 64자리 16진수는 개인 키일 수 있다. 시험 파일의 해시 상수는 건너뛴다.
 HEX64 = re.compile(r"(?<![0-9a-fA-F])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])")
 TEST_PATH = re.compile(r"(\.test\.|\.spec\.|(^|/)(test|tests|__tests__|fixtures)/)")
+# 배포 결과 파일의 정책 해시(공개값). JSON은 주석을 못 달아 verify-allow 대신 이 줄 모양만 건너뛴다.
+DEPLOYMENT_JSON = re.compile(r"^packages/shared/src/config/deployments/[0-9]+\.[a-z]+\.json$")
+POLICY_HASH_LINE = re.compile(r'^\s*"policyHash"\s*:\s*"0x[0-9a-fA-F]{64}"\s*,?\s*$')
 PUBLIC_ENV_SECRET = re.compile(r"EXPO_PUBLIC_[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PRIVATE|PASSWORD)")
 ENV_ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 
@@ -252,6 +255,8 @@ def rule_r5(root: Path) -> List[Violation]:
                     found.append(("R5", rel, i + 1, message))
                     hit = True
                     break
+            if DEPLOYMENT_JSON.match(rel) and POLICY_HASH_LINE.match(line):
+                continue
             if not hit and HEX64.search(line) and (example or not TEST_PATH.search(rel)):
                 found.append(("R5", rel, i + 1, "64자리 16진수 (개인 키 가능성). 시험 상수면 verify-allow: R5 사유"))
     return found

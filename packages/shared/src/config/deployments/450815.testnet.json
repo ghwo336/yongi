@@ -1,0 +1,16 @@
+{
+  "chainId": 450815,
+  "profile": "testnet",
+  "contracts": {
+    "errandRouterImpl": "0x619b9eaB6D6FFFfB3d9f6A1016E6c9273Cff3c6a",
+    "errandRouter": "0x625C15FD97DeED97d4fe137b04b8bEEE213670Fb",
+    "marketEscrow": "0x6CFbb4ff1c21296265A625b71C30C578B06Dd72d"
+  },
+  "blocks": {
+    "errandRouterImpl": 24962939,
+    "errandRouter": 24962942,
+    "policies": 24962944,
+    "marketEscrow": 24962951
+  },
+  "policyHash": "0xdd317123a3736efe25e908d98a42efffe64447dc3b9677071cae873c270ec30c"
+}

@@ -223,6 +223,17 @@ class R10Test(unittest.TestCase):
 
 
 class R5Test(unittest.TestCase):
+    def test_policy_hash_in_deployment_json_passes_but_other_hex_fails(self) -> None:
+        h = "0x" + "dd" * 32
+        root = make_repo(
+            {
+                "packages/shared/src/config/deployments/450815.testnet.json": '{\n  "policyHash": "' + h + '"\n}\n',
+                "packages/shared/src/config/deployments/1.testnet.json": '{\n  "key": "' + h + '"\n}\n',
+            }
+        )
+        found = verify.rule_r5(root)
+        self.assertEqual([v[1] for v in found], ["packages/shared/src/config/deployments/1.testnet.json"])
+
     def test_empty_example_passes(self) -> None:
         root = make_repo({"apps/api/.env.example": "# [필수] 주석\nDATABASE_URL=\nWORKER= # 선택\n"})
         stage(root, "apps/api/.env.example")
