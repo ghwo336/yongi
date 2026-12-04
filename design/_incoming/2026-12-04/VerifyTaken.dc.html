@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>이미 인증한 사람</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1E2320}
+button{font-family:inherit;cursor:pointer}
+input::placeholder{color:#A3A9B0}
+@keyframes yd{0%,100%{opacity:.25}50%{opacity:1}}.yd{animation:yd 1.2s ease-in-out infinite}@media (prefers-reduced-motion:reduce){.yd{animation:none;opacity:.6}}
+
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #FFFFFF; font-family: 'IBM Plex Sans KR', sans-serif; color: #1E2320; display: flex; flex-direction: column; position: relative; overflow: hidden"><header style="padding: 52px 8px 0; display: flex; align-items: center; gap: 4px; min-height: 44px"><a href="VerifyForm.dc.html" aria-label="뒤로" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1E2320" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5 8 12l7 7"></path></svg></a><span style="font-size: 17px; font-weight: 600"></span></header><div style="flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 0 32px; text-align: center"><span style="width: 72px; height: 72px; border-radius: 36px; background: #F2F3F5; display: flex; align-items: center; justify-content: center"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#5D6660" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5"></path><path d="M12 7.6v.1"></path></svg></span><div style="display: flex; flex-direction: column; gap: 10px"><h1 style="margin: 0; font-size: 22px; line-height: 30px; font-weight: 700">이미 인증한 사람이에요</h1><p style="margin: 0; font-size: 15px; line-height: 23px; color: #5D6660">이 정보로는 다른 지갑에서 이미 인증했어요. 그 지갑으로 로그인하면 심부름에 돈을 쓸 수 있어요.</p></div><div style="width: 100%; background: #F2F3F5; border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 3px; align-items: flex-start"><span style="font-size: 12px; font-weight: 600; color: #5D6660">이미 인증한 지갑</span><span style="font-size: 15px; font-weight: 600; color: #1E2320; font-feature-settings: 'tnum'">0x9F3c…A17b</span></div></div><div style="padding: 12px 20px 40px; display: flex; flex-direction: column; gap: 4px"><a href="Login.dc.html" style="text-decoration: none; height: 52px; border-radius: 26px; background: #1E2320; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600">그 지갑으로 로그인</a><a href="VerifyForm.dc.html" style="text-decoration: none; height: 44px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #5D6660">뒤로</a></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

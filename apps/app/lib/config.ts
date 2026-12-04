@@ -9,6 +9,8 @@ export type AppConfig = {
   pouchiMock: boolean;
   /** 구글 설치형(iOS) OAuth 클라이언트 ID (공개값, [선택]). 없으면 구글 연결은 실패 길로 간다. */
   googleIosClientId?: string;
+  /** 마루 KYC 서버 주소 (공개값, [선택]). 비면 본인 인증은 진행하지 않는다 (닫힌 쪽, Y-29). */
+  marooKycUrl?: string;
 };
 
 const NAMES = [
@@ -19,8 +21,9 @@ const NAMES = [
 ] as const;
 const MOCK_NAME = "EXPO_PUBLIC_POUCHI_MOCK";
 const GOOGLE_IOS_NAME = "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID";
+const KYC_NAME = "EXPO_PUBLIC_MAROO_KYC_URL";
 export type AppEnvName = (typeof NAMES)[number];
-export type AppEnv = Partial<Record<AppEnvName | typeof MOCK_NAME | typeof GOOGLE_IOS_NAME, string | undefined>>;
+export type AppEnv = Partial<Record<AppEnvName | typeof MOCK_NAME | typeof GOOGLE_IOS_NAME | typeof KYC_NAME, string | undefined>>;
 
 export class ConfigError extends Error {
   readonly missing: AppEnvName[];
@@ -46,8 +49,10 @@ export function readAppConfig(env: AppEnv, dev: boolean = __DEV__): AppConfig {
   const wantsMock = env[MOCK_NAME] === "1";
   if (wantsMock && !dev) throw new MockModeRefusedError();
   const googleIosClientId = env[GOOGLE_IOS_NAME]?.trim();
+  const marooKycUrl = env[KYC_NAME]?.trim().replace(/\/+$/, "");
   return {
     pouchiMock: wantsMock,
+    ...(marooKycUrl === undefined || marooKycUrl === "" ? {} : { marooKycUrl }),
     ...(googleIosClientId === undefined || googleIosClientId === "" ? {} : { googleIosClientId }),
     apiUrl: (env.EXPO_PUBLIC_API_URL ?? "").replace(/\/+$/, ""),
     pouchi: {
@@ -67,5 +72,6 @@ export function readAppConfigFromBundle(): AppConfig {
     EXPO_PUBLIC_POUCHI_RETURN_URL: process.env.EXPO_PUBLIC_POUCHI_RETURN_URL,
     EXPO_PUBLIC_POUCHI_MOCK: process.env.EXPO_PUBLIC_POUCHI_MOCK,
     EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
+    EXPO_PUBLIC_MAROO_KYC_URL: process.env.EXPO_PUBLIC_MAROO_KYC_URL,
   });
 }

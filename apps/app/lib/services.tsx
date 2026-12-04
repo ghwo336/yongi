@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import type { ApiClient } from "./api";
 import type { ClipboardAdapter, HapticsAdapter, LinksAdapter } from "./device";
 import type { GoogleAuthAdapter } from "./google-auth";
-import type { IdentityAdapter } from "./identity";
+import type { MarooKycClient } from "./maroo-kyc";
 import type { PhotosAdapter } from "./photos";
 import type { PouchiAdapter } from "./pouchi";
 import type { PushAdapter } from "./push";
@@ -18,7 +18,8 @@ export type AppServices = {
   sse: SseTransport;
   pouchi: PouchiAdapter;
   push: PushAdapter;
-  identity: IdentityAdapter;
+  /** 마루 KYC 서버 직접 호출 (Y-29). 주소가 없으면 모든 호출이 unconfigured로 던진다. */
+  kyc: MarooKycClient;
   google: GoogleAuthAdapter;
   haptics: HapticsAdapter;
   clipboard: ClipboardAdapter;

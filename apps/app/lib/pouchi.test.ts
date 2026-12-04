@@ -11,6 +11,8 @@ describe("pouchi 어댑터", () => {
     expect(mock.calls.configure[0]).toEqual({ apiUrl: "https://pouchi.example", tenantId: "t", returnUrl: "https://app.example/return", chainId: getChainConfig().chainId });
     await expect(pouchi.login()).resolves.toMatchObject({ kind: "session_handle" });
     await expect(pouchi.openSignRequest({ requestId: "r", title: "t" })).resolves.toEqual({ status: "cancelled" });
+    await expect(pouchi.signSiweMessage("m")).resolves.toMatch(/^0x/);
+    expect(mock.calls.signSiweMessage).toEqual(["m"]);
     await pouchi.logout();
     expect(mock.calls.logout).toBe(1);
   });

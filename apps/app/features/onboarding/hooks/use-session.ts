@@ -21,7 +21,7 @@ export function useLogin() {
  * (서버 세션은 스스로 만료된다). 오류는 던지지 않는다.
  */
 export function useLogout() {
-  const { api, session, pouchi } = useServices();
+  const { api, session, pouchi, kyc } = useServices();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () => {
@@ -35,6 +35,7 @@ export function useLogout() {
       } catch {
         // 파우치 쪽이 이미 로그아웃이면 그대로 진행
       }
+      void kyc.clear().catch(() => undefined); // KYC 쿠키 정리 (best effort, 기다리지 않는다)
       await session.clear();
       queryClient.clear();
       resetSendMessageState();

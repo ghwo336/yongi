@@ -104,6 +104,15 @@ describe("나 탭 (Me, MeNew)", () => {
     await fireEvent.press(screen.getByRole("button", { name: /로그아웃/ }));
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/start"));
     expect(app.mockApi.count("POST /api/auth/logout")).toBe(1);
+    expect(app.kyc.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it("로그아웃: KYC 쿠키 정리가 실패해도 Start로 간다", async () => {
+    const { app } = await renderMe({ "POST /api/auth/logout": { status: 204 } });
+    app.kyc.clear.mockRejectedValueOnce(new Error("x"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /로그아웃/ })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: /로그아웃/ }));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/start"));
   });
 
   it("읽기 실패는 불러오지 못했어요", async () => {

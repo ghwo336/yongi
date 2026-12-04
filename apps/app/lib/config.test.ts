@@ -22,6 +22,12 @@ describe("앱 설정", () => {
     expect(readAppConfig({ ...FULL, EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: " 1-a.apps.googleusercontent.com " }, true).googleIosClientId).toBe("1-a.apps.googleusercontent.com");
   });
 
+  it("마루 KYC 주소는 [선택]: 없으면 빈 채로, 있으면 공백과 끝 슬래시를 뗀다", () => {
+    expect(readAppConfig(FULL, true)).not.toHaveProperty("marooKycUrl");
+    expect(readAppConfig({ ...FULL, EXPO_PUBLIC_MAROO_KYC_URL: " " }, true)).not.toHaveProperty("marooKycUrl");
+    expect(readAppConfig({ ...FULL, EXPO_PUBLIC_MAROO_KYC_URL: " https://kyc.example/ " }, true).marooKycUrl).toBe("https://kyc.example");
+  });
+
   it("비면 비어 있는 이름을 말하고 멈춘다", () => {
     const attempt = () => readAppConfig({ ...FULL, EXPO_PUBLIC_POUCHI_TENANT_ID: "", EXPO_PUBLIC_API_URL: undefined });
     expect(attempt).toThrow(ConfigError);

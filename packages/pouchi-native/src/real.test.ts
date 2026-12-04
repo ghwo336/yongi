@@ -282,6 +282,13 @@ describe("기본 구현 선택", () => {
     await expect(fresh?.login()).rejects.toMatchObject({ code: "NATIVE_MODULE_MISSING" });
   });
 
+  it("실제 구현은 문장 서명을 지원하지 않는다 (UNSUPPORTED, 창을 열지 않는다)", async () => {
+    const native = fakeNative();
+    const pouchi = createNativePouchi({ load: () => native, fetchImpl: keysOk, platform: IOS17 });
+    pouchi.configure(CONFIG);
+    await expect(pouchi.signSiweMessage("m")).rejects.toMatchObject({ code: "UNSUPPORTED" });
+  });
+
   it("목은 setPouchiNative로만 들어온다", async () => {
     const mock = createMockPouchi({ sign: ["rejected"] });
     setPouchiNative(mock);

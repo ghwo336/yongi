@@ -57,15 +57,16 @@ export function useDeleteAccountPrepare() {
  * 계정이 지워졌다면 다시 로그인할 때 알게 된다.
  */
 export function useDeleteAccount() {
-  const { api, session } = useServices();
+  const { api, session, kyc } = useServices();
   const queryClient = useQueryClient();
   return useCallback(
     async (result: SignResult) => {
       await runKeyed("delete-account:" + JSON.stringify(result), (key) => api.call(API_ROUTES.meDelete, { body: { result }, idempotencyKey: key }));
+      void kyc.clear().catch(() => undefined); // KYC 쿠키 정리 (best effort, 기다리지 않는다)
       await session.clear();
       queryClient.clear();
       resetSendMessageState();
     },
-    [api, session, queryClient],
+    [api, session, kyc, queryClient],
   );
 }

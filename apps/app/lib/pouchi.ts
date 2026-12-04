@@ -7,12 +7,15 @@ import type { AppConfig } from "./config";
 export type PouchiAdapter = {
   login(): Promise<PouchiLoginResult>;
   openSignRequest(input: SignRequestInput): Promise<SignRequestResult>;
+  /** SIWE 같은 문장 서명. 지금 실제 브리지는 지원하지 않아 UNSUPPORTED로 던진다. */
+  signSiweMessage(message: string): Promise<string>;
   logout(): Promise<void>;
 };
 
 export const pouchi: PouchiAdapter = {
   login: () => native.login(),
   openSignRequest: (input) => native.openSignRequest(input),
+  signSiweMessage: (message) => native.signSiweMessage(message),
   logout: () => native.logout(),
 };
 
