@@ -27,6 +27,8 @@ export type AppConfig = {
   /** 목 가게 정산 EOA 키 (테스트넷 전용). 없으면 목 환불을 거절한다. */
   mockShopKeys?: Record<string, string>;
   adminApiKey?: string;
+  /** 마루 KYC 서버 주소 (비밀 아님). 없으면 본인 인증은 목 구현이다. */
+  marooKycUrl?: string;
   /**
    * 구글 OAuth 클라이언트 (클라이언트 ID와 토큰 키가 있을 때만 있다). 없으면 구글 연결은 설정 없음으로 거절한다.
    * 설치형(iOS) 클라이언트는 시크릿이 없다: `clientSecret`은 있을 때만 토큰 교환에 보낸다. 시크릿은 서버에만 둔다.
@@ -93,6 +95,7 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     bridge: { sharedSecret: e.BRIDGE_SHARED_SECRET, url: e.CALL_BRIDGE_URL },
     ...(e.MOCK_SHOP_KEYS === undefined ? {} : { mockShopKeys: MockShopKeysSchema.parse(JSON.parse(e.MOCK_SHOP_KEYS)) as Record<string, string> }),
     adminApiKey: e.ADMIN_API_KEY,
+    ...(e.MAROO_KYC_URL === undefined ? {} : { marooKycUrl: e.MAROO_KYC_URL }),
     ...(e.GOOGLE_OAUTH_CLIENT_ID === undefined || e.CONNECTION_TOKEN_KEY === undefined
       ? {}
       : {

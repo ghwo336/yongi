@@ -74,6 +74,8 @@ const shape = {
     EXPO_ACCESS_TOKEN: blank,
     ADMIN_API_KEY: blank,
     CALL_BRIDGE_URL: blank,
+    /** [선택] 마루 KYC 서버 주소. 비면 목 구현. */
+    MAROO_KYC_URL: blank,
     PHOTO_STORE_ENDPOINT: blank,
     PHOTO_STORE_BUCKET: blank,
     PHOTO_STORE_ACCESS_KEY: blank,

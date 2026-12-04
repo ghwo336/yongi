@@ -1,6 +1,6 @@
 import { Controller, Inject } from "@nestjs/common";
 import { API_ROUTES } from "@yongi/shared";
-import type { IdentityView } from "@yongi/shared";
+import type { IdentityCompleteResponse, IdentityRequestBody, IdentityRequestResponse, IdentitySigninBody, IdentityStartResponse } from "@yongi/shared";
 import { Api, RouteBody } from "../../common/api.decorator";
 import { CurrentUser } from "../../common/guards/auth-user";
 import type { AuthUser } from "../../common/guards/auth-user";
@@ -11,15 +11,22 @@ export class IdentityController {
   constructor(@Inject(IdentityService) private readonly identity: IdentityService) {}
 
   @Api(API_ROUTES.identityStart)
-  start(): { url: string } {
-    return this.identity.start();
+  start(@CurrentUser() user: AuthUser): Promise<IdentityStartResponse> {
+    return this.identity.start(user.walletAddress);
+  }
+
+  @Api(API_ROUTES.identitySignin)
+  async signin(@CurrentUser() user: AuthUser, @RouteBody(API_ROUTES.identitySignin) body: IdentitySigninBody): Promise<void> {
+    await this.identity.signin(user.userId, user.walletAddress, body.message, body.signature);
+  }
+
+  @Api(API_ROUTES.identityRequest)
+  request(@CurrentUser() user: AuthUser, @RouteBody(API_ROUTES.identityRequest) body: IdentityRequestBody): Promise<IdentityRequestResponse> {
+    return this.identity.request(user.userId, body);
   }
 
   @Api(API_ROUTES.identityComplete)
-  async complete(
-    @CurrentUser() user: AuthUser,
-    @RouteBody(API_ROUTES.identityComplete) body: { result: Record<string, string> },
-  ): Promise<{ identity: IdentityView }> {
-    return { identity: await this.identity.complete(user.userId, user.walletAddress, body.result) };
+  complete(@CurrentUser() user: AuthUser): Promise<IdentityCompleteResponse> {
+    return this.identity.complete(user.userId);
   }
 }
