@@ -14,6 +14,7 @@ export const unavailablePouchi: PouchiNative = {
   configure: () => undefined,
   login: () => Promise.reject(new PouchiError("NOT_IMPLEMENTED", "파우치 네이티브 구현이 아직 없다 (1b)")),
   openSignRequest: () => Promise.reject(new PouchiError("NOT_IMPLEMENTED", "파우치 네이티브 구현이 아직 없다 (1b)")),
+  signMessage: () => Promise.reject(new PouchiError("NOT_IMPLEMENTED", "파우치 네이티브 구현이 아직 없다 (1b)")),
   logout: () => Promise.reject(new PouchiError("NOT_IMPLEMENTED", "파우치 네이티브 구현이 아직 없다 (1b)")),
 };
 
@@ -33,6 +34,10 @@ export function login(): Promise<PouchiLoginResult> {
 
 export function openSignRequest(input: SignRequestInput): Promise<SignRequestResult> {
   return impl.openSignRequest(input);
+}
+
+export function signMessage(message: string): Promise<string> {
+  return impl.signMessage(message);
 }
 
 export function logout(): Promise<void> {

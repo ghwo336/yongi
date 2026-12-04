@@ -16,12 +16,16 @@ export type PouchiNative = {
   configure(config: PouchiConfig): void;
   login(): Promise<PouchiLoginResult>;
   openSignRequest(input: SignRequestInput): Promise<SignRequestResult>;
+  /** 문장 서명 (SIWE 같은 로그인 문장). 서명 값(0x 16진수)을 돌려준다. 파우치 브리지에 아직 없으면 UNSUPPORTED로 던진다. */
+  signMessage(message: string): Promise<string>;
   logout(): Promise<void>;
 };
 
 export type PouchiErrorCode =
   | "NOT_CONFIGURED"
   | "NOT_IMPLEMENTED"
+  /** 이 구현(네이티브 브리지)이 그 일을 지원하지 않는다 (지금: 문장 서명). 사용자가 다시 눌러도 같다. */
+  | "UNSUPPORTED"
   | "BUSY"
   | "LOGIN_CANCELLED"
   /** 이 빌드에 네이티브 모듈이 없다 (Expo Go, 모듈을 넣기 전 개발 빌드). 개발 빌드를 다시 만든다. */

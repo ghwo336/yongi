@@ -133,6 +133,11 @@ export function createNativePouchi(deps: RealPouchiDeps = {}): PouchiNative {
       });
     },
 
+    async signMessage(_message: string): Promise<string> {
+      // 지금 iOS, Android 브리지에는 문장 서명이 없다 (pouchi.md 2b: 서명은 owner-call 요청뿐). 네이티브 코드를 지어내지 않는다.
+      throw new PouchiError("UNSUPPORTED", "파우치 네이티브 브리지에 문장 서명이 아직 없다");
+    },
+
     async logout(): Promise<void> {
       // 파우치 브리지에는 로그아웃 함수가 없다 (미확인: 금고 쪽 세션). 우리 세션 폐기는 서버가 하고, 여기서는 열린 창만 닫는다.
       if (busySince !== undefined) cancelRequested = true;
