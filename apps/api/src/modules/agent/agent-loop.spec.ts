@@ -1,6 +1,6 @@
 import { Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import { ConfirmCardSchema, formatWon, wonToAokrw } from "@yongi/shared";
+import { ConfirmCardSchema, formatWon, kstDayStartMs, kstParts, wonToAokrw } from "@yongi/shared";
 import type { ConfirmCard } from "@yongi/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testConfig } from "../../../test/config";
@@ -379,16 +379,38 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(textOf(events)).toBe("브리핑이에용");
     });
 
+    /** 오늘(한국)에서 n일 뒤 날짜 글과 그 날 0시(ms). 시계가 실제 시각이라 날짜를 상대로 계산한다. */
+    const kstDay = (plusDays: number): { text: string; ms: number } => {
+      const ms = kstDayStartMs(clock.nowMs()) + plusDays * 24 * 3600_000;
+      const p = kstParts(ms);
+      return { text: p.year + "-" + String(p.month).padStart(2, "0") + "-" + String(p.day).padStart(2, "0"), ms };
+    };
+
     it("기간: 날짜를 주면 그 한국 날짜 하루(끝 날짜 포함), 7일을 넘기면 7일로 줄인다", async () => {
       await connect();
       stubGoogle(200, { items: [] });
-      const empty = JSON.parse((await ask({ fromDate: "2026-12-11", toDate: "2026-12-11" })).result) as { status: string; count: number; from: string; to: string; message: string };
-      expect(empty).toMatchObject({ status: "ok", count: 0, from: "2026-12-11 (금) 00:00", to: "2026-12-11 (금) 23:59", message: expect.any(String) });
+      const d = kstDay(3);
+      const empty = JSON.parse((await ask({ fromDate: d.text, toDate: d.text })).result) as { status: string; count: number; message: string };
+      expect(empty).toMatchObject({ status: "ok", count: 0, message: expect.any(String) });
       const url = new URL(fetches[0] ?? "");
-      expect(url.searchParams.get("timeMin")).toBe("2026-12-10T15:00:00.000Z");
-      expect(url.searchParams.get("timeMax")).toBe("2026-12-11T15:00:00.000Z");
-      await ask({ fromDate: "2026-12-11", toDate: "2027-02-01" });
-      expect(new URL(fetches[1] ?? "").searchParams.get("timeMax")).toBe("2026-12-17T15:00:00.000Z");
+      expect(url.searchParams.get("timeMin")).toBe(new Date(d.ms).toISOString());
+      expect(url.searchParams.get("timeMax")).toBe(new Date(d.ms + 24 * 3600_000).toISOString());
+      await ask({ fromDate: d.text, toDate: kstDay(60).text });
+      expect(new URL(fetches[1] ?? "").searchParams.get("timeMax")).toBe(new Date(d.ms + 7 * 24 * 3600_000).toISOString());
+    });
+
+    it("시작 날짜: 지난 날짜는 오늘로 당기고, 오늘부터 7일보다 먼 날짜는 VALIDATION (구글을 부르지 않는다)", async () => {
+      await connect();
+      stubGoogle(200, { items: [] });
+      await ask({ fromDate: kstDay(-30).text, toDate: kstDay(1).text });
+      const url = new URL(fetches[0] ?? "");
+      expect(url.searchParams.get("timeMin")).toBe(new Date(kstDay(0).ms).toISOString());
+      expect(url.searchParams.get("timeMax")).toBe(new Date(kstDay(2).ms).toISOString());
+      // 7일 뒤까지는 되고, 8일 뒤부터는 거절
+      await ask({ fromDate: kstDay(7).text });
+      expect(fetches).toHaveLength(2);
+      expect((await ask({ fromDate: kstDay(8).text })).result).toContain("VALIDATION");
+      expect(fetches).toHaveLength(2);
     });
 
     it("잘못된 날짜, 거꾸로 된 기간은 오류 결과 (구글을 부르지 않는다)", async () => {

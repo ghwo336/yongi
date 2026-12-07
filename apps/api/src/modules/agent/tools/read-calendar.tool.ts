@@ -1,5 +1,5 @@
 import { parseKstDate } from "@yongi/connectors";
-import { AppError } from "@yongi/shared";
+import { AppError, kstDayStartMs } from "@yongi/shared";
 import { z } from "zod";
 import { kstText } from "./format";
 import { defineTool, wrapData } from "./tool";
@@ -26,7 +26,12 @@ export function readCalendarTool(deps: ToolDeps) {
     }),
     emitsCard: false,
     async run(args, ctx) {
-      const from = args.fromDate === undefined ? ctx.nowMs : parseKstDate(args.fromDate);
+      const today = kstDayStartMs(ctx.nowMs);
+      const parsedFrom = args.fromDate === undefined ? undefined : parseKstDate(args.fromDate);
+      if (args.fromDate !== undefined && parsedFrom === undefined) throw new AppError("VALIDATION", "날짜가 맞지 않는다 (YYYY-MM-DD)");
+      // 지난 날짜는 오늘로 (앞으로의 일정만 본다), 오늘부터 7일보다 먼 날짜는 거절한다
+      if (parsedFrom !== undefined && parsedFrom > today + MAX_RANGE_DAYS * DAY_MS) throw new AppError("VALIDATION", "오늘부터 7일 안의 날짜만 볼 수 있다");
+      const from = args.fromDate === undefined ? ctx.nowMs : parsedFrom === undefined ? undefined : Math.max(parsedFrom, today);
       const to = args.toDate === undefined ? undefined : parseKstDate(args.toDate);
       if (from === undefined || (args.toDate !== undefined && to === undefined)) throw new AppError("VALIDATION", "날짜가 맞지 않는다 (YYYY-MM-DD)");
       const toMs = Math.min(to === undefined ? from + MAX_RANGE_DAYS * DAY_MS : to + DAY_MS, from + MAX_RANGE_DAYS * DAY_MS);
