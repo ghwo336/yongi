@@ -102,6 +102,7 @@ export const space = {
   screenChat: 16,
   screenList: 20,
   screenOnboarding: 24,
+  chatUnit: 16,
 } as const;
 
 export const shadow = {
