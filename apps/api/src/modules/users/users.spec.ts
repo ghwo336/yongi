@@ -81,6 +81,12 @@ describe("UsersService (실제 Postgres)", () => {
     expect(user.yongiNameForms).toEqual({ subject: "꽃용이가", topic: "꽃용이는", object: "꽃용이를" });
     expect(MeUserSchema.safeParse(user).success).toBe(true);
     await expect(svc.patchMe(userId, { yongiName: "   " })).rejects.toMatchObject({ code: "VALIDATION", field: "yongiName" });
+    // 2~12자 (DR-65): 한 글자와 열세 글자는 거절, 경계(2, 12)는 통과
+    await expect(svc.patchMe(userId, { yongiName: "꽃" })).rejects.toMatchObject({ code: "VALIDATION", field: "yongiName" });
+    await expect(svc.patchMe(userId, { yongiName: "가".repeat(13) })).rejects.toMatchObject({ code: "VALIDATION", field: "yongiName" });
+    expect((await svc.patchMe(userId, { yongiName: "가나" })).yongiName).toBe("가나");
+    expect((await svc.patchMe(userId, { yongiName: "가".repeat(12) })).yongiName).toBe("가".repeat(12));
+    await svc.patchMe(userId, { yongiName: "꽃용이" });
   });
 
   it("전화번호: 암호화해 저장하고 응답에는 끝 4자리만, 넘기기용 원문은 getPhoneForHandoff로만", async () => {

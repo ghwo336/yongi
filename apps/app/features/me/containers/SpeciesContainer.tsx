@@ -1,9 +1,9 @@
-import { FactNote, SpeciesCard, TopBar, color } from "@yongi/ui";
+import { FactNote, ListGroup, MenuRow, SpeciesCard, TopBar, color } from "@yongi/ui";
 import type { Species } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useRef } from "react";
 import { StyleSheet, View } from "react-native";
-import { speciesScreen as copy } from "../../../copy/Me";
+import { renameYongi, speciesScreen as copy } from "../../../copy/Me";
 import { useOnline } from "../../net/use-online";
 import { useMe, useUpdateMe } from "../hooks/use-me";
 
@@ -50,6 +50,14 @@ export function SpeciesContainer() {
           </View>
         ))}
       </View>
+      {/* RenameYongi (DR-65): 이름 바꾸기 줄. 자리와 아이콘은 시안에 없어 임시 (design-requests) */}
+      {current !== undefined ? (
+        <View style={styles.rename}>
+          <ListGroup>
+            <MenuRow icon="tag" label={renameYongi.row} {...(me.data?.user.yongiName ? { value: me.data.user.yongiName } : {})} onPress={() => router.push("/me/rename")} />
+          </ListGroup>
+        </View>
+      ) : null}
       <View style={styles.note}>
         <FactNote tone="muted" size={13} text={copy.note} />
       </View>
@@ -62,5 +70,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 10, paddingTop: 12, paddingHorizontal: 20 },
   cell: { flexGrow: 1, flexBasis: "45%" },
+  rename: { paddingTop: 16, paddingHorizontal: 20 },
   note: { paddingTop: 18, paddingHorizontal: 20 },
 });

@@ -7,6 +7,7 @@ import { ScrollView } from "react-native";
 import { emitTabRepress } from "../../layout/tab-press";
 import { useOnlineStore } from "../../net/use-online";
 import { MeContainer } from "./MeContainer";
+import { RenameYongiContainer } from "./RenameYongiContainer";
 import { SpeciesContainer } from "./SpeciesContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
@@ -167,5 +168,80 @@ describe("용이 바꾸기 (Species)", () => {
     await renderSpecies();
     await fireEvent.press(screen.getByRole("button", { name: "뒤로" }));
     expect(mockRouter.back).toHaveBeenCalled();
+  });
+});
+
+describe("용이 이름 바꾸기 (RenameYongi)", () => {
+  async function renderRename(handlers: Record<string, MockHandler> = {}) {
+    const app = createTestApp({ handlers: { "GET /api/me": { body: ME }, ...handlers } });
+    const view = await renderWithApp(<RenameYongiContainer />, app, { me: ME });
+    return { app, ...view };
+  }
+
+  it("용이 바꾸기 화면의 이름 바꾸기 줄은 /me/rename으로 간다", async () => {
+    const app = createTestApp({ handlers: { "GET /api/me": { body: ME } } });
+    await renderWithApp(<SpeciesContainer />, app, { me: ME });
+    await waitFor(() => expect(screen.getByRole("button", { name: /이름 바꾸기/ })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: /이름 바꾸기/ }));
+    expect(mockRouter.push).toHaveBeenCalledWith("/me/rename");
+  });
+
+  it("보드 글: 제목, 현재 이름이 채워진 칸, 안내, 저장", async () => {
+    await renderRename();
+    await waitFor(() => expect(screen.getByDisplayValue("꽃용이")).toBeTruthy());
+    expect(screen.getByText("용이 이름")).toBeTruthy();
+    expect(screen.getByText("2~12자. 중고 거래에서 상대 용이에게도 이 이름이 보여요.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "저장" })).toBeTruthy();
+  });
+
+  it("1자나 13자면 저장이 꺼지고 서버를 부르지 않는다, 2자와 12자는 켜진다", async () => {
+    const { app } = await renderRename();
+    const input = await screen.findByDisplayValue("꽃용이");
+    for (const bad of ["꽃", "   ", "가".repeat(13)]) {
+      await fireEvent.changeText(input, bad);
+      await fireEvent.press(screen.getByRole("button", { name: "저장" }));
+      expect(screen.getByRole("button", { name: "저장" })).toBeDisabled();
+    }
+    expect(app.mockApi.count("PATCH /api/me")).toBe(0);
+    for (const good of ["가나", "가".repeat(12)]) {
+      await fireEvent.changeText(input, good);
+      expect(screen.getByRole("button", { name: "저장" })).not.toBeDisabled();
+    }
+  });
+
+  it("저장: PATCH { yongiName }(앞뒤 공백 없이), 응답 뒤에 뒤로 가고 me를 다시 읽는다", async () => {
+    let name = "꽃용이";
+    const { app } = await renderRename({
+      "GET /api/me": () => ({ body: { ...ME, user: { ...ME.user, yongiName: name } } }),
+      "PATCH /api/me": ({ body }) => {
+        name = (body as { yongiName: string }).yongiName;
+        return { body: { user: { ...ME.user, yongiName: name } } };
+      },
+    });
+    const input = await screen.findByDisplayValue("꽃용이");
+    await fireEvent.changeText(input, "  보리  ");
+    await fireEvent.press(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalled());
+    expect(app.mockApi.requests.find((r) => r.key === "PATCH /api/me")?.body).toEqual({ yongiName: "보리" });
+    expect(app.mockApi.count("GET /api/me")).toBeGreaterThanOrEqual(2);
+  });
+
+  it("바꾸지 않고 저장하면 서버 없이 뒤로, 끊겨 있으면 저장이 꺼진다", async () => {
+    const { app } = await renderRename();
+    await screen.findByDisplayValue("꽃용이");
+    await fireEvent.press(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalled());
+    expect(app.mockApi.count("PATCH /api/me")).toBe(0);
+    await act(async () => useOnlineStore.setState({ online: false }));
+    expect(screen.getByRole("button", { name: "저장" })).toBeDisabled();
+  });
+
+  it("서버가 거절하면 칸 아래에 서버 글을 보이고 화면에 남는다", async () => {
+    await renderRename({ "PATCH /api/me": { status: 400, body: { error: { code: "VALIDATION", message: "이름은 2~12자로 적어 주세요", field: "yongiName" } } } });
+    const input = await screen.findByDisplayValue("꽃용이");
+    await fireEvent.changeText(input, "새이름");
+    await fireEvent.press(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(screen.getByText("이름은 2~12자로 적어 주세요")).toBeTruthy());
+    expect(mockRouter.back).not.toHaveBeenCalled();
   });
 });

@@ -10,6 +10,9 @@ import { IdentityService } from "../identity/identity.service";
 import { UsersRepository } from "./users.repository";
 import type { UserRow } from "./users.repository";
 
+export const YONGI_NAME_MIN = 2;
+export const YONGI_NAME_MAX = 12;
+
 export type PatchMeInput = {
   yongiName?: string;
   species?: "forest" | "water" | "flower" | "star";
@@ -73,6 +76,9 @@ export class UsersService {
     if (input.yongiName !== undefined) {
       const name = input.yongiName.trim();
       if (name === "") throw new AppError("VALIDATION", "이름을 적어 주세요", { field: "yongiName" });
+      // RenameYongi (DR-65): 2~12자. 글자 수는 이모지 한 개도 한 자로 센다 (코드 포인트)
+      const length = [...name].length;
+      if (length < YONGI_NAME_MIN || length > YONGI_NAME_MAX) throw new AppError("VALIDATION", "이름은 2~12자로 적어 주세요", { field: "yongiName" });
       patch.yongiName = name;
     }
     if (input.species !== undefined) patch.species = input.species;
