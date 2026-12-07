@@ -61,6 +61,8 @@ describe("대화와 심부름 요청", () => {
     expect(roundTrip(AnswerBodySchema, { optionId: "a" })).toEqual({ optionId: "a" });
     expect(roundTrip(AnswerBodySchema, { text: "토요일" })).toEqual({ text: "토요일" });
     expect(roundTrip(AnswerBodySchema, { optionId: "allow", questionId: "q-2" })).toEqual({ optionId: "allow", questionId: "q-2" });
+    expect(roundTrip(AnswerBodySchema, { optionId: "t1", seatClass: "특실" })).toEqual({ optionId: "t1", seatClass: "특실" });
+    expect(AnswerBodySchema.safeParse({ optionId: "t1", seatClass: "" }).success).toBe(false);
     expect(AnswerBodySchema.safeParse({}).success).toBe(false);
   });
   it("내역 탭", () => {
@@ -120,13 +122,13 @@ describe("권한 요청: 금액은 aokrw 10진 문자열", () => {
 
 describe("심부름 경로 목록 (api.md)", () => {
   const defs: RouteDef[] = Object.values(ERRAND_ROUTES);
-  it("서른하나 경로", () => {
+  it("서른둘 경로", () => {
     expect(defs.map(routeKey).sort()).toEqual(
       [
         "api POST /chat/messages", "api GET /chat/stream", "api GET /chat/history", "api GET /errands", "api GET /errands/stats",
         "api GET /errands/:id", "api POST /errands/:id/confirm", "api POST /errands/:id/confirm/complete", "api POST /errands/:id/decline",
         "api POST /errands/:id/cancel/prepare", "api POST /errands/:id/cancel", "api POST /errands/:id/rate", "api POST /errands/:id/resume",
-        "api POST /errands/:id/answer", "api GET /perms/:serviceId", "api GET /perms", "api POST /perms/:serviceId/prepare",
+        "api POST /errands/:id/answer", "api GET /errands/:id/options/:optionId", "api GET /perms/:serviceId", "api GET /perms", "api POST /perms/:serviceId/prepare",
         "api POST /perms/:serviceId/complete", "api POST /perms/global/prepare", "api POST /perms/global/complete",
         "api POST /perms/pause/prepare", "api POST /perms/pause/complete", "api POST /perms/pause/cancel",
         "api POST /calls/:callRef/interject", "api POST /calls/:callRef/hangup", "api POST /calls/:callRef/handoff",
@@ -134,7 +136,7 @@ describe("심부름 경로 목록 (api.md)", () => {
         "api POST /subscriptions/:id/cancel/prepare", "api POST /subscriptions/:id/cancel",
       ].sort(),
     );
-    expect(defs).toHaveLength(31);
+    expect(defs).toHaveLength(32);
   });
   it("전부 세션 인증, 동적 칸마다 params", () => {
     for (const d of defs) {
@@ -153,5 +155,13 @@ describe("구독 그만두기 (확인 카드 뒤에만)", () => {
     expect(ERRAND_ROUTES.subscriptionsCancel.body.safeParse({ consentToken: "t" }).success).toBe(true);
     const view = { id: "s1", serviceId: "subscription-mock", status: "ended" as const, nextAtMs: null, remaining: null, label: "커피" };
     expect(roundTrip(ERRAND_ROUTES.subscriptionsCancel.response.schema, view)).toEqual(view);
+  });
+});
+
+describe("후보 세부 시트 경로 (DR-63)", () => {
+  it("GET /errands/:id/options/:optionId, 칸 둘", () => {
+    expect(ERRAND_ROUTES.errandsOptionDetail.method).toBe("GET");
+    expect(pathParamNames(ERRAND_ROUTES.errandsOptionDetail.path)).toEqual(["id", "optionId"]);
+    expect(ERRAND_ROUTES.errandsOptionDetail.params.safeParse({ id: "e1", optionId: "" }).success).toBe(false);
   });
 });

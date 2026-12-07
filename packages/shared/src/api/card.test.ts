@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConfirmCardSchema, CardActionSchema, ReceiptSchema, SignStepSchema } from "./card";
+import { ConfirmCardSchema, CardActionSchema, OptionDetailSchema, ReceiptSchema, SignStepSchema } from "./card";
 import type { CardAction, ConfirmCard } from "./card";
 import { DealViewSchema, MarketTermsSchema, PeerCandidateSchema } from "./market";
 
@@ -140,5 +140,22 @@ describe("중고 타입", () => {
     });
     expect(terms.amountAokrw).toBe(10n ** 24n + 1n);
     expect(MarketTermsSchema.safeParse({ ...terms, amountAokrw: 1 }).success).toBe(false);
+  });
+});
+
+describe("OptionDetailSchema (DR-63 세부 시트)", () => {
+  const pick = { do: "pick" as const, optionId: "o1", text: "09:00 열차 특실로 해 줘", seatClass: "특실" };
+  it("열차: 등급마다 pick 버튼(seatClass)과 처음 고른 등급", () => {
+    const detail = {
+      kind: "train" as const, title: "KTX", sub: "토요일 06:10 → 08:50", rows: [{ label: "소요", value: "2시간 40분" }],
+      choices: [{ id: "특실", label: "특실", price: "70,000원", available: true, button: { label: "특실로 정하기", action: pick } }],
+      chosen: "특실",
+    };
+    expect(OptionDetailSchema.parse(JSON.parse(JSON.stringify(detail)))).toEqual(detail);
+  });
+  it("식당: 줄과 버튼 하나", () => {
+    const detail = { kind: "reserve" as const, title: "강남 화로", rows: [{ label: "보증금", value: "20,000원" }], button: { label: "이 가게로 정하기", action: { do: "pick" as const, optionId: "o1", text: "강남 화로로 해 줘" } } };
+    expect(OptionDetailSchema.parse(detail)).toEqual(detail);
+    expect(OptionDetailSchema.safeParse({ ...detail, kind: "order" }).success).toBe(false);
   });
 });

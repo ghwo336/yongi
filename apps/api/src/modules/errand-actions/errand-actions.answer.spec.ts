@@ -1,6 +1,6 @@
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Logger, Module } from "@nestjs/common";
-import { API_ROUTES, AppError, ConfirmCardSchema } from "@yongi/shared";
+import { API_ROUTES, AppError, ConfirmCardSchema, OptionDetailSchema } from "@yongi/shared";
 import type { Address, ChatEvent } from "@yongi/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testConfig } from "../../../test/config";
@@ -76,7 +76,7 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     refund.answerRefundCheck.mockReset().mockResolvedValue(undefined);
   });
 
-  const answer = (id: string, body: { optionId: string; questionId?: string } | { text: string }) => app.call("POST", "/errands/" + id + "/answer", { token: "tok", body });
+  const answer = (id: string, body: { optionId: string; questionId?: string; seatClass?: string } | { text: string }) => app.call("POST", "/errands/" + id + "/answer", { token: "tok", body });
 
   async function refundErrand(stage: "running" | "refund_pending") {
     const e = await errands.create({ userId, kind: "call_refund" });
@@ -186,6 +186,36 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     const again = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: cand.offerRef } });
     expect(again.data.errand.id).toBe(next.id);
     expect(published.filter((p) => p.type === "confirm_card")).toHaveLength(1);
+  });
+
+  it("예약 후보 세부 시트 글(GET options/:optionId): 위치, 빈 시간, 보증금, 취소 규칙과 같은 pick 버튼. 읽기만 한다 (심부름 상태 그대로). 카드에 없는 후보 400, 남의 심부름 404", async () => {
+    const { e, cand } = await optionsErrand();
+    const res = await callRoute(app, API_ROUTES.errandsOptionDetail, { token: "tok", params: { id: e.id, optionId: cand.offerRef } });
+    expect(res.status).toBe(200);
+    expect(OptionDetailSchema.safeParse(res.data).success).toBe(true);
+    expect(res.data).toMatchObject({
+      kind: "reserve",
+      title: "강남 화로",
+      sub: "강남역 근처",
+      rows: [
+        { label: "빈 시간", value: "화 7:00", tone: "strong" },
+        { label: "보증금", value: "20,000원", tone: "strong" },
+        { label: "취소", value: expect.stringContaining("24시간 전까지") },
+      ],
+      button: { label: "이 가게로 정하기", action: { do: "pick", optionId: cand.offerRef, text: "강남 화로로 해 줘" } },
+    });
+    expect((await errands.get(userId, e.id)).status).toBe("needs_info");
+    expect(published.filter((p) => p.type === "confirm_card")).toHaveLength(0);
+    expect((await app.call("GET", "/errands/" + e.id + "/options/" + encodeURIComponent("아무거나"), { token: "tok" })).status).toBe(400);
+    const stranger = await insertUser(t.db);
+    const theirs = await errands.create({ userId: stranger, kind: "reservation" });
+    expect((await app.call("GET", "/errands/" + theirs.id + "/options/" + encodeURIComponent(cand.offerRef), { token: "tok" })).status).toBe(404);
+  });
+
+  it("seatClass는 열차 후보에만 있다: 식당 후보에 보내면 400이고 후보 카드는 그대로", async () => {
+    const { e, cand } = await optionsErrand();
+    expect((await answer(e.id, { optionId: cand.offerRef, seatClass: "특실" })).status).toBe(400);
+    expect((await errands.get(userId, e.id)).status).toBe("needs_info");
   });
 
   it("후보 카드가 없는 심부름에 optionId를 보내면 400. 글 답은 기존대로 planning과 errand.answered", async () => {

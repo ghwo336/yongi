@@ -43,7 +43,8 @@ export const CardActionSchema = z.discriminatedUnion("do", [
   // questionId: 통화 중 물음처럼 같은 심부름에 물음이 여럿일 때, 사용자가 본 그 물음에만 답하게 묶는다 (선택)
   z.object({ do: z.literal("answer"), optionId: z.string(), questionId: z.string().min(1).optional() }),
   z.object({ do: z.literal("connect"), serviceId: z.string() }),
-  z.object({ do: z.literal("pick"), optionId: z.string(), text: z.string() }),
+  // seatClass: 열차 세부 시트에서 고른 좌석 등급 (없으면 서버가 가장 싼 자리). 값은 시트가 서버 글에서 그대로 받은 것
+  z.object({ do: z.literal("pick"), optionId: z.string(), text: z.string(), seatClass: z.string().min(1).optional() }),
   z.object({ do: z.literal("rate"), face: z.union([z.literal(1), z.literal(2), z.literal(3)]) }),
   z.object({
     do: z.literal("market"),
@@ -69,6 +70,41 @@ export const TrainSchema = z.object({
   trainType: z.string(),
 });
 export type Train = z.infer<typeof TrainSchema>;
+
+/**
+ * 후보 줄을 누르면 열리는 세부 시트의 글 (ReserveDetail, TrainDetail 보드, DR-63). 서버가 후보의 연결 값으로 지금 다시 읽어 글로 쓴다 (앱은 계산하지 않는다).
+ * 시트의 버튼은 후보 줄과 같은 `pick`이다: 시트는 결제하지 않고, 확인 카드가 유일한 입구다.
+ * reserve: `button` 하나. train: 등급마다 `choices[].button` (고른 등급이 `pick.seatClass`로 간다), `chosen`은 처음 고른 등급.
+ */
+export const OptionDetailSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("reserve"),
+    title: z.string(),
+    sub: z.string().optional(),
+    rows: z.array(FactLineSchema),
+    button: CardButtonSchema,
+  }),
+  z.object({
+    kind: z.literal("train"),
+    title: z.string(),
+    sub: z.string().optional(),
+    rows: z.array(FactLineSchema),
+    choices: z.array(
+      z.object({
+        id: z.string().min(1),
+        label: z.string(),
+        /** 한 장 값 글 ("59,800원") */
+        price: z.string(),
+        /** 값 아래 작은 글 (남은 자리, 매진). 연결이 모르면 없다 */
+        note: z.string().optional(),
+        available: z.boolean(),
+        button: CardButtonSchema,
+      }),
+    ),
+    chosen: z.string().min(1).optional(),
+  }),
+]);
+export type OptionDetail = z.infer<typeof OptionDetailSchema>;
 
 /**
  * 확인 카드. 서버가 문장과 금액을 다 써서 보낸다 (앱은 계산하지 않는다).

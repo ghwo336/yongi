@@ -1,6 +1,6 @@
 import { Controller, Inject } from "@nestjs/common";
 import { API_ROUTES } from "@yongi/shared";
-import type { ConfirmCard, ConfirmResponse, ErrandView } from "@yongi/shared";
+import type { ConfirmCard, ConfirmResponse, ErrandView, OptionDetail } from "@yongi/shared";
 import { Api, RouteBody, RouteParams } from "../../common/api.decorator";
 import { CurrentUser } from "../../common/guards/auth-user";
 import type { AuthUser } from "../../common/guards/auth-user";
@@ -52,9 +52,14 @@ export class ErrandActionsController {
   answer(
     @CurrentUser() user: AuthUser,
     @RouteParams(API_ROUTES.errandsAnswer) params: { id: string },
-    @RouteBody(API_ROUTES.errandsAnswer) body: { optionId: string } | { text: string },
+    @RouteBody(API_ROUTES.errandsAnswer) body: { optionId: string; questionId?: string; seatClass?: string } | { text: string },
   ): Promise<{ errand: ErrandView }> {
     return this.actions.answer(user.userId, params.id, body);
+  }
+
+  @Api(API_ROUTES.errandsOptionDetail)
+  optionDetail(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.errandsOptionDetail) params: { id: string; optionId: string }): Promise<OptionDetail> {
+    return this.actions.optionDetail(user.userId, params.id, params.optionId);
   }
 
   @Api(API_ROUTES.errandsResume)
