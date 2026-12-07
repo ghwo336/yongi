@@ -110,6 +110,36 @@ const deal = (status: "funded" | "handed" | "received" | "disputed" | "released"
   id: "d1", role, status, listing, peer, peerRef: "pr1", errandId: "e9", price: "150,000원", meetAt: 4102444800000, place: "성수역 2번 출구", lines: [],
 });
 
+const pickAction = (optionId: string, text: string, extra: { seatClass?: string; slot?: string } = {}) => ({ label: "이걸로 할게요", action: { do: "pick" as const, optionId, text, ...extra } });
+const optionDetail = (optionId: string, variant: Variant) =>
+  variant === "train"
+    ? {
+        kind: "train" as const,
+        title: "서울 → 부산",
+        sub: "12월 5일 토요일 14:00, KTX 101",
+        rows: [{ label: "소요 시간", value: "2시간 40분" }, { label: "정차", value: "대전, 동대구" }],
+        chosen: "general",
+        choices: [
+          { id: "general", label: "일반실", price: "59,800원", note: "자리 남음", available: true, button: pickAction(optionId, "일반실로 해 줘", { seatClass: "general" }) },
+          { id: "special", label: "특실", price: "83,700원", note: "자리 5개", available: true, button: pickAction(optionId, "특실로 해 줘", { seatClass: "special" }) },
+          { id: "stand", label: "입석", price: "41,900원", note: "매진", available: false, button: pickAction(optionId, "입석으로 해 줘", { seatClass: "stand" }) },
+        ],
+      }
+    : {
+        kind: "reserve" as const,
+        title: "을지로 골목집",
+        sub: "저녁 7시, 4명",
+        slotsLabel: "금요일 빈 시간",
+        chosen: "19",
+        rows: [{ label: "예약금", value: "없음" }, { label: "자리", value: "창가 테이블" }],
+        button: pickAction(optionId, "을지로로 해 줘"),
+        slots: [
+          { id: "18", label: "6시", button: pickAction(optionId, "6시로 해 줘", { slot: "18" }) },
+          { id: "19", label: "7시", button: pickAction(optionId, "7시로 해 줘", { slot: "19" }) },
+          { id: "20", label: "8시", button: pickAction(optionId, "8시로 해 줘", { slot: "20" }) },
+        ],
+      };
+
 /** 장면(variant)에 따른 응답. 없으면 undefined (그 경로는 고정 데이터가 없다). */
 export function screenReply(method: string, pathname: string, query: URLSearchParams, scene: string): unknown {
   const [area, variant] = scene.split("~") as [string, Variant];
@@ -136,6 +166,8 @@ export function screenReply(method: string, pathname: string, query: URLSearchPa
   if (method === "GET" && p === "/market/me/reputation") return { deals: 12, stars: 4.8, noShows: 0, verified: true };
   const dealOne = /^\/market\/deals\/([^/]+)$/.exec(p);
   if (method === "GET" && dealOne) return deal("received", "buyer");
+  const optionOne = /^\/errands\/[^/]+\/options\/([^/]+)$/.exec(p);
+  if (method === "GET" && optionOne) return optionDetail(optionOne[1] ?? "", area === "option" ? variant : undefined);
   if (method === "GET" && p === "/peer/blocks") return { blocked: [] };
   return undefined;
 }

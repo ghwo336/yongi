@@ -37,7 +37,7 @@ export function DevWatcher() {
     };
   }, [router]);
   return overlay === undefined ? null : (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 1000, elevation: 1000 }]}>
       <VerifyGallery name={overlay} />
     </View>
   );
