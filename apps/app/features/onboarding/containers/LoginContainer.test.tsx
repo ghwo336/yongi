@@ -3,11 +3,15 @@ import { createTestApp, FAKE_CHAIN, renderWithApp } from "../../../testing/rende
 import { meReply } from "../../../testing/mock-api";
 import { createMockPouchi } from "@yongi/pouchi-native/mock";
 import { emitRemove, mockRouter, pressAndroidBack, resetRouter } from "../../../testing/router";
+import { useOnlineStore } from "../../net/use-online";
 import { LoginContainer } from "./LoginContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
 
-beforeEach(resetRouter);
+beforeEach(() => {
+  resetRouter();
+  useOnlineStore.setState({ online: true });
+});
 
 function setup(me = meReply()) {
   return createTestApp({
@@ -19,6 +23,32 @@ function setup(me = meReply()) {
 }
 
 describe("LoginContainer", () => {
+  it("끊기면 LoginOffline: 검정 띠와 안내, 다시 시도는 파우치 창을 다시 연다 (DR-53)", async () => {
+    const app = setup();
+    app.pouchi.queueLogin("cancelled");
+    await renderWithApp(<LoginContainer />, app);
+    await waitFor(() => expect(app.pouchi.calls.login).toBe(1));
+    await act(async () => useOnlineStore.setState({ online: false }));
+    expect(screen.getByText("연결이 끊겼어요")).toBeTruthy();
+    expect(screen.getByRole("header")).toHaveTextContent("연결을 기다리는 중이에요");
+    expect(screen.getByText(/인터넷이 돌아오면 파우치 로그인을/)).toBeTruthy();
+    expect(screen.queryByText("파우치에서 로그인해 주세요")).toBeNull();
+    expect(screen.getByTestId("offline-band")).toHaveStyle({ backgroundColor: "#1E2320" });
+    await fireEvent.press(screen.getByRole("button", { name: "다시 시도" }));
+    await waitFor(() => expect(app.pouchi.calls.login).toBe(2));
+  });
+
+  it("다시 연결되면 원래 로그인 대기 화면으로 돌아온다", async () => {
+    const app = setup();
+    app.pouchi.queueLogin("cancelled");
+    await renderWithApp(<LoginContainer />, app);
+    await waitFor(() => expect(app.pouchi.calls.login).toBe(1));
+    await act(async () => useOnlineStore.setState({ online: false }));
+    await act(async () => useOnlineStore.setState({ online: true }));
+    expect(screen.getByText("파우치에서 로그인해 주세요")).toBeTruthy();
+    expect(screen.queryByText("연결이 끊겼어요")).toBeNull();
+  });
+
   it("뜨자마자 파우치 창을 한 번 열고, 세션을 만들고, 인증 없으면 Verify로 replace", async () => {
     const app = setup();
     await renderWithApp(<LoginContainer />, app);

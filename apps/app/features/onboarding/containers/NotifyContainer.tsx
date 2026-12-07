@@ -1,4 +1,4 @@
-import { BlockButton, IconPointList, TextButton, YongiAvatar } from "@yongi/ui";
+import { BlockButton, IconPointList, ScreenFrame, ScreenTitle, TextButton, YongiAvatar } from "@yongi/ui";
 import { useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { common } from "../../../copy/common";
@@ -8,8 +8,6 @@ import { useMe } from "../../me/hooks/use-me";
 import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
 import { usePushToken } from "../hooks/use-push-token";
-import { OnboardingFrame } from "../layout/OnboardingFrame";
-import { ScreenTitle } from "../layout/ScreenText";
 
 /**
  * Notify: 알림 허락 (notify.md). 허락이면 토큰을 등록하고, 거절이나 "나중에"는 같이 다음으로 간다.
@@ -47,7 +45,7 @@ export function NotifyContainer() {
   laterRef.current = later;
 
   return (
-    <OnboardingFrame
+    <ScreenFrame
       centered
       gap={22}
       bottom={
@@ -58,11 +56,11 @@ export function NotifyContainer() {
       }
     >
       <YongiAvatar species={me.data?.user.species ?? "flower"} size={88} backdrop="tint" />
-      <ScreenTitle size="title3" center text={notify.title} />
+      <ScreenTitle size="title3" center title={notify.title} />
       <View style={styles.list}>
         <IconPointList marker="dot" panel items={notify.points.map((text) => ({ text }))} />
       </View>
-    </OnboardingFrame>
+    </ScreenFrame>
   );
 }
 

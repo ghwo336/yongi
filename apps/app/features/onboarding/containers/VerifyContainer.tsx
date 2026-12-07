@@ -11,10 +11,12 @@ import { useGoNext } from "../hooks/use-go-next";
 import { useIdentityComplete } from "../hooks/use-identity";
 import { useLogout } from "../hooks/use-session";
 import { formatBirth, formatPhone, shortAddress, validateForm } from "../verify/birth";
-import { ExpiredView, FormView, IntroView, TakenView, WaitView } from "../verify/VerifyViews";
+import { ChainUnconfirmedView, ExpiredView, FormView, IntroView, ServerErrorView, SignFailView, TakenView, WaitView } from "../verify/VerifyViews";
 import type { FormErrors, FormValues } from "../verify/VerifyViews";
 
-type Step = "intro" | "form" | "wait" | "taken" | "expired";
+type Step = "intro" | "form" | "wait" | "taken" | "expired" | "fail";
+/** 실패 화면: sign = 파우치 서명 못 받음 (DR-59), server = KYC 서버에 안 닿음, chain = 승인은 끝났지만 체인에서 아직 확인 안 됨 (DR-57, 2026-12-07 보드) */
+type Failure = "sign" | "server" | "chain";
 type Busy = "verify" | "request" | "defer" | "logout" | null;
 
 /** 승인을 확인하는 간격 (Claude 제안: 3초, 수동 확인 버튼 없음) */
@@ -57,6 +59,7 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
   const [busy, setBusy] = useState<Busy>(null);
   const [values, setValues] = useState<FormValues>({ name: "", phone: "", birth: "" });
   const [errors, setErrors] = useState<FormErrors>({});
+  const [failure, setFailure] = useState<{ kind: Failure; from: "intro" | "form" }>({ kind: "sign", from: "intro" });
   const [countdown, setCountdown] = useState(0);
   const [resending, setResending] = useState(false);
   const [takenAddress, setTakenAddress] = useState("");
@@ -68,6 +71,8 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
   // KYC가 준 attestation id와 내 지갑 주소 (이 화면 안에서만)
   const uid = useRef<string | null>(null);
   const myAddress = useRef("");
+  // 이번 KYC 로그인에서 파우치 서명이 막혔다 (소개의 실패 화면을 고른다)
+  const signFailed = useRef(false);
   const stepRef = useRef<Step>("intro");
   stepRef.current = step;
   const backRef = useRef<() => Promise<void>>(async () => undefined);
@@ -98,12 +103,34 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
     const { address } = await api.call(API_ROUTES.walletGet);
     if (left.current) return;
     myAddress.current = address;
-    await kyc.login(address, (message) => (left.current ? Promise.reject(new Error("left")) : pouchi.signSiweMessage(message)));
+    signFailed.current = false;
+    await kyc.login(address, async (message) => {
+      if (left.current) throw new Error("left");
+      try {
+        return await pouchi.signSiweMessage(message);
+      } catch (e) {
+        signFailed.current = true;
+        throw e;
+      }
+    });
+  };
+
+  /** 실패 화면으로 간다. 같은 동작을 사람이 다시 누를 때만 다시 한다 (자동 재시도 없음). */
+  const fail = (kind: Failure, from: "intro" | "form"): void => {
+    if (left.current) return;
+    setFailure({ kind, from });
+    setStep("fail");
   };
 
   const verifyNow = () =>
     run("verify", async () => {
-      await signIn();
+      try {
+        await signIn();
+      } catch (e) {
+        if (signFailed.current && !left.current) fail("sign", "intro");
+        else if (e instanceof MarooKycError && e.kind === "unavailable") fail("server", "intro");
+        return;
+      }
       if (left.current) return;
       setStep("form");
     });
@@ -148,7 +175,14 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
     setErrors(found);
     if (Object.keys(found).length > 0) return;
     return run("request", async () => {
-      const result = await sendRequest();
+      let result: KycRequestOutcome | null;
+      try {
+        result = await sendRequest();
+      } catch (e) {
+        if (signFailed.current && !left.current) fail("sign", "form");
+        else if (e instanceof MarooKycError && e.kind === "unavailable") fail("server", "form");
+        return;
+      }
       if (result !== null) applyRequest(result);
     });
   };
@@ -216,7 +250,9 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
     const tick = async (): Promise<void> => {
       if (!alive()) return;
       if (Date.now() >= deadline.current) {
-        setStep("expired");
+        // 승인은 끝났는데 체인 확인이 안 되어 시간이 지났다: 체인 확인 안 됨 (id가 없으면 요청 만료)
+        if (uid.current !== null) fail("chain", "form");
+        else setStep("expired");
         return;
       }
       try {
@@ -238,8 +274,8 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
           const ok = await confirm(uid.current);
           if (!alive()) return;
           if (ok === "no") {
-            // 서버가 체인에서 인증됨으로 보지 않았다: 더 기다려도 같다
-            setStep("expired");
+            // 휴대폰 승인은 끝났지만 서버가 체인에서 인증됨으로 보지 않았다 (VerifyChainUnconfirmed)
+            fail("chain", "form");
             return;
           }
           if (ok === "yes") {
@@ -288,6 +324,7 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
   const back = (): Promise<void> | void => {
     if (step === "form") return busy === null ? setStep("intro") : undefined;
     if (step === "wait" || step === "taken" || step === "expired") return busy === null ? setStep("form") : undefined;
+    if (step === "fail") return busy === null ? setStep("intro") : undefined;
     if (stacked) {
       if (left.current) return;
       left.current = true;
@@ -313,6 +350,20 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
   }
   if (step === "taken") {
     return <TakenView address={shortAddress(takenAddress)} busy={busy === "logout"} disabled={offline} onLogin={() => void leaveToLogin()} onBack={goBack} />;
+  }
+  if (step === "fail") {
+    const common = { busyLater: busy === "defer", disabled: offline, onBack: goBack, ...(stacked ? {} : { onLater: () => void defer() }) };
+    if (failure.kind === "chain") {
+      // 다시 확인: 받아 둔 id 그대로 대기 화면으로 돌아가 체인 확인을 다시 시작한다 (새 요청 없음)
+      const recheck = () => {
+        deadline.current = Date.now() + WAIT_LIMIT_MS;
+        setStep("wait");
+      };
+      return <ChainUnconfirmedView {...common} busy={false} onRetry={recheck} />;
+    }
+    const retry = () => void (failure.from === "form" ? submit() : verifyNow());
+    const FailView = failure.kind === "sign" ? SignFailView : ServerErrorView;
+    return <FailView {...common} busy={busy === "verify" || busy === "request"} onRetry={retry} />;
   }
   if (step === "expired") return <ExpiredView onRetry={() => setStep("form")} onBack={goBack} />;
   return (
