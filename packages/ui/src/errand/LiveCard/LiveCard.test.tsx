@@ -1,5 +1,6 @@
 import { act, render, screen, userEvent } from "@testing-library/react-native";
 import { Text } from "react-native";
+import { fontFamilyFor } from "../../Text";
 import { HIDDEN } from "../../testing";
 import { color, radius, species } from "../../tokens";
 import { CheckRow } from "../CheckRow";
@@ -43,6 +44,40 @@ describe("LiveCard", () => {
     await render(<LiveCard {...base} state="paused" startedAtMs={1_000_000} />);
     expect(screen.queryByTestId("live-card-time")).toBeNull();
     expect(screen.queryByTestId("pulse-dot", HIDDEN)).toBeNull();
+  });
+
+  test("웹 찾는 중: 꽃색 시간과 점", async () => {
+    await render(<LiveCard {...base} icon="globe" state="searching" startedAtMs={Date.now() - 18_000} />);
+    expect(screen.getByTestId("live-card-time")).toHaveStyle({ color: species.flower.accent });
+    expect(screen.getAllByTestId("pulse-dot", HIDDEN)).toHaveLength(1);
+  });
+
+  test("멈춤(stopped)은 시간 없음", async () => {
+    await render(<LiveCard {...base} icon="globe" state="stopped" startedAtMs={1_000_000} />);
+    expect(screen.queryByTestId("live-card-time")).toBeNull();
+    expect(screen.queryByTestId("pulse-dot", HIDDEN)).toBeNull();
+  });
+
+  test("action: 안쪽 판 아래 가운데, 높이 40, 글 14/600 회색, 누르면 콜백", async () => {
+    const onPress = jest.fn();
+    await render(
+      <LiveCard {...base} icon="globe" state="searching" startedAtMs={1_000_000} action={{ icon: "stop", label: "멈추기", onPress }}>
+        <Text>사이트 줄</Text>
+      </LiveCard>,
+    );
+    const button = screen.getByRole("button", { name: "멈추기" });
+    expect(screen.getByTestId("live-card-action")).toHaveStyle({ height: 40, alignSelf: "center" });
+    expect(screen.getByText("멈추기")).toHaveStyle({ color: color.muted, fontSize: 14, fontFamily: fontFamilyFor("600") });
+    expect(screen.getByTestId("icon-stop", HIDDEN)).toBeTruthy();
+    await userEvent.press(button);
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  test("action이 busy면 눌리지 않는다", async () => {
+    const onPress = jest.fn();
+    await render(<LiveCard {...base} state="searching" action={{ icon: "stop", label: "멈추는 중", onPress, busy: true }} />);
+    await userEvent.press(screen.getByRole("button", { name: "멈추는 중" }));
+    expect(onPress).not.toHaveBeenCalled();
   });
 
   test("끝: 걸린 시간 글과 체크, 점 없음, 아래 여백 10", async () => {

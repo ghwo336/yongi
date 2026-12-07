@@ -8,10 +8,11 @@ import { PulseDots } from "../../base/PulseDots";
 import { useYongiTheme } from "../../base/theme";
 import { formatElapsed } from "./LiveCard.elapsed";
 import { LiveCardTag } from "./LiveCard.tag";
-import { BOX, BOX_RADIUS, DONE_ICON, DONE_ICON_STROKE, ICON_IN_BOX, STATUS_GAP, TIME_GAP, styles } from "./LiveCard.styles";
+import { opacity } from "../../tokens";
+import { ACTION_ICON, BOX, BOX_RADIUS, DONE_ICON, DONE_ICON_STROKE, ICON_IN_BOX, STATUS_GAP, TIME_GAP, styles } from "./LiveCard.styles";
 
 export type LiveCardProps = {
-  state: "paying" | "calling" | "waiting" | "paused" | "done" | "handoff";
+  state: "paying" | "calling" | "waiting" | "paused" | "done" | "handoff" | "searching" | "stopped";
   icon: IconName;
   title: string;
   sub?: string;
@@ -24,7 +25,11 @@ export type LiveCardProps = {
   inlineNote?: ReactNode;
   children?: ReactNode;
   onPress?: () => void;
+  /** 안쪽 판 아래 가운데 글자 버튼 (웹 찾기의 "멈추기", DR-78). 아이콘 16 + 14/600 회색, 높이 40. */
+  action?: LiveCardAction;
 };
+
+export type LiveCardAction = { icon: IconName; label: string; onPress: () => void; busy?: boolean };
 
 /** 시간은 시작 시각에서 1초마다 센다. 센 시간은 읽지 않는다 (카드 라벨에 없다). */
 function useElapsed(startedAtMs: number | undefined, running: boolean): string | undefined {
@@ -56,10 +61,11 @@ export function LiveCard({
   inlineNote,
   children,
   onPress,
+  action,
 }: LiveCardProps) {
   const theme = useYongiTheme();
   const key = compact ? "compact" : "normal";
-  const counting = state === "paying" || state === "calling" || state === "waiting";
+  const counting = state === "paying" || state === "calling" || state === "waiting" || state === "searching";
   const elapsed = useElapsed(startedAtMs, counting && !statusLabel && !tag);
   const accentText = { color: theme.accent };
   const still = Boolean(compact);
@@ -129,6 +135,20 @@ export function LiveCard({
       )}
       {compact && inlineNote ? <View style={styles.inlineNote}>{inlineNote}</View> : null}
       {children}
+      {action ? (
+        <Pressable
+          testID="live-card-action"
+          accessibilityRole="button"
+          accessibilityLabel={action.label}
+          accessibilityState={{ disabled: Boolean(action.busy), busy: Boolean(action.busy) }}
+          disabled={action.busy}
+          onPress={action.onPress}
+          style={({ pressed }) => [styles.action, pressed ? { opacity: opacity.pressed } : null]}
+        >
+          <Icon name={action.icon} size={ACTION_ICON} color="muted" />
+          <Text style={styles.actionLabel}>{action.label}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
