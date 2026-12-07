@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
+import type { ConnectionHandle } from "@yongi/connectors";
 import { AppError } from "@yongi/shared";
 import type { ConnectionView, ServiceView } from "@yongi/shared";
 import { CLOCK } from "../../common/clock";
@@ -28,6 +29,17 @@ const ALLOWED_SCOPES: ReadonlySet<string> = new Set([
   "https://www.googleapis.com/auth/userinfo.profile",
   ...CALENDAR_SCOPES,
 ]);
+
+/** 액세스 토큰이 이 시간 안에 끝나면 미리 갱신한다 (읽는 동안 끝나지 않게). */
+const REFRESH_MARGIN_MS = 60_000;
+
+/** 일정을 읽을 연결이 없다: 연결한 적 없음(`not_connected`)이거나 다시 연결해야 함(`expired`). 사용자에게 보일 글이 아니라 호출한 쪽이 풀어 쓴다. */
+export class ConnectionUnusableError extends Error {
+  constructor(readonly reason: "not_connected" | "expired") {
+    super("구글 캘린더 연결을 쓸 수 없다: " + reason);
+    this.name = "ConnectionUnusableError";
+  }
+}
 
 /**
  * 사용자 계정 연결 (구글 캘린더)과 서비스 목록 읽기. 토큰은 암호화 칸에만 두고 응답, 로그에 내지 않는다.
@@ -100,6 +112,86 @@ export class ConnectionsService {
     return { connection: toView(row) };
   }
 
+  /**
+   * 저장된 구글 연결을 꺼내 `fn`에 `ConnectionHandle`로 준다 (`ctx.connection`). 토큰은 풀어서 이 호출 안에서만 쓰고 로그에 내지 않는다.
+   * 액세스 토큰이 끝났거나 곧 끝나면 갱신 토큰으로 새로 받아 암호화해 저장한다 (구글이 새 갱신 토큰을 주면 그것도). 구글이 갱신 토큰을 거절하면(invalid_grant)
+   * 연결을 `expired`로 두고 `ConnectionUnusableError("expired")`. 연결 행이 없으면 `not_connected`, 이미 expired면 구글을 부르지 않고 `expired`.
+   * `fn`이 `CONNECTION_EXPIRED`(구글이 아직 유효해 보이던 액세스 토큰을 거절)로 실패하면 한 번만 강제로 갱신해 다시 한다 (읽기 전용이라 안전하다). 새 토큰도 거절당하면 `expired`.
+   * 설정(구글 클라이언트 ID, 토큰 키)이 없으면 `SERVICE_UNAVAILABLE`. 구글에 닿지 못하면 `SERVICE_UNAVAILABLE` (연결 상태는 그대로).
+   */
+  async withConnection<T>(userId: string, fn: (handle: ConnectionHandle) => Promise<T>): Promise<T> {
+    const google = this.config.google;
+    if (google === undefined) throw new AppError("SERVICE_UNAVAILABLE", "설정 없음: GOOGLE_OAUTH_CLIENT_ID, CONNECTION_TOKEN_KEY (구글 연결)");
+    const row = (await this.repo.listOfUser(userId)).find((r) => r.provider === PROVIDER);
+    if (row === undefined) throw new ConnectionUnusableError("not_connected");
+    if (row.status !== "connected") throw new ConnectionUnusableError("expired");
+    const current = await this.usableHandle(google, row, false);
+    try {
+      return await fn(current.handle);
+    } catch (error) {
+      if (!isExpiredError(error)) throw error;
+      // 구글이 방금 받은 토큰도 거절했다면 다시 연결해야 한다
+      if (current.refreshed) return this.giveUp(row.id, current.tokenEnc);
+      const fresh = (await this.repo.listOfUser(userId)).find((r) => r.provider === PROVIDER);
+      if (fresh === undefined || fresh.status !== "connected") throw new ConnectionUnusableError(fresh === undefined ? "not_connected" : "expired");
+      const forced = await this.usableHandle(google, fresh, true);
+      try {
+        return await fn(forced.handle);
+      } catch (again) {
+        if (isExpiredError(again)) return this.giveUp(fresh.id, forced.tokenEnc);
+        throw again;
+      }
+    }
+  }
+
+  private async giveUp(id: string, tokenEnc: string): Promise<never> {
+    await this.expire(id, tokenEnc);
+    throw new ConnectionUnusableError("expired");
+  }
+
+  private async usableHandle(google: NonNullable<AppConfig["google"]>, row: ConnectionRow, force: boolean): Promise<{ handle: ConnectionHandle; tokenEnc: string; refreshed: boolean }> {
+    let tokens: { accessToken?: string; refreshToken?: string };
+    try {
+      tokens = JSON.parse(decryptText(google.tokenKey, row.tokenEnc)) as { accessToken?: string; refreshToken?: string };
+    } catch {
+      this.log.error("구글 연결 토큰을 풀지 못했다 (CONNECTION_TOKEN_KEY 확인): " + row.id);
+      throw new AppError("INTERNAL", "연결 토큰을 읽지 못했다");
+    }
+    const scopes = Array.isArray(row.scopes) ? (row.scopes as unknown[]).filter((x): x is string => typeof x === "string") : [];
+    const nowMs = this.clock.nowMs();
+    const expiresAtMs = row.expiresAt?.getTime() ?? 0;
+    if (!force && tokens.accessToken !== undefined && expiresAtMs > nowMs + REFRESH_MARGIN_MS) {
+      return { handle: { connectionId: row.id, serviceId: PROVIDER, accessToken: tokens.accessToken, expiresAtMs, scopes }, tokenEnc: row.tokenEnc, refreshed: false };
+    }
+    if (tokens.refreshToken === undefined) {
+      // 갱신할 길이 없다 (구글이 갱신 토큰을 안 줬다): 다시 연결
+      await this.expire(row.id, row.tokenEnc);
+      throw new ConnectionUnusableError("expired");
+    }
+    let next;
+    try {
+      next = await this.oauth.refresh({ refreshToken: tokens.refreshToken, clientId: google.clientId, ...(google.clientSecret === undefined ? {} : { clientSecret: google.clientSecret }) });
+    } catch (error) {
+      // 토큰과 응답 본문은 로그에 넣지 않는다
+      if (error instanceof GoogleOAuthError && error.kind === "rejected") {
+        await this.expire(row.id, row.tokenEnc);
+        throw new ConnectionUnusableError("expired");
+      }
+      if (error instanceof GoogleOAuthError && error.kind === "misconfigured") this.log.error("구글 클라이언트 설정 불일치 (갱신 중): " + row.id);
+      throw new AppError("SERVICE_UNAVAILABLE", "지금은 구글에 못 가용");
+    }
+    const newExpiresAtMs = nowMs + next.expiresInSec * 1000;
+    const refreshToken = next.refreshToken ?? tokens.refreshToken;
+    const tokenEnc = encryptText(google.tokenKey, JSON.stringify({ accessToken: next.accessToken, refreshToken }));
+    await this.repo.updateTokens(row.id, row.tokenEnc, { tokenEnc, expiresAt: new Date(newExpiresAtMs) });
+    return { handle: { connectionId: row.id, serviceId: PROVIDER, accessToken: next.accessToken, expiresAtMs: newExpiresAtMs, scopes }, tokenEnc, refreshed: true };
+  }
+
+  private async expire(id: string, tokenEnc: string): Promise<void> {
+    await this.repo.markExpired(id, tokenEnc);
+    this.log.warn("구글 연결이 만료됐다 (다시 연결 필요): " + id);
+  }
+
   /** 끊기: 행을 지우고 구글 토큰을 폐기한다. 남의 연결이나 없는 연결은 NOT_FOUND (있는지 알리지 않는다). 폐기가 실패해도 행은 이미 지웠다. */
   async disconnect(userId: string, id: string): Promise<void> {
     const row = /^[0-9a-f-]{36}$/i.test(id) ? await this.repo.deleteOwned(userId, id) : undefined;
@@ -123,6 +215,10 @@ export class ConnectionsService {
       this.log.warn("구글 토큰을 읽어 폐기하지 못했다 (연결 행은 지웠다): " + row.id);
     }
   }
+}
+
+function isExpiredError(error: unknown): boolean {
+  return error instanceof AppError && error.code === "CONNECTION_EXPIRED";
 }
 
 function toView(row: ConnectionRow): ConnectionView {
