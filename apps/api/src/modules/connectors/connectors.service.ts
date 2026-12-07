@@ -71,7 +71,21 @@ export class ConnectorsService {
     return found;
   }
 
+  /**
+   * 후보 하나의 자세한 내용. 열차 후보는 시간표가 좌석 등급과 값을 몰라, 열차를 맡은 결제 연결의 선택지(`offerOptions`)를 붙인다
+   * (모델이 좌석 등급을 알아야 draft_errand를 부를 수 있다).
+   */
   async getOffer(userId: string, serviceId: ServiceId, offerRef: string): Promise<Offer> {
+    const offer = await this.rawOffer(userId, serviceId, offerRef);
+    if (offer.train === undefined || offer.options !== undefined) return offer;
+    const payable = this.byCapability("payable").find((c) => c.kinds.includes("train") && c.offerOptions !== undefined);
+    const describe = payable?.offerOptions?.bind(payable);
+    if (describe === undefined) return offer;
+    return { ...offer, options: await this.call(userId, (ctx) => describe(offerRef, ctx)) };
+  }
+
+  /** 연결 하나의 후보 그대로 (다른 연결이 `ctx.lookup`으로 부른다: 선택지를 붙이면 서로 불러 끝나지 않는다). */
+  private rawOffer(userId: string, serviceId: ServiceId, offerRef: string): Promise<Offer> {
     const connector = this.searchable(serviceId);
     return this.call(userId, (ctx) => connector.getOffer(offerRef, ctx));
   }
@@ -167,7 +181,7 @@ export class ConnectorsService {
       now: new Date(this.clock.nowMs()),
       signal: controller.signal,
       mock: this.mocks,
-      lookup: { get: (serviceId, offerRef) => this.getOffer(userId, serviceId, offerRef) },
+      lookup: { get: (serviceId, offerRef) => this.rawOffer(userId, serviceId, offerRef) },
       ...(connection === undefined ? {} : { connection }),
     };
     let timer: ReturnType<typeof setTimeout> | undefined;

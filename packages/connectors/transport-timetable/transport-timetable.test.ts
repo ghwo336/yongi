@@ -18,7 +18,7 @@ describe("transport-timetable 검색 (녹화한 목 시간표)", () => {
     const all = await transportTimetable.search(input({}, { limit: 50 }), ctx);
     expect(all.length).toBeGreaterThan(3);
     expect(all.map((c) => c.train?.depAtMs)).toEqual(all.map((c) => c.train?.depAtMs ?? 0).sort((a, b) => a - b));
-    const found = (await transportTimetable.search(input({ time: "08:00" }, { limit: 50 }), ctx)).filter((c) => (c.train?.depAtMs ?? 0) <= kstStartMs("2026-12-12", "09:00"));
+    const found = (await transportTimetable.search(input({ time: "08:00" }, { limit: 50 }), ctx)).filter((c) => (c.train?.depAtMs ?? 0) <= (kstStartMs("2026-12-12", "09:00") ?? 0));
     expect(found.map((c) => c.train && [c.train.depAtMs, c.train.arrAtMs])).toEqual([
       [kstStartMs("2026-12-12", "08:00"), kstStartMs("2026-12-12", "10:40")],
       [kstStartMs("2026-12-12", "08:30"), kstStartMs("2026-12-12", "11:05")],
@@ -33,7 +33,7 @@ describe("transport-timetable 검색 (녹화한 목 시간표)", () => {
     const after = await transportTimetable.search(input({ time: "21:00" }, { limit: 50 }), ctx);
     expect(after.map((c) => c.train?.depAtMs)).toEqual([kstStartMs("2026-12-12", "21:00")]);
     const early = await transportTimetable.search(input({ arriveBy: "08:42" }, { limit: 50 }), ctx);
-    expect(early.every((c) => (c.train?.arrAtMs ?? 0) <= kstStartMs("2026-12-12", "08:42"))).toBe(true);
+    expect(early.every((c) => (c.train?.arrAtMs ?? 0) <= (kstStartMs("2026-12-12", "08:42") ?? 0))).toBe(true);
     expect(early).toHaveLength(2);
     expect(await transportTimetable.search(input({}, { limit: 2 }), ctx)).toHaveLength(2);
   });

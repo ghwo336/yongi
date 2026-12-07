@@ -21,7 +21,7 @@ const ParamsSchema = z.object({
   optionIds: z.array(z.preprocess(unwrapData, z.string().max(80))).max(10).optional().describe("주문 옵션 id (get_offer의 options[].id)"),
   startAtMs: z.number().int().positive().optional().describe("예약 시각 (get_offer의 options[].startAtMs 그대로)"),
   partySize: z.number().int().min(1).max(20).optional().describe("예약 인원"),
-  seatClass: z.string().max(20).optional().describe("열차 좌석 등급"),
+  seatClass: z.preprocess(unwrapData, z.string().max(20)).optional().describe("열차 좌석 등급 (get_offer의 options[].id 그대로)"),
   seatCount: z.number().int().min(1).max(9).optional().describe("열차 장수"),
   together: z.boolean().optional().describe("열차 나란히 앉기"),
 });

@@ -7,7 +7,7 @@ import { ConnectorError } from "../core/errors";
 import { asConnectorError, bumpedUnit, ext, guard, hashHex, loadState, loadSwitches, peekSwitches, requireMock, roll } from "../core/helpers";
 import { assertPaidMatchesQuote, buildQuote, makeLine } from "../core/quote-hash";
 import type {
-  CancelResult, ConnectorCtx, ExternalStatus, Offer, PayableConnector, Placement, Quote, QuoteParams,
+  CancelResult, ConnectorCtx, ExternalStatus, Offer, OfferOption, PayableConnector, Placement, Quote, QuoteParams,
 } from "../core/types";
 import { FARES } from "./fares";
 
@@ -115,6 +115,22 @@ export const transportMock: PayableConnector = {
         text: ext(ID, "출발 전까지 취소하면 돌려받아요"),
       },
     });
+  },
+
+  /** 좌석 등급마다 한 장 값과 매진 여부. 목 값이고 견적과 같은 규칙(매진, 가격 바뀜 스위치)을 따른다. */
+  async offerOptions(offerRef: string, ctx: ConnectorCtx): Promise<OfferOption[]> {
+    guard(ctx);
+    const out: OfferOption[] = [];
+    for (const [seatClass, unit] of FARES) {
+      try {
+        const q = await this.quote(offerRef, { kind: "train", seatClass, seatCount: 1, together: false }, ctx);
+        out.push({ id: seatClass, label: ext(ID, seatClass), priceAokrw: q.lines[0]?.unitAokrw ?? unit, available: true });
+      } catch (e) {
+        if (!(e instanceof ConnectorError) || e.code !== "SOLD_OUT") throw e;
+        out.push({ id: seatClass, label: ext(ID, seatClass), priceAokrw: unit, available: false });
+      }
+    }
+    return out;
   },
 
   async place(errandRef, quote, paid, ctx): Promise<Placement> {
