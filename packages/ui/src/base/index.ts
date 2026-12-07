@@ -27,3 +27,5 @@ export * from "./IconPointList";
 export * from "./PulseDots";
 export * from "./RadioRow";
 export * from "./TagChip";
+export * from "./ScreenFrame";
+export * from "./ScreenTitle";
