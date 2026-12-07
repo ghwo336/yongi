@@ -4,10 +4,12 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { callInterject } from "../../../copy/CallInterject";
 import { home } from "../../../copy/Home";
 import { fill } from "../../../lib/fill";
+import { useKeyboardOpen } from "../../../lib/keyboard";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
 import { useInterjectTarget, useSendInterject } from "../hooks/use-interject";
 import { useSendMessage } from "../hooks/use-send-message";
+import { DOCK_PAD_BOTTOM, DOCK_PAD_TOP, OPEN_FADE } from "../keyboard-layout";
 import { useDraftStore } from "../store/draft-store";
 
 /** 시안 Home 보드: 입력창은 옆 16, 바닥에서 90 위에 떠 있다 (메뉴바 위). */
@@ -30,6 +32,7 @@ export function ComposerContainer() {
   const online = useOnline();
   const draft = useDraftStore((store) => store.draft);
   const setDraft = useDraftStore((store) => store.setDraft);
+  const keyboardOpen = useKeyboardOpen();
   const yongiName = me.data?.user.yongiName;
   if (!yongiName) return null;
 
@@ -42,38 +45,61 @@ export function ComposerContainer() {
     else void send(text);
   };
 
+  const composer = (
+    <Composer
+      value={draft}
+      onChange={setDraft}
+      onSubmit={submit}
+      placeholder={fill(callRef !== undefined ? callInterject.placeholderTemplate : home.placeholderTemplate, callRef !== undefined ? { name: yongiName } : { yongiName })}
+      micLabel={home.micLabel}
+      sendLabel={home.sendLabel}
+      submitBlocked={!online}
+    />
+  );
+
+  // 키보드가 열리면 입력창이 키보드 바로 위에 붙고(메뉴바는 숨는다), 그 위 24만 흰색으로 흐린다 (ChatKeyboard 보드)
+  if (keyboardOpen) {
+    return (
+      <View testID="composer-dock-open" style={styles.openDock}>
+        <View pointerEvents="none" style={styles.openFade}>
+          <Fade id="composerFadeOpen" stop={1} />
+        </View>
+        {composer}
+      </View>
+    );
+  }
+
   return (
     <>
       {/* 대화를 올려 볼 때 말풍선이 입력창과 메뉴바 밑으로 비쳐 보이지 않게 바닥을 흰색으로 덮는다 (ChatBottomFade 보드, DR-62) */}
       <View pointerEvents="none" style={styles.fade}>
-        <Svg width="100%" height="100%">
-          <Defs>
-            <LinearGradient id="composerFade" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor={color.bg} stopOpacity={0} />
-              <Stop offset={String(FADE / FADE_HEIGHT)} stopColor={color.bg} stopOpacity={1} />
-              <Stop offset="1" stopColor={color.bg} stopOpacity={1} />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="100%" height="100%" fill="url(#composerFade)" />
-        </Svg>
+        <Fade id="composerFade" stop={FADE / FADE_HEIGHT} />
       </View>
-      <View style={styles.dock}>
-      <Composer
-        value={draft}
-        onChange={setDraft}
-        onSubmit={submit}
-        placeholder={fill(callRef !== undefined ? callInterject.placeholderTemplate : home.placeholderTemplate, callRef !== undefined ? { name: yongiName } : { yongiName })}
-        micLabel={home.micLabel}
-        sendLabel={home.sendLabel}
-        submitBlocked={!online}
-      />
-      </View>
+      <View testID="composer-dock" style={styles.dock}>{composer}</View>
     </>
+  );
+}
+
+/** 위에서 아래로 transparent에서 흰색까지 (stop 지점부터 아래는 흰색) */
+function Fade({ id, stop }: { id: string; stop: number }) {
+  return (
+    <Svg width="100%" height="100%">
+      <Defs>
+        <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor={color.bg} stopOpacity={0} />
+          <Stop offset={String(stop)} stopColor={color.bg} stopOpacity={1} />
+          <Stop offset="1" stopColor={color.bg} stopOpacity={1} />
+        </LinearGradient>
+      </Defs>
+      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+    </Svg>
   );
 }
 
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
   dock: { position: "absolute", left: SIDE, right: SIDE, bottom: BOTTOM },
+  openDock: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: SIDE, paddingTop: DOCK_PAD_TOP, paddingBottom: DOCK_PAD_BOTTOM, backgroundColor: color.bg },
+  openFade: { position: "absolute", left: 0, right: 0, top: -OPEN_FADE, height: OPEN_FADE },
   fade: { position: "absolute", left: 0, right: 0, bottom: 0, height: FADE_HEIGHT },
 });

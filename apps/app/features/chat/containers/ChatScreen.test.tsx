@@ -1,3 +1,4 @@
+import { Keyboard } from "react-native";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type { ChatHistoryItem, StoredChatEvent } from "@yongi/shared";
 import { SseHttpError } from "../../../lib/sse";
@@ -290,5 +291,46 @@ describe("Home (대화 화면)", () => {
     await waitFor(() => expect(signal).toBeDefined());
     await view.unmount();
     expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe("키보드가 열린 대화 (ChatKeyboard, ChatKeyboardEmpty)", () => {
+  /** 키보드 사건은 jest에서 일으킬 수 없어 듣는 쪽을 모은다 */
+  function captureKeyboard(): (name: string) => void {
+    const handlers: Record<string, (() => void)[]> = {};
+    jest.spyOn(Keyboard, "addListener").mockImplementation((name, listener) => {
+      (handlers[name] ??= []).push(listener as () => void);
+      return { remove: () => undefined } as ReturnType<typeof Keyboard.addListener>;
+    });
+    return (name) => handlers[name]?.forEach((handler) => handler());
+  }
+  afterEach(() => jest.restoreAllMocks());
+
+  it("닫힌 동안은 떠 있는 입력창(바닥에서 90), 열리면 키보드 바로 위 도킹에 목록은 입력창 줄 위에서 끝난다", async () => {
+    const emit = captureKeyboard();
+    await renderChat({ history: () => [{ eventId: "e1", atMs: 1, event: say("m1", "도착했어용!") }] });
+    await waitFor(() => expect(screen.getByText("도착했어용!")).toBeTruthy());
+    expect(screen.getByTestId("composer-dock")).toHaveStyle({ bottom: 90 });
+    expect(screen.getByTestId("thread-clip")).not.toHaveStyle({ marginBottom: 64 });
+    await act(async () => emit("keyboardWillShow"));
+    expect(screen.queryByTestId("composer-dock")).toBeNull();
+    expect(screen.getByTestId("composer-dock-open")).toHaveStyle({ bottom: 0, paddingTop: 4, paddingBottom: 8 });
+    // 입력창 줄 높이 4 + 52 + 8 = 64 만큼 목록 칸이 비켜 서고, 넘치는 아래 빈 자리는 가려진다
+    expect(screen.getByTestId("thread-clip-open")).toHaveStyle({ marginBottom: 64, overflow: "hidden" });
+    expect(screen.getByText("도착했어용!")).toBeTruthy();
+    await act(async () => emit("keyboardWillHide"));
+    expect(screen.getByTestId("composer-dock")).toBeTruthy();
+    expect(screen.queryByTestId("composer-dock-open")).toBeNull();
+  });
+
+  it("열려도 입력창 상태는 그대로: 빈 글이면 마이크, 글이 있으면 보내기 (ChatKeyboardEmpty는 마이크 유지)", async () => {
+    const emit = captureKeyboard();
+    await renderChat();
+    await act(async () => emit("keyboardWillShow"));
+    const mic = screen.getByRole("button", { name: "말로 시키기", hidden: true });
+    expect(mic).toBeTruthy();
+    await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "내일 점심도 늘 먹던 걸로");
+    expect(screen.getByDisplayValue("내일 점심도 늘 먹던 걸로")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "보내기" })).toBeTruthy();
   });
 });

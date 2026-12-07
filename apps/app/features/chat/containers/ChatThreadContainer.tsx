@@ -7,9 +7,11 @@ import type { FlatList } from "react-native";
 import { callInterject } from "../../../copy/CallInterject";
 import { home } from "../../../copy/Home";
 import { fill } from "../../../lib/fill";
+import { useKeyboardOpen } from "../../../lib/keyboard";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
 import { useTabRepress } from "../../layout/tab-press";
+import { DOCK_HEIGHT, LIST_PART_BOTTOM_PAD, OPEN_LIST_GAP } from "../keyboard-layout";
 import { useChatItems, useLoadOlderChat } from "../hooks/use-chat-state";
 import { useSendMessage } from "../hooks/use-send-message";
 import type { ChatState } from "../store/chat-state";
@@ -37,6 +39,7 @@ export function ChatThreadContainer() {
   const listRef = useRef<FlatList<Row>>(null);
   // 대화 탭을 다시 누르면 맨 아래(마지막 메시지)로 (navigation.md "탭 다시 누름", 뒤집힌 목록이라 offset 0)
   useTabRepress("chat", () => listRef.current?.scrollToOffset({ offset: 0, animated: true }));
+  const keyboardOpen = useKeyboardOpen();
   const reveal = useFreshSayKey(chat.state);
   const user = me.data?.user;
   const state = chat.state;
@@ -47,7 +50,11 @@ export function ChatThreadContainer() {
     ? emptyRows(fill(home.greetingTemplate, { name: user.displayName }), yongiName, (text) => void send(text))
     : threadRows(state, yongiName, online ? undefined : pausedErrandOf(state), reveal);
 
+  // 키보드가 열리면 목록은 입력창 줄 위에서 끝나고 마지막 말풍선이 8 위에 앉는다 (ChatKeyboard 보드).
+  // 부품의 아래 빈 자리 170을 넘치는 만큼 목록 칸을 아래로 늘리고 가려서 지운다. 같은 나무라 목록이 다시 만들어지지 않는다.
   return (
+    <View testID={keyboardOpen ? "thread-clip-open" : "thread-clip"} style={keyboardOpen ? styles.openClip : styles.closedClip}>
+    <View style={keyboardOpen ? styles.openList : styles.closedList}>
     <MessageList
       items={rows}
       keyOf={(row) => row.key}
@@ -62,11 +69,17 @@ export function ChatThreadContainer() {
         ) : undefined
       }
     />
+    </View>
+    </View>
   );
 }
 
 // 옛 기록을 가져오는 동안 목록 위 끝 가운데 점 (conversation.md, StateLoading 보드 "목록 다음 쪽": 심부름 목록 끝 점과 같은 값)
 const styles = StyleSheet.create({
+  closedClip: { flex: 1 },
+  closedList: { flex: 1 },
+  openClip: { flex: 1, marginBottom: DOCK_HEIGHT, overflow: "hidden" },
+  openList: { position: "absolute", top: 0, left: 0, right: 0, bottom: -(LIST_PART_BOTTOM_PAD - OPEN_LIST_GAP) },
   olderFooter: { alignItems: "center", paddingVertical: 16 },
   // Home 보드: 안내 글은 위 10, 옆 4 띄운다 (margin: 10px 4px 0, 줄 사이 10은 목록이 둔다)
   promptsLabel: { marginTop: 10, marginHorizontal: 4 },
