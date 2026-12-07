@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { TextInput } from "../../Text";
 import { color } from "../../tokens";
 import { FieldShell } from "./FieldShell";
@@ -20,9 +21,10 @@ export type TextFieldProps = {
 
 /**
  * 라벨 있는 입력칸. 여러 줄은 라벨 없이 placeholder만 그리고 접근성 라벨은 label.
- * kind="date"의 글자는 17 / 600 (PermEdit, InputError 보드)이고, 고르는 모양은 보드에 없다 (디자인 요청 대상).
+ * 초점은 테두리 1.5 ink + 흰 바탕 (시안 ComponentStates). kind="date"의 글자는 17 / 600 (PermEdit, InputError 보드)이고, 고르는 모양은 보드에 없다 (디자인 요청 대상).
  */
 export function TextField({ label, value, onChangeText, help, error, invalid, kind = "text", multiline, placeholder, keyboard }: TextFieldProps) {
+  const [focused, setFocused] = useState(false);
   return (
     <FieldShell label={label} hideLabel={multiline} help={help} error={error}>
       <TextInput
@@ -33,11 +35,14 @@ export function TextField({ label, value, onChangeText, help, error, invalid, ki
         placeholder={placeholder}
         placeholderTextColor={color.muted}
         multiline={multiline}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         keyboardType={keyboard === "tel" ? "phone-pad" : keyboard === "number" ? "number-pad" : "default"}
         style={[
           styles.input,
           kind === "date" ? styles.amount : null,
           multiline ? styles.multiline : null,
+          focused ? styles.inputFocus : null,
           error || invalid ? styles.inputError : null,
         ]}
       />

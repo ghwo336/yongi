@@ -52,16 +52,20 @@ export function ServiceDisconnectSheetContainer({ id }: { id: string }) {
   if (!species || !row?.disconnect) return null;
   return (
     <Sheet onClose={close}>
-      <View style={styles.body}>
+      <View style={styles.head}>
         <YongiChip species={species} text={copy.chip} />
         <Text accessibilityRole="header" style={styles.title}>
           {row.disconnect.title}
         </Text>
-        <Panel tone="surface">
+      </View>
+      <Panel tone="surface">
+        <View style={styles.lines}>
           {row.disconnect.lines.map((line, index) => (
             <KvRow key={String(index)} label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />
           ))}
-        </Panel>
+        </View>
+      </Panel>
+      <View style={styles.buttons}>
         <BlockButton kind="danger" size="sheet" label={copy.confirm} busy={disconnect.isPending} disabled={!online} onPress={() => void submit()} />
         <TextButton tone="muted" label={copy.keep} disabled={disconnect.isPending} onPress={close} />
       </View>
@@ -71,7 +75,9 @@ export function ServiceDisconnectSheetContainer({ id }: { id: string }) {
 
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
-  // 옆 20, 위 10, 아래 34는 Sheet 부품이 준다 (시안 ServiceDisconnect padding 10px 20px 34px). 따로 주면 옆이 40이 된다
-  body: { gap: 14 },
+  // 옆 20, 위 10, 아래 34, 덩어리 사이 18은 Sheet 부품이 준다 (시안 ServiceDisconnect). 덩어리마다 안쪽 간격만 여기서: 용이 한마디와 제목 10, 판 안 줄 10, 버튼 둘 4
+  head: { gap: 10 },
+  lines: { gap: 10 },
+  buttons: { gap: 4 },
   title: { fontFamily: fontFamilyFor("700"), fontSize: 22, lineHeight: 30, color: color.ink },
 });

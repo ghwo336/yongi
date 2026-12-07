@@ -1,5 +1,5 @@
 import type { IconName, ServiceId, ServicePerm } from "@yongi/shared";
-import { formatKstDate, formatWon, formatWonShort } from "@yongi/shared";
+import { formatKstDate, formatWon, formatWonShort, kstWeekdayName } from "@yongi/shared";
 import type { RouterServiceStatus } from "../chain/chain-reader";
 
 /**
@@ -29,14 +29,17 @@ function ratio(used: bigint, limit: bigint): number {
  * 한 서비스의 화면 값 (PermsScreen, PermEdit 보드 글). 숫자는 체인 값이고 글은 서버가 만든다. 서비스 안 한 번에(perTxCap)가 0이면
  * 전역 한 번에 쓸 돈(PCL)이 그대로 적용되므로 그 값을 메모에 보인다.
  */
-export function toServicePerm(service: { id: ServiceId; name: string; icon: IconName }, s: PermStatus, globalPerTx: bigint, opts: { paused: boolean; nowMs: number }): ServicePerm {
+export function toServicePerm(service: { id: ServiceId; name: string; icon: IconName }, s: PermStatus, globalPerTx: bigint, opts: { paused: boolean; nowMs: number; subscription?: { label: string; nextAtMs: number | null } }): ServicePerm {
   const perTx = s.perTxCap > 0n && (globalPerTx === 0n || s.perTxCap < globalPerTx) ? s.perTxCap : globalPerTx;
   const ended = isEnded(s, opts.nowMs);
   // 끝나는 날이 없을 때의 글은 시안에 없다: 지어내지 않고 비운다 (디자인 요청 대상)
-  const until = s.expiresAtMs > 0 ? formatKstDate(s.expiresAtMs) + "까지" : "";
+  // 구독 서비스 줄 (Perms 보드): 이름 "커피 구독", 오른쪽 위 "매주 월요일", 메모 "다음 결제 12월 7일". 켜진 구독이 없으면 다른 서비스와 같은 모양
+  const sub = opts.subscription !== undefined && opts.subscription.nextAtMs !== null ? { label: opts.subscription.label, nextAtMs: opts.subscription.nextAtMs } : undefined;
+  const until = sub !== undefined ? "매주 " + kstWeekdayName(sub.nextAtMs) + "요일" : s.expiresAtMs > 0 ? formatKstDate(s.expiresAtMs) + "까지" : "";
   return {
     serviceId: service.id,
-    name: service.name,
+    name: sub === undefined ? service.name : sub.label + " 구독",
+    ...(sub === undefined ? {} : { nextChargeAtMs: sub.nextAtMs }),
     icon: service.icon,
     enabled: s.enabled && !ended,
     perTxCap: s.perTxCap.toString(),
@@ -50,7 +53,7 @@ export function toServicePerm(service: { id: ServiceId; name: string; icon: Icon
       used: formatWon(s.used) + " 씀",
       limit: formatWon(s.periodLimit) + "까지",
       perTx: formatWon(perTx) + "까지",
-      ...(perTx > 0n ? { memo: "한 번에 " + formatWonShort(perTx) + "까지" } : {}),
+      ...(sub !== undefined ? { memo: "다음 결제 " + formatKstDate(sub.nextAtMs) } : perTx > 0n ? { memo: "한 번에 " + formatWonShort(perTx) + "까지" } : {}),
       usedHelp: "지금까지 " + formatWon(s.used) + " 씀",
       ...(ended ? { ended: service.name + ", " + formatKstDate(s.expiresAtMs) + "에 끝남" } : {}),
     },

@@ -17,7 +17,7 @@ export function QuickAmountChips({ items, onAdd }: QuickAmountChipsProps) {
           accessibilityRole="button"
           accessibilityLabel={item.label}
           onPress={() => onAdd(item.add)}
-          style={styles.chip}
+          style={({ pressed }) => [styles.chip, pressed ? { opacity: 0.6 } : null]}
         >
           <Text style={styles.label}>{item.label}</Text>
         </Pressable>

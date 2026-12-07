@@ -34,4 +34,13 @@ describe("BlockButton", () => {
     await render(<BlockButton label="나" kind="danger" onPress={() => undefined} />);
     expect(screen.getByRole("button", { name: "나" })).toHaveStyle({ backgroundColor: color.danger });
   });
+
+  test("시안 ComponentStates: 비활성은 회색 바탕, 진행 중은 바탕 그대로에 점 3개", async () => {
+    await render(<BlockButton label="가" onPress={() => undefined} disabled />);
+    expect(button()).toHaveStyle({ backgroundColor: color.surface });
+    expect(screen.queryAllByTestId("block-dot")).toHaveLength(0);
+    await render(<BlockButton label="나" onPress={() => undefined} busy />);
+    expect(screen.getByRole("button", { name: "나" })).toHaveStyle({ backgroundColor: color.ink });
+    expect(screen.getAllByTestId("block-dot")).toHaveLength(3);
+  });
 });

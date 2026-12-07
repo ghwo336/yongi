@@ -2,6 +2,7 @@ import { Pressable } from "react-native";
 import { Text } from "../../Text";
 import type { IconName } from "@yongi/shared";
 import { Icon } from "../Icon";
+import { color } from "../../tokens";
 import { resolveColor, useYongiTheme } from "../theme";
 import { ICON_SIZE, TOP_BORDER_SLOP, styles } from "./TextButton.styles";
 
@@ -31,7 +32,7 @@ export function TextButton({ label, onPress, icon, tone = "muted", topBorder, bu
       style={[styles.base, topBorder ? styles.topBorder : null]}
     >
       {icon ? <Icon name={icon} size={ICON_SIZE} color={tone} /> : null}
-      <Text style={[styles.baseText, topBorder ? styles.topBorderText : null, { color: resolveColor(tone, theme) }]}>
+      <Text style={[styles.baseText, topBorder ? styles.topBorderText : null, { color: disabled && !busy ? color.switchOff : resolveColor(tone, theme) }]}>
         {label}
       </Text>
     </Pressable>

@@ -15,5 +15,7 @@ export const styles = StyleSheet.create({
     borderRadius: radius.panel,
     backgroundColor: color.surface,
   },
+  /** 누름은 전체 투명도 0.6 (시안 ComponentStates) */
+  pressed: { opacity: 0.6 },
   text: { flexShrink: 1, fontSize: fontSize.body, color: color.ink },
 });

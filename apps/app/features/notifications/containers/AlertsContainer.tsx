@@ -98,7 +98,11 @@ export function AlertsContainer() {
                 />
               ))}
             </ListGroup>
-            {subject !== undefined ? <FactNote tone="muted" size={12} text={fill(copy.noteTemplate, { subject })} /> : null}
+            {subject !== undefined ? (
+              <View style={styles.note}>
+                <FactNote tone="muted" size={12} text={fill(copy.noteTemplate, { subject })} />
+              </View>
+            ) : null}
           </ScrollView>
         ) : null}
       </ReadState>
@@ -111,6 +115,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   content: { paddingTop: 8, paddingHorizontal: 20, paddingBottom: 40, gap: 12 },
   // 시안 AlertsOff: padding 12px 12px 12px 16px, 가로 줄, 가운데 맞춤, gap 12, radius 20, 글 15/22
+  note: { paddingHorizontal: 4 }, // 시안 Alerts: 글 padding 0 4px
   offBanner: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, paddingRight: 12, paddingLeft: 16, borderRadius: 20, backgroundColor: color.surface },
   offText: { flex: 1, fontFamily, fontSize: fontSize.body, lineHeight: 22, color: color.ink },
 });

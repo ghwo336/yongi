@@ -8,6 +8,7 @@ import { EVENTS } from "../../common/events";
 import type { WalletFundedEvent } from "../../common/events";
 import { shortHex } from "../../common/short-hex";
 import { StoredQuoteSchema } from "../cards/errand-record";
+import { moneyTitle } from "../cards/live-card";
 import { ChainReader } from "../chain/chain-reader";
 import { ErrandsService } from "../errands/errands.service";
 import { JobsService } from "../jobs/jobs.service";
@@ -50,7 +51,8 @@ export class WalletService {
       const day = formatDayLabel(m.atMs, now);
       const refunded = m.type === "refunded";
       return {
-        title: parsed.success ? parsed.data.title : "심부름",
+        // 제목 (Wallet 보드): 예약은 "강남 화로 보증금", 구독 회차는 "아침 커피 구독", 나머지는 견적 제목
+        title: parsed.success ? moneyTitle(m.errand.kind, parsed.data) : "심부름",
         at: day === "오늘" || day === "어제" ? day + " " + formatKstTime(m.atMs) : day,
         amount: (refunded ? "+" : "-") + formatWon(amount),
         direction: refunded ? "in" : "out",

@@ -19,7 +19,7 @@ export type ErrandRowProps = {
 export function ErrandRow({ icon, title, sub, amount, status, struck, onPress }: ErrandRowProps) {
   const label = [title, amount, status.label].filter(Boolean).join(", ");
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.row}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.row, pressed ? { opacity: 0.6 } : null]}>
       <IconBox icon={icon} tone="gray" size={44} />
       <View style={styles.texts}>
         <Text style={styles.title}>{title}</Text>

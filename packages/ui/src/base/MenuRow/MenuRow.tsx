@@ -29,7 +29,7 @@ export function MenuRow({ icon, label, value, valueTone = "muted", tone = "defau
       accessibilityState={{ disabled: Boolean(disabled) }}
       disabled={!pressable}
       onPress={onPress}
-      style={styles.row}
+      style={({ pressed }) => [styles.row, pressed ? { opacity: 0.6 } : null]}
     >
       <Icon name={icon} size={size.icon[4]} color={danger ? "danger" : "ink"} />
       <Text style={[styles.label, danger ? styles.labelDanger : null]}>{label}</Text>

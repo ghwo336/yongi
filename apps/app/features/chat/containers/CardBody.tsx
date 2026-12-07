@@ -1,11 +1,11 @@
 import { Divider, FactNote, KvRow, OfferRow, SectionLabel, TrainLeg, color, fontFamily, fontFamilyFor, fontSize } from "@yongi/ui";
-import { StyleSheet, Text } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import type { ConfirmCard } from "@yongi/shared";
 import type { ReactNode } from "react";
 import { call } from "../../../copy/Call";
 import { common } from "../../../copy/common";
 
-type CardParts = Pick<ConfirmCard, "offer" | "lines" | "notes" | "shareable"> & Partial<Pick<ConfirmCard, "train" | "mockNote" | "market">>;
+type CardParts = Pick<ConfirmCard, "offer" | "lines" | "notes" | "shareable"> & Partial<Pick<ConfirmCard, "train" | "mockNote" | "market" | "variant">>;
 
 /** 판 밖에 그리는 메모: 환불 전화 확인(말해도 되는 것이 있는 카드)의 방패 아닌 줄은 아이콘 없이, 종 아이콘 줄(RefundDone)은 종과 ink 13 */
 const isOutsideNote = (card: CardParts, note: ConfirmCard["notes"][number]): boolean =>
@@ -32,7 +32,10 @@ export function cardBody(
 ): ReactNode {
   const parts: ReactNode[] = [];
   // 연습 예매 표시: 흰 판 맨 위 회색 한 줄 (서버 mockNote가 있을 때만, train.md, train-pick.md)
-  if (card.mockNote !== undefined) parts.push(<FactNote key="mock" icon="info" tone="muted" size={12} text={card.mockNote} />);
+  // 고르는 줄과 같이 있으면 둘 사이도 6 (TrainPick 보드)
+  const mock = card.mockNote !== undefined ? <FactNote key="mock" icon="info" tone="muted" size={12} text={card.mockNote} /> : null;
+  const mockWithOptions = mock !== null && extras.options !== undefined && card.train === undefined && extras.top === undefined && card.market?.title === undefined && card.offer === undefined && card.lines.length === 0;
+  if (mock !== null && !mockWithOptions) parts.push(mock);
   if (card.train) {
     parts.push(<TrainLeg key="train" size="lg" dep={card.train.dep} arr={card.train.arr} trainType={card.train.trainType} depLabel={common.trainDep} arrLabel={common.trainArr} />);
     if (card.lines.length > 0 && card.lines[0]?.divider !== true) parts.push(<Divider key="train-divider" />);
@@ -55,7 +58,7 @@ export function cardBody(
   }
   if (card.offer) {
     const { icon, title, sub, price, note } = card.offer;
-    parts.push(<OfferRow key="offer" icon={icon} title={title} {...(sub !== undefined ? { sub } : {})} {...(price !== undefined ? { price } : {})} {...(note !== undefined ? { note } : {})} {...(card.market?.thumb !== undefined ? { photo: { url: card.market.thumb.url } } : {})} />);
+    parts.push(<OfferRow key="offer" icon={icon} iconSize={note !== undefined ? 40 : 44} title={title} {...(sub !== undefined ? { sub } : {})} {...(price !== undefined ? { price } : {})} {...(note !== undefined ? { note } : {})} {...(card.market?.thumb !== undefined ? { photo: { url: card.market.thumb.url } } : {})} />);
     if (card.lines.length > 0 && card.lines[0]?.divider !== true) parts.push(<Divider key="offer-divider" />);
   }
   card.lines.forEach((line, index) => {
@@ -69,7 +72,19 @@ export function cardBody(
     parts.push(<SectionLabel key="share-header" tone="ink" text={call.shareHeader} />);
     parts.push(extras.toggles);
   }
-  if (extras.options) parts.push(extras.options);
+  if (extras.options) {
+    if (mockWithOptions) {
+      parts.push(
+        <View key="mock-options" style={styles.mockOptions}>
+          {mock}
+          {extras.options}
+        </View>,
+      );
+    } else parts.push(extras.options);
+  }
+  // 막힘 카드 (Blocked, BlockedMore, BlockedMore2 보드): 줄과 방패 메모 사이에 선 하나
+  const firstInside = card.notes.find((note) => !isOutsideNote(card, note));
+  if (card.variant === "blocked" && firstInside?.chain === true && card.lines.length > 0) parts.push(<Divider key="blocked-divider" />);
   card.notes.forEach((note, index) => {
     if (isOutsideNote(card, note)) return;
     // 방패는 체인이 실제로 막는 것에만 (CLAUDE.md 11): chain이 거짓이면 방패 대신 서버가 정한 다른 아이콘
@@ -98,6 +113,7 @@ export function cardNote(card: CardParts): ReactNode {
 
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 SellDraft, DealBuyer 값 그대로: 제목 15/600, 설명 13).
 const styles = StyleSheet.create({
+  mockOptions: { gap: 6 },
   title: { fontFamily: fontFamilyFor("600"), fontSize: fontSize.body, color: color.ink },
   body: { fontFamily, fontSize: fontSize.sub2, lineHeight: 19, color: color.muted },
 });

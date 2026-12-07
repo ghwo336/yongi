@@ -13,5 +13,6 @@ export const styles = StyleSheet.create({
   nameDim: { color: color.muted },
   until: { fontSize: fontSize.small, color: color.muted },
   body: { gap: 6 },
-  memo: { fontSize: fontSize.small, color: color.muted },
+  /** 시안 Perms: 사용 막대와 메모가 같은 칸 (옆 2) 안에 있다 */
+  memo: { paddingHorizontal: 2, fontSize: fontSize.small, color: color.muted },
 });

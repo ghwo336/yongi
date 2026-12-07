@@ -42,7 +42,7 @@ export function ServiceLimitCard({
           accessibilityRole="button"
           accessibilityLabel={`${name}, ${until}`}
           onPress={onPress}
-          style={styles.press}
+          style={({ pressed }) => [styles.press, pressed ? { opacity: 0.6 } : null]}
         >
           <IconBox icon={icon} tone="white" size={40} />
           <View style={styles.texts}>

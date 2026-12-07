@@ -41,6 +41,8 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
   let svc: PermsService;
   const clock = { nowMs: () => NOW };
   const setServerPaused = vi.fn(async (_u: string, v: boolean) => void (serverPaused = v));
+  let subViews: Array<{ id: string; serviceId: string; status: "active" | "paused" | "ended"; nextAtMs: number | null; remaining: number | null; label: string }> = [];
+  const subs = { list: async () => subViews };
   const agents = { buildGlobalLimitCalls: vi.fn(), agentIdsOf: async () => limits.map((_, i) => BigInt(i + 1)) };
   const usersStub = {
     walletOf: async () => WALLET,
@@ -53,6 +55,7 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
 
   beforeEach(() => {
     status = {};
+    subViews = [];
     paused = false;
     serverPaused = false;
     limits = [50_000n * WON];
@@ -68,7 +71,7 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
       identity: { agentIds: async () => limits.map((_, i) => BigInt(i + 1)), transferLimit: async (id: bigint) => limits[Number(id) - 1] ?? null },
     } as unknown as ChainReader;
     const users = usersStub as unknown as UsersService;
-    svc = new PermsService(new PaymentService(chain, pouchi), chain, users, callsStub as unknown as CallsService, agents as unknown as AgentsService, {} as SubscriptionsService, events, clock);
+    svc = new PermsService(new PaymentService(chain, pouchi), chain, users, callsStub as unknown as CallsService, agents as unknown as AgentsService, subs as unknown as SubscriptionsService, events, clock);
   });
 
   it("GET /perms: 체인 값 그대로. 켜진 서비스, 끝난 서비스, 안 켠 서비스는 빠진다. 글은 보드 모양", async () => {
@@ -89,6 +92,17 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
     expect(view.ended[0]).toMatchObject({ serviceId: "order-mock", enabled: false, text: { ended: "주문 서비스, 11월 28일에 끝남" } });
   });
 
+  it("GET /perms: 켜진 구독은 보드 모양 (이름 '커피 구독', 위 '매주 월요일', 메모 '다음 결제 12월 7일'). 구독이 없으면 다른 서비스와 같은 모양", async () => {
+    status["subscription-mock"] = { ...unset, enabled: true, perTxCap: 0n, periodLimit: 4_500n * WON, windowSec: 604_800, expiresAtMs: Date.UTC(2026, 11, 28), used: 4_500n * WON };
+    const none = await svc.read("u");
+    expect(none.services[0]).toMatchObject({ name: "구독 서비스", text: { until: "12월 28일까지", memo: "한 번에 5만 원까지" } });
+    subViews = [{ id: "s1", serviceId: "subscription-mock", status: "active", nextAtMs: Date.UTC(2026, 11, 6, 23, 0), remaining: null, label: "커피" }];
+    const view = await svc.read("u");
+    expect(view.services[0]).toMatchObject({ name: "커피 구독", text: { until: "매주 월요일", used: "4,500원 씀", limit: "4,500원까지", memo: "다음 결제 12월 7일" } });
+    paused = true;
+    expect((await svc.read("u")).services[0]?.text.until).toBe("매주 월요일, 멈춤");
+  });
+
   it("전역 한도는 id마다 다르면 가장 낮은 값, 없으면 0. 멈춤이면 until에 ', 멈춤'", async () => {
     limits = [50_000n * WON, 30_000n * WON, null];
     status["reservation-mock"] = { ...unset, enabled: true, periodLimit: 1n * WON, windowSec: 60, expiresAtMs: Date.UTC(2026, 11, 7) };
@@ -106,6 +120,13 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
     expect(perm).toMatchObject({ enabled: false, perTxCap: (50_000n * WON).toString(), periodLimit: (150_000n * WON).toString(), windowSec: 604_800, expiresAtMs: NOW + 7 * DAY });
   });
 
+  it("GET /perms/:serviceId: 전역 한 번에 한도가 기본값보다 낮으면 기본 한 번에 쓸 돈을 그 값으로 낮춘다 (보인 값 그대로 보내면 통과)", async () => {
+    limits = [30_000n * WON];
+    const perm = await svc.get("u", "reservation-mock");
+    expect(perm.perTxCap).toBe((30_000n * WON).toString());
+    const res = await svc.prepare("u", "reservation-mock", { enabled: true, perTxCap: perm.perTxCap, periodLimit: perm.periodLimit, windowSec: perm.windowSec, expiresAtMs: perm.expiresAtMs });
+    expect(res.next).toBe("sign");
+  });
   it("prepare: 안 켠 서비스를 값 없이 켜면 grant, 서명 지시를 만들지 않는다", async () => {
     expect(await svc.prepare("u", "reservation-mock", { enabled: true })).toEqual({ next: "grant" });
     expect(pouchi.list()).toHaveLength(0);
@@ -119,7 +140,7 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
     expect(res.step.sign).toMatchObject({ title: "예약 서비스" });
     expect(res.step.summary).toEqual([
       { label: "한 번에 쓸 돈", value: "40,000원까지" },
-      { label: "합쳐서 쓸 돈", value: "150,000원까지" },
+      { label: "합쳐서 쓸 돈", value: "7일에 150,000원까지" },
       { label: "끝나는 날", value: "12월 7일까지" },
     ]);
     const [sent] = pouchi.list();

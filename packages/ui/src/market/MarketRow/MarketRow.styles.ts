@@ -13,4 +13,7 @@ export const styles = StyleSheet.create({
   texts: { flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 2 },
   title: { fontSize: fontSize.body, fontWeight: weight.semibold, color: color.ink },
   sub: { fontSize: fontSize.sub2, color: color.muted },
+  /** 시안 MyMarket: 상태 글 13 / 600 (내역 행의 12와 다르다) */
+  status: { flexShrink: 0, fontSize: fontSize.sub2, fontWeight: weight.semibold, color: color.muted },
+  statusDanger: { color: color.danger },
 });

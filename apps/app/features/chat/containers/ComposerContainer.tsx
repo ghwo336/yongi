@@ -13,9 +13,10 @@ import { useDraftStore } from "../store/draft-store";
 /** 시안 Home 보드: 입력창은 옆 16, 바닥에서 90 위에 떠 있다 (메뉴바 위). */
 const SIDE = 16;
 const BOTTOM = 90;
-/** 흐려지는 띠: 바닥부터 입력창 위 끝(90 + 입력창 약 56)과 그 위 흐림 24. 대화 목록 아래 여백 170과 같다. */
-const FADE = 24;
-const FADE_HEIGHT = 170;
+/** ChatBottomFade 보드 (DR-62): 바닥에서 흰 바탕 150(입력창과 메뉴바 자리), 그 위 56 높이로 transparent에서 흰색까지 흐린다. */
+const SOLID = 150;
+const FADE = 56;
+const FADE_HEIGHT = SOLID + FADE;
 
 /**
  * 입력창 (home.md, composer-typing.md). 입력 중 글은 화면 안 상태(zustand). 보내면 내 말풍선을 바로 그리고 입력칸을 비운다.
@@ -43,7 +44,7 @@ export function ComposerContainer() {
 
   return (
     <>
-      {/* 대화를 올려 볼 때 말풍선이 입력창과 메뉴바 밑으로 비쳐 보이지 않게 바닥을 흰색으로 덮는다 (호재 님 결정 2026-12-07, DR-62 시안 전 임시) */}
+      {/* 대화를 올려 볼 때 말풍선이 입력창과 메뉴바 밑으로 비쳐 보이지 않게 바닥을 흰색으로 덮는다 (ChatBottomFade 보드, DR-62) */}
       <View pointerEvents="none" style={styles.fade}>
         <Svg width="100%" height="100%">
           <Defs>

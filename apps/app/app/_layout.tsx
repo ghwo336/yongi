@@ -68,6 +68,7 @@ export default function RootLayout() {
             <Stack.Screen name="errands/[id]/cancel" options={SHEET} />
             <Stack.Screen name="market/dispute/[id]" options={SHEET} />
             <Stack.Screen name="me/services/disconnect" options={SHEET} />
+            <Stack.Screen name="chat-menu" options={SHEET} />
           </Stack>
         </AppRoot>
       </SafeAreaProvider>

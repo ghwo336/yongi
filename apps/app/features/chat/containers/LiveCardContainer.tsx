@@ -1,9 +1,9 @@
 import { PRE_MONEY_STATUSES } from "@yongi/shared";
 import type { CardAction, ErrandStatus, LiveCardView } from "@yongi/shared";
-import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, Panel, PeerMessage, PillButton, TextButton, TranscriptBubble } from "@yongi/ui";
+import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, PeerMessage, PillButton, TextButton, TranscriptBubble, color, fontFamily, fontSize, radius } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { call } from "../../../copy/Call";
 import { offline } from "../../../copy/Offline";
 import { offlinePaid } from "../../../copy/OfflinePaid";
@@ -58,6 +58,8 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
   const peerLines = market?.lines ?? [];
   const shownPeer = expanded ? peerLines : peerLines.slice(-PEER_LINES);
   const olderCount = peerLines.length - shownPeer.length;
+  // 끝난 통화 요약 (CallDone 보드): 줄만 있고 맨 아래에 글자 버튼이 붙는 판
+  const summary = lines.length > 0 && checks.length === 0 && transcript.length === 0 && market === undefined;
   const inside = transcript.length + checks.length + lines.length + actions.length + (market?.lines !== undefined ? 1 : 0) > 0;
 
   const lifeOf = (button: string) => cardLife(state, keyOf(button));
@@ -78,7 +80,7 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
       onPress={() => router.push({ pathname: "/errands/[id]", params: { id: live.errandId } })}
     >
       {inside ? (
-        <Panel tone="white">
+        <View style={[styles.inside, summary ? styles.insideSummary : market !== undefined ? styles.insideMarket : null]}>
           {olderCount > 0 ? <TextButton tone="muted" label={fill(marketCopy.olderTemplate, { n: String(olderCount) })} onPress={() => setExpanded(true)} /> : null}
           {shownPeer.map((line, index) => {
             if (line.from === "system") return <FactNote key={"p" + String(index)} tone="muted" size={12} text={line.text} />;
@@ -92,37 +94,48 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
           {checks.map((check, index) => (
             <CheckRow key={"c" + String(index)} state={check.state} text={check.text} a11yPrefix={common.checkA11y[check.state]} />
           ))}
-          {lines.map((line, index) => (
-            <KvRow key={"l" + String(index)} label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />
-          ))}
+          {lines.length > 0 ? (
+            <View style={summary ? styles.summaryLines : styles.lines}>
+              {lines.map((line, index) => (
+                <KvRow key={"l" + String(index)} label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />
+              ))}
+            </View>
+          ) : null}
           {market?.lines !== undefined ? <FactNote icon="lock" tone="muted" size={12} text={marketCopy.priceNote} /> : null}
-          {actions.map((button, index) => {
-            const id = idOf(button);
-            // 중고 거래 진행 카드의 버튼 줄: 첫째는 주 버튼, 둘째는 글자 버튼 (deal-handoff.md)
-            if (market !== undefined && index === 0)
+          {market !== undefined && actions.length > 0 ? (
+            // 중고 거래 진행 카드의 버튼 줄 (DealHandoff 보드): 둘이 반씩, 사이 8. 첫째는 주 버튼, 나머지는 흰 알약
+            <View style={styles.buttons}>
+              {actions.map((button, index) => {
+                const id = idOf(button);
+                return (
+                  <View key={id} style={styles.slot}>
+                    <PillButton
+                      kind={index === 0 ? "primary" : "plain"}
+                      size="md"
+                      label={button.label}
+                      busy={lifeOf(id).busyButton === id}
+                      disabled={inactive(button.action, id)}
+                      onPress={() => void run(button.action, { cardKey: keyOf(id), button: id, label: button.label })}
+                    />
+                  </View>
+                );
+              })}
+            </View>
+          ) : (
+            actions.map((button) => {
+              const id = idOf(button);
               return (
-                <PillButton
+                <InsideTextButton
                   key={id}
-                  kind="primary"
-                  size="md"
                   label={button.label}
                   busy={lifeOf(id).busyButton === id}
                   disabled={inactive(button.action, id)}
-                  onPress={() => void run(button.action, { cardKey: keyOf(id), button: id, label: button.label })}
+                  onPress={() => void run(button.action, { cardKey: keyOf(id), button: id, label: button.label, ...(live.callRef !== undefined ? { callRef: live.callRef } : {}) })}
                 />
               );
-            return (
-              <TextButton
-                key={id}
-                tone="muted"
-                label={button.label}
-                busy={lifeOf(id).busyButton === id}
-                disabled={inactive(button.action, id)}
-                onPress={() => void run(button.action, { cardKey: keyOf(id), button: id, label: button.label, ...(live.callRef !== undefined ? { callRef: live.callRef } : {}) })}
-              />
-            );
-          })}
-        </Panel>
+            })
+          )}
+        </View>
       ) : null}
     </LiveCard>
   );
@@ -153,7 +166,41 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
 }
 
 // DR-34: 임시. 카드와 그 아래 띠, 안내 줄을 한 행으로 묶는 틀 (시안 목록 간격 10). 시안 RefundHandoff: 카드 밖 안내 줄 padding 0 14px, align-self flex-start.
-const styles = StyleSheet.create({ column: { gap: GAP }, note: { alignSelf: "flex-start", paddingHorizontal: 14 } });
+// 안쪽 흰 판 (OrderLive, Call, RefundWait 보드: 안쪽 10, 사이 6 / DealHandoff, PeerTalk 보드: 사이 8 / CallDone 보드: 위 12, 옆 14, 아래 0, 사이 4, 줄 묶음 사이 8, 안쪽 2 / 4 / 0)
+const styles = StyleSheet.create({
+  buttons: { flexDirection: "row", gap: 8 },
+  slot: { flex: 1 },
+  insideButton: { height: 40, alignItems: "center", justifyContent: "center" },
+  insideButtonText: { fontFamily, fontSize: fontSize.sub2, color: color.muted },
+  column: { gap: GAP },
+  note: { alignSelf: "flex-start", paddingHorizontal: 14 },
+  inside: { backgroundColor: color.bg, borderRadius: radius.cardInner, padding: 10, gap: 6 },
+  insideMarket: { gap: 8 },
+  insideSummary: { paddingTop: 12, paddingHorizontal: 14, paddingBottom: 0, gap: 4 },
+  lines: { gap: 8 },
+  summaryLines: { gap: 8, paddingTop: 2, paddingHorizontal: 4 },
+});
+
+/**
+ * 흰 판 안 글자 버튼 ("그만 기다릴래", "통화 내용 보기"): 시안 RefundWait, CallDone 보드는 높이 40, 글 13, 가운데, muted.
+ * packages/ui TextButton은 높이 44, 글 15라 이 자리에는 맞지 않는다 (ui 담당에게 안쪽 크기 prop 요청 전 임시, 터치 영역은 위아래 2씩 넓혀 44).
+ */
+function InsideTextButton({ label, onPress, busy, disabled }: { label: string; onPress: () => void; busy: boolean; disabled: boolean }) {
+  const inactive = busy || disabled;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: inactive, busy }}
+      disabled={inactive}
+      hitSlop={2}
+      onPress={inactive ? undefined : onPress}
+      style={styles.insideButton}
+    >
+      <Text style={[styles.insideButtonText, disabled && !busy ? { color: color.switchOff } : null]}>{label}</Text>
+    </Pressable>
+  );
+}
 
 /** 끊김 멈춤 카드가 다루는 "진행 중" 상태: 결제 전 넷과 하는 중, 바깥을 기다리는 중. 끝난 것(done, failed, cancelled)과 막힘(blocked)은 아니다 (추론: 문서가 "진행 중 심부름"만 말한다). */
 const IN_PROGRESS: ReadonlySet<ErrandStatus> = new Set<ErrandStatus>([...PRE_MONEY_STATUSES, "running", "waiting_external"]);

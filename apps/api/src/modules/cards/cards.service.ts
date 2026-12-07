@@ -1,6 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { AppErrorCode, ChatEvent, ConfirmCard, ErrandView, FactLine, LiveCardView } from "@yongi/shared";
-import { AppError, formatDayLabel, formatWon, withParticle } from "@yongi/shared";
+import { AppError, formatDayLabel, formatKstDate, formatKstTime, formatWon, withParticle } from "@yongi/shared";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
 import { sha256Hex } from "../../common/crypto";
@@ -10,8 +10,9 @@ import { UsersService } from "../users/users.service";
 import { buildBlockedCard } from "./blocked-card";
 import { buildSteps } from "./detail-steps";
 import type { StepEvent } from "./detail-steps";
-import { buildLiveCard, buildRating, buildResult, refundedText, shopNameOf } from "./live-card";
-import { reservationPayCard, reserveNoSeatCard, reserveOptionsCard } from "./reserve-cards";
+import { buildLiveCard, buildRating, buildResult, listTitle, refundedText, shopNameOf } from "./live-card";
+import { trainCardLines, trainFactsOf, trainSubtitle, trainTitle } from "./train-cards";
+import { reservationPayCard, reservationWhenText, reserveNoSeatCard, reserveOptionsCard } from "./reserve-cards";
 import { subscriptionCancelCard, subscriptionRoundCard, subscriptionStartCard } from "./subscription-cards";
 import type { LiveExtras, LiveMode } from "./live-card";
 import type { BlockedContext } from "./blocked-card";
@@ -38,6 +39,15 @@ const STATUS_TAGS: Record<ErrandRecord["status"], { label: string; tone: "muted"
   cancelled: { label: "취소됨", tone: "muted" },
 };
 const STRUCK: ReadonlySet<ErrandRecord["status"]> = new Set(["blocked", "failed", "cancelled"]);
+/** 예약 상세의 부제 ("12월 4일 금요일 저녁 7시, 4명")와 환불 기한. */
+function reservationFacts(quote: StoredQuote): { subtitle?: string; deadlineMs?: number } {
+  const when = quote.quoteParams?.["startAtMs"];
+  const party = quote.quoteParams?.["partySize"];
+  return {
+    ...(typeof when === "number" && typeof party === "number" ? { subtitle: reservationWhenText(when) + ", " + String(party) + "명" } : {}),
+    ...(quote.refundDeadlineMs !== undefined && quote.refundDeadlineMs > 0 ? { deadlineMs: quote.refundDeadlineMs } : {}),
+  };
+}
 const LIVE: ReadonlySet<ErrandRecord["status"]> = new Set(["running", "waiting_external"]);
 
 /**
@@ -230,15 +240,27 @@ export class CardsService {
 
   /** 푸시 알림 본문용 (대화 말풍선에는 쓰지 않는다). */
   refundedSay(errand: ErrandRecord): string {
-    return refundedText(this.quoteOf(errand));
+    return refundedText(this.quoteOf(errand), errand.kind);
   }
 
   /** 심부름 한 건의 화면 모양 (내역 행, 상세). `detail`은 상세에서만 (단계별 글은 심부름 종류 명세와 함께 단계 2). */
   view(errand: ErrandRecord, options: { detail?: boolean; events?: readonly StepEvent[] } = {}): ErrandView {
     const quote = StoredQuoteSchema.safeParse(errand.quote);
     const call = this.callOf(errand);
-    const title = quote.success ? quote.data.title : call !== undefined ? call.label : "심부름";
-    const sub = quote.success ? (quote.data.sub ?? "") : call !== undefined ? call.numberDisplay : "";
+    const train = quote.success && errand.kind === "train" ? trainFactsOf(quote.data) : undefined;
+    // 제목 (Errands, Detail 보드): 예약 "강남 화로 예약", 구독 회차 "아침 커피 구독", 열차 "서울 → 부산"
+    const title = quote.success ? (train !== undefined ? trainTitle(train) : listTitle(errand.kind, quote.data)) : call !== undefined ? call.label : "심부름";
+    const rawSub = quote.success ? (quote.data.sub ?? "") : call !== undefined ? call.numberDisplay : "";
+    const live = LIVE.has(errand.status);
+    const reserved = quote.success && errand.kind === "reservation" ? reservationFacts(quote.data) : undefined;
+    // 내역 행 부제 (Errands 보드): 하는 중 예약 "보증금 20,000원 들고 가는 중", 주문 "주문 서비스, 오후 12:10", 구독 회차 "정기 결제, 1주차", 한 번에 쓸 돈을 넘어 못 간 건 "한 번에 쓸 돈을 넘었어요" (PushMore 글)
+    let sub = rawSub;
+    if (quote.success) {
+      if (live && errand.kind === "reservation" && errand.amountAokrw !== null) sub = "보증금 " + formatWon(errand.amountAokrw) + " 들고 가는 중";
+      else if (errand.kind === "subscription_charge" && quote.data.subscription !== undefined) sub = "정기 결제, " + String(quote.data.subscription.round) + "주차";
+      else if ((errand.status === "blocked" || errand.status === "failed") && (errand.errorCode === "CHAIN_PER_TX_LIMIT" || errand.errorCode === "CHAIN_SERVICE_PER_TX")) sub = "한 번에 쓸 돈을 넘었어요";
+      else if ((errand.kind === "order" || errand.kind === "train") && rawSub === quote.data.serviceName) sub = rawSub + ", " + formatKstTime(errand.createdAtMs);
+    }
     const icon = KIND_ICON[errand.kind];
     const view: ErrandView = {
       id: errand.id,
@@ -252,10 +274,31 @@ export class CardsService {
       dayLabel: formatDayLabel(errand.createdAtMs, this.clock.nowMs()),
     };
     if (errand.amountAokrw !== null) view.amount = formatWon(errand.amountAokrw);
-    if (LIVE.has(errand.status)) view.live = { startedAtMs: errand.createdAtMs, note: sub };
+    // 하는 중 행의 한 줄 (Errands 보드 "가게가 자리 확인하는 중이에용"): 예약만 보드가 있고 나머지는 부제 그대로
+    if (live) view.live = { startedAtMs: errand.createdAtMs, note: errand.kind === "reservation" ? "가게가 자리 확인하는 중이에용" : sub };
     if (options.detail === true) {
-      const lines: FactLine[] = quote.success ? quote.data.lines.map((l) => ({ label: l.label, value: formatWon(BigInt(l.amountAokrw)) })) : [];
-      view.detail = { headerIcon: icon, subtitle: sub, steps: quote.success ? buildSteps(errand, quote.data, options.events ?? []) : [], lines };
+      // 줄 (Detail 보드): 예약의 "보증금 20,000원"은 값이 굵다. 열차는 칸 아래 "결제" 한 줄 (TrainTicket 보드, 열차 칸과 좌석 배정은 예매가 끝난 뒤의 값이라 여기 없다)
+      const lines: FactLine[] =
+        train !== undefined && quote.success
+          ? [{ label: "결제", value: formatWon(BigInt(quote.data.amountAokrw)), tone: "strong" }]
+          : quote.success
+            ? quote.data.lines.map((l) => ({ label: l.label, value: formatWon(BigInt(l.amountAokrw)), ...(errand.kind === "reservation" ? { tone: "strong" as const } : {}) }))
+            : [];
+      const detail: NonNullable<ErrandView["detail"]> = {
+        headerIcon: icon,
+        subtitle: reserved?.subtitle ?? (train === undefined ? undefined : trainSubtitle(train)) ?? sub,
+        steps: quote.success ? buildSteps(errand, quote.data, options.events ?? []) : [],
+        lines,
+        ...(train === undefined ? {} : { train: train.train }),
+      };
+      // 취소 조건 (Detail, TrainTicket 보드): 돈이 걸려 있는 동안만
+      const active = errand.status === "running" || errand.status === "waiting_external" || errand.status === "done";
+      if (active && reserved?.deadlineMs !== undefined) detail.condition = formatKstDate(reserved.deadlineMs) + "까지 취소하면 전부 내 지갑으로 돌아와요.";
+      if (errand.kind === "train") {
+        detail.mockNote = "연습 예매예요. 진짜 표가 아니에요";
+        if (active) detail.condition = "출발 전에 취소하면 전부 내 지갑으로 돌아와요.";
+      }
+      view.detail = detail;
     }
     return view;
   }
@@ -274,20 +317,26 @@ export class CardsService {
       }
       return reservationPayCard({ errandId: errand.id, shopName: shopNameOf(quote), startAtMs: when, partySize: party, depositAokrw: total, token, expiresAtMs, serviceName: quote.serviceName, withinPermission });
     }
-    const lines: FactLine[] = [
-      ...quote.lines.map((l) => ({ label: l.label, value: formatWon(BigInt(l.amountAokrw)) })),
-      { label: "합계", value: formatWon(total), tone: "strong" as const, divider: true },
-    ];
+    // 열차 (Train 보드): 열차 칸, 날짜, 좌석, 합계. 견적 글을 읽지 못하면 일반 줄로
+    const train = errand.kind === "train" ? trainFactsOf(quote) : undefined;
+    const lines: FactLine[] =
+      train === undefined
+        ? [
+            ...quote.lines.map((l) => ({ label: l.label, value: formatWon(BigInt(l.amountAokrw)) })),
+            { label: "합계", value: formatWon(total), tone: "strong" as const, divider: true },
+          ]
+        : trainCardLines(train, total);
     return {
       errandId: errand.id,
       action: "pay",
       variant: "pay",
-      // 주문은 가게 이름으로 (시안 Confirm "…9,500원이에용. 이대로 다녀올까용?"의 말투, 가게는 호재 님 요청 2026-12-07)
-      say: errand.kind === "order" && shopNameOf(quote) !== quote.serviceName ? shopNameOf(quote) + "에서 " + formatWon(total) + "이에용. 이대로 다녀올까용?" : quote.serviceName + "에 " + formatWon(total) + " 들고 다녀올까용?",
+      ...(train === undefined ? {} : { train: train.train }),
+      // 시안 Confirm: "{가게}에서 9,500원이에용. 이대로 다녀올까용?" 가게 이름이 없으면 가게 부분만 뺀다. 열차는 시안 Train: "표 찾았어용. 이걸로 할까용?"
+      say: errand.kind === "train" ? "표 찾았어용. 이걸로 할까용?" : (shopNameOf(quote) !== quote.serviceName ? shopNameOf(quote) + "에서 " : "") + formatWon(total) + "이에용. 이대로 다녀올까용?",
       lines,
       notes: withinPermission ? [{ icon: "shield", text: quote.serviceName + " 권한 안이에요", chain: true }] : [],
-      primary: { label: "다녀와", action: { do: "confirm" } },
-      secondary: { label: "바꿀래", action: { do: "focus" } },
+      primary: { label: errand.kind === "train" ? "이걸로 예매" : "다녀와", action: { do: "confirm" } },
+      secondary: { label: errand.kind === "train" ? "다른 시간" : "바꿀래", action: { do: "focus" } },
       consentToken: token,
       expiresAtMs,
     };

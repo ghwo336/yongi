@@ -3,6 +3,7 @@ import { common } from "../../../copy/common";
 import { ConfirmCard as ConfirmCardView, Divider, OptionRow, ShareToggle, TrainLeg } from "@yongi/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
+import { StyleSheet, View } from "react-native";
 import { useOnline } from "../../net/use-online";
 import { useCardAction } from "../hooks/use-card-action";
 import { useCardProps } from "../hooks/use-card-props";
@@ -45,7 +46,7 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
   ) : undefined;
 
   const options = card.options ? (
-    <>
+    <View style={styles.options}>
       {card.options.map((option, index) => {
         const button = "opt:" + option.id;
         const busy = life.busyButton === button;
@@ -71,7 +72,7 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
           </Fragment>
         );
       })}
-    </>
+    </View>
   ) : undefined;
 
   // 중고 카드 (sell-draft.md ~ deal-done.md): 사진 줄, 남은 날, 조건 알약, 본인 인증 표시, 영수증 링크, 별점 물음. 모두 서버 글과 값 그대로
@@ -107,3 +108,6 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
     </ConfirmCardView>
   );
 }
+
+// 시안 ReserveOptions, TrainPick 보드: 고르는 줄과 줄 사이 선까지 사이 6 (다른 줄 묶음은 8)
+const styles = StyleSheet.create({ options: { gap: 6 } });

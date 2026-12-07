@@ -10,7 +10,7 @@ import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
 import { useIdentityComplete } from "../hooks/use-identity";
 import { useLogout } from "../hooks/use-session";
-import { formatBirth, shortAddress, validateForm } from "../verify/birth";
+import { formatBirth, formatPhone, shortAddress, validateForm } from "../verify/birth";
 import { ExpiredView, FormView, IntroView, TakenView, WaitView } from "../verify/VerifyViews";
 import type { FormErrors, FormValues } from "../verify/VerifyViews";
 
@@ -301,7 +301,7 @@ export function VerifyContainer({ stacked = false }: { stacked?: boolean } = {})
   const offline = !online;
 
   const change = (field: keyof FormValues, text: string): void => {
-    setValues((v) => ({ ...v, [field]: field === "birth" ? formatBirth(text) : text }));
+    setValues((v) => ({ ...v, [field]: field === "birth" ? formatBirth(text) : field === "phone" ? formatPhone(text) : text }));
     setErrors((e) => ({ ...e, [field]: undefined }));
   };
 

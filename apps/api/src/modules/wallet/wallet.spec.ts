@@ -67,6 +67,16 @@ describe("WalletService (실제 Postgres, 잔액은 가짜 체인)", () => {
     expect(view.faucet).toBeUndefined();
   });
 
+  it("예약 보증금은 '가게 보증금', 구독 회차는 '구독 이름 구독' 제목 (Wallet, PushMore 보드)", async () => {
+    const u = await insertUser(t.db);
+    const reserve = await insertErrand(t.db, u, { kind: "reservation", status: "running", amount: 20_000n * WON, quoteJson: { ...quote("강남 화로", 20_000n), serviceName: "예약 서비스", payeeLabel: "강남 화로 (예약 서비스)" } });
+    const round = await insertErrand(t.db, u, { kind: "subscription_charge", status: "done", amount: 4_500n * WON, quoteJson: { ...quote("아메리카노 1회차", 4_500n), serviceName: "구독 서비스", subscription: { subscriptionId: "s", round: 1, atMs: NOW, nextAtMs: null, label: "아침 커피", productName: "아메리카노" } } });
+    await moneyEvent(reserve, "paid", 11, new Date(Date.UTC(2026, 11, 1, 8, 24)));
+    await moneyEvent(round, "paid", 12, new Date(Date.UTC(2026, 11, 1, 3, 10)));
+    const view = await svc.view(u);
+    expect(view.recent.map((r) => r.title).sort()).toEqual(["강남 화로 보증금", "아침 커피 구독"].sort());
+  });
+
   it("남의 돈 흐름은 섞이지 않는다", async () => {
     const other = await insertUser(t.db);
     const view = await new WalletService(chain, errands, { walletOf: async () => WALLET } as unknown as UsersService, {} as JobsService, events, clock).view(other);

@@ -80,7 +80,9 @@ export function WakeContainer() {
   const forms = user?.yongiNameForms;
   if (!user || !forms) return null;
 
-  const items = (me.data?.agent.wakeSteps ?? []).map((step) => (busy ? { text: step.label, state: step.state } : { text: step.label }));
+  // 보드(Wake, Waking): 첫 단계만 이름이 앞에 붙는다 ("꽃용이 신분증 만들기"). 서버 글에 이름이 이미 있으면 그대로 둔다.
+  const stepText = (step: { id: string; label: string }): string => (step.id === "register" && user.yongiName !== undefined && !step.label.startsWith(user.yongiName) ? user.yongiName + " " + step.label : step.label);
+  const items = (me.data?.agent.wakeSteps ?? []).map((step) => (busy ? { text: stepText(step), state: step.state } : { text: stepText(step) }));
 
   return (
     <OnboardingFrame

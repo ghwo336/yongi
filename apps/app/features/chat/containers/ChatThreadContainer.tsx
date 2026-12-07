@@ -65,7 +65,11 @@ export function ChatThreadContainer() {
 }
 
 // 옛 기록을 가져오는 동안 목록 위 끝 가운데 점 (conversation.md, StateLoading 보드 "목록 다음 쪽": 심부름 목록 끝 점과 같은 값)
-const styles = StyleSheet.create({ olderFooter: { alignItems: "center", paddingVertical: 16 } });
+const styles = StyleSheet.create({
+  olderFooter: { alignItems: "center", paddingVertical: 16 },
+  // Home 보드: 안내 글은 위 10, 옆 4 띄운다 (margin: 10px 4px 0, 줄 사이 10은 목록이 둔다)
+  promptsLabel: { marginTop: 10, marginHorizontal: 4 },
+});
 
 function isEmpty(state: ChatState): boolean {
   return state.items.length === 0 && state.draft === "";
@@ -75,7 +79,7 @@ function isEmpty(state: ChatState): boolean {
 function emptyRows(greeting: string, yongiName: string, onPrompt: (text: string) => void): Row[] {
   const rows: Row[] = [
     { key: "greeting", node: <Bubble from="yongi" text={greeting} speakerLabel={yongiName} /> },
-    { key: "prompts-label", node: <SectionLabel tone="muted" text={home.promptsLabel} /> },
+    { key: "prompts-label", node: <View style={styles.promptsLabel}><SectionLabel tone="muted" text={home.promptsLabel} /></View> },
     ...home.prompts.map((prompt) => ({ key: "prompt:" + prompt.text, node: <PromptChip icon={prompt.icon} text={prompt.text} onPress={() => onPrompt(prompt.text)} /> })),
   ];
   return rows.reverse();

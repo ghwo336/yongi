@@ -159,7 +159,9 @@ function ListView({ data, refreshing, onRefresh }: { data: PermsView; refreshing
           }}
         />
       ))}
-      <FactNote icon="shield" tone="muted" size={12} text={copy.note} />
+      <View style={styles.note}>
+        <FactNote icon="shield" tone="muted" size={12} text={copy.note} />
+      </View>
     </Frame>
   );
 }
@@ -258,6 +260,8 @@ const styles = StyleSheet.create({
   empty: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 40, paddingBottom: 140 },
   /** 시안 Perms 내용: padding 18px 20px 110px, gap 10px */
   content: { paddingTop: 18, paddingHorizontal: 20, paddingBottom: 110, gap: 10 },
-  /** 시안 Perms 설명: margin 6px 20px 0 (내용 위 18 안에서 머리 아래 6만 띄운다) */
-  desc: { fontFamily, fontSize: fontSize.sub, color: color.muted, marginTop: -12 },
+  /** 시안 Perms 설명: margin 6px 20px 0 (내용 위 18 안에서 머리 아래 6만 띄우고, 카드까지는 18: 줄 사이 10에 8을 더한다) */
+  desc: { fontFamily, fontSize: fontSize.sub, color: color.muted, marginTop: -12, marginBottom: 8 },
+  /** 시안 Perms 아래 글: padding 0 4px */
+  note: { paddingHorizontal: 4 },
 });

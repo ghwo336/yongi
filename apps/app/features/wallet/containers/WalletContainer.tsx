@@ -50,7 +50,7 @@ export function WalletContainer() {
               onTopUp={() => router.push("/me/topup")}
               onCopy={() => copy_(data.address)}
             />
-            <View>
+            <View style={styles.recent}>
               <SectionLabel tone="muted" text={copy.recent} />
               {data.recent.length === 0 ? (
                 <Text style={styles.empty}>{copy.empty}</Text>
@@ -70,5 +70,6 @@ export function WalletContainer() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   content: { paddingTop: 8, paddingHorizontal: 20, gap: 20, paddingBottom: 40 },
+  recent: { gap: 2 }, // 시안 Wallet: 제목 아래 2
   empty: { paddingVertical: 10, fontFamily, fontSize: fontSize.sub, color: color.muted },
 });

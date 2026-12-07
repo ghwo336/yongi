@@ -36,6 +36,22 @@ export function shopNameOf(quote: StoredQuote): string {
   return name.trim() === "" ? quote.serviceName : name;
 }
 
+/**
+ * 내역 행, 상세 제목 (Errands, Detail, Cancel 보드): 예약은 "강남 화로 예약", 구독 회차는 "아침 커피 구독". 연결이 준 견적 제목은 가게 이름만이거나 회차 이름("아메리카노 1회차")이다.
+ * 그 밖의 종류는 견적 제목 그대로.
+ */
+export function listTitle(kind: ErrandRecord["kind"], quote: StoredQuote): string {
+  if (kind === "reservation") return quote.title.endsWith("예약") ? quote.title : (quote.payeeLabel === undefined ? quote.title : shopNameOf(quote)) + " 예약";
+  if (kind === "subscription_charge" && quote.subscription !== undefined) return quote.subscription.label + " 구독";
+  return quote.title;
+}
+
+/** 지갑 최근 내역 제목 (Wallet 보드): 예약은 돈이 보증금이라 "강남 화로 보증금". 구독은 내역 제목과 같다. */
+export function moneyTitle(kind: ErrandRecord["kind"], quote: StoredQuote): string {
+  if (kind === "reservation") return (quote.payeeLabel === undefined ? quote.title.replace(/ 예약$/, "") : shopNameOf(quote)) + " 보증금";
+  return listTitle(kind, quote);
+}
+
 /** 진행 카드에 더 쓰는 읽은 값. `perTxLimitAokrw`: 체인에서 읽은 한 번에 쓸 돈 (없으면 그 확인 줄을 만들지 않는다: 확인하지 않은 것을 확인했다고 하지 않는다). */
 export type LiveExtras = { perTxLimitAokrw?: bigint };
 
@@ -77,8 +93,10 @@ export const SHOP_REJECTED_RESERVATION_TEXT = "가게가 못 받는대용. 보�
 export const REFUND_LATE_TEXT = "환불 확인이 늦어지고 있어용";
 
 /** 푸시 알림 본문 글 틀 (push-more.md). 대화 말풍선에는 쓰지 않는다 (대화 보드에 이 글이 없다). */
-export function refundedText(quote: StoredQuote): string {
-  return quote.title + " " + withParticle(formatWon(BigInt(quote.amountAokrw)), "이/가") + " 지갑으로 돌아왔어용.";
+export function refundedText(quote: StoredQuote, kind?: ErrandRecord["kind"]): string {
+  // PushMore 보드: "강남 화로 보증금 20,000원이 지갑으로 돌아왔어용." (예약은 돌아온 것이 보증금이다)
+  const what = kind === undefined ? quote.title : moneyTitle(kind, quote);
+  return what + " " + withParticle(formatWon(BigInt(quote.amountAokrw)), "이/가") + " 지갑으로 돌아왔어용.";
 }
 
 /** 평가 말풍선 (OrderDone). 평가를 받는 심부름은 주문뿐이다. */

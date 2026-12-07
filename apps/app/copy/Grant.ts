@@ -7,6 +7,8 @@ export const grant = {
   desc: "정한 만큼 안에서만 다녀올게용. 다녀오기 전에는 매번 한 번 물어볼게용.",
   perTxLabel: "한 번에",
   limitLabel: "합쳐서",
+  /** {period} = "하루", "7일", "30일", {limit} = 서버 글 ("150,000원까지") */
+  limitTemplate: "{period}에 {limit}",
   untilLabel: "끝나는 날",
   note: "이 약속은 마루 체인이 지켜요. 앱도 서버도 못 넘어요.",
   approve: "파우치로 승인",

@@ -1,6 +1,7 @@
 import type { ErrandView } from "@yongi/shared";
 import { formatKstTime, formatWon } from "@yongi/shared";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
+import { reservationVisitText } from "./reserve-cards";
 
 /** 상세 화면 단계 글 재료: 심부름 사건 기록 (오래된 것부터). */
 export type StepEvent = { type: string; substep: string | null; atMs: number };
@@ -33,7 +34,10 @@ export function buildSteps(errand: ErrandRecord, quote: StoredQuote, events: rea
   const amount = formatWon(BigInt(quote.amountAokrw));
   const sent = errand.kind === "reservation" ? "보증금 " + amount + " 보냄" : amount + " 보냄";
   steps.push(paid === undefined ? { label: sent, state: "now" } : { label: sent, at: formatKstTime(paid.atMs), state: "done" });
-  if (paid === undefined) return [...steps, ...stages.map((s): Step => ({ label: s.label, state: "todo" }))];
+  // 예약의 "방문" 줄 오른쪽 글은 사건 시각이 아니라 방문 날짜다 (Detail 보드 "12월 4일 저녁 7시", 아직 안 왔어도 보인다)
+  const startAtMs = quote.quoteParams?.["startAtMs"];
+  const visitAt = errand.kind === "reservation" && typeof startAtMs === "number" ? reservationVisitText(startAtMs) : undefined;
+  if (paid === undefined) return [...steps, ...stages.map((s): Step => ({ label: s.label, ...(s.label === "방문" && visitAt !== undefined ? { at: visitAt } : {}), state: "todo" }))];
 
   const reachedAt = (subs: readonly string[]): number | null => events.find((e) => e.substep !== null && subs.includes(e.substep))?.atMs ?? null;
   const times = stages.map((s) => reachedAt(s.subs));
@@ -42,6 +46,10 @@ export function buildSteps(errand: ErrandRecord, quote: StoredQuote, events: rea
   const current = finished ? stages.length : Math.max(last, 0);
   stages.forEach((s, i) => {
     const at = times[i];
+    if (s.label === "방문" && visitAt !== undefined) {
+      steps.push({ label: s.label, at: visitAt, state: i < current ? "done" : i === current ? "now" : "todo" });
+      return;
+    }
     const state: Step["state"] = i < current ? "done" : i === current ? "now" : "todo";
     steps.push({ label: s.label, ...(at === null || at === undefined || state === "todo" ? {} : { at: formatKstTime(at) }), state });
   });

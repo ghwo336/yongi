@@ -1,0 +1,7 @@
+// design: ChatMenu.dc.html 2026-11-30b
+import { ChatMenuContainer } from "../features/chat/containers/ChatMenuContainer";
+
+/** 대화 머리 메뉴 시트 (ChatMenu 보드). 조립만. */
+export default function ChatMenuRoute() {
+  return <ChatMenuContainer />;
+}

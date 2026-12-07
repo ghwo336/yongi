@@ -1,4 +1,4 @@
-import { Divider, FactNote, IconBox, KvRow, Panel, PillButton, StepTimeline, TextButton, TopBar, TrainLeg, TranscriptBubble, color, fontFamily, fontFamilyFor, fontSize } from "@yongi/ui";
+import { Divider, FactNote, IconBox, KvRow, PillButton, StepTimeline, TextButton, TopBar, TrainLeg, TranscriptBubble, color, fontFamily, fontFamilyFor, fontSize, radius } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { common } from "../../../copy/common";
@@ -40,7 +40,7 @@ export function ErrandDetailContainer({ id }: { id: string }) {
                   {data.errand.title}
                 </Text>
                 {data.errand.detail ? <Text style={styles.subtitle}>{data.errand.detail.subtitle}</Text> : null}
-                {data.errand.detail?.mockNote !== undefined ? <FactNote icon="info" tone="muted" size={12} text={data.errand.detail.mockNote} /> : null}
+                {data.errand.detail?.mockNote !== undefined ? <View style={styles.mockNote}><FactNote icon="info" tone="muted" size={12} text={data.errand.detail.mockNote} /></View> : null}
               </View>
               {data.errand.detail && data.errand.detail.steps.length > 0 ? <StepTimeline steps={data.errand.detail.steps} stateLabels={common.stepState} /> : null}
               {data.call && data.call.transcript.length > 0 ? (
@@ -51,11 +51,13 @@ export function ErrandDetailContainer({ id }: { id: string }) {
                 </View>
               ) : null}
               {data.errand.detail && (data.errand.detail.train !== undefined || data.errand.detail.lines.length > 0 || data.errand.detail.condition !== undefined || data.receipt !== undefined) ? (
-                <Panel tone="surface">
-                  <View style={styles.panel}>
+                <View style={styles.panel}>
+                  <View style={styles.panelInner}>
                     {data.errand.detail.train ? (
                       <>
-                        <TrainLeg size="lg" dep={data.errand.detail.train.dep} arr={data.errand.detail.train.arr} trainType={data.errand.detail.train.trainType} depLabel={common.trainDep} arrLabel={common.trainArr} />
+                        <View style={styles.trainLeg}>
+                          <TrainLeg size="lg" dep={data.errand.detail.train.dep} arr={data.errand.detail.train.arr} trainType={data.errand.detail.train.trainType} depLabel={common.trainDep} arrLabel={common.trainArr} />
+                        </View>
                         <Divider />
                       </>
                     ) : null}
@@ -67,7 +69,7 @@ export function ErrandDetailContainer({ id }: { id: string }) {
                       <TextButton icon="shield" tone="ink" topBorder label={common.receiptLink} onPress={() => router.push({ pathname: "/errands/[id]/receipt", params: { id } })} />
                     ) : null}
                   </View>
-                </Panel>
+                </View>
               ) : null}
             </ScrollView>
             <View style={styles.actions}>
@@ -97,7 +99,13 @@ const styles = StyleSheet.create({
   title: { marginTop: 8, fontFamily: fontFamilyFor("700"), fontSize: fontSize.title2, lineHeight: 32, letterSpacing: -0.3, color: color.ink },
   subtitle: { fontFamily, fontSize: fontSize.body, color: color.ink },
   transcript: { gap: 6 },
-  panel: { gap: 10 },
+  /** 시안 Detail, TrainTicket: 회색 판 모서리 20 (Panel 부품은 18이라 여기서 그린다), 안쪽 14 / 16, 사이 10 */
+  panel: { backgroundColor: color.surface, borderRadius: radius.card, paddingVertical: 14, paddingHorizontal: 16 },
+  panelInner: { gap: 10 },
+  /** 시안 TrainTicket: 열차 줄 padding 2 0 4 */
+  trainLeg: { paddingTop: 2, paddingBottom: 4 },
+  /** 시안 TrainTicket: 연습 예매 글 위 4 */
+  mockNote: { marginTop: 4 },
   condition: { fontFamily, fontSize: fontSize.sub2, lineHeight: 19, color: color.muted },
   actions: { flexDirection: "row", gap: 8, paddingTop: 12, paddingHorizontal: 20, paddingBottom: 40 },
   slot: { flex: 1 },

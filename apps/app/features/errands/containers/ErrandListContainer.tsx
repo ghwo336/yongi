@@ -1,4 +1,4 @@
-import { ErrandRow, LiveCard, PulseDots, SectionLabel, SegmentTabs, TabTitle, YongiAvatar, YongiNotice, color, fontFamily, fontSize } from "@yongi/ui";
+import { ErrandRow, LiveCard, PulseDots, SegmentTabs, TabTitle, YongiAvatar, YongiNotice, color, fontFamily, fontFamilyFor, fontSize } from "@yongi/ui";
 import type { ErrandView } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
@@ -58,7 +58,7 @@ export function ErrandListContainer() {
   };
 
   const render = (row: Row): ReactNode => {
-    if (row.kind === "label") return <SectionLabel tone="muted" text={row.text} />;
+    if (row.kind === "label") return <Text accessibilityRole="header" style={styles.labelText}>{row.text}</Text>;
     const { errand } = row;
     if (errand.live !== undefined) {
       return (
@@ -98,7 +98,7 @@ export function ErrandListContainer() {
         <TabTitle title={copy.title} />
       </View>
       <SegmentTabs edge items={[...copy.tabs]} active={tab} onChange={(key) => setTab(key as ErrandTab)} />
-      <View style={styles.content}>
+      <View style={[styles.content, errands === undefined ? styles.contentState : null]}>
         <ReadState query={query} hasData={errands !== undefined}>
           {errands !== undefined && errands.length === 0 ? (
             species ? (
@@ -143,10 +143,14 @@ const styles = StyleSheet.create({
   /** 시안 Errands header: padding 62px 20px 0 */
   header: { paddingTop: 62, paddingHorizontal: 20 },
   content: { flex: 1 },
+  /** 시안 StateLoading, StateFail: 내용 자리 padding 0 40px 140px (점과 실패 글은 메뉴바 위 가운데) */
+  contentState: { paddingHorizontal: 40, paddingBottom: 140 },
   /** 시안 ErrandsEmpty, ErrandsTabEmpty: 남은 자리 가운데, padding 0 40px 140px */
   empty: { flex: 1, justifyContent: "center", paddingHorizontal: 40, paddingBottom: 140 },
   list: { paddingTop: 16, paddingHorizontal: 20, paddingBottom: 110 },
   label: { paddingBottom: 2 },
+  /** 시안 Errands: 묶음 제목 13 / 600 회색 (SectionLabel 회색은 400이라 여기서 그린다) */
+  labelText: { fontFamily: fontFamilyFor("600"), fontSize: fontSize.sub2, color: color.muted },
   labelGap: { paddingTop: 18 },
   live: { paddingTop: 6 },
   footer: { alignItems: "center", paddingVertical: 16 },

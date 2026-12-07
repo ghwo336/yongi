@@ -1,6 +1,6 @@
-import { BlockButton, IconPointList, KvRow, ReceiptHeader, TopBar, color } from "@yongi/ui";
+import { BlockButton, Icon, KvRow, ReceiptHeader, TopBar, color, fontFamily, fontSize, radius, useYongiTheme } from "@yongi/ui";
 import { useRouter } from "expo-router";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { receipt as payCopy } from "../../../copy/Receipt";
 import { refundReceipt } from "../../../copy/RefundReceipt";
 import { useServices } from "../../../lib/services";
@@ -16,6 +16,7 @@ export function ReceiptContainer({ id, kind = "pay" }: { id: string; kind?: "pay
   const router = useRouter();
   const { links } = useServices();
   const query = useErrand(id);
+  const theme = useYongiTheme();
   const data = query.data;
   const copy = kind === "refund" ? refundReceipt : payCopy;
   const shown = kind === "refund" ? data?.refundReceipt : data?.receipt;
@@ -27,7 +28,16 @@ export function ReceiptContainer({ id, kind = "pay" }: { id: string; kind?: "pay
         {shown ? (
           <ScrollView contentContainerStyle={styles.content}>
             <ReceiptHeader kind={shown.kind} label={copy.headerLabel} amount={shown.amount} sub={shown.title} />
-            <IconPointList marker="icon" panel items={shown.proofs.map((text) => ({ icon: "check" as const, text }))} />
+            <View style={styles.proofs}>
+              {shown.proofs.map((text, index) => (
+                <View key={String(index)} style={styles.proof}>
+                  <View style={[styles.mark, { backgroundColor: theme.accent }]}>
+                    <Icon name="check" size={13} color="bg" strokeWidth={3.3} />
+                  </View>
+                  <Text style={styles.proofText}>{text}</Text>
+                </View>
+              ))}
+            </View>
             <View style={styles.rows}>
               <KvRow label={copy.from} value={shown.fromText} />
               <KvRow label={copy.to} value={shown.toText} />
@@ -50,6 +60,11 @@ export function ReceiptContainer({ id, kind = "pay" }: { id: string; kind?: "pay
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   content: { paddingTop: 16, paddingHorizontal: 20, gap: 16, paddingBottom: 16 },
+  /** 시안 Receipt, RefundReceipt: 확인 판 모서리 20, 안쪽 14 / 16, 줄 사이 10. 줄은 꽃색 원 16 안 흰 체크, 사이 10, 글 14 */
+  proofs: { gap: 10, paddingVertical: 14, paddingHorizontal: 16, borderRadius: radius.card, backgroundColor: color.surface },
+  proof: { flexDirection: "row", alignItems: "center", gap: 10 },
+  mark: { width: 16, height: 16, borderRadius: 8, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  proofText: { flexShrink: 1, fontFamily, fontSize: fontSize.sub, color: color.ink },
   rows: { gap: 10, paddingHorizontal: 4 },
   footer: { paddingTop: 12, paddingHorizontal: 20, paddingBottom: 40 },
 });

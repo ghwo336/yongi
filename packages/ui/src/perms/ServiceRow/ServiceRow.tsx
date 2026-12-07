@@ -40,7 +40,7 @@ export function ServiceRow({ icon, name, desc, connected, connectedLabel, connec
           disabled={busy}
           hitSlop={BUTTON_SLOP}
           onPress={onConnect}
-          style={styles.button}
+          style={({ pressed }) => [styles.button, pressed ? { opacity: 0.6 } : null]}
         >
           <Text style={styles.buttonText}>{connectLabel}</Text>
         </Pressable>

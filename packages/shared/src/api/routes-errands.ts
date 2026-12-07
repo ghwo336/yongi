@@ -81,7 +81,8 @@ export const PermsPrepareBodySchema = z.object({
   enabled: z.boolean().optional(),
   perTxCap: AokrwStringSchema.optional(),
   periodLimit: AokrwStringSchema.optional(),
-  windowSec: z.number().int().nonnegative().optional(),
+  /** 세는 기간 (초). 체인 인자는 uint64지만 1년(31,536,000초)을 넘는 값은 받지 않는다 (너무 크면 인코딩이 실패해 500이 됐다) */
+  windowSec: z.number().int().nonnegative().max(31_536_000).optional(),
   expiresAtMs: z.number().int().nonnegative().optional(),
 });
 

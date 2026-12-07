@@ -50,7 +50,8 @@ export class PermsService {
     for (const service of PERM_SERVICES) {
       const status = await this.chain.router.serviceStatus(wallet, service.id);
       if (!isConfigured(status)) continue;
-      const perm = toServicePerm(service, status, globalPerTx, { paused: paused.chain || paused.server, nowMs: now });
+      const subscription = service.id === "subscription-mock" ? await this.activeSubscription(userId, service.id) : undefined;
+      const perm = toServicePerm(service, status, globalPerTx, { paused: paused.chain || paused.server, nowMs: now, ...(subscription === undefined ? {} : { subscription }) });
       (isEnded(status, now) ? ended : services).push(perm);
     }
     return { global: { perTxLimit: globalPerTx.toString() }, services, ended, paused };
@@ -61,7 +62,7 @@ export class PermsService {
     const wallet = await this.users.walletOf(userId);
     const [globalPerTx, paused, status] = await Promise.all([this.globalPerTx(userId), this.pausedView(userId, wallet), this.chain.router.serviceStatus(wallet, serviceId)]);
     const now = this.clock.nowMs();
-    return toServicePerm(this.service(serviceId), isConfigured(status) ? status : this.defaults(serviceId, status, now), globalPerTx, { paused: paused.chain || paused.server, nowMs: now });
+    return toServicePerm(this.service(serviceId), isConfigured(status) ? status : this.defaults(serviceId, status, now, globalPerTx), globalPerTx, { paused: paused.chain || paused.server, nowMs: now });
   }
 
   /**
@@ -74,7 +75,8 @@ export class PermsService {
     const hasValues = body.perTxCap !== undefined || body.periodLimit !== undefined || body.windowSec !== undefined || body.expiresAtMs !== undefined;
     if (body.enabled === true && !isConfigured(current) && !hasValues) return { next: "grant" };
     const now = this.clock.nowMs();
-    const base = isConfigured(current) ? current : this.defaults(serviceId, current, now);
+    const globalPerTx = await this.globalPerTx(userId);
+    const base = isConfigured(current) ? current : this.defaults(serviceId, current, now, globalPerTx);
     const next = {
       enabled: body.enabled ?? (isConfigured(current) ? current.enabled : true),
       perTxCap: body.perTxCap === undefined ? base.perTxCap : BigInt(body.perTxCap),
@@ -82,7 +84,6 @@ export class PermsService {
       windowSec: body.windowSec ?? base.windowSec,
       expiresAtMs: body.expiresAtMs ?? base.expiresAtMs,
     };
-    const globalPerTx = await this.globalPerTx(userId);
     if (next.perTxCap > UINT128_MAX) throw new AppError("VALIDATION", "한 번에 쓸 돈이 너무 크다", { field: "perTxCap" });
     if (next.periodLimit > UINT128_MAX) throw new AppError("VALIDATION", "합쳐서 쓸 돈이 너무 크다", { field: "periodLimit" });
     if (globalPerTx > 0n && next.perTxCap > globalPerTx) throw new AppError("VALIDATION", "서비스 한 번에 쓸 돈은 전체 한 번에 쓸 돈 " + formatWon(globalPerTx) + "을 넘을 수 없다", { field: "perTxCap" });
@@ -90,7 +91,7 @@ export class PermsService {
     if (next.periodLimit === 0n && next.enabled) throw new AppError("VALIDATION", "합쳐서 쓸 돈을 정해 주세요", { field: "periodLimit" });
     if (next.expiresAtMs > 0 && next.expiresAtMs <= now) throw new AppError("VALIDATION", "끝나는 날이 지났다", { field: "expiresAtMs" });
     const service = this.service(serviceId);
-    this.beforePrepare.set(userId + ":" + serviceId, fingerprint(toServicePerm(service, isConfigured(current) ? current : this.defaults(serviceId, current, now), globalPerTx, { paused: false, nowMs: now })));
+    this.beforePrepare.set(userId + ":" + serviceId, fingerprint(toServicePerm(service, isConfigured(current) ? current : this.defaults(serviceId, current, now, globalPerTx), globalPerTx, { paused: false, nowMs: now })));
     const step = await this.sign(
       userId,
       {
@@ -106,7 +107,8 @@ export class PermsService {
       service.name,
       [
         { label: "한 번에 쓸 돈", value: formatWon(next.perTxCap) + "까지" },
-        { label: "합쳐서 쓸 돈", value: formatWon(next.periodLimit) + "까지" },
+        // 세는 기간도 서명 창에 보이게 값 앞에 붙인다 (시안 Grant "7일에 150,000원까지" 꼴, Opus 검토). 날 단위가 아니면 줄 글은 그대로
+        { label: "합쳐서 쓸 돈", value: (next.windowSec > 0 && next.windowSec % 86400 === 0 ? next.windowSec / 86400 + "일에 " : "") + formatWon(next.periodLimit) + "까지" },
         ...(next.expiresAtMs > 0 ? [{ label: "끝나는 날", value: formatKstDate(next.expiresAtMs) + "까지" }] : []),
       ],
       idempotencyKey,
@@ -251,6 +253,13 @@ export class PermsService {
     return lowest ?? 0n;
   }
 
+  /** 내 권한 줄에 쓰는 켜진 구독 (이름 "커피", 다음 결제 시각). 가장 가까운 다음 결제 하나. 없으면 undefined. */
+  private async activeSubscription(userId: string, serviceId: string): Promise<{ label: string; nextAtMs: number | null } | undefined> {
+    const active = (await this.subscriptions.list(userId)).filter((v) => v.serviceId === serviceId && v.status === "active" && v.nextAtMs !== null);
+    const next = active.sort((a, b) => (a.nextAtMs ?? 0) - (b.nextAtMs ?? 0))[0];
+    return next === undefined ? undefined : { label: next.label, nextAtMs: next.nextAtMs };
+  }
+
   private async pausedView(userId: string, wallet: Address): Promise<PermsView["paused"]> {
     return { chain: await this.chain.router.paused(wallet), server: await this.users.isServerPaused(userId) };
   }
@@ -262,12 +271,13 @@ export class PermsService {
   }
 
   /** 아직 안 켠 서비스의 서버 기본 한도 (wallet-and-limits.md 기본값, Claude 제안). 구독은 기본 기간 한도가 없어 0이다. */
-  private defaults(serviceId: ServiceId, status: RouterServiceStatus, nowMs: number): RouterServiceStatus {
+  /** 기본 한도. 한 번에 쓸 돈은 전역 한 번에 한도(0보다 크면)를 넘지 않게 낮춘다: Grant 시트에 보인 값, 앱이 보내는 값, 서버가 받는 값이 같아야 한다 (2026-12-07 Opus 검토). */
+  private defaults(serviceId: ServiceId, status: RouterServiceStatus, nowMs: number, globalPerTx: bigint): RouterServiceStatus {
     const periodLimit = (DEFAULT_SERVICE_PERIOD_LIMIT_AOKRW as Readonly<Record<string, bigint>>)[serviceId] ?? 0n;
     return {
       ...status,
       enabled: false,
-      perTxCap: DEFAULT_PER_TX_LIMIT_AOKRW,
+      perTxCap: globalPerTx > 0n && globalPerTx < DEFAULT_PER_TX_LIMIT_AOKRW ? globalPerTx : DEFAULT_PER_TX_LIMIT_AOKRW,
       periodLimit,
       windowSec: DEFAULT_SERVICE_WINDOW_SEC,
       expiresAtMs: nowMs + DEFAULT_SERVICE_WINDOW_SEC * 1000,

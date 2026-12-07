@@ -78,24 +78,30 @@ export function MyMarketContainer() {
   const body = (): ReactNode => (
     <ScrollView testID="my-market-scroll" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={query.isFetching && !query.isPending} onRefresh={() => void query.refetch()} />}>
       {list.length === 0 && species ? (
-        <YongiNotice species={species} title={copy.empty} desc={copy.emptyHint} />
+        <View style={styles.empty}>
+          <YongiNotice species={species} title={copy.empty} desc={copy.emptyHint} />
+        </View>
       ) : (
-        list.map((row, index) => (
+        <View>
+          {list.map((row) => (
           <Fragment key={row.key}>
-            {index > 0 ? <Divider /> : null}
             <MarketRow {...(row.photo ? { photo: row.photo } : {})} title={row.title} sub={row.sub} status={row.status} onPress={() => {
                 if (row.errandId !== undefined) router.push({ pathname: "/errands/[id]", params: { id: row.errandId } });
               }} />
+            <Divider />
           </Fragment>
-        ))
+          ))}
+        </View>
       )}
       {rep ? (
         <Panel tone="surface">
-          <SectionLabel tone="muted" text={copy.reputation} />
-          <KvRow label={copy.deals} value={fill(copy.countTemplate, { n: String(rep.deals) })} />
-          <KvRow label={copy.stars} value={rep.stars === null ? copy.noStars : String(rep.stars)} />
-          <KvRow label={copy.noShows} value={fill(copy.countTemplate, { n: String(rep.noShows) })} />
-          {rep.verified ? <VerifiedMark label={marketCopy.verified} /> : null}
+          <View style={styles.repBody}>
+            <SectionLabel tone="muted" text={copy.reputation} />
+            <KvRow label={copy.deals} value={fill(copy.countTemplate, { n: String(rep.deals) })} />
+            <KvRow label={copy.stars} value={rep.stars === null ? copy.noStars : String(rep.stars)} />
+            <KvRow label={copy.noShows} value={fill(copy.countTemplate, { n: String(rep.noShows) })} />
+            {rep.verified ? <VerifiedMark label={marketCopy.verified} /> : null}
+          </View>
         </Panel>
       ) : null}
       <FactNote icon="lock" tone="muted" size={12} text={copy.note} />
@@ -120,5 +126,9 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   // 시안 MyMarket: 탭 줄 padding 8px 20px 0, 탭 아래 간격과 블록 사이 gap 18
   tabs: { paddingTop: 8, paddingHorizontal: 20 },
+  // 시안 MyMarket: 평판 판 안 간격 8, 목록 행은 줄마다 아래 줄 (마지막 행도)
+  repBody: { gap: 8 },
+  // 시안 ErrandsTabEmpty: 빈 안내는 옆 40 (목록 자리 가운데)
+  empty: { paddingHorizontal: 20, paddingVertical: 40 },
   content: { paddingTop: 18, paddingHorizontal: 20, paddingBottom: 40, gap: 18 },
 });

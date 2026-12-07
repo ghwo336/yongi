@@ -8,5 +8,16 @@ export const styles = StyleSheet.create({
   track: { width: 52, height: 32, borderRadius: 16, padding: 3, flexDirection: "row", flexShrink: 0 },
   off: { backgroundColor: color.switchOff, justifyContent: "flex-start" },
   on: { justifyContent: "flex-end" },
-  knob: { width: 26, height: 26, borderRadius: 13, backgroundColor: color.bg },
+  knob: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: color.bg,
+    /** 시안 ComponentStates: 0 1 3 rgba(0,0,0,.2) */
+    shadowColor: "black",
+    shadowOffset: { width: 0, height: 1 },
+    shadowRadius: 1.5,
+    shadowOpacity: 0.2,
+    elevation: 1,
+  },
 });

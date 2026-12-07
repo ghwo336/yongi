@@ -79,5 +79,5 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   content: { paddingTop: 8, paddingHorizontal: 20, paddingBottom: 40, gap: 16 },
   desc: { fontFamily, fontSize: fontSize.sub, lineHeight: 21, color: color.muted },
-  group: { gap: 8 },
+  group: { gap: 2 },
 });

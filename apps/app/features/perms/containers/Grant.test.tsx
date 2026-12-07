@@ -21,7 +21,7 @@ const perm = {
   expiresAtMs: 1,
   used: "0",
   resetAtMs: 1,
-  text: { until: "12월 7일까지", used: "0원", limit: "7일에 150,000원까지", perTx: "50,000원까지" },
+  text: { until: "12월 7일까지", used: "0원", limit: "150,000원까지", perTx: "50,000원까지" },
   ratio: 0,
 };
 const step = (id: string) => ({ next: "sign", step: { sign: { mode: "request", requestId: id, title: "쓸 돈 정하기", expiresAtMs: Date.now() + 600000 }, summary: [{ label: "서비스", value: "예약 서비스", tone: "strong" }, { label: "한 번에", value: "50,000원까지" }] } });
@@ -79,6 +79,19 @@ describe("쓸 돈 정하기 시트 (Grant)", () => {
     expect(app.pouchi.calls.sign).toEqual([{ requestId: "grant-1", title: "쓸 돈 정하기" }]);
     await waitFor(() => expect(mockRouter.dismissAll).toHaveBeenCalled());
     expect(mockRouter.back).not.toHaveBeenCalled();
+  });
+
+  it("전체 한 번에 한도가 서비스 기본보다 낮으면 보인 값(줄인 값)으로 보낸다", async () => {
+    const low = "30000" + "0".repeat(18);
+    const { app } = await renderGrant({
+      "GET /api/perms": { body: { global: { perTxLimit: low }, services: [], ended: [], paused: { chain: false, server: false } } },
+      "POST /api/perms/reservation-mock/prepare": { body: step("grant-2") },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "파우치로 승인" })).toBeTruthy());
+    await waitFor(() => expect(app.mockApi.count("GET /api/perms")).toBe(1));
+    await fireEvent.press(screen.getByRole("button", { name: "파우치로 승인" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/perms/reservation-mock/prepare")).toBe(1));
+    expect(app.mockApi.requests.find((r) => r.key === "POST /api/perms/reservation-mock/prepare")?.body).toMatchObject({ perTxCap: low });
   });
 
   it("서명을 취소하면 시트는 그대로 (한 줄 안내 없음)", async () => {

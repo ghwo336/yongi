@@ -63,7 +63,7 @@ describe("Home (대화 화면)", () => {
     for (const text of ["금요일 저녁 4명 고깃집 잡아 줘", "점심 늘 먹던 걸로 시켜 줘", "매주 월요일 아침 커피 구독해 줘"]) expect(screen.getByRole("button", { name: text })).toBeTruthy();
     expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy();
     expect(screen.getByRole("button", { name: "말로 시키기" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "메뉴" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "메뉴" })).not.toBeDisabled();
     expect(app.mockApi.requests.some((r) => r.key === "GET /api/chat/history")).toBe(true);
   });
 

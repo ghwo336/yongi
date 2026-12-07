@@ -11,9 +11,10 @@ export const styles = StyleSheet.create({
   /** 가운데 글자 버튼 ("나중에", "파우치 다시 열기"): 높이 44, 글 15 */
   base: { minHeight: size.touchMin, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: ICON_GAP },
   baseText: { fontSize: fontSize.body },
-  /** 위 테두리 줄 (상세의 "마루 체인 영수증" 줄): 왼쪽 맞춤, 글 14, 높이 40 */
+  /** 위 테두리 줄 (상세의 "마루 체인 영수증" 줄): 왼쪽 맞춤, 글 14, 높이 47 */
   topBorder: {
-    minHeight: 40,
+    // 시안은 min-height 40 + 위 여백 6 + 줄 1 (content-box)이라 전체 47
+    minHeight: 47,
     justifyContent: "flex-start",
     borderTopWidth: 1,
     borderTopColor: color.line,

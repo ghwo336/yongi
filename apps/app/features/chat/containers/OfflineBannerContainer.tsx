@@ -1,4 +1,5 @@
 import { Banner } from "@yongi/ui";
+import { StyleSheet, View } from "react-native";
 import { offline } from "../../../copy/Offline";
 import { useOnline } from "../../net/use-online";
 
@@ -9,5 +10,13 @@ import { useOnline } from "../../net/use-online";
  */
 export function OfflineBannerContainer() {
   const online = useOnline();
-  return online ? null : <Banner icon="offline" text={offline.banner} />;
+  if (online) return null;
+  return (
+    <View style={styles.wrap}>
+      <Banner icon="offline" text={offline.banner} />
+    </View>
+  );
 }
+
+// Offline 보드: 띠는 머리 아래 12, 옆 16 띄운 둥근 띠 (margin: 12px 16px 0). DR-34 임시, 시안 값 그대로.
+const styles = StyleSheet.create({ wrap: { marginTop: 12, marginHorizontal: 16 } });

@@ -34,8 +34,10 @@ export function TopUpContainer() {
               <Text style={styles.desc}>{copy.desc}</Text>
               <Text style={styles.amount}>{preview.amountText}</Text>
               <Panel tone="surface">
-                <KvRow label={copy.toLabel} value={copy.toValue} />
-                <KvRow tone="strong" label={copy.afterLabel} value={preview.afterText} />
+                <View style={styles.lines}>
+                  <KvRow label={copy.toLabel} value={copy.toValue} />
+                  <KvRow tone="strong" label={copy.afterLabel} value={preview.afterText} />
+                </View>
               </Panel>
             </View>
             <View style={styles.footer}>
@@ -66,5 +68,6 @@ const styles = StyleSheet.create({
   title: { fontFamily: fontFamilyFor("700"), fontSize: fontSize.title2, lineHeight: 32, color: color.ink },
   desc: { marginTop: -12, fontFamily, fontSize: fontSize.sub, lineHeight: 21, color: color.muted },
   amount: { paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: color.ink, fontFamily: fontFamilyFor("700"), fontSize: fontSize.display34, lineHeight: 44, color: color.ink },
+  lines: { gap: 10 }, // 시안 TopUp: 판 안 줄 사이 10
   footer: { paddingTop: 12, paddingHorizontal: 20, paddingBottom: 40 },
 });

@@ -4,6 +4,7 @@ import type { SignResult } from "@yongi/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { StyleSheet, View } from "react-native";
 import { pouchiSign } from "../../../copy/PouchiSign";
 import { useServices } from "../../../lib/services";
 import { useChatDispatch } from "../../chat/hooks/use-chat-state";
@@ -241,15 +242,22 @@ export function SignContainer() {
     <OnboardingFrame
       centered
       gap={0}
+      side={24}
       bottom={<TextButton tone="muted" label={pouchiSign.reopen} onPress={reopen} disabled={!online || busy} />}
     >
-      <SignWait species={species} title={pouchiSign.title}>
-        <Panel tone="surface">
-          {current.step.summary.map((line, index) => (
-            <FragmentLine key={String(index)} line={line} />
-          ))}
-        </Panel>
-      </SignWait>
+      <View style={styles.wait}>
+        <SignWait species={species} title={pouchiSign.title}>
+          <View style={styles.summary}>
+            <Panel tone="surface">
+              <View style={styles.lines}>
+                {current.step.summary.map((line, index) => (
+                  <FragmentLine key={String(index)} line={line} />
+                ))}
+              </View>
+            </Panel>
+          </View>
+        </SignWait>
+      </View>
     </OnboardingFrame>
   );
 }
@@ -262,3 +270,10 @@ function FragmentLine({ line }: { line: { label: string; value: string; tone?: "
     </>
   );
 }
+
+// 보드(PouchiSign, PouchiSignPay): 요약 판은 옆 끝까지(align-self stretch), 줄 사이 8. SignWait 안은 가운데 맞춤이라 감싸서 늘린다.
+const styles = StyleSheet.create({
+  wait: { alignSelf: "stretch" },
+  summary: { alignSelf: "stretch" },
+  lines: { gap: 8 },
+});

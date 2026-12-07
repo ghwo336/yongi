@@ -26,7 +26,7 @@ export function SpeciesCard({ species, name, selected, tag, onPress }: SpeciesCa
       accessibilityLabel={tag ? `${name}, ${tag.text}` : name}
       accessibilityState={{ checked: Boolean(selected) }}
       onPress={onPress}
-      style={[styles.card, selected ? [styles.cardSelected, { borderColor: accent }] : null]}
+      style={({ pressed }) => [styles.card, selected ? [styles.cardSelected, { borderColor: accent }] : null, pressed ? { opacity: 0.6 } : null]}
     >
       {selected ? (
         <View testID="species-check" style={[styles.badge, { backgroundColor: accent }]}>

@@ -74,7 +74,7 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
         errandId: e.id,
         action: "pay",
         variant: "pay",
-        say: "주문 서비스에 9,500원 들고 다녀올까용?",
+        say: "9,500원이에용. 이대로 다녀올까용?",
         lines: [
           { label: "김밥 2줄", value: "7,000원" },
           { label: "어묵", value: "2,500원" },
@@ -178,6 +178,18 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
       expect(running.amount).toBeUndefined();
     });
 
+    it("내역 행 글 (Errands, Detail 보드): 하는 중 예약, 구독 회차, 한 번에 쓸 돈 넘음, 주문 시각, 취소 조건", async () => {
+      const startAtMs = Date.UTC(2026, 11, 4, 10, 0);
+      const reserved = quote({ sub: "예약 서비스", serviceName: "예약 서비스", title: "강남 화로 예약", quoteParams: { startAtMs, partySize: 4 }, refundDeadlineMs: startAtMs - 86_400_000 });
+      const running = svc.view(await errand({ quote: reserved, kind: "reservation", status: "waiting_external", amountAokrw: 20_000n * WON }, { kind: "reservation", status: "waiting_external" }), { detail: true });
+      expect(running).toMatchObject({ sub: "보증금 20,000원 들고 가는 중", live: { note: "가게가 자리 확인하는 중이에용" } });
+      expect(running.detail).toMatchObject({ subtitle: "12월 4일 금요일 저녁 7시, 4명", condition: "12월 3일까지 취소하면 전부 내 지갑으로 돌아와요." });
+      const round = { subscriptionId: "s", round: 1, atMs: startAtMs, nextAtMs: null, label: "커피", productName: "아메리카노" };
+      expect(svc.view(await errand({ quote: quote({ sub: "구독 서비스", subscription: round }), kind: "subscription_charge", status: "done" }, { kind: "subscription_charge", status: "done" })).sub).toBe("정기 결제, 1주차");
+      expect(svc.view(await errand({ quote: quote({ sub: "주문 서비스" }), status: "blocked", errorCode: "CHAIN_PER_TX_LIMIT" }, { status: "blocked" })).sub).toBe("한 번에 쓸 돈을 넘었어요");
+      expect(svc.view(await errand({ quote: quote({ sub: "주문 서비스" }), status: "done" }, { status: "done" })).sub).toMatch(/^주문 서비스, 오[전후] \d+:\d{2}$/);
+    });
+
     it("견적이 없으면 제목은 심부름, 상세는 줄을 견적에서 만든다 (detail은 요청할 때만)", async () => {
       expect(svc.view(await errand({ quote: null })).title).toBe("심부름");
       const detail = svc.view(await errand(), { detail: true }).detail;
@@ -185,6 +197,56 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
         { label: "김밥 2줄", value: "7,000원" },
         { label: "어묵", value: "2,500원" },
       ]);
+    });
+
+    it("제목: 예약은 '강남 화로 예약', 구독 회차는 '아침 커피 구독' (Errands, Detail 보드). 상세 보증금 줄은 굵게, 방문 줄에 날짜", async () => {
+      const startAtMs = Date.UTC(2026, 11, 4, 10, 0); // KST 12월 4일 금요일 19시
+      const reserve = await errand(
+        { kind: "reservation", status: "running", amountAokrw: 20_000n * WON, quote: quote({ title: "강남 화로", serviceName: "예약 서비스", sub: "예약 서비스", payeeLabel: "강남 화로 (예약 서비스)", amountAokrw: (20_000n * WON).toString(), quoteParams: { startAtMs, partySize: 4 }, lines: [{ label: "보증금", qty: 1, unitAokrw: (20_000n * WON).toString(), amountAokrw: (20_000n * WON).toString() }] }) },
+        { kind: "reservation", status: "running" },
+      );
+      const view = svc.view(reserve, { detail: true, events: [{ type: "consent_used", substep: null, atMs: clock.now }, { type: "paid", substep: null, atMs: clock.now }] });
+      expect(view.title).toBe("강남 화로 예약");
+      expect(view.detail?.subtitle).toBe("12월 4일 금요일 저녁 7시, 4명");
+      expect(view.detail?.lines).toEqual([{ label: "보증금", value: "20,000원", tone: "strong" }]);
+      expect(view.detail?.steps.find((st) => st.label === "방문")).toMatchObject({ at: "12월 4일 저녁 7시", state: "todo" });
+      const sub = await errand({ kind: "subscription_charge", status: "done", quote: quote({ title: "아메리카노 1회차", subscription: { subscriptionId: "s", round: 1, atMs: clock.now, nextAtMs: null, label: "아침 커피", productName: "아메리카노" } }) }, { kind: "subscription_charge" });
+      expect(svc.view(sub).title).toBe("아침 커피 구독");
+    });
+
+    it("열차: 견적 글에서 열차 칸, 날짜, 좌석, 합계 (Train 보드), 상세 제목 '서울 → 부산'과 결제 줄 (TrainTicket 보드)", async () => {
+      const trainQuote = quote({
+        title: "KTX",
+        serviceName: "교통 서비스",
+        sub: "교통 서비스",
+        offerRef: "m:t:kor:ktx101:2026-12-05:0800|일반실|2|1",
+        quoteParams: { kind: "train", seatClass: "일반실", seatCount: 2, together: true },
+        lines: [{ label: "서울 08:00 출발, 부산 10:40 도착 KTX 일반실", qty: 2, unitAokrw: (30_000n * WON).toString(), amountAokrw: (60_000n * WON).toString() }],
+        amountAokrw: (60_000n * WON).toString(),
+      });
+      const e = await errand({ kind: "train", amountAokrw: 60_000n * WON, quote: trainQuote }, { kind: "train" });
+      const card = await svc.confirm(e, "pay", { withinPermission: true });
+      expect(ConfirmCardSchema.safeParse(card).success).toBe(true);
+      expect(card).toMatchObject({
+        say: "표 찾았어용. 이걸로 할까용?",
+        train: { dep: { time: "08:00", station: "서울" }, arr: { time: "10:40", station: "부산" }, trainType: "KTX" },
+        lines: [
+          { label: "날짜", value: "12월 5일 토요일" },
+          { label: "좌석", value: "일반실 2장, 나란히" },
+          { label: "합계", value: "60,000원", tone: "strong" },
+        ],
+        notes: [{ text: "교통 서비스 권한 안이에요" }],
+        primary: { label: "이걸로 예매" },
+        secondary: { label: "다른 시간" },
+      });
+      const view = svc.view({ ...e, status: "done" }, { detail: true });
+      expect(view.title).toBe("서울 → 부산");
+      expect(view.detail).toMatchObject({ subtitle: "12월 5일 토요일 아침 8시, 2명", train: { trainType: "KTX" }, lines: [{ label: "결제", value: "60,000원", tone: "strong" }] });
+    });
+
+    it("예약 환불 알림 글은 '가게 보증금' (PushMore 보드)", async () => {
+      const e = await errand({ kind: "reservation", amountAokrw: 20_000n * WON, quote: quote({ title: "강남 화로", serviceName: "예약 서비스", payeeLabel: "강남 화로 (예약 서비스)", amountAokrw: (20_000n * WON).toString() }) }, { kind: "reservation" });
+      expect(svc.refundedSay(e)).toBe("강남 화로 보증금 20,000원이 지갑으로 돌아왔어용.");
     });
 
     it("어제, 지난 날짜 묶음 글", async () => {
