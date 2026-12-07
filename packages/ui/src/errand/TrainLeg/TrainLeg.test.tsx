@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 import { color } from "../../tokens";
 import { TrainLeg } from "./TrainLeg";
 
@@ -20,5 +21,11 @@ describe("TrainLeg", () => {
     expect(screen.getByText("08:00")).toHaveStyle({ fontSize: 20, color: color.ink, fontVariant: ["tabular-nums"] });
     await render(<TrainLeg {...props} size="lg" />);
     expect(screen.getByText("08:00")).toHaveStyle({ fontSize: 22 });
+  });
+
+  test("열 방향 부모 안에서 세로로 늘어나지 않는다 (flexGrow 없음: 확인 카드가 칸보다 길게 그려져 이웃을 덮었다)", async () => {
+    await render(<TrainLeg {...props} size="lg" />);
+    const style = StyleSheet.flatten(screen.getByTestId("train-leg").props.style) as { flexGrow?: number };
+    expect(style.flexGrow).toBeUndefined();
   });
 });

@@ -13,6 +13,8 @@ import { AppRoot } from "../features/onboarding/containers/AppRoot";
 import { createAppServices } from "../lib/app-services";
 import { readAppConfigFromBundle } from "../lib/config";
 import { setPouchiNative } from "@yongi/pouchi-native";
+import type * as DevWatcherModule from "../lib/dev-fixtures/DevWatcher";
+import type * as DevFixtures from "../lib/dev-fixtures";
 import type * as PouchiMock from "@yongi/pouchi-native/mock";
 import { configurePouchi } from "../lib/pouchi";
 import { createQueryClient } from "../lib/services";
@@ -21,6 +23,13 @@ void SplashScreen.preventAutoHideAsync();
 
 /** 시안 Grant, Cancel, DisputeSheet: 화면 아래에서 내용만큼 올라오는 시트, 위 모서리 28, 손잡이. 뒤 대화는 어둡게 보인다 (formSheet 기본은 Android에서 화면을 다 덮었다) */
 const SHEET = { presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetCornerRadius: 28, sheetGrabberVisible: true } as const;
+
+/** 개발 전용 고정 데이터 모드에서만 (release 번들에서는 __DEV__가 거짓이라 읽히지 않는다) */
+function DevWatcherLazy() {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { DevWatcher } = require("../lib/dev-fixtures/DevWatcher") as typeof DevWatcherModule;
+  return <DevWatcher />;
+}
 
 /** 틀 파일: 글꼴, 토큰(테마), QueryClient, 서비스, 세션 문지기만 둔다 (화면 부품 없음). */
 export default function RootLayout() {
@@ -52,7 +61,13 @@ export default function RootLayout() {
       setPouchiNative(createMockPouchi());
     }
     configurePouchi(config.pouchi);
-    return createAppServices(config, () => authRequired.current());
+    const real = createAppServices(config, () => authRequired.current());
+    // 개발 전용 고정 데이터 (화면 겉모습 점검, release 번들에서는 __DEV__가 거짓이라 불리지 않는다)
+    if (__DEV__ && process.env.EXPO_PUBLIC_DEV_FIXTURES === "1") {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      return (require("../lib/dev-fixtures") as typeof DevFixtures).devFixtureServices(real);
+    }
+    return real;
   }, []);
 
   if (!fontsLoaded) return null;
@@ -61,6 +76,7 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <AppRoot services={services} queryClient={queryClient}>
           <StatusBar style="dark" />
+          {__DEV__ && process.env.EXPO_PUBLIC_DEV_FIXTURES === "1" ? <DevWatcherLazy /> : null}
           <Stack screenOptions={{ headerShown: false }}>
             {/* Y-27: iOS 쓸어 닫기는 표시 방식 변경이 필요해 DR-52 대기 */}
             <Stack.Screen name="sign" options={{ presentation: "fullScreenModal", gestureEnabled: false }} />
