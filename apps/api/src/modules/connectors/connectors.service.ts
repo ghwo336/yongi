@@ -27,7 +27,7 @@ const isPayable = (c: BaseConnector): c is PayableConnector => c.capabilities.in
  * connectors: 연결 레지스트리, 호출 감싸기, 서비스 목록, 연결 계정 토큰
  * 있는 것: 레지스트리(`get`, `list`, `byCapability`), 호출 감싸기(시간 제한 8초와 중단 신호, `ConnectorError` -> `AppError`, 목 연결에는 `ctx.mock`),
  * 찾기와 견적과 접수(`search`, `getOffer`, `quote`, `place`, `status`, `cancel`). 모든 호출은 이 서비스를 지난다 (연결 패키지를 직접 부르지 않는다).
- * 아직 없는 것: `services` 표와 `GET /services`, 구글 연결(`withConnection`, 토큰, `connection.refresh`), `account.deleted` 처리.
+ * `GET /services`와 구글 연결 저장, 끊기, `account.deleted` 처리는 `connections.service.ts`에 있다. 아직 없는 것: `services` 표, 구글 일정 읽기(`withConnection`), `connection.refresh`.
  * `place`는 결제 판정 뒤에만 부른다 (`PaidProof`는 서버 판정 결과, 이 서비스는 판정하지 않는다).
  */
 @Injectable()

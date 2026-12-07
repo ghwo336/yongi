@@ -16,7 +16,7 @@ import type { AgentTool, ToolDeps } from "./tool";
 /**
  * 지금 등록하는 도구 열세 개 (agent-runtime.md "도구 허용 목록" 열여섯 개 중).
  * 등록하지 않은 셋:
- * - read_calendar: 구글 캘린더 연결(`withConnection`)이 아직 없다.
+ * - read_calendar: 연결 저장은 있지만 일정을 읽는 길(`withConnection`)이 아직 없다.
  * - propose_limit_change, propose_cancel: 카드(한도 바꾸기, 취소 시트)를 cards가 아직 만들지 않는다 (시안과 함께 나중).
  *   카드가 생기기 전에는 도구도 없다 (카드 문구를 도구나 LLM이 쓰지 않는다).
  */

@@ -48,7 +48,7 @@ export const CallPlanSchema = z.object({
   shareable: z.record(z.string(), z.string()),
   userDisplayName: z.string(),
   yongiName: z.string(),
-  /** 서버 템플릿 하나: "안녕하세요, {사용자 이름} 님 대신 전화드린 AI 비서 {용이 이름}예요. {용건 한 줄}" (TTS 그대로). */
+  /** 서버 템플릿 하나: "안녕하세요, {사용자 이름}님 대신 전화드린 AI 비서 {용이 이름}예요." (TTS 그대로, 용건 글은 넣지 않는다: 모델 글을 첫마디에 싣지 않는다). */
   firstLine: z.string().min(1),
   /** "환불은 2번" 같은 힌트. */
   ivrHints: z.array(z.string()).optional(),
