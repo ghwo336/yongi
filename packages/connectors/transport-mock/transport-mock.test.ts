@@ -23,6 +23,24 @@ function setup(patch: Parameters<MemoryMockPort["setSwitches"]>[1] = {}) {
   return { mock, ctx };
 }
 
+describe("transport-mock 좌석 선택지", () => {
+  it("등급마다 한 장 값(bigint)과 매진 여부를 준다", async () => {
+    const { ctx } = setup();
+    const opts = await transportMock.offerOptions?.(TRAIN_REF, ctx);
+    expect(opts?.map((o) => [o.id, o.priceAokrw, o.available])).toEqual([["일반실", won(50000n), true], ["특실", won(70000n), true]]);
+  });
+  it("이미 떠난 열차는 던지지 않고 전부 살 수 없다고 알린다", async () => {
+    const { ctx } = setup();
+    const opts = await transportMock.offerOptions?.("t:서울:부산:2020-01-01:0800", ctx);
+    expect(opts?.map((o) => [o.id, o.available])).toEqual([["일반실", false], ["특실", false]]);
+  });
+  it("전부 매진이면 available false로 값은 남는다", async () => {
+    const { ctx } = setup({ soldOutRate: 1 });
+    const opts = await transportMock.offerOptions?.(TRAIN_REF, ctx);
+    expect(opts?.every((o) => !o.available && o.priceAokrw !== undefined)).toBe(true);
+  });
+});
+
 describe("transport-mock 견적", () => {
   it("시간표의 열차에 목 가격을 붙인다: 일반실 2장, bigint 합계, 출발 전 취소 정책", async () => {
     const { ctx } = setup();

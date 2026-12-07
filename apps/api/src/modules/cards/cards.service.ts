@@ -11,7 +11,7 @@ import { buildBlockedCard } from "./blocked-card";
 import { buildSteps } from "./detail-steps";
 import type { StepEvent } from "./detail-steps";
 import { buildLiveCard, buildRating, buildResult, listTitle, refundedText, shopNameOf } from "./live-card";
-import { trainCardLines, trainFactsOf, trainSubtitle, trainTitle } from "./train-cards";
+import { trainCardLines, trainFactsOf, trainOptionsCard, trainSubtitle, trainTitle } from "./train-cards";
 import { reservationPayCard, reservationWhenText, reserveNoSeatCard, reserveOptionsCard } from "./reserve-cards";
 import { subscriptionCancelCard, subscriptionRoundCard, subscriptionStartCard } from "./subscription-cards";
 import type { LiveExtras, LiveMode } from "./live-card";
@@ -169,6 +169,11 @@ export class CardsService {
   /** 후보 목록 카드 (ReserveOptions 보드, 토큰 없음). agent가 후보 검색 결과로 부른다. */
   reserveOptions(input: Parameters<typeof reserveOptionsCard>[0]): ConfirmCard {
     return reserveOptionsCard(input);
+  }
+
+  /** 열차 후보 카드 (TrainPick 보드, 토큰 없음). agent가 열차 검색 결과로 부른다. */
+  trainOptions(input: Parameters<typeof trainOptionsCard>[0]): ConfirmCard {
+    return trainOptionsCard(input);
   }
 
   /**

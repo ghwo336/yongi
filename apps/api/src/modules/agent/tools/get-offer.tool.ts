@@ -28,6 +28,10 @@ export function getOfferTool(deps: ToolDeps) {
                   ...(o.startAtMs === undefined ? {} : { startKst: kstText(o.startAtMs) }),
                 })),
               }),
+          // 열차: 좌석 등급(options[].id)이 draft_errand의 params.seatClass다. price는 한 장 값이다
+          ...(offer.train === undefined || offer.options === undefined
+            ? {}
+            : { note: "좌석 등급은 options의 id를 draft_errand의 params.seatClass에 그대로 쓴다. price는 한 장 값이고 available이 false인 등급은 매진이다. 사용자가 가장 싼 걸 원하면 available인 것 중 price가 가장 낮은 등급으로 바로 카드를 띄운다. 가격이 없다고 말하지 않는다." }),
           ...(offer.cancelPolicy === undefined
             ? {}
             : {

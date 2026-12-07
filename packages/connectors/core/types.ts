@@ -143,6 +143,8 @@ export interface SearchableConnector extends BaseConnector {
 export interface PayableConnector extends BaseConnector {
   readonly onchainServiceId: Hex32;
   quote(offerRef: string, params: QuoteParams, ctx: ConnectorCtx): Promise<Quote>;
+  /** 찾는 쪽(시간표)이 모르는 선택지(열차 좌석 등급과 한 장 값)를 결제 쪽이 알려 준다. 있으면 get_offer가 후보에 붙인다. */
+  offerOptions?(offerRef: string, ctx: ConnectorCtx): Promise<OfferOption[]>;
   hold?(errandRef: string, quote: Quote, ctx: ConnectorCtx): Promise<Hold>;
   place(errandRef: string, quote: Quote, paid: PaidProof, ctx: ConnectorCtx): Promise<Placement>;
   cancel?(errandRef: string, ctx: ConnectorCtx): Promise<CancelResult>;

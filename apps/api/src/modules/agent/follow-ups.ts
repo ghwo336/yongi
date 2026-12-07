@@ -6,7 +6,7 @@ import type { ChatEvent, ConfirmCard } from "@yongi/shared";
 import { EVENTS } from "../../common/events";
 import type { CallEventNotice, ChatPublishEvent, ErrandAnsweredEvent, PeerTurnEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
-import { StoredCallSchema } from "../cards/errand-record";
+import { StoredCallSchema, TrainPickContextSchema } from "../cards/errand-record";
 import { AgentService } from "./agent.service";
 import { StoredPickSchema } from "./tools/pick";
 import { AgentToolsRegistrar } from "./tools/register";
@@ -44,6 +44,19 @@ export class AgentFollowUps {
   async onAnswered(event: ErrandAnsweredEvent): Promise<void> {
     const errand = await this.deps.errands.find(event.errandId);
     if (errand === null || errand.userId !== event.userId) return;
+    // 열차 카드에 글로 답했다 (고르기는 errand-actions가 이어 준다): 방금 보여 준 열차를 앞에 붙여 차례를 다시 돌린다
+    const trains = TrainPickContextSchema.safeParse(errand.quote);
+    if (trains.success && "text" in event.answer) {
+      try {
+        const shown = trains.data.trainPick.candidates.map((c) => wrapData({ source: "transport-timetable", text: c.title }) + " offerRef=" + wrapData({ source: "transport-timetable", text: c.offerRef })).join("; ");
+        await this.agent.runAndPublish(errand.userId, { kind: "user_message", text: event.answer.text }, [{ role: "assistant", content: "방금 보여 준 열차 후보 (serviceId=transport-timetable): " + shown }]);
+      } catch (e) {
+        this.logger.warn("답을 잇지 못했다 errand=" + errand.id + " " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
+      } finally {
+        await this.deps.errands.applyEvent(errand.id, { type: "declined", source: "server" }).catch(() => undefined);
+      }
+      return;
+    }
     const pick = StoredPickSchema.safeParse(errand.quote);
     if (!pick.success) return;
     try {
