@@ -87,6 +87,8 @@ export const radius = {
   notice: 22,
   handoff: 16,
   checkRow: 12,
+  helpBar: 24,
+  iconBoxLg: 14,
 } as const;
 
 export const size = {
@@ -106,6 +108,7 @@ export const size = {
   switchHandle: 26,
   menuRow: 50,
   yongiBg: [112, 120],
+  iconBoxLg: 48,
 } as const;
 
 export const space = {
@@ -128,6 +131,12 @@ export const shadow = {
     offsetY: 2.0,
     blur: 10.0,
     color: "rgba(30,35,32,0.06)",
+  },
+  helpBar: {
+    offsetX: 0.0,
+    offsetY: -4.0,
+    blur: 16.0,
+    color: "rgba(30,35,32,0.08)",
   },
 } as const;
 
