@@ -1,8 +1,12 @@
 import { BlockButton, KvRow, Panel, TopBar, color, fontFamily, fontFamilyFor, fontSize } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useRef } from "react";
+import { Pressable } from "react-native";
 import { StyleSheet, Text, View } from "react-native";
 import { topUp as copy } from "../../../copy/TopUp";
+import { topUpEmpty } from "../../../copy/TopUpEmpty";
+import { useServices } from "../../../lib/services";
+import { CopyGlyph } from "../components/Glyphs";
 import { fill } from "../../../lib/fill";
 import { ReadState } from "../../layout/ReadState";
 import { useOnline } from "../../net/use-online";
@@ -20,12 +24,46 @@ export function TopUpContainer() {
   const faucet = useFaucet();
   const preview = query.data?.faucet;
   const sending = useRef(false);
+  const { clipboard, haptics } = useServices();
+  // 받기 창구가 없다 (미리 보기가 없거나, 받기를 눌렀더니 서버가 SERVICE_UNAVAILABLE): TopUpEmpty (DR-58)
+  const closed = preview === undefined || isUnavailable(faucet.error);
+  const address = query.data?.address;
+  const copyAddress = (): void => {
+    if (address === undefined) return;
+    void clipboard.copy(address);
+    haptics.selection();
+  };
 
   return (
     <View style={styles.screen}>
       <TopBar backLabel={copy.back} onBack={() => router.back()} />
       <ReadState query={query} hasData={query.data !== undefined}>
-        {preview ? (
+        {closed && address !== undefined ? (
+          <>
+            <View style={styles.emptyContent}>
+              <View style={styles.emptyHead}>
+                <Text accessibilityRole="header" style={styles.emptyTitle}>
+                  {topUpEmpty.title}
+                </Text>
+                <Text style={styles.emptyDesc}>{topUpEmpty.desc}</Text>
+              </View>
+              <View style={styles.addressBox}>
+                <Text style={styles.addressLabel}>{topUpEmpty.addressLabel}</Text>
+                <View style={styles.addressRow}>
+                  <Text selectable style={styles.address}>
+                    {address}
+                  </Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel={topUpEmpty.copy} onPress={copyAddress} style={styles.copyIcon}>
+                    <CopyGlyph />
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+            <View style={styles.footer}>
+              <BlockButton size="md" label={topUpEmpty.copy} onPress={copyAddress} />
+            </View>
+          </>
+        ) : preview ? (
           <>
             <View style={styles.content}>
               <Text accessibilityRole="header" style={styles.title}>
@@ -61,6 +99,10 @@ export function TopUpContainer() {
   );
 }
 
+function isUnavailable(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "SERVICE_UNAVAILABLE";
+}
+
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 TopUp 값 그대로).
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
@@ -69,5 +111,15 @@ const styles = StyleSheet.create({
   desc: { marginTop: -12, fontFamily, fontSize: fontSize.sub, lineHeight: 21, color: color.muted },
   amount: { paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: color.ink, fontFamily: fontFamilyFor("700"), fontSize: fontSize.display34, lineHeight: 44, color: color.ink },
   lines: { gap: 10 }, // 시안 TopUp: 판 안 줄 사이 10
+  // TopUpEmpty 보드: 제목 24/32, 설명 15/23, 주소 판 18 안쪽 14 16, 복사 아이콘 버튼 40 (모서리 12, 1px 선)
+  emptyContent: { flex: 1, paddingTop: 12, paddingHorizontal: 20, gap: 18 },
+  emptyHead: { gap: 10 },
+  emptyTitle: { fontFamily: fontFamilyFor("700"), fontSize: fontSize.title2, lineHeight: 32, color: color.ink },
+  emptyDesc: { fontFamily, fontSize: fontSize.body, lineHeight: 23, color: color.muted },
+  addressBox: { gap: 6, paddingVertical: 14, paddingHorizontal: 16, borderRadius: 18, backgroundColor: color.surface },
+  addressLabel: { fontFamily: fontFamilyFor("600"), fontSize: fontSize.small, color: color.muted },
+  addressRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  address: { flexGrow: 1, flexShrink: 1, fontFamily: fontFamilyFor("600"), fontSize: fontSize.body, lineHeight: 22, color: color.ink },
+  copyIcon: { width: 40, height: 40, borderRadius: 12, borderWidth: 1, borderColor: color.line, backgroundColor: color.bg, alignItems: "center", justifyContent: "center" },
   footer: { paddingTop: 12, paddingHorizontal: 20, paddingBottom: 40 },
 });
