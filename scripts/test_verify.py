@@ -668,15 +668,6 @@ class D0Test(unittest.TestCase):
         )
         self.assertEqual([v[1] for v in verify.rule_d0(root)], ["apps/app/app/(auth)/login.tsx"])
 
-    def test_dev_fixture_folder_is_exempt_but_siblings_are_not(self) -> None:
-        root = make_repo(
-            {
-                "apps/app/app/dev/[scenario].tsx": "export default function D() { return null; }\n",
-                "apps/app/app/devx.tsx": "export default function D() { return null; }\n",
-            }
-        )
-        self.assertEqual([v[1] for v in verify.rule_d0(root)], ["apps/app/app/devx.tsx"])
-
     def test_missing_board_file_fails(self) -> None:
         root = make_repo(
             {"apps/app/app/(auth)/start.tsx": "// design: Start.dc.html 2026-11-30b\nexport default 1;\n"}

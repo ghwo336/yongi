@@ -478,8 +478,6 @@ def rule_ui2(root: Path) -> List[Violation]:
 D0_ROUTE_PREFIX = "apps/app/app/"
 D0_ROUTE_EXT = (".ts", ".tsx")
 D0_HEAD_LINES = 8
-# 개발 전용 고정 데이터 경로(`app/dev/`)는 화면이 아니라 점검 도구라 시안이 없다. 이 폴더만 예외 (그 안의 파일은 __DEV__ 아닐 때 홈으로 보낸다)
-D0_DEV_PREFIX = "apps/app/app/dev/"
 D0_COMMENT = re.compile(r"^\s*//\s*design:\s*(\S+)(?:\s+(\S+))?\s*$")
 
 
@@ -499,7 +497,7 @@ def rule_d0(root: Path) -> List[Violation]:
         if not rel.startswith(D0_ROUTE_PREFIX) or not rel.endswith(D0_ROUTE_EXT) or skipped(rel):
             continue
         name = rel.rsplit("/", 1)[-1]
-        if name == "_layout.tsx" or name.endswith((".test.ts", ".test.tsx")) or rel.startswith(D0_DEV_PREFIX):
+        if name == "_layout.tsx" or name.endswith((".test.ts", ".test.tsx")):
             continue
         text = read_text(root, rel)
         if text is None:
