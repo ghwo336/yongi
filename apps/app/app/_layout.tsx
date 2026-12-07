@@ -1,5 +1,5 @@
 import { IBMPlexSansKR_400Regular, IBMPlexSansKR_500Medium, IBMPlexSansKR_600SemiBold, IBMPlexSansKR_700Bold } from "@expo-google-fonts/ibm-plex-sans-kr";
-import { fontFamilyFor } from "@yongi/ui";
+import { color, fontFamilyFor } from "@yongi/ui";
 import { useFonts } from "expo-font";
 import { Stack, useRouter } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
@@ -22,7 +22,7 @@ import { createQueryClient } from "../lib/services";
 void SplashScreen.preventAutoHideAsync();
 
 /** 시안 Grant, Cancel, DisputeSheet: 화면 아래에서 내용만큼 올라오는 시트, 위 모서리 28, 손잡이. 뒤 대화는 어둡게 보인다 (formSheet 기본은 Android에서 화면을 다 덮었다) */
-const SHEET = { presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetCornerRadius: 28, sheetGrabberVisible: true } as const;
+const SHEET = { presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetCornerRadius: 28, sheetGrabberVisible: true, contentStyle: { backgroundColor: color.bg } } as const;
 
 /** 개발 전용 고정 데이터 모드에서만 (release 번들에서는 __DEV__가 거짓이라 읽히지 않는다) */
 function DevWatcherLazy() {
