@@ -28,6 +28,7 @@ describe("알림 설정 (Alerts)", () => {
   it("보드 글: 네 줄(제목, 설명, 켬 끔), 안내 한 줄(조사 붙은 이름). 한도 질문 줄은 없다", async () => {
     await renderAlerts();
     await waitFor(() => expect(screen.getByText("가게가 받았을 때")).toBeTruthy());
+    expect(screen.getByText("꽃용이가 보내는 알림")).toBeTruthy();
     for (const text of ["예약 확인, 주문 접수", "다녀왔을 때", "결과와 영수증", "못 갔을 때", "이유와 할 수 있는 것", "정기 결제 하루 전", "커피 구독 같은 것", "한도를 넘어서 물어볼 때는 알림을 끌 수 없어요. 꽃용이가 답을 기다려야 하거든용."]) expect(screen.getByText(text)).toBeTruthy();
     expect(screen.getAllByRole("switch")).toHaveLength(4);
     expect(screen.getByRole("switch", { name: /정기 결제 하루 전/ })).not.toBeChecked();

@@ -19,6 +19,7 @@ export function DeleteAccountContainer() {
   const online = useOnline();
   const prepare = useDeleteAccountPrepare();
   const [busy, setBusy] = useState(false);
+  const [blocked, setBlocked] = useState(false);
   const sending = useRef(false);
 
   const closeRef = useRef<() => void>(() => undefined);
@@ -34,12 +35,14 @@ export function DeleteAccountContainer() {
     if (sending.current || !online) return;
     sending.current = true;
     setBusy(true);
+    setBlocked(false);
     try {
       const step = await prepare();
       useSignStore.getState().begin({ step, complete: { kind: "deleteAccount" } });
       router.push("/sign");
-    } catch {
-      // 거절(진행 중 심부름 등), 실패: 화면 그대로
+    } catch (error) {
+      // 진행 중 심부름이 있어 거절되면 한 줄 안내 (DR-45), 그 밖의 실패는 화면 그대로
+      if (error instanceof Error && (error as { code?: unknown }).code === "ACCOUNT_HAS_RUNNING_ERRAND") setBlocked(true);
     } finally {
       sending.current = false;
       setBusy(false);
@@ -55,6 +58,11 @@ export function DeleteAccountContainer() {
           <StackedRow label={copy.keptLabel} value={copy.keptValue} />
         </ListGroup>
         <Text style={styles.wallet}>{copy.wallet}</Text>
+        {blocked ? (
+          <Text accessibilityRole="alert" style={styles.blocked}>
+            {copy.runningErrand}
+          </Text>
+        ) : null}
       </ScrollView>
       <View style={styles.footer}>
         <BlockButton kind="danger" size="md" label={copy.confirm} busy={busy} disabled={!online} onPress={() => void run()} />
@@ -70,6 +78,8 @@ const styles = StyleSheet.create({
   content: { flexGrow: 1, paddingTop: 8, paddingHorizontal: 20, gap: 14 },
   // 시안 DeleteAccount: 글 padding 0 4px, 15/22
   wallet: { paddingHorizontal: 4, fontFamily, fontSize: fontSize.body, lineHeight: 22, color: color.ink },
+  // DR-45: 글만 정해졌고 자리는 보드에 없다. 안내 글 바로 아래, 같은 글 크기에 danger 색 (디자인 요청)
+  blocked: { paddingHorizontal: 4, fontFamily, fontSize: fontSize.body, lineHeight: 22, color: color.danger },
   // 시안 DeleteAccount: padding 12px 20px 40px, gap 4 (화면 아래에 붙는다)
   footer: { paddingTop: 12, paddingHorizontal: 20, paddingBottom: 40, gap: 4 },
 });

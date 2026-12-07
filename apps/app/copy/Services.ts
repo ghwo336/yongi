@@ -10,7 +10,7 @@ export const services = {
 
 /** ServiceDisconnect 보드 (design/_incoming/2026-11-30b/ServiceDisconnect.dc.html). 제목과 줄은 서버 글. */
 export const serviceDisconnect = {
-  /** 용이 한마디: 서버 `disconnect`에 아직 이 글 칸이 없어 보드 글을 쓴다 (1차는 구글 캘린더만, 보고) */
+  /** 용이 한마디: 서버 `disconnect.say`(DR-45)가 오면 그것을 쓰고, 없을 때만 이 보드 글 */
   chip: "끊으면 일정을 못 봐용",
   confirm: "연결 끊기",
   keep: "그대로 둘래",

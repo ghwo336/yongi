@@ -148,6 +148,7 @@ describe("연결 (실제 Postgres, 구글은 가짜 포트)", () => {
     const after = await svc.services(userId);
     expect(after[0]).toMatchObject({ connected: true, connectionId: connection.id });
     expect(after[0]?.disconnect?.lines).toHaveLength(3);
+    expect(after[0]?.disconnect?.say).toBe("구글 캘린더 연결을 끊었어용. 언제든 다시 켤 수 있어용.");
   });
 
   it("끊기: 토큰을 폐기하고 행을 지운다. 남의 연결과 없는 연결은 NOT_FOUND", async () => {

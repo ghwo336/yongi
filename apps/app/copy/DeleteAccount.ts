@@ -9,4 +9,6 @@ export const deleteAccount = {
   wallet: "파우치 지갑과 그 안의 돈은 그대로예요.",
   confirm: "계정 지우기",
   keep: "그만둘래",
+  /** DR-45 (Q-34): 진행 중 심부름이 있어 서버가 막았을 때 한 줄 (서버 ACCOUNT_HAS_RUNNING_ERRAND 글과 같다) */
+  runningErrand: "아직 끝나지 않은 심부름이 있어요. 끝난 뒤에 지울 수 있어요.",
 } as const;

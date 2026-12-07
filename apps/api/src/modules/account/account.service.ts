@@ -18,6 +18,8 @@ import { MarketService } from "../market/market.service";
  */
 /** 계정 지우기 작업 (키 userId). */
 export const JOB_ACCOUNT_PURGE = "account.purge";
+/** 계정 지우기가 진행 중인 일에 막힐 때 사용자에게 보이는 글 (DR-45, Q-34). */
+export const RUNNING_ERRAND_MESSAGE = "아직 끝나지 않은 심부름이 있어요. 끝난 뒤에 지울 수 있어요.";
 
 @Injectable()
 export class AccountService implements OnModuleInit {
@@ -64,7 +66,7 @@ export class AccountService implements OnModuleInit {
    * 중고 돈이 에스크로에 묶여 있는 동안 계정(판매자, 구매자)이 사라지면 안 된다. 같은 코드 `ACCOUNT_HAS_RUNNING_ERRAND`.
    */
   async assertDeletable(userId: string): Promise<void> {
-    if (await this.errands.hasRunning(userId)) throw new AppError("ACCOUNT_HAS_RUNNING_ERRAND", "진행 중인 심부름이 있어서 계정을 지울 수 없다");
-    if (await this.market.hasOpenDeal(userId)) throw new AppError("ACCOUNT_HAS_RUNNING_ERRAND", "진행 중인 중고 거래가 있어서 계정을 지울 수 없다");
+    if (await this.errands.hasRunning(userId)) throw new AppError("ACCOUNT_HAS_RUNNING_ERRAND", RUNNING_ERRAND_MESSAGE);
+    if (await this.market.hasOpenDeal(userId)) throw new AppError("ACCOUNT_HAS_RUNNING_ERRAND", RUNNING_ERRAND_MESSAGE);
   }
 }

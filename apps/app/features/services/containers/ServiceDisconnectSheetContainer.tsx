@@ -53,7 +53,7 @@ export function ServiceDisconnectSheetContainer({ id }: { id: string }) {
   return (
     <Sheet onClose={close}>
       <View style={styles.head}>
-        <YongiChip species={species} text={copy.chip} />
+        <YongiChip species={species} text={row.disconnect.say ?? copy.chip} />
         <Text accessibilityRole="header" style={styles.title}>
           {row.disconnect.title}
         </Text>

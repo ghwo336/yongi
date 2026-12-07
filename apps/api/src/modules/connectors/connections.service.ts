@@ -74,7 +74,7 @@ export class ConnectionsService {
         connectable: true,
         connected,
         connectionId: row.id,
-        ...(connected ? { disconnect: { title: GOOGLE_DISCONNECT.title, lines: GOOGLE_DISCONNECT.lines.map((l) => ({ ...l })) } } : {}),
+        ...(connected ? { disconnect: { title: GOOGLE_DISCONNECT.title, say: GOOGLE_DISCONNECT.say, lines: GOOGLE_DISCONNECT.lines.map((l) => ({ ...l })) } } : {}),
       };
     });
   }

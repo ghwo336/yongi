@@ -38,7 +38,7 @@ describe("account 지우기 (가짜 perms, errands, market, auth, users, jobs)",
   it("진행 중 심부름이나 진행 중 중고 거래가 있으면 prepare와 DELETE 모두 ACCOUNT_HAS_RUNNING_ERRAND (서명도, 세션 거둠도 없다)", async () => {
     for (const opts of [{ running: true }, { openDeal: true }]) {
       const { svc, perms, auth, jobs } = make({ ...opts, paused: true });
-      await expect(svc.prepareDelete("u1")).rejects.toMatchObject({ code: "ACCOUNT_HAS_RUNNING_ERRAND" });
+      await expect(svc.prepareDelete("u1")).rejects.toMatchObject({ code: "ACCOUNT_HAS_RUNNING_ERRAND", message: "아직 끝나지 않은 심부름이 있어요. 끝난 뒤에 지울 수 있어요." });
       await expect(svc.deleteAccount("u1")).rejects.toMatchObject({ code: "ACCOUNT_HAS_RUNNING_ERRAND" });
       expect(perms.buildPauseSign).not.toHaveBeenCalled();
       expect(auth.revokeAll).not.toHaveBeenCalled();
