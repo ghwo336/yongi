@@ -59,7 +59,7 @@ describe("order-mock 견적", () => {
     const q = await orderMock.quote("gimbap", params, ctx);
     expect(q.amountAokrw).toBe(won(9500n));
     expect(typeof q.amountAokrw).toBe("bigint");
-    expect(q.lines.map((l) => [l.label, l.qty, l.amountAokrw])).toEqual([["김밥", 2, won(7000n)], ["어묵", 1, won(2500n)]]);
+    expect(q.lines.map((l) => [l.label, l.qty, l.amountAokrw])).toEqual([["김밥 2줄", 2, won(7000n)], ["어묵", 1, won(2500n)]]);
     expect(q.expiresAtMs).toBe(ctx.now.getTime() + 10 * 60 * 1000);
   });
   it("같은 입력과 시각이면 해시가 같고 만료나 내용이 다르면 다르다", async () => {

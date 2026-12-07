@@ -19,7 +19,7 @@ export function usePerm(serviceId: ServiceId | undefined) {
 export function usePermsPrepare() {
   const { api } = useServices();
   return useCallback(
-    async (serviceId: ServiceId, body: { enabled?: boolean } = { enabled: true }) => {
+    async (serviceId: ServiceId, body: { enabled?: boolean; perTxCap?: string; periodLimit?: string; windowSec?: number; expiresAtMs?: number } = { enabled: true }) => {
       const operation = "perms-prepare:" + serviceId + ":" + JSON.stringify(body); // 다른 내용(켜기, 끄기)은 다른 키
       const key = idempotencyKeyFor(operation);
       try {

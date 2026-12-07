@@ -282,7 +282,8 @@ export class CardsService {
       errandId: errand.id,
       action: "pay",
       variant: "pay",
-      say: quote.serviceName + "에 " + formatWon(total) + " 들고 다녀올까용?",
+      // 주문은 가게 이름으로 (시안 Confirm "…9,500원이에용. 이대로 다녀올까용?"의 말투, 가게는 호재 님 요청 2026-12-07)
+      say: errand.kind === "order" && shopNameOf(quote) !== quote.serviceName ? shopNameOf(quote) + "에서 " + formatWon(total) + "이에용. 이대로 다녀올까용?" : quote.serviceName + "에 " + formatWon(total) + " 들고 다녀올까용?",
       lines,
       notes: withinPermission ? [{ icon: "shield", text: quote.serviceName + " 권한 안이에요", chain: true }] : [],
       primary: { label: "다녀와", action: { do: "confirm" } },

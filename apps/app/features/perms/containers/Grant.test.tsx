@@ -73,7 +73,7 @@ describe("쓸 돈 정하기 시트 (Grant)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "파우치로 승인" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "파우치로 승인" }));
     await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/sign"));
-    expect(app.mockApi.requests.find((r) => r.key === "POST /api/perms/reservation-mock/prepare")?.body).toEqual({ enabled: true });
+    expect(app.mockApi.requests.find((r) => r.key === "POST /api/perms/reservation-mock/prepare")?.body).toEqual({ enabled: true, perTxCap: perm.perTxCap, periodLimit: perm.periodLimit, windowSec: perm.windowSec, expiresAtMs: perm.expiresAtMs });
     expect(app.haptics.impactLight).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(app.mockApi.count("POST /api/perms/reservation-mock/complete")).toBe(1));
     expect(app.pouchi.calls.sign).toEqual([{ requestId: "grant-1", title: "쓸 돈 정하기" }]);

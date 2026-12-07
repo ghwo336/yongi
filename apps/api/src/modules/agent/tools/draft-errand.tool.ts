@@ -89,7 +89,8 @@ export function draftErrandTool(deps: ToolDeps) {
         searchOfferRef: args.offerRef,
         // 결제 직전 견적 다시 확인용 (errand-actions confirm): 연결이 받은 입력 그대로
         quoteParams: asked.params,
-        payeeLabel: offer.title.text.slice(0, 60) + " (" + serviceName + ")",
+        // 받는 곳은 가게 이름 (연결이 shopName 칸을 주면 그것, 아니면 후보 제목)
+        payeeLabel: shopFieldOf(offer).slice(0, 60) + " (" + serviceName + ")",
         expiresAtMs: quote.expiresAtMs,
         lines: quote.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(10), amountAokrw: l.amountAokrw.toString(10) })),
       };
@@ -109,4 +110,10 @@ export function draftErrandTool(deps: ToolDeps) {
       };
     },
   });
+}
+
+function shopFieldOf(offer: { title: { text: string }; fields: Record<string, unknown> }): string {
+  const shop = offer.fields["shopName"];
+  if (typeof shop === "object" && shop !== null && "text" in shop && typeof shop.text === "string" && shop.text.trim() !== "") return shop.text;
+  return offer.title.text;
 }

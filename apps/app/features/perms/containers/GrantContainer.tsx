@@ -42,12 +42,14 @@ export function GrantContainer({ serviceId }: { serviceId: string }) {
   closeRef.current = close;
 
   const approve = async (): Promise<void> => {
-    if (sending.current || id === undefined) return;
+    const shown = query.data;
+    if (sending.current || id === undefined || shown === undefined) return;
     sending.current = true;
     setBusy(true);
     haptics.impactLight();
     try {
-      const result = await prepare(id, { enabled: true });
+      // 시트에 보인 값 그대로 승인한다. 값 없이 켜기만 보내면 아직 정하지 않은 서비스는 서버가 "grant"(이 시트를 보여라)로 답해 아무 일도 없었다 (2026-12-07 실기기)
+      const result = await prepare(id, { enabled: true, perTxCap: shown.perTxCap, periodLimit: shown.periodLimit, windowSec: shown.windowSec, expiresAtMs: shown.expiresAtMs });
       if (result.next === "sign") {
         useSignStore.getState().begin({ step: result.step, complete: { kind: "perms", serviceId: id } });
         router.push("/sign");

@@ -124,7 +124,9 @@ export const orderMock: SearchableConnector & PayableConnector = {
     if (!parsed.success) throw new ConnectorError("NOT_FOUND", "주문 견적 입력이 맞지 않는다");
     if (roll("soldout:" + ID + ":" + menu.id) < sw.soldOutRate) throw new ConnectorError("SOLD_OUT", "매진");
     const bump = (v: bigint): bigint => (sw.priceChanged ? bumpedUnit(v) : v);
-    const lines = [makeLine(menu.name, parsed.data.qty, bump(menu.unitAokrw))];
+    // 줄 이름에 수량을 붙인다 (시안 Confirm "김밥 2줄"). 하나면 이름만 ("어묵")
+    const qty = parsed.data.qty;
+    const lines = [makeLine(qty > 1 ? menu.name + " " + qty + menu.unit : menu.name, qty, bump(menu.unitAokrw))];
     for (const optionId of [...new Set(parsed.data.optionIds)]) {
       const option = menu.options.find((o) => o.id === optionId);
       if (!option) throw new ConnectorError("NOT_FOUND", "없는 옵션");

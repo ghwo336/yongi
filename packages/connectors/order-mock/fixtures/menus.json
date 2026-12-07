@@ -5,9 +5,11 @@
     {
       "id": "gimbap",
       "name": "김밥",
+      "unit": "줄",
       "unitWon": "3500",
       "options": [{ "id": "eomuk", "label": "어묵", "priceWon": "2500" }]
     },
-    { "id": "eomuk", "name": "어묵", "unitWon": "2500", "options": [] }
+    { "id": "eomuk", "name": "어묵",
+      "unit": "개", "unitWon": "2500", "options": [] }
   ]
 }

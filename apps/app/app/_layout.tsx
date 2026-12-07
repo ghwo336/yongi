@@ -19,6 +19,9 @@ import { createQueryClient } from "../lib/services";
 
 void SplashScreen.preventAutoHideAsync();
 
+/** 시안 Grant, Cancel, DisputeSheet: 화면 아래에서 내용만큼 올라오는 시트, 위 모서리 28, 손잡이. 뒤 대화는 어둡게 보인다 (formSheet 기본은 Android에서 화면을 다 덮었다) */
+const SHEET = { presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetCornerRadius: 28, sheetGrabberVisible: true } as const;
+
 /** 틀 파일: 글꼴, 토큰(테마), QueryClient, 서비스, 세션 문지기만 둔다 (화면 부품 없음). */
 export default function RootLayout() {
   const router = useRouter();
@@ -61,10 +64,10 @@ export default function RootLayout() {
           <Stack screenOptions={{ headerShown: false }}>
             {/* Y-27: iOS 쓸어 닫기는 표시 방식 변경이 필요해 DR-52 대기 */}
             <Stack.Screen name="sign" options={{ presentation: "fullScreenModal", gestureEnabled: false }} />
-            <Stack.Screen name="grant/[serviceId]" options={{ presentation: "formSheet" }} />
-            <Stack.Screen name="errands/[id]/cancel" options={{ presentation: "formSheet" }} />
-            <Stack.Screen name="market/dispute/[id]" options={{ presentation: "formSheet" }} />
-            <Stack.Screen name="me/services/disconnect" options={{ presentation: "formSheet" }} />
+            <Stack.Screen name="grant/[serviceId]" options={SHEET} />
+            <Stack.Screen name="errands/[id]/cancel" options={SHEET} />
+            <Stack.Screen name="market/dispute/[id]" options={SHEET} />
+            <Stack.Screen name="me/services/disconnect" options={SHEET} />
           </Stack>
         </AppRoot>
       </SafeAreaProvider>
