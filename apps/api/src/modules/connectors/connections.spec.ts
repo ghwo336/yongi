@@ -32,6 +32,9 @@ class FakeOAuth implements GoogleOAuthPort {
     if (this.next instanceof GoogleOAuthError) throw this.next;
     return this.next;
   }
+  async refresh(): Promise<never> {
+    throw new Error("이 시험은 갱신을 쓰지 않는다 (connections.with-connection.spec.ts)");
+  }
   async revoke(token: string): Promise<boolean> {
     this.revoked.push(token);
     return true;

@@ -1,9 +1,10 @@
-// google-calendar: 구글 캘린더 읽기 (인터페이스 뼈대만, SERVICE.md). 단계 6에서 실제 OAuth 자격 증명이 생기면 채운다.
-// 이 파일은 OAuth를 구현하지 않고, 설정과 연결 토큰이 없으면 거절한다. 토큰은 저장하지 않는다 (ctx.connection으로만 받는다).
+// google-calendar: 구글 캘린더 읽기 (SERVICE.md). 실제 호출은 google-api.ts, 연결(토큰)은 서버가 ctx.connection으로 넣는다.
+// OAuth는 서버가 한다. 설정과 연결 토큰이 없으면 거절한다. 토큰은 저장하지 않는다 (ctx.connection으로만 받는다).
 import { z } from "zod";
 import { ConnectorError } from "../core/errors";
 import { guard } from "../core/helpers";
 import type { CalendarItem, ConnectorCtx, DataSourceConnector } from "../core/types";
+import { createGoogleCalendarFetcher } from "./google-api";
 
 const ID = "google-calendar" as const;
 /** 모든 외부 호출의 시간 제한 (interface.md MUST: 기본 8초). */
@@ -21,7 +22,7 @@ const CalendarItemSchema = z.object({
 
 /** 실제 구현이 쓸 설정 자리. 비밀(클라이언트 시크릿)은 서버 설정에서만 오고 앱 번들에 두지 않는다. */
 export type GoogleCalendarConfig = {
-  /** 사용자 일정을 읽어 CalendarItem으로 줄이는 함수. 실제 Google Calendar 호출은 여기서 한다 (아직 구현 없음). */
+  /** 사용자 일정을 읽어 CalendarItem으로 줄이는 함수. 실제 Google Calendar 호출은 google-api.ts의 createGoogleCalendarFetcher. */
   fetchItems(args: { accessToken: string; fromMs: number; toMs: number; signal: AbortSignal }): Promise<unknown>;
 };
 
@@ -55,3 +56,7 @@ export function createGoogleCalendar(config?: GoogleCalendarConfig): DataSourceC
 
 /** 설정 없는 기본 인스턴스: read는 언제나 UNAVAILABLE. */
 export const googleCalendar = createGoogleCalendar();
+
+/** 실제 구글 호출을 쓰는 인스턴스 (서버가 등록한다). 토큰은 `ctx.connection`으로만 받는다. */
+export const googleCalendarLive = createGoogleCalendar({ fetchItems: createGoogleCalendarFetcher() });
+export { createGoogleCalendarFetcher } from "./google-api";

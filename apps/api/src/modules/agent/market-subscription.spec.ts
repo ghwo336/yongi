@@ -120,7 +120,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     const consent = new ConsentService(new ConsentRepository(t.db), testConfig(), clock, jobs);
     cards = new CardsService(consent, users as never, clock);
     const errandActions = new ErrandActionsService(errands, cards, consent, {} as never, {} as never, connectors, users as never, {} as never, { register: vi.fn(), enqueue: vi.fn() } as never, {} as never, events, clock);
-    deps = { connectors, errands, errandActions, calls: {} as never, market: market as never, subscriptions: {} as never, cards, users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 };
+    deps = { connectors, calendar: {} as never, errands, errandActions, calls: {} as never, market: market as never, subscriptions: {} as never, cards, users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 };
     registry = new AgentToolRegistry();
     for (const tool of buildAgentTools(deps)) registry.register(tool);
     // 매물, 구하기 초안 카드는 market이 cards로 만든다 (이 시험은 market을 가짜로 두고 실제 카드 만들기를 쓴다)

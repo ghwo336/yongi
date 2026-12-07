@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { MocksModule } from "../mocks/mocks.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { JobsModule } from "../jobs/jobs.module";
+import { CalendarService } from "./calendar.service";
 import { ConnectionsRepository } from "./connections.repository";
 import { ConnectionsService } from "./connections.service";
 import { ConnectorsController } from "./connectors.controller";
@@ -12,7 +13,7 @@ import { FetchGoogleOAuth, GOOGLE_OAUTH } from "./google-oauth";
 @Module({
   imports: [MocksModule, NotificationsModule, JobsModule],
   controllers: [ConnectorsController],
-  providers: [ConnectorsService, ConnectionsRepository, ConnectionsService, { provide: GOOGLE_OAUTH, useClass: FetchGoogleOAuth }],
-  exports: [ConnectorsService],
+  providers: [ConnectorsService, CalendarService, ConnectionsRepository, ConnectionsService, { provide: GOOGLE_OAUTH, useClass: FetchGoogleOAuth }],
+  exports: [ConnectorsService, CalendarService],
 })
 export class ConnectorsModule {}

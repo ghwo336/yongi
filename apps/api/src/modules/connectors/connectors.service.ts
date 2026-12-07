@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { ConnectorError, googleCalendar, orderMock, reservationMock, subscriptionMock, transportMock, transportTimetable } from "@yongi/connectors";
+import { ConnectorError, googleCalendarLive, orderMock, reservationMock, subscriptionMock, transportMock, transportTimetable } from "@yongi/connectors";
 import type {
-  BaseConnector, CancelResult, Candidate, ConnectorCtx, ExternalStatus, Hold, Offer, PaidProof, PayableConnector, Placement, Quote, QuoteParams,
+  BaseConnector, CalendarItem, CancelResult, Candidate, ConnectionHandle, ConnectorCtx, DataSourceConnector, ExternalStatus, Hold, Offer, PaidProof, PayableConnector, Placement, Quote, QuoteParams,
   SearchableConnector, SearchInput,
 } from "@yongi/connectors";
 import { AppError, MockServiceId, codeForConnectorError } from "@yongi/shared";
@@ -17,8 +17,8 @@ export const CONNECTOR_TIMEOUT_MS = 8000;
 
 type Capability = BaseConnector["capabilities"][number];
 
-/** 서버에 등록된 연결 (레지스트리에 한 줄씩, interface.md "확장 지점"). 구글 캘린더는 사용자 연결이 생기는 단계에서 쓴다. */
-const REGISTERED: readonly BaseConnector[] = [orderMock, reservationMock, subscriptionMock, transportTimetable, transportMock, googleCalendar];
+/** 서버에 등록된 연결 (레지스트리에 한 줄씩, interface.md "확장 지점"). 구글 캘린더는 사용자 연결 토큰이 있어야 읽힌다 (`readCalendar`, 토큰은 `CalendarService`가 `withConnection`으로 넣는다). */
+const REGISTERED: readonly BaseConnector[] = [orderMock, reservationMock, subscriptionMock, transportTimetable, transportMock, googleCalendarLive];
 
 const isSearchable = (c: BaseConnector): c is SearchableConnector => c.capabilities.includes("searchable");
 const isPayable = (c: BaseConnector): c is PayableConnector => c.capabilities.includes("payable");
@@ -27,7 +27,7 @@ const isPayable = (c: BaseConnector): c is PayableConnector => c.capabilities.in
  * connectors: 연결 레지스트리, 호출 감싸기, 서비스 목록, 연결 계정 토큰
  * 있는 것: 레지스트리(`get`, `list`, `byCapability`), 호출 감싸기(시간 제한 8초와 중단 신호, `ConnectorError` -> `AppError`, 목 연결에는 `ctx.mock`),
  * 찾기와 견적과 접수(`search`, `getOffer`, `quote`, `place`, `status`, `cancel`). 모든 호출은 이 서비스를 지난다 (연결 패키지를 직접 부르지 않는다).
- * `GET /services`와 구글 연결 저장, 끊기, `account.deleted` 처리는 `connections.service.ts`에 있다. 아직 없는 것: `services` 표, 구글 일정 읽기(`withConnection`), `connection.refresh`.
+ * `GET /services`와 구글 연결 저장, 끊기, `account.deleted` 처리는 `connections.service.ts`에 있다. 구글 일정 읽기는 `readCalendar` (연결 핸들을 받아 부르는 한 길), 저장 토큰 꺼내기와 갱신은 `ConnectionsService.withConnection`. 아직 없는 것: `services` 표.
  * `place`는 결제 판정 뒤에만 부른다 (`PaidProof`는 서버 판정 결과, 이 서비스는 판정하지 않는다).
  */
 @Injectable()
@@ -138,6 +138,15 @@ export class ConnectorsService {
     }
   }
 
+  /**
+   * 일정 읽기 (구글 캘린더, 읽기 전용). 사용자 연결 토큰(`connection`)은 `ConnectionsService.withConnection`이 풀어서 갱신한 것을 받는다
+   * (이 서비스는 토큰을 저장하거나 로그에 내지 않는다). 구글이 거절하면 `CONNECTION_EXPIRED`.
+   */
+  async readCalendar(userId: string, range: { fromMs: number; toMs: number }, connection: ConnectionHandle): Promise<CalendarItem[]> {
+    const connector = this.get("google-calendar") as DataSourceConnector<CalendarItem>;
+    return this.call(userId, (ctx) => connector.read(range, ctx), connection);
+  }
+
   private searchable(id: string): SearchableConnector {
     const c = this.get(id);
     if (!isSearchable(c)) throw new AppError("OFFER_NOT_FOUND", id + "는 찾기 서비스가 아니다");
@@ -151,7 +160,7 @@ export class ConnectorsService {
   }
 
   /** 연결 호출 감싸기: 목 포트, 다른 연결 찾기, 8초 시간 제한과 중단 신호, 오류를 AppError로. 자동으로 다시 부르지 않는다. */
-  private async call<T>(userId: string, fn: (ctx: ConnectorCtx) => Promise<T>): Promise<T> {
+  private async call<T>(userId: string, fn: (ctx: ConnectorCtx) => Promise<T>, connection?: ConnectionHandle): Promise<T> {
     const controller = new AbortController();
     const ctx: ConnectorCtx = {
       userId,
@@ -159,6 +168,7 @@ export class ConnectorsService {
       signal: controller.signal,
       mock: this.mocks,
       lookup: { get: (serviceId, offerRef) => this.getOffer(userId, serviceId, offerRef) },
+      ...(connection === undefined ? {} : { connection }),
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {

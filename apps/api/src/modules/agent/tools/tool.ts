@@ -5,6 +5,7 @@ import type { MarketService } from "../../market/market.service";
 import type { CallsService } from "../../calls/calls.service";
 import type { CardsService } from "../../cards/cards.service";
 import type { ErrandActionsService } from "../../errand-actions/errand-actions.service";
+import type { CalendarService } from "../../connectors/calendar.service";
 import type { ConnectorsService } from "../../connectors/connectors.service";
 import type { ErrandsService } from "../../errands/errands.service";
 import type { SubscriptionsService } from "../../subscriptions/subscriptions.service";
@@ -49,6 +50,8 @@ export function defineTool<S extends z.ZodType>(tool: AgentTool<S>): AgentTool {
 /** 도구가 쓰는 서버 모듈들 (agent 모듈이 주입받아 넘긴다). */
 export type ToolDeps = {
   connectors: ConnectorsService;
+  /** read_calendar: 저장된 구글 연결로 일정 읽기 (읽기 전용). */
+  calendar: CalendarService;
   errands: ErrandsService;
   errandActions: ErrandActionsService;
   calls: CallsService;

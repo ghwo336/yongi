@@ -209,13 +209,13 @@ describe("POST /chat/messages (실제 Postgres, 가짜 모델)", () => {
     controller.abort();
   });
 
-  it("모델 요청: 시스템 프롬프트에 용이 이름과 종뿐, 지갑 주소, 전화번호, 실명 없음. 도구는 사용자 말의 차례에 주는 열하나뿐. 앞선 대화가 같이 간다", async () => {
+  it("모델 요청: 시스템 프롬프트에 용이 이름과 종뿐, 지갑 주소, 전화번호, 실명 없음. 도구는 사용자 말의 차례에 주는 열둘뿐. 앞선 대화가 같이 간다", async () => {
     await t.pool.query("update users set phone_e164_enc = $2, display_name = $3 where id = $1", [me, "enc:" + PHONE, "김실명"]);
     llm.next = { pieces: ["네"] };
     await post(app, "tok", { text: "이어서 말해 줘", clientMessageId: cid() });
     const req = llm.requests.at(-1);
     if (req === undefined) throw new Error("요청이 없다");
-    expect(req.tools.map((t) => t.name).sort()).toEqual(["ask_user", "cancel_subscription_card", "draft_call", "draft_errand", "draft_listing", "draft_subscription", "draft_want", "get_context", "get_limits", "get_offer", "list_errands", "search_services"]);
+    expect(req.tools.map((t) => t.name).sort()).toEqual(["ask_user", "cancel_subscription_card", "draft_call", "draft_errand", "draft_listing", "draft_subscription", "draft_want", "get_context", "get_limits", "get_offer", "list_errands", "read_calendar", "search_services"]);
     expect(req.system).toContain("꽃순이");
     const all = JSON.stringify(req);
     for (const secret of [WALLET, WALLET.toLowerCase(), PHONE, "1012345678", "김실명", "시험 사용자", me]) expect(all, secret).not.toContain(secret);
