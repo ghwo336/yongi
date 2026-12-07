@@ -6,7 +6,7 @@ import { common } from "../../copy/common";
 import { useOnline } from "../net/use-online";
 
 /** 기다림이 이 시간을 넘으면 내용 자리에 점 (waiting-and-failure.md "불러오기"). 그 안에 끝나면 아무것도 안 보인다. */
-const LOADING_AFTER_MS = 300;
+export const LOADING_AFTER_MS = 300;
 
 /** 첫 읽기 기다림 (StateLoading 보드): 내용 자리 가운데 PulseDots, 글 없음. 읽을 때는 "기다리는 중" (`accessibilityState.busy`). */
 export function ContentLoading() {
@@ -30,7 +30,7 @@ export function ContentFail({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-function useAfterDelay(active: boolean, ms: number): boolean {
+export function useAfterDelay(active: boolean, ms: number): boolean {
   const [passed, setPassed] = useState(false);
   useEffect(() => {
     if (!active) {

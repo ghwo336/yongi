@@ -64,6 +64,9 @@ describe("대화와 심부름 요청", () => {
     expect(roundTrip(AnswerBodySchema, { optionId: "t1", seatClass: "특실" })).toEqual({ optionId: "t1", seatClass: "특실" });
     expect(AnswerBodySchema.safeParse({ optionId: "t1", seatClass: "" }).success).toBe(false);
     expect(AnswerBodySchema.safeParse({ optionId: "t1", seatClass: "가".repeat(21) }).success).toBe(false);
+    expect(roundTrip(AnswerBodySchema, { optionId: "s1", slot: "19:00" })).toEqual({ optionId: "s1", slot: "19:00" });
+    expect(AnswerBodySchema.safeParse({ optionId: "s1", slot: "" }).success).toBe(false);
+    expect(AnswerBodySchema.safeParse({ optionId: "s1", slot: "가".repeat(21) }).success).toBe(false);
     expect(AnswerBodySchema.safeParse({}).success).toBe(false);
   });
   it("내역 탭", () => {

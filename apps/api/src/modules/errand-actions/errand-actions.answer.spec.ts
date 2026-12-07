@@ -76,7 +76,7 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     refund.answerRefundCheck.mockReset().mockResolvedValue(undefined);
   });
 
-  const answer = (id: string, body: { optionId: string; questionId?: string; seatClass?: string } | { text: string }) => app.call("POST", "/errands/" + id + "/answer", { token: "tok", body });
+  const answer = (id: string, body: { optionId: string; questionId?: string; seatClass?: string; slot?: string } | { text: string }) => app.call("POST", "/errands/" + id + "/answer", { token: "tok", body });
 
   async function refundErrand(stage: "running" | "refund_pending") {
     const e = await errands.create({ userId, kind: "call_refund" });
@@ -188,7 +188,7 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     expect(published.filter((p) => p.type === "confirm_card")).toHaveLength(1);
   });
 
-  it("예약 후보 세부 시트 글(GET options/:optionId): 위치, 빈 시간, 보증금, 취소 규칙과 같은 pick 버튼. 읽기만 한다 (심부름 상태 그대로). 카드에 없는 후보 400, 남의 심부름 404", async () => {
+  it("예약 후보 세부 시트 글(GET options/:optionId): 위치, 보증금, 취소 규칙과 같은 pick 버튼. 읽기만 한다 (심부름 상태 그대로). 카드에 없는 후보 400, 남의 심부름 404", async () => {
     const { e, cand } = await optionsErrand();
     const res = await callRoute(app, API_ROUTES.errandsOptionDetail, { token: "tok", params: { id: e.id, optionId: cand.offerRef } });
     expect(res.status).toBe(200);
@@ -198,7 +198,6 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
       title: "강남 화로",
       sub: "강남역 근처",
       rows: [
-        { label: "빈 시간", value: "화 7:00", tone: "strong" },
         { label: "보증금", value: "20,000원", tone: "strong" },
         { label: "취소", value: expect.stringContaining("24시간 전까지") },
       ],
@@ -210,6 +209,110 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     const stranger = await insertUser(t.db);
     const theirs = await errands.create({ userId: stranger, kind: "reservation" });
     expect((await app.call("GET", "/errands/" + theirs.id + "/options/" + encodeURIComponent(cand.offerRef), { token: "tok" })).status).toBe(404);
+  });
+
+  it("예약 후보 세부 시트(시간대): 빈 시간대가 알약으로 오고(시각 글, 처음은 후보가 가진 시각), 시간마다 {시각}로 예약하기 버튼(pick + slot). 빈 시간 줄은 없다", async () => {
+    const { e, cand } = await optionsErrand();
+    const res = await callRoute(app, API_ROUTES.errandsOptionDetail, { token: "tok", params: { id: e.id, optionId: cand.offerRef } });
+    expect(OptionDetailSchema.safeParse(res.data).success).toBe(true);
+    expect(res.data).toMatchObject({
+      kind: "reserve",
+      slotsLabel: "화요일 빈 시간",
+      chosen: "19:00",
+      slots: [{ id: "19:00", label: "7:00", button: { label: "7:00로 예약하기", action: { do: "pick", optionId: cand.offerRef, text: "강남 화로 7:00로 해 줘", slot: "19:00" } } }],
+    });
+    if (res.data.kind !== "reserve") throw new Error("식당이 아니다");
+    expect(res.data.rows.map((r) => r.label)).toEqual(["보증금", "취소"]);
+  });
+
+  it("예약 후보 pick + slot: 고르는 때 그 시간대를 연결에서 다시 읽고, 견적의 시각은 연결이 준 값이다 (클라이언트 값이 아니다). 같은 시간대를 다시 누르면 첫 결과, 다른 시간대는 거절", async () => {
+    const { e, cand } = await optionsErrand();
+    const real = connectors.getOffer.bind(connectors);
+    const realQuote = connectors.quote.bind(connectors);
+    const later = Date.UTC(2026, 11, 8, 10, 30, 0); // 12/8 19:30 KST
+    const realStart = Date.UTC(2026, 11, 8, 10, 0, 0); // 12/8 19:00 KST (목 연결이 아는 시간)
+    const quoted: number[] = [];
+    const spyOffer = vi.spyOn(connectors, "getOffer").mockImplementation(async (u, sid, ref) => {
+      const o = await real(u, sid, ref);
+      return { ...o, options: [...(o.options ?? []), { id: "19:30", label: { text: "19:30", source: "reservation-mock" } as never, available: true, startAtMs: later }] };
+    });
+    const spyQuote = vi.spyOn(connectors, "quote").mockImplementation(async (u, sid, ref, params) => {
+      if (params.kind === "reservation") quoted.push(params.startAtMs);
+      // 목 연결은 19:30을 모른다: 견적은 같은 값으로 받되, 서버가 연결의 시각을 넘겼는지만 본다
+      return realQuote(u, sid, ref, params.kind === "reservation" ? { ...params, startAtMs: params.startAtMs === later ? realStart : params.startAtMs } : params);
+    });
+    try {
+      const first = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: cand.offerRef, slot: "19:30" } });
+      expect(first.data.errand.status).toBe("awaiting_confirm");
+      expect(quoted.length).toBeGreaterThan(0);
+      expect(new Set(quoted)).toEqual(new Set([later])); // 견적 때마다 연결이 준 시각
+      const again = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: cand.offerRef, slot: "19:30" } });
+      expect(again.data.errand.id).toBe(first.data.errand.id);
+      expect((await answer(e.id, { optionId: cand.offerRef, slot: "19:00" })).status).toBe(400);
+      expect((await answer(e.id, { optionId: cand.offerRef })).status).toBe(400);
+    } finally {
+      spyOffer.mockRestore();
+      spyQuote.mockRestore();
+    }
+  });
+
+  it("예약 후보 pick + slot: 시간대가 없어졌거나 자리가 없으면 거절하고 후보 카드는 그대로 다시 고를 수 있다 (다른 시간으로 바꾸지 않는다)", async () => {
+    const { e, cand } = await optionsErrand();
+    const real = connectors.getOffer.bind(connectors);
+    const spy = vi.spyOn(connectors, "getOffer").mockImplementation(async (u, sid, ref) => {
+      const o = await real(u, sid, ref);
+      return { ...o, options: (o.options ?? []).map((x) => ({ ...x, available: false })) };
+    });
+    try {
+      expect((await answer(e.id, { optionId: cand.offerRef, slot: "19:00" })).status).toBe(409);
+      expect((await errands.get(userId, e.id)).status).toBe("needs_info");
+      expect((await answer(e.id, { optionId: cand.offerRef, slot: "23:00" })).status).toBe(400);
+      expect((await errands.get(userId, e.id)).status).toBe("needs_info");
+      expect(published.filter((p) => p.type === "confirm_card")).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+    }
+    // 시트를 다시 열면 자리가 풀려 있고, 다시 고를 수 있다
+    const ok = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: cand.offerRef, slot: "19:00" } });
+    expect(ok.data.errand.status).toBe("awaiting_confirm");
+  });
+
+  it("예약 후보 pick + slot: 보류가 자리 없음이거나 전화로 확인하는 가게면 후보의 원래 시각으로 잇지 않고 거절한다 (errand.answered 없음, 후보 카드는 다시 고를 수 있다)", async () => {
+    const answered: unknown[] = [];
+    const listener = (x: unknown) => answered.push(x);
+    events.on(EVENTS.errandAnswered, listener);
+    try {
+      const { e, cand } = await optionsErrand();
+      const hold = vi.spyOn(connectors, "hold").mockRejectedValue(new AppError("OFFER_SOLD_OUT", "자리 없음"));
+      try {
+        expect((await answer(e.id, { optionId: cand.offerRef, slot: "19:00" })).status).toBe(409);
+      } finally {
+        hold.mockRestore();
+      }
+      expect((await errands.get(userId, e.id)).status).toBe("needs_info");
+      const real = connectors.getOffer.bind(connectors);
+      const call = vi.spyOn(connectors, "getOffer").mockImplementation(async (u, sid, ref) => ({ ...(await real(u, sid, ref)), confirmBy: "call" as const }));
+      try {
+        expect((await answer(e.id, { optionId: cand.offerRef, slot: "19:00" })).status).toBe(400);
+      } finally {
+        call.mockRestore();
+      }
+      expect((await errands.get(userId, e.id)).status).toBe("needs_info");
+      expect(published.filter((p) => p.type === "confirm_card")).toHaveLength(0);
+      expect(answered).toEqual([]);
+      // 같은 후보를 시간 없이 고르는 기존 길은 그대로 카드가 나온다
+      const ok = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: cand.offerRef, slot: "19:00" } });
+      expect(ok.data.errand.status).toBe("awaiting_confirm");
+    } finally {
+      events.off(EVENTS.errandAnswered, listener);
+    }
+  });
+
+  it("slot은 식당 후보에만 있다 (다른 종류에 보내면 400)", async () => {
+    const e = await errands.create({ userId, kind: "order" });
+    await errands.applyEvent(e.id, { type: "planning_started", source: "server" });
+    await errands.applyEvent(e.id, { type: "info_asked", source: "server" });
+    expect((await answer(e.id, { optionId: "x", slot: "19:00" })).status).toBe(400);
   });
 
   it("seatClass는 열차 후보에만 있다: 식당 후보에 보내면 400이고 후보 카드는 그대로", async () => {

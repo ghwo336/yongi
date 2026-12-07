@@ -176,4 +176,18 @@ describe("OptionDetailSchema (DR-63 세부 시트)", () => {
     expect(OptionDetailSchema.parse(detail)).toEqual(detail);
     expect(OptionDetailSchema.safeParse({ ...detail, kind: "order" }).success).toBe(false);
   });
+  it("식당: 시간대마다 pick 버튼(slot, 길이 제한)과 처음 고른 시간대", () => {
+    const slot = { do: "pick" as const, optionId: "o1", text: "강남 화로 7:00로 해 줘", slot: "19:00" };
+    const detail = {
+      kind: "reserve" as const, title: "강남 화로", rows: [], slotsLabel: "금요일 빈 시간",
+      button: { label: "이 가게로 정하기", action: { do: "pick" as const, optionId: "o1", text: "강남 화로로 해 줘" } },
+      slots: [{ id: "19:00", label: "7:00", button: { label: "7:00로 예약하기", action: slot } }],
+      chosen: "19:00",
+    };
+    expect(OptionDetailSchema.parse(JSON.parse(JSON.stringify(detail)))).toEqual(detail);
+    expect(OptionDetailSchema.safeParse({ ...detail, slots: [{ id: "", label: "7:00", button: detail.slots[0]?.button }] }).success).toBe(false);
+    expect(OptionDetailSchema.safeParse({ ...detail, slots: [{ id: "가".repeat(21), label: "7:00", button: detail.slots[0]?.button }] }).success).toBe(false);
+    expect(CardActionSchema.safeParse({ ...slot, slot: "" }).success).toBe(false);
+    expect(CardActionSchema.safeParse({ ...slot, slot: "가".repeat(21) }).success).toBe(false);
+  });
 });

@@ -69,7 +69,8 @@ export const ConfirmCompleteResponseSchema = z.union([
 
 export const AnswerBodySchema = z.union([
   // seatClass: 열차 후보를 세부 시트에서 등급까지 골랐을 때만 (그 등급의 자리와 값을 고르는 때 다시 읽는다)
-  z.object({ optionId: z.string().min(1), questionId: z.string().min(1).optional(), seatClass: z.string().min(1).max(20).optional() }),
+  // slot: 식당 후보를 세부 시트에서 시간대까지 골랐을 때만 (그 시간대의 자리를 고르는 때 다시 읽는다)
+  z.object({ optionId: z.string().min(1), questionId: z.string().min(1).optional(), seatClass: z.string().min(1).max(20).optional(), slot: z.string().min(1).max(20).optional() }),
   z.object({ text: z.string().min(1) }),
 ]);
 

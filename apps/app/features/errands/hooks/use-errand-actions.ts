@@ -145,10 +145,10 @@ export function useAnswer() {
   const queryClient = useQueryClient();
   const keyed = useKeyed();
   return useCallback(
-    async (errandId: string, optionId: string, questionId?: string, seatClass?: string) => {
-      // 같은 답을 사람이 다시 누르면 같은 키 (waiting-and-failure.md "다시 시도"). 물음이 여럿이면 물음마다, 열차 등급이 다르면 등급마다 다른 키
-      const result = await keyed("answer:" + errandId + ":" + (questionId ?? "") + ":" + optionId + (seatClass !== undefined ? ":" + seatClass : ""), (key) =>
-        api.call(API_ROUTES.errandsAnswer, { params: { id: errandId }, body: { optionId, ...(questionId !== undefined ? { questionId } : {}), ...(seatClass !== undefined ? { seatClass } : {}) }, idempotencyKey: key }),
+    async (errandId: string, optionId: string, questionId?: string, seatClass?: string, slot?: string) => {
+      // 같은 답을 사람이 다시 누르면 같은 키 (waiting-and-failure.md "다시 시도"). 물음이 여럿이면 물음마다, 열차 등급, 식당 시간대가 다르면 그것마다 다른 키
+      const result = await keyed("answer:" + errandId + ":" + (questionId ?? "") + ":" + optionId + (seatClass !== undefined ? ":" + seatClass : "") + (slot !== undefined ? "@" + slot : ""), (key) =>
+        api.call(API_ROUTES.errandsAnswer, { params: { id: errandId }, body: { optionId, ...(questionId !== undefined ? { questionId } : {}), ...(seatClass !== undefined ? { seatClass } : {}), ...(slot !== undefined ? { slot } : {}) }, idempotencyKey: key }),
       );
       void queryClient.invalidateQueries({ queryKey: ["errands"] });
       return result;

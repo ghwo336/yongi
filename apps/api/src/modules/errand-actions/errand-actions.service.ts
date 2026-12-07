@@ -1126,7 +1126,7 @@ export class ErrandActionsService implements OnModuleInit {
    * - `needs_info`: 후보 카드의 `pick`(optionId는 사용자가 본 카드의 후보 id만)이나 글. 예약 후보면 고른 후보로 예약 카드까지 이어 간다(`continuePick`).
    *   그 밖에는 `planning`으로 돌아가고 `errand.answered` 사건으로 대화를 이어가는 쪽(agent)에 간다 (이 모듈은 agent를 import할 수 없다).
    */
-  async answer(userId: string, errandId: string, body: { optionId: string; questionId?: string; seatClass?: string } | { text: string }): Promise<{ errand: ErrandView }> {
+  async answer(userId: string, errandId: string, body: { optionId: string; questionId?: string; seatClass?: string; slot?: string } | { text: string }): Promise<{ errand: ErrandView }> {
     const errand = await this.errands.get(userId, errandId);
     if (errand.kind === "call_refund") return this.answerRefundCall(errand, body);
     if (errand.kind === "call_shop") throw new AppError("VALIDATION", "전화 심부름의 물음에는 이 길로 답하지 않는다");
@@ -1172,13 +1172,16 @@ export class ErrandActionsService implements OnModuleInit {
     return prior !== null && prior.value === optionId && this.clock.nowMs() - prior.atMs <= ASK_ANSWER_WINDOW_MS;
   }
 
-  private async answerNeedsInfo(errand: ErrandRecord, body: { optionId: string; seatClass?: string } | { text: string }): Promise<{ errand: ErrandView }> {
+  private async answerNeedsInfo(errand: ErrandRecord, body: { optionId: string; seatClass?: string; slot?: string } | { text: string }): Promise<{ errand: ErrandView }> {
     const errandId = errand.id;
     const userId = errand.userId;
     const picked = "optionId" in body ? body.optionId : undefined;
     const seatClass = "optionId" in body ? body.seatClass : undefined;
     // 좌석 등급은 열차 후보에만 있다 (식당 후보에 오면 보내지 않은 것으로 두지 않고 거절한다)
     if (seatClass !== undefined && errand.kind !== "train") throw new AppError("VALIDATION", "좌석 등급은 열차 후보에만 있다", { field: "seatClass" });
+    // 시간대는 식당 후보에만 있다
+    const slot = "optionId" in body ? body.slot : undefined;
+    if (slot !== undefined && errand.kind !== "reservation") throw new AppError("VALIDATION", "시간대는 식당 후보에만 있다", { field: "slot" });
     if (errand.status !== "needs_info") {
       // 같은 후보를 다시 눌렀다: 첫 결과를 그대로
       if (picked !== undefined) {
@@ -1186,6 +1189,7 @@ export class ErrandActionsService implements OnModuleInit {
         if (first !== null && first["optionId"] === picked) {
           // 첫 고르기와 다른 등급이면 첫 결과를 돌려주지 않는다 (사용자가 본 값과 다른 심부름을 200으로 주지 않는다)
           if ((first["seatClass"] ?? undefined) !== seatClass) throw new AppError("VALIDATION", "이미 다른 좌석 등급으로 골랐다", { field: "seatClass" });
+          if ((first["slot"] ?? undefined) !== slot) throw new AppError("VALIDATION", "이미 다른 시간으로 골랐다", { field: "slot" });
           const next = (await this.errands.lastPayload(errandId, "declined"))?.["pickedErrandId"];
           return { errand: this.cards.view(typeof next === "string" ? await this.mustGet(next) : await this.mustGet(errandId)) };
         }
@@ -1201,7 +1205,7 @@ export class ErrandActionsService implements OnModuleInit {
       option = { id: found.id, title: found.title ?? "" };
     }
     try {
-      await this.errands.applyEvent(errandId, { type: "info_answered", source: "user", ...(picked === undefined ? {} : { payload: { optionId: picked, ...(seatClass === undefined ? {} : { seatClass }) } }) });
+      await this.errands.applyEvent(errandId, { type: "info_answered", source: "user", ...(picked === undefined ? {} : { payload: { optionId: picked, ...(seatClass === undefined ? {} : { seatClass }), ...(slot === undefined ? {} : { slot }) } }) });
     } catch (e) {
       // 동시에 두 번 눌렀다: 먼저 이긴 쪽이 이미 옮겼다
       const now = await this.mustGet(errandId);
@@ -1209,7 +1213,7 @@ export class ErrandActionsService implements OnModuleInit {
       throw e;
     }
     if (option !== undefined && errand.kind === "reservation") {
-      const next = await this.continuePick(await this.mustGet(errandId), option);
+      const next = await this.continuePick(await this.mustGet(errandId), option, slot);
       if (next !== null) return { errand: this.cards.view(next) };
     }
     if (option !== undefined && errand.kind === "train") {
@@ -1280,14 +1284,27 @@ export class ErrandActionsService implements OnModuleInit {
    * 예약 후보를 골랐다 (ReserveOptions의 `pick`): 후보를 견적으로 받아 예약 심부름 초안(`draftReservation`, 자리 보류)과 확인 카드를 낸다.
    * 후보 검색의 문맥은 이 심부름의 견적 JSON `quoteParams`({kind: reservation, startAtMs, partySize})와 서비스 id다: 없으면 이어 갈 수 없어 null (agent가 이어 간다).
    * 카드가 나오면 원래 심부름은 그만두고(`declined`, 새 심부름 id를 적는다) 새 심부름을 돌려준다. 전화로 확인하는 가게와 자리 없음은
-   * 새 초안을 접고 null (이 모듈은 agent를 부를 수 없어 `errand.answered` 사건으로 이어 가게 한다).
+   * 새 초안을 접고 null (이 모듈은 agent를 부를 수 없어 `errand.answered` 사건으로 이어 가게 한다). 시간대(`slot`)를 골랐으면 그렇게 이어 가지 않는다
+   * (agent가 후보의 원래 시각으로 예약하게 된다): 자리 없음은 OFFER_SOLD_OUT, 전화 확인 가게는 VALIDATION으로 거절하고 후보 카드를 되살린다.
    */
-  private async continuePick(errand: ErrandRecord, option: { id: string; title: string }): Promise<ErrandRecord | null> {
+  private async continuePick(errand: ErrandRecord, option: { id: string; title: string }, slot?: string): Promise<ErrandRecord | null> {
     const ctx = ReservePickContextSchema.safeParse(errand.quote);
     const cand = ctx.success ? ctx.data.pick.candidates.find((c) => c.id === option.id) : undefined;
     if (!ctx.success || cand === undefined) return null;
-    const params = { kind: "reservation", startAtMs: cand.startAtMs, partySize: ctx.data.pick.partySize } as Parameters<ConnectorCalls["quote"]>[3];
+    let startAtMs = cand.startAtMs;
+    let made: Awaited<ReturnType<ErrandActionsService["draftReservation"]>>;
     try {
+      if (slot !== undefined) {
+        // 세부 시트에서 고른 시간대: 고르는 때 연결에서 그 시간대를 다시 읽는다. 시각은 클라이언트가 아니라 연결이 준 값만 쓴다 (없어졌거나 자리가 없으면 다른 시간으로 바꾸지 않고 거절)
+        const getOffer = (this.connectors as Partial<Pick<ConnectorsService, "getOffer">>).getOffer;
+        if (getOffer === undefined) throw new AppError("SERVICE_UNAVAILABLE", "연결 모듈에 getOffer가 아직 없다");
+        const offer = await getOffer.call(this.connectors, errand.userId, cand.serviceId as never, cand.offerRef);
+        const found = (offer.options ?? []).find((o) => o.id === slot && o.startAtMs !== undefined);
+        if (found === undefined || found.startAtMs === undefined) throw new AppError("VALIDATION", "그 가게에 없는 시간이다", { field: "slot" });
+        if (!found.available) throw new AppError("OFFER_SOLD_OUT", "그 시간은 자리가 없다");
+        startAtMs = found.startAtMs;
+      }
+      const params = { kind: "reservation", startAtMs, partySize: ctx.data.pick.partySize } as Parameters<ConnectorCalls["quote"]>[3];
       const fresh = await this.connectorCalls().quote(errand.userId, cand.serviceId, cand.offerRef, params);
       const serviceName = SERVICE_LABELS[cand.serviceId] ?? "서비스";
       const stored: StoredQuote = {
@@ -1303,19 +1320,32 @@ export class ErrandActionsService implements OnModuleInit {
         expiresAtMs: fresh.expiresAtMs,
         lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(10), amountAokrw: l.amountAokrw.toString(10) })),
       };
-      const made = await this.draftReservation({ userId: errand.userId, kind: "reservation", serviceId: cand.serviceId, quote: stored, parentId: errand.id });
-      if (made.kind !== "card") {
-        await this.errands.applyEvent(made.errand.id, { type: "declined", source: "server" });
-        return null;
+      made = await this.draftReservation({ userId: errand.userId, kind: "reservation", serviceId: cand.serviceId, quote: stored, parentId: errand.id });
+      if (made.kind !== "card" && slot !== undefined) {
+        // 시간대를 고른 고르기는 후보가 가진 원래 시각으로 이어 가지 않는다 (사용자가 고른 시간이 아니다): 새 초안을 접고 거절한다
+        const draftId = made.errand.id;
+        await this.errands.applyEvent(draftId, { type: "declined", source: "server" }).catch((err: unknown) => this.logger.warn("식당 초안을 접지 못했다 errand=" + draftId + " " + (err instanceof Error ? err.name : "unknown")));
+        if (made.kind === "no_seat") throw new AppError("OFFER_SOLD_OUT", "그 시간은 자리가 없다");
+        throw new AppError("VALIDATION", "전화로 확인하는 가게는 시간을 골라 예약할 수 없다", { field: "slot" });
       }
-      await this.errands.applyEvent(errand.id, { type: "declined", source: "server", payload: { pickedErrandId: made.errand.id } });
-      await this.publish(errand.userId, { type: "confirm_card", card: made.card });
-      return made.errand;
     } catch (e) {
+      if (slot !== undefined) {
+        // 시간대를 고른 고르기: 후보 카드는 살려 둔다 (열차와 같다). 누른 답(`info_answered`)을 되돌려 다른 시간이나 다른 가게를 고를 수 있게 한다
+        await this.errands.applyEvent(errand.id, { type: "info_asked", source: "server" }).catch((err: unknown) => this.logger.warn("식당 후보 카드를 되살리지 못했다 errand=" + errand.id + " " + (err instanceof Error ? err.name : "unknown")));
+        throw e;
+      }
       // 견적을 못 받았다: 심부름을 실패로 두면 사람이 다시 시킬 수 있다 (자동 재시도는 없다)
       await this.errands.applyEvent(errand.id, { type: "failed", source: "server", code: codeOf(e) });
       throw e;
     }
+    // 초안은 이미 만들어졌다: 뒤 기록이 실패해도 후보 카드를 되살리거나 심부름을 실패로 두지 않는다 (열차와 같다)
+    if (made.kind !== "card") {
+      await this.errands.applyEvent(made.errand.id, { type: "declined", source: "server" });
+      return null;
+    }
+    await this.errands.applyEvent(errand.id, { type: "declined", source: "server", payload: { pickedErrandId: made.errand.id } });
+    await this.publish(errand.userId, { type: "confirm_card", card: made.card });
+    return made.errand;
   }
 
   /**
@@ -1374,14 +1404,14 @@ export class ErrandActionsService implements OnModuleInit {
       const cand = ctx.success ? ctx.data.pick.candidates.find((c) => c.id === optionId) : undefined;
       if (cand === undefined) throw new AppError("VALIDATION", "후보 문맥이 없다");
       const offer = await getOffer.call(this.connectors, userId, cand.serviceId as never, cand.offerRef);
-      return reserveDetail({ title: option.title ?? cand.shopName, offer, optionId, pickText: option.button.action.do === "pick" ? option.button.action.text : cand.shopName + "로 해 줘" });
+      return reserveDetail({ title: option.title ?? cand.shopName, offer, optionId, pickText: option.button.action.do === "pick" ? option.button.action.text : cand.shopName + "로 해 줘", candidateStartAtMs: cand.startAtMs });
     }
     if (errand.kind === "train") {
       const ctx = TrainPickContextSchema.safeParse(errand.quote);
       const cand = ctx.success ? ctx.data.trainPick.candidates.find((c) => c.id === optionId) : undefined;
       if (cand === undefined) throw new AppError("VALIDATION", "후보 문맥이 없다");
       const offer = await getOffer.call(this.connectors, userId, cand.serviceId as never, cand.offerRef);
-      const detail = trainDetail({ offer, optionId });
+      const detail = trainDetail({ offer, optionId, ...(ctx.success ? { seatCount: ctx.data.trainPick.seatCount } : {}) });
       if (detail === undefined) throw new AppError("OFFER_NOT_FOUND", "열차 정보를 읽지 못했다");
       return detail;
     }

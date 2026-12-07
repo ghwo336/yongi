@@ -8,3 +8,4 @@ export * from "./OptionRow";
 export * from "./TrainLeg";
 export * from "./ChoiceRow";
 export * from "./OfflineLine";
+export * from "./SlotChip";
