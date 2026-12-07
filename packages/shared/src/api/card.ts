@@ -44,7 +44,8 @@ export const CardActionSchema = z.discriminatedUnion("do", [
   z.object({ do: z.literal("answer"), optionId: z.string(), questionId: z.string().min(1).optional() }),
   z.object({ do: z.literal("connect"), serviceId: z.string() }),
   // seatClass: 열차 세부 시트에서 고른 좌석 등급 (없으면 서버가 가장 싼 자리). 값은 시트가 서버 글에서 그대로 받은 것
-  z.object({ do: z.literal("pick"), optionId: z.string(), text: z.string(), seatClass: z.string().min(1).max(20).optional() }),
+  // slot: 식당 세부 시트에서 고른 시간대 (연결이 준 시간대 id, 없으면 후보가 가진 시각). 서버가 고르는 때 그 시간대의 자리를 다시 읽는다
+  z.object({ do: z.literal("pick"), optionId: z.string(), text: z.string(), seatClass: z.string().min(1).max(20).optional(), slot: z.string().min(1).max(20).optional() }),
   z.object({ do: z.literal("rate"), face: z.union([z.literal(1), z.literal(2), z.literal(3)]) }),
   z.object({
     do: z.literal("market"),
@@ -74,7 +75,7 @@ export type Train = z.infer<typeof TrainSchema>;
 /**
  * 후보 줄을 누르면 열리는 세부 시트의 글 (ReserveDetail, TrainDetail 보드, DR-63). 서버가 후보의 연결 값으로 지금 다시 읽어 글로 쓴다 (앱은 계산하지 않는다).
  * 시트의 버튼은 후보 줄과 같은 `pick`이다: 시트는 결제하지 않고, 확인 카드가 유일한 입구다.
- * reserve: `button` 하나. train: 등급마다 `choices[].button` (고른 등급이 `pick.seatClass`로 간다), `chosen`은 처음 고른 등급.
+ * reserve: `button` 하나(시간대를 고르지 않을 때). 연결이 시간대를 알려 주면 `slots`(고르는 시간대마다 `button`, 고른 시간이 `pick.slot`으로 간다)와 `chosen`, `slotsLabel`("금요일 빈 시간"). train: 등급마다 `choices[].button` (고른 등급이 `pick.seatClass`로 간다), `chosen`은 처음 고른 등급.
  */
 export const OptionDetailSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -83,6 +84,12 @@ export const OptionDetailSchema = z.discriminatedUnion("kind", [
     sub: z.string().optional(),
     rows: z.array(FactLineSchema),
     button: CardButtonSchema,
+    /** 시간대 칩 위 글 ("금요일 빈 시간"). 시간대가 없으면 없다 */
+    slotsLabel: z.string().optional(),
+    /** 고를 수 있는 빈 시간대 (연결이 알려 준 것만). 없으면 `button` 하나 */
+    slots: z.array(z.object({ id: z.string().min(1), label: z.string(), button: CardButtonSchema })).optional(),
+    /** 처음 고른 시간대 (`slots[].id`): 후보가 가진 시각, 없으면 첫 시간대 */
+    chosen: z.string().min(1).optional(),
   }),
   z.object({
     kind: z.literal("train"),

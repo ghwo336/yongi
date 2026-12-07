@@ -221,8 +221,8 @@ describe("열차 흐름: 후보 카드(TrainPick), 고르기, 좌석 등급과 �
     if (detail.kind !== "train") throw new Error("열차가 아니다");
     expect(detail.sub).toMatch(/^수요일 09:00 → \d{2}:\d{2}$/);
     expect(detail.choices.map((c) => [c.id, c.price, c.available, c.button.label])).toEqual([
-      ["일반실", "50,000원", true, "일반실로 정하기"],
-      ["특실", "70,000원", true, "특실로 정하기"],
+      ["일반실", "50,000원", true, "일반실로 정하기 · 50,000원"],
+      ["특실", "70,000원", true, "특실로 정하기 · 70,000원"],
     ]);
     expect(detail.choices[1]?.button.action).toEqual({ do: "pick", optionId: first, text: "09:00 열차 특실로 해 줘", seatClass: "특실" });
     // 세부를 보는 것은 읽기뿐이다: 심부름은 그대로 고르는 중이고 확인 카드는 나가지 않는다

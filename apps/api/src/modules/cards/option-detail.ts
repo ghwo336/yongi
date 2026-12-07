@@ -15,17 +15,34 @@ function slotClock(ms: number): string {
   return String(p.hour % 12 === 0 ? 12 : p.hour % 12) + ":" + String(p.minute).padStart(2, "0");
 }
 
-/** 식당 세부. `pickText`는 후보 줄이 보내는 글(말풍선)과 같다. 후보 카드가 보증금 0원을 빼므로 보증금은 늘 있다. */
-export function reserveDetail(input: { title: string; offer: Offer; optionId: string; pickText: string }): OptionDetail {
+/**
+ * 식당 세부. `pickText`는 후보 줄이 보내는 글(말풍선)과 같고, 시간대를 고르지 않는 단추(`button`)가 쓴다. 후보 카드가 보증금 0원을 빼므로 보증금은 늘 있다.
+ * 연결이 시각을 아는 빈 시간대는 `slots`로 준다 (시안 ReserveDetail: 고르면 "{시각}로 예약하기"). 처음 고른 시간은 후보가 가진 시각(`candidateStartAtMs`), 그 시각이 없으면 첫 시간대.
+ * 시간대 id는 연결의 선택지 id이고, 서버가 고르는 때 그 시간대의 시각과 자리를 다시 읽는다 (여기 시각은 글일 뿐 견적에 쓰이지 않는다).
+ */
+export function reserveDetail(input: { title: string; offer: Offer; optionId: string; pickText: string; candidateStartAtMs?: number }): OptionDetail {
   const { offer } = input;
-  const open = (offer.options ?? []).filter((o) => o.available);
-  const dated = open.filter((o) => o.startAtMs !== undefined);
-  const first = dated[0]?.startAtMs;
-  const times = (dated.length > 0 ? dated.map((o) => slotClock(o.startAtMs ?? 0)) : open.map((o) => o.label.text)).join(" · ");
+  const open = (offer.options ?? []).filter((o) => o.available && o.startAtMs !== undefined);
+  const first = open[0]?.startAtMs;
   const area = offer.fields["area"];
   const cancel = offer.fields["cancelPolicy"];
+  const slots = open.map((o) => {
+    const clock = slotClock(o.startAtMs ?? 0);
+    return {
+      id: o.id,
+      label: clock,
+      button: {
+        // 시안 글은 "7:00로 예약하기" (시각 뒤 조사는 늘 "로"): 시각 글 끝 숫자에 받침 규칙을 쓰지 않는다
+        label: clock + "로 예약하기",
+        action: { do: "pick" as const, optionId: input.optionId, text: input.title + " " + clock + "로 해 줘", slot: o.id },
+      },
+    };
+  });
+  const chosen = open.find((o) => o.startAtMs === input.candidateStartAtMs)?.id ?? open[0]?.id;
+  // 시각을 아는 빈 시간대가 없으면 고르기 없이 연결이 준 글만 줄로 쓴다 (없는 값을 지어내지 않는다)
+  const anyOpen = (offer.options ?? []).filter((o) => o.available);
   const rows = [
-    { label: "빈 시간", value: open.length === 0 ? "없음" : (first === undefined ? "" : kstWeekdayName(first) + " ") + times, tone: "strong" as const },
+    ...(slots.length > 0 ? [] : [{ label: "빈 시간", value: anyOpen.length === 0 ? "없음" : anyOpen.map((o) => o.label.text).join(" · "), tone: "strong" as const }]),
     ...(offer.priceAokrw === undefined ? [] : [{ label: "보증금", value: formatWon(offer.priceAokrw), tone: "strong" as const }]),
     ...(typeof cancel === "object" ? [{ label: "취소", value: cancel.text, tone: "strong" as const }] : []),
   ];
@@ -35,6 +52,7 @@ export function reserveDetail(input: { title: string; offer: Offer; optionId: st
     ...(typeof area === "object" ? { sub: area.text + " 근처" } : {}),
     rows,
     button: { label: "이 가게로 정하기", action: { do: "pick", optionId: input.optionId, text: input.pickText } },
+    ...(slots.length === 0 || first === undefined ? {} : { slotsLabel: kstWeekdayName(first) + "요일 빈 시간", slots, ...(chosen === undefined ? {} : { chosen }) }),
   };
 }
 
@@ -65,7 +83,7 @@ export function trainDetail(input: { offer: Offer; optionId: string }): OptionDe
         ...(o.available ? {} : { note: "매진" }),
         available: o.available,
         button: {
-          label: withParticle(label, "으로/로") + " 정하기",
+          label: withParticle(label, "으로/로") + " 정하기 · " + formatWon(o.priceAokrw),
           action: { do: "pick" as const, optionId: input.optionId, text: hm + " 열차 " + withParticle(label, "으로/로") + " 해 줘", seatClass: o.id },
         },
       },
