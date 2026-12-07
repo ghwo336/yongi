@@ -3,7 +3,7 @@ import { HoldMeter, PhotoStrip, StarRating, TagChip, TextButton, VerifiedMark, c
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { market as copy } from "../../../copy/Market";
+import { market as copy, photoLabel } from "../../../copy/Market";
 import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
 import { useDealAction } from "../../market/hooks/use-market";
@@ -59,7 +59,7 @@ export function usePhotoStrip(card: ConfirmCard): { node: ReactNode; uploading: 
           if (online) uploads.retry(index - serverPhotos.length);
         }}
         addLabel={copy.addPhoto}
-        photoLabel={(n) => copy.photo + " " + String(n)}
+        photoLabel={photoLabel}
       />
     ),
   };

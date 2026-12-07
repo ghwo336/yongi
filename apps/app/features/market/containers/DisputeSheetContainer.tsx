@@ -4,7 +4,7 @@ import { AppError } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { dispute as copy, market as marketCopy } from "../../../copy/Market";
+import { dispute as copy, market as marketCopy, photoLabel } from "../../../copy/Market";
 import { useServices } from "../../../lib/services";
 import { ReadState } from "../../layout/ReadState";
 import { useOnline } from "../../net/use-online";
@@ -86,7 +86,7 @@ export function DisputeSheetContainer({ id }: { id: string }) {
             onRetry={(index) => uploads.retry(index)}
             help={copy.photoHelp}
             addLabel={marketCopy.addPhoto}
-            photoLabel={(n) => marketCopy.photo + " " + String(n)}
+            photoLabel={photoLabel}
           />
           <FactNote icon="shield" tone="muted" size={12} text={copy.note} />
           <BlockButton size="sheet" label={copy.submit} busy={busy} disabled={reason === undefined || !online || uploads.uploading} onPress={() => void submit()} />

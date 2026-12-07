@@ -83,7 +83,7 @@ describe("매물 초안과 구하기 (SellDraft, WantDraft)", () => {
     app.photos.pick.mockResolvedValue([{ uri: "file:///a.jpg", name: "a.jpg", type: "image/jpeg" }]);
     await waitFor(() => expect(screen.getByRole("button", { name: "사진 넣기" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "사진 넣기" }));
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "사진 3" })[0]).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "사진 올리기 실패" })[0]).toBeTruthy());
     expect(app.mockApi.count("POST /api/market/photos")).toBe(1);
   });
 
@@ -260,6 +260,7 @@ describe("성사 확인과 거래 진행 (DealSeller, DealBuyer, DealHandoff, De
     await fireEvent.press(screen.getByRole("radio", { name: "별 2개" }));
     await waitFor(() => expect(app.mockApi.count("POST /api/market/deals/d1/rate")).toBe(1));
     await waitFor(() => expect(screen.getByRole("radio", { name: "별 2개" })).not.toBeChecked());
+    expect(screen.queryByRole("alert")).toBeNull(); // DR-44: 토스트와 알림 없이 빈 별로 되돌리기만
     await waitFor(() => expect(screen.getByRole("radio", { name: "별 2개" })).not.toBeDisabled());
   });
 
