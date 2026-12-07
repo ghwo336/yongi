@@ -21,6 +21,7 @@ const ConstraintsSchema = z.object({
   arriveBy: z.string().regex(KST_TIME).optional().describe("열차 도착 상한 HH:mm"),
   partySize: z.number().int().min(1).max(20).optional().describe("예약 인원"),
   seatCount: z.number().int().min(1).max(9).optional().describe("열차 장수"),
+  together: z.boolean().optional().describe("열차 나란히 앉기"),
   depStation: z.string().max(20).optional(),
   arrStation: z.string().max(20).optional(),
   maxAmountWon: z.string().regex(/^[0-9]{1,9}$/).optional().describe("이 금액(원) 안에서만 찾기. 원 단위 정수를 글자로 (예: \"10000\")"),
@@ -28,7 +29,7 @@ const ConstraintsSchema = z.object({
 
 /** 연결이 모르는 값(maxAmountWon)을 연결의 칸(maxAmountAokrw bigint)으로 옮긴다. 거르는 값일 뿐 결제 금액이 아니다. */
 function toConstraints(c: z.infer<typeof ConstraintsSchema>): SearchConstraints {
-  const { maxAmountWon, ...rest } = c;
+  const { maxAmountWon, together: _together, ...rest } = c;
   return { ...rest, ...(maxAmountWon === undefined ? {} : { maxAmountAokrw: wonToAokrw(BigInt(maxAmountWon)) }) };
 }
 
@@ -105,20 +106,30 @@ export function searchServicesTool(deps: ToolDeps) {
           ...(args.kind === "train" ? { limit: TRAIN_SEARCH_LIMIT } : {}),
         });
       let found = await run(constraints);
-      // 열차: 원한 시각에 맞는 게 둘 미만이면 시각 조건을 풀고 가장 가까운 열차를 보여 준다 (카드가 답이다). 가까운 순으로 정렬한다
       let nearest = false;
       if (args.kind === "train") {
-        const wanted = requestedMs(args.constraints?.date, args.constraints?.time);
-        if (found.length < 2 && (constraints.time !== undefined || constraints.arriveBy !== undefined)) {
-          const { time: _t, arriveBy: _a, ...loose } = constraints;
-          const all = await run(loose);
-          if (all.length > found.length) {
-            found = all;
-            nearest = true;
+        // 열차: 이미 떠난 열차는 뺀다. 원한 출발 시각이 있으면 거기에 가까운 순, 도착 상한만 있으면 상한에 가까이 도착하는 순, 없으면 출발 순
+        const c = args.constraints;
+        const wantedDep = requestedMs(c?.date, c?.time);
+        const wantedArr = requestedMs(c?.date, c?.arriveBy);
+        const gap = (x: Candidate): number =>
+          wantedDep !== undefined ? Math.abs((x.startAtMs ?? 0) - wantedDep) : wantedArr !== undefined ? Math.abs((x.train?.arrAtMs ?? 0) - wantedArr) : (x.startAtMs ?? 0);
+        const order = (list: Candidate[]): Candidate[] => list.filter((x) => (x.startAtMs ?? 0) > ctx.nowMs).sort((a, b) => gap(a) - gap(b) || (a.startAtMs ?? 0) - (b.startAtMs ?? 0));
+        let list = order(found);
+        const exactCount = list.length;
+        // 맞는 게 둘 미만이면 조건을 풀어 가까운 열차로 채운다 (카드가 답이다): 시각을 먼저 풀고, 도착 상한은 마지막에. 맞는 열차가 앞에 남는다
+        if (exactCount < 2 && (constraints.time !== undefined || constraints.arriveBy !== undefined)) {
+          const { time: _t, arriveBy: _a, ...bare } = constraints;
+          const { time: _t2, ...keepArrive } = constraints;
+          const steps: SearchConstraints[] = constraints.time !== undefined && constraints.arriveBy !== undefined ? [keepArrive, bare] : [bare];
+          for (const loose of steps) {
+            if (list.length >= 2) break;
+            const seen = new Set(list.map((x) => x.offerRef));
+            list = [...list, ...order(await run(loose)).filter((x) => !seen.has(x.offerRef))];
           }
         }
-        const gap = (c: Candidate): number => (wanted === undefined ? (c.startAtMs ?? 0) : Math.abs((c.startAtMs ?? 0) - wanted));
-        found = [...found].sort((a, b) => gap(a) - gap(b) || (a.startAtMs ?? 0) - (b.startAtMs ?? 0));
+        nearest = exactCount === 0 && list.length > 0;
+        found = list;
       }
       if (found.length === 0) throw new AppError("OFFER_NOT_FOUND", "맞는 후보를 찾지 못했다");
       // 예약 후보가 여럿이면 후보 카드(ReserveOptions)로도 보여 준다: 고르면 그 후보로 예약 카드가 이어진다.
@@ -145,20 +156,16 @@ export function searchServicesTool(deps: ToolDeps) {
           optionsCard = await deps.errandActions.issueReserveOptions(ctx.userId, container.id, card, pick);
         }
       }
-      // 열차 후보가 둘 이상이면 후보 카드(TrainPick)로 보여 준다: 고르면 그 열차의 확인 카드가 이어진다. 좌석 등급은 연결이 준 가장 싼 자리로 정한다
+      // 열차 후보가 둘 이상이면 후보 카드(TrainPick)로 보여 준다: 고르면 그 열차의 확인 카드가 이어진다.
+      // 좌석 등급과 값은 고르는 때 서버가 연결에서 다시 받아 가장 싼 자리로 정한다 (찾는 동안 열차마다 값을 묻지 않는다)
       if (args.kind === "train" && found.length >= 2 && !(await deps.users.get(ctx.userId)).serverPaused) {
-        const seatCount = args.constraints?.seatCount ?? 1;
-        const payable = deps.connectors.payableFor("train");
-        const open: Array<{ c: Candidate; seatClass: string }> = [];
-        for (const c of found) {
-          if (open.length >= TRAIN_CARD_MAX) break;
-          if (!c.available || c.train === undefined) continue;
-          const offer = await deps.connectors.getOffer(ctx.userId, c.serviceId, c.offerRef);
-          const cheapest = (offer.options ?? []).filter((o) => o.available && o.priceAokrw !== undefined).sort((a, b) => Number((a.priceAokrw ?? 0n) - (b.priceAokrw ?? 0n)))[0];
-          if (cheapest !== undefined) open.push({ c, seatClass: cheapest.id });
-        }
-        if (open.length >= 2) {
-          const shownTrains: TrainPickCandidate[] = open.map(({ c }) => ({
+        const shown = found.filter((c) => c.available && c.train !== undefined).slice(0, TRAIN_CARD_MAX);
+        if (shown.length >= 2) {
+          const payable = deps.connectors.payableFor("train");
+          // 앞서 띄운 열차 카드는 닫는다: 오래된 카드로 고를 수 없게
+          const { errands: earlier } = await deps.errands.list(ctx.userId, { tab: "all", limit: 20 });
+          for (const e of earlier) if (e.kind === "train" && e.status === "needs_info") await deps.errands.applyEvent(e.id, { type: "declined", source: "server" }).catch(() => undefined);
+          const trains: TrainPickCandidate[] = shown.map((c) => ({
             id: c.offerRef,
             depStation: c.train?.depStation ?? "",
             arrStation: c.train?.arrStation ?? "",
@@ -168,8 +175,13 @@ export function searchServicesTool(deps: ToolDeps) {
           }));
           const container = await deps.errands.create({ userId: ctx.userId, kind: "train", source: "server" });
           await deps.errands.applyEvent(container.id, { type: "info_asked", source: "server" });
-          const card = deps.cards.trainOptions({ errandId: container.id, candidates: shownTrains, mock: payable.id === "transport-mock" });
-          const pick = { seatCount, payServiceId: payable.id, candidates: open.map(({ c, seatClass }) => ({ id: c.offerRef, title: c.title.text.slice(0, 60), offerRef: c.offerRef, seatClass })) };
+          const card = deps.cards.trainOptions({ errandId: container.id, candidates: trains, mock: payable.id === "transport-mock" });
+          const pick = {
+            seatCount: args.constraints?.seatCount ?? 1,
+            together: args.constraints?.together ?? false,
+            payServiceId: payable.id,
+            candidates: shown.map((c) => ({ id: c.offerRef, serviceId: c.serviceId, title: c.title.text.slice(0, 60), offerRef: c.offerRef })),
+          };
           optionsCard = await deps.errandActions.issueTrainOptions(ctx.userId, container.id, card, pick);
         }
       }

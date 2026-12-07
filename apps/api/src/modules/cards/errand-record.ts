@@ -83,15 +83,14 @@ export const ReservePickContextSchema = z.object({
 
 /**
  * 열차 후보를 묻는 심부름(`needs_info`, 열차 후보 카드가 `lastCard`)의 `quote_json`: 열차를 고른 뒤 견적을 받는 데 쓰는 검색 문맥 (agent의 search_services가 적는다).
- * 후보마다 시간표 후보 id(offerRef)와 좌석 등급(연결이 준 가장 싼 자리), 장수는 하나다. 결제 서비스 id는 서버가 정한다 (모델이 아니다).
+ * 후보마다 시간표 후보 id(offerRef)가 있고 장수와 나란히 앉기는 하나다. 좌석 등급은 고를 때 연결에서 다시 받아 가장 싼 자리로 정한다. 결제 서비스 id는 서버가 정한다 (모델이 아니다).
  */
 export const TrainPickContextSchema = z.object({
   trainPick: z.object({
-    seatCount: z.number().int().min(1),
+    seatCount: z.number().int().min(1).max(9),
+    together: z.boolean(),
     payServiceId: z.string().min(1),
-    candidates: z
-      .array(z.object({ id: z.string().min(1), title: z.string(), offerRef: z.string().min(1), seatClass: z.string().min(1) }))
-      .min(1),
+    candidates: z.array(z.object({ id: z.string().min(1), serviceId: z.string().min(1), title: z.string(), offerRef: z.string().min(1) })).min(1),
   }),
 });
 export type TrainPickContext = z.infer<typeof TrainPickContextSchema>["trainPick"];

@@ -78,8 +78,9 @@ export class ConnectorsService {
   async getOffer(userId: string, serviceId: ServiceId, offerRef: string): Promise<Offer> {
     const offer = await this.rawOffer(userId, serviceId, offerRef);
     if (offer.train === undefined || offer.options !== undefined) return offer;
-    const payable = this.byCapability("payable").find((c) => c.kinds.includes("train") && c.offerOptions !== undefined);
-    const describe = payable?.offerOptions?.bind(payable);
+    // 결제하는 연결(search와 draft가 쓰는 payableFor)의 선택지를 붙인다: 값을 받는 쪽이 아는 값이다
+    const payable = this.payableFor("train");
+    const describe = payable.offerOptions?.bind(payable);
     if (describe === undefined) return offer;
     return { ...offer, options: await this.call(userId, (ctx) => describe(offerRef, ctx)) };
   }

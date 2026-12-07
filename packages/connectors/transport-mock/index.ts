@@ -121,6 +121,9 @@ export const transportMock: PayableConnector = {
   async offerOptions(offerRef: string, ctx: ConnectorCtx): Promise<OfferOption[]> {
     guard(ctx);
     const out: OfferOption[] = [];
+    // 이미 떠난 열차는 던지지 않고 전부 살 수 없다고 알린다
+    const train = (await lookupTrain(ctx, offerRef)).train;
+    if (train.depAtMs <= ctx.now.getTime()) return [...FARES].map(([seatClass, unit]) => ({ id: seatClass, label: ext(ID, seatClass), priceAokrw: unit, available: false }));
     for (const [seatClass, unit] of FARES) {
       try {
         const q = await this.quote(offerRef, { kind: "train", seatClass, seatCount: 1, together: false }, ctx);

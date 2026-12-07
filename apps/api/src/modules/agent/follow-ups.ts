@@ -48,7 +48,7 @@ export class AgentFollowUps {
     const trains = TrainPickContextSchema.safeParse(errand.quote);
     if (trains.success && "text" in event.answer) {
       try {
-        const shown = trains.data.trainPick.candidates.map((c) => wrapData({ source: "transport-timetable", text: c.title }) + " offerRef=" + c.offerRef + " seatClass=" + c.seatClass).join("; ");
+        const shown = trains.data.trainPick.candidates.map((c) => wrapData({ source: "transport-timetable", text: c.title }) + " offerRef=" + wrapData({ source: "transport-timetable", text: c.offerRef })).join("; ");
         await this.agent.runAndPublish(errand.userId, { kind: "user_message", text: event.answer.text }, [{ role: "assistant", content: "방금 보여 준 열차 후보 (serviceId=transport-timetable): " + shown }]);
       } catch (e) {
         this.logger.warn("답을 잇지 못했다 errand=" + errand.id + " " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));

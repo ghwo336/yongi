@@ -1206,17 +1206,24 @@ export class ErrandActionsService implements OnModuleInit {
   }
 
   /**
-   * 열차를 골랐다 (TrainPick의 `pick`): 고른 열차와 후보를 찾을 때 정해 둔 좌석 등급(가장 싼 자리)으로 견적을 받아 열차 심부름 초안과 확인 카드를 낸다.
-   * 돈은 여기서 나가지 않는다: 확인 카드(토큰)를 사용자가 눌러야 결제가 시작된다. 문맥이 없으면 null (agent가 이어 간다).
-   * 카드가 나오면 후보 고르기 심부름은 그만두고(`declined`, 새 심부름 id를 적는다) 새 심부름을 돌려준다.
+   * 열차를 골랐다 (TrainPick의 `pick`): 고른 열차의 좌석 등급과 값을 연결에서 지금 다시 받아(사용자가 누른 새 요청이다, 재시도가 아니다) 가장 싼 자리로
+   * 견적을 받고 열차 심부름 초안과 확인 카드를 낸다. 돈은 여기서 나가지 않는다: 확인 카드(토큰)를 사용자가 눌러야 결제가 시작된다.
+   * 문맥이 없으면 null (agent가 이어 간다). 카드가 나오면 후보 고르기 심부름은 그만두고(`declined`, 새 심부름 id를 적는다) 새 심부름을 돌려준다.
+   * 이 열차를 못 잡으면(매진, 견적 실패) 그 고르기만 실패하고 후보 카드는 다시 고를 수 있게 `needs_info`로 되돌린다 (다른 열차를 고를 수 있다).
    */
   private async continueTrainPick(errand: ErrandRecord, option: { id: string; title: string }): Promise<ErrandRecord | null> {
     const ctx = TrainPickContextSchema.safeParse(errand.quote);
     const cand = ctx.success ? ctx.data.trainPick.candidates.find((c) => c.id === option.id) : undefined;
     if (!ctx.success || cand === undefined) return null;
-    const { payServiceId, seatCount } = ctx.data.trainPick;
-    const params = { kind: "train", seatClass: cand.seatClass, seatCount, together: false };
+    const { payServiceId, seatCount, together } = ctx.data.trainPick;
+    let made: { errand: ErrandRecord; card: ConfirmCard };
     try {
+      const getOffer = (this.connectors as Partial<Pick<ConnectorsService, "getOffer">>).getOffer;
+      if (getOffer === undefined) throw new AppError("SERVICE_UNAVAILABLE", "연결 모듈에 getOffer가 아직 없다");
+      const offer = await getOffer.call(this.connectors, errand.userId, cand.serviceId as never, cand.offerRef);
+      const cheapest = (offer.options ?? []).filter((o) => o.available && o.priceAokrw !== undefined).reduce<NonNullable<typeof offer.options>[number] | undefined>((best, o) => (best === undefined || (o.priceAokrw ?? 0n) < (best.priceAokrw ?? 0n) ? o : best), undefined);
+      if (cheapest === undefined) throw new AppError("OFFER_SOLD_OUT", "그 열차는 매진이다");
+      const params = { kind: "train", seatClass: cheapest.id, seatCount, together };
       const fresh = await this.connectorCalls().quote(errand.userId, payServiceId, cand.offerRef, params);
       const serviceName = SERVICE_LABELS[payServiceId] ?? "서비스";
       const stored: StoredQuote = {
@@ -1232,15 +1239,16 @@ export class ErrandActionsService implements OnModuleInit {
         expiresAtMs: fresh.expiresAtMs,
         lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(10), amountAokrw: l.amountAokrw.toString(10) })),
       };
-      const made = await this.draft({ userId: errand.userId, kind: "train", serviceId: payServiceId, quote: stored, parentId: errand.id });
-      await this.errands.applyEvent(errand.id, { type: "declined", source: "server", payload: { pickedErrandId: made.errand.id } });
-      await this.publish(errand.userId, { type: "confirm_card", card: made.card });
-      return made.errand;
+      made = await this.draft({ userId: errand.userId, kind: "train", serviceId: payServiceId, quote: stored, parentId: errand.id });
     } catch (e) {
-      // 견적을 못 받았다 (매진 등): 심부름을 실패로 두고 사람이 다시 시키게 한다 (자동 재시도는 없다)
-      await this.errands.applyEvent(errand.id, { type: "failed", source: "server", code: codeOf(e) });
+      // 후보 카드는 살려 둔다: 누른 답(`info_answered`)을 되돌려 다른 열차를 고를 수 있게 한다
+      await this.errands.applyEvent(errand.id, { type: "info_asked", source: "server" }).catch((err: unknown) => this.logger.warn("열차 후보 카드를 되살리지 못했다 errand=" + errand.id + " " + (err instanceof Error ? err.name : "unknown")));
       throw e;
     }
+    // 초안은 이미 만들어졌다: 고르기 심부름을 닫는 데 실패해도 새 심부름을 버리지 않는다 (기록만 남긴다)
+    await this.errands.applyEvent(errand.id, { type: "declined", source: "server", payload: { pickedErrandId: made.errand.id } }).catch((err: unknown) => this.logger.warn("열차 고르기 심부름을 닫지 못했다 errand=" + errand.id + " " + (err instanceof Error ? err.name : "unknown")));
+    await this.publish(errand.userId, { type: "confirm_card", card: made.card });
+    return made.errand;
   }
 
   /**

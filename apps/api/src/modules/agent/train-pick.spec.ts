@@ -145,6 +145,72 @@ describe("열차 흐름: 후보 카드(TrainPick), 고르기, 좌석 등급과 �
     expect((await t.pool.query("select status from errands where id = $1", [card?.errandId])).rows).toEqual([{ status: "cancelled" }]);
   });
 
+  it("검색 날짜가 오늘이면 이미 떠난 열차는 카드에서 빠지고 오류도 없다 (지금 12시)", async () => {
+    const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ date: "2026-12-05" })), done], [text("골라 주세용"), done]] }]);
+    const [card] = cardsOf(await run(llm, "오늘 예매"));
+    expect(card?.options?.map((o) => o.train?.dep.time)).toEqual(["13:00", "14:00", "15:00"]);
+    expect(JSON.parse(toolResults(llm)[0] ?? "{}").candidates.length).toBeLessThanOrEqual(8);
+  });
+
+  it("떠난 열차의 get_offer는 던지지 않고 모든 등급을 살 수 없다고 알린다", async () => {
+    const llm = new RecordedLlmProvider([{ when: /가격/, steps: [[call("1", "get_offer", { serviceId: "transport-timetable", offerRef: "t:서울:부산:2026-12-05:0900" }), done], [text("이미 떠났어용"), done]] }]);
+    await run(llm, "가격");
+    const r = JSON.parse(toolResults(llm)[0] ?? "{}") as { options: Array<{ available: boolean }> };
+    expect(r.options.map((o) => o.available)).toEqual([false, false]);
+  });
+
+  it("도착 상한만 있으면 상한에 가장 가까이 도착하는 열차부터", async () => {
+    const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ arriveBy: "12:00" })), done], [text("골라 주세용"), done]] }]);
+    const [card] = cardsOf(await run(llm, "예매"));
+    expect(card?.options?.map((o) => o.train?.arr.time)).toEqual(["11:38", "11:05", "10:40"]);
+  });
+
+  it("맞는 열차가 하나면 그 열차가 앞에 오고 가까운 열차로 채운다 (맞는 게 없다고 말하지 않는다)", async () => {
+    const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "21:00" })), done], [text("골라 주세용"), done]] }]);
+    const [card] = cardsOf(await run(llm, "예매"));
+    expect(card?.options?.map((o) => o.train?.dep.time)).toEqual(["21:00", "20:00", "19:00"]);
+    expect(toolResults(llm)[0]).not.toContain("nearest");
+  });
+
+  it("도착 상한과 시각을 같이 줘서 맞는 게 없으면 시각을 먼저 풀고 도착 상한은 지킨다", async () => {
+    const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "20:00", arriveBy: "09:00" })), done], [text("골라 주세용"), done]] }]);
+    const [card] = cardsOf(await run(llm, "예매"));
+    expect(card?.options?.every((o) => o.train !== undefined && o.train.arr.time <= "09:00")).toBe(true);
+    expect(toolResults(llm)[0]).toContain('"nearest":true');
+  });
+
+  it("새로 찾으면 앞서 띄운 열차 카드는 닫혀 더 고를 수 없다", async () => {
+    const one = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "09:00" })), done], [text("골라 주세용"), done]] }]);
+    const [first] = cardsOf(await run(one, "예매"));
+    const two = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "12:00" })), done], [text("골라 주세용"), done]] }]);
+    const [second] = cardsOf(await run(two, "예매"));
+    expect((await t.pool.query("select status from errands where id = $1", [first?.errandId])).rows).toEqual([{ status: "cancelled" }]);
+    expect((await t.pool.query("select status from errands where id = $1", [second?.errandId])).rows).toEqual([{ status: "needs_info" }]);
+    await expect(errandActions.answer(userId, first?.errandId ?? "", { optionId: first?.options?.[0]?.id ?? "" })).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
+  it("고르는 때 매진이면 그 고르기만 실패하고 카드는 다시 고를 수 있다. 나란히 앉기는 카드에서 견적까지 이어진다", async () => {
+    const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "09:00", together: true, seatCount: 2 })), done], [text("골라 주세용"), done]] }]);
+    const [card] = cardsOf(await run(llm, "예매"));
+    const real = connectors.getOffer.bind(connectors);
+    const spy = vi.spyOn(connectors, "getOffer").mockImplementation(async (u, sid, ref) => {
+      const o = await real(u, sid, ref);
+      return { ...o, options: (o.options ?? []).map((x) => ({ ...x, available: false })) };
+    });
+    try {
+      await expect(errandActions.answer(userId, card?.errandId ?? "", { optionId: card?.options?.[0]?.id ?? "" })).rejects.toMatchObject({ code: "OFFER_SOLD_OUT" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await t.pool.query("select status from errands where id = $1", [card?.errandId])).rows).toEqual([{ status: "needs_info" }]);
+    expect(published.find((e) => e.type === "confirm_card")).toBeUndefined();
+    await errandActions.answer(userId, card?.errandId ?? "", { optionId: card?.options?.[1]?.id ?? "" });
+    const pay = published.find((e) => e.type === "confirm_card");
+    if (pay?.type !== "confirm_card") throw new Error("카드가 없다");
+    const q = (await t.pool.query("select quote_json from errands where id = $1", [pay.card.errandId])).rows[0] as { quote_json: { quoteParams: Record<string, unknown> } };
+    expect(q.quote_json.quoteParams).toMatchObject({ seatClass: "일반실", seatCount: 2, together: true });
+  });
+
   it("get_offer가 열차의 좌석 등급과 한 장 값, 매진 여부를 준다 (시간표만으로는 모르던 값)", async () => {
     const offerRef = "t:서울:부산:2026-12-09:0900";
     const llm = new RecordedLlmProvider([{ when: "가격", steps: [[call("1", "get_offer", { serviceId: "transport-timetable", offerRef }), done], [text("일반실 5만원이에용"), done]] }]);
