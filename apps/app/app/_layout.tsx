@@ -66,6 +66,7 @@ export default function RootLayout() {
             <Stack.Screen name="sign" options={{ presentation: "fullScreenModal", gestureEnabled: false }} />
             <Stack.Screen name="grant/[serviceId]" options={SHEET} />
             <Stack.Screen name="errands/[id]/cancel" options={SHEET} />
+            <Stack.Screen name="errands/[id]/option/[optionId]" options={SHEET} />
             <Stack.Screen name="market/dispute/[id]" options={SHEET} />
             <Stack.Screen name="me/services/disconnect" options={SHEET} />
             <Stack.Screen name="chat-menu" options={SHEET} />

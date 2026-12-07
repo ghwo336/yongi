@@ -2,6 +2,7 @@ import type { ConfirmCard } from "@yongi/shared";
 import { common } from "../../../copy/common";
 import { ConfirmCard as ConfirmCardView, Divider, OptionRow, ShareToggle, TrainLeg } from "@yongi/ui";
 import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
 import { Fragment, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useOnline } from "../../net/use-online";
@@ -23,6 +24,7 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
   const state = useChatState() ?? emptyChatState;
   const life = cardLife(state, itemKey);
   const run = useCardAction(card.errandId);
+  const router = useRouter();
   const queryClient = useQueryClient();
   const [on, setOn] = useState<Record<string, boolean>>(() => Object.fromEntries((card.shareable ?? []).map((item) => [item.key, item.on])));
   const props = useCardProps(itemKey, card, {
@@ -65,7 +67,11 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
               }
               busy={busy}
               disabled={inactive}
-              onPress={() => void run(option.button.action, { cardKey: itemKey, button, label: option.title ?? option.button.label, card })}
+              onPress={() => {
+                // DR-63: 고르는 줄(pick)은 세부 시트를 연다. 고르기는 시트의 버튼이 같은 pick으로 보낸다 (줄 옆 버튼 없음)
+                if (option.button.action.do === "pick") router.push({ pathname: "/errands/[id]/option/[optionId]", params: { id: card.errandId, optionId: option.id, cardKey: itemKey, label: option.title ?? option.button.label } });
+                else void run(option.button.action, { cardKey: itemKey, button, label: option.title ?? option.button.label, card });
+              }}
             >
               {option.train ? <TrainLeg dep={option.train.dep} arr={option.train.arr} trainType={option.train.trainType} depLabel={common.trainDep} arrLabel={common.trainArr} /> : null}
             </OptionRow>

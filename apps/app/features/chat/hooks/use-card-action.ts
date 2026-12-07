@@ -190,7 +190,7 @@ export function useCardAction(errandId: string) {
           if (action.do === "pick" && pickId !== undefined) dispatch({ type: "userSent", clientMessageId: pickId, text: action.text });
           dispatch({ type: "pressed", ...base, busy: true });
           try {
-            await answer(errandId, action.optionId, action.do === "answer" ? action.questionId : undefined);
+            await answer(errandId, action.optionId, action.do === "answer" ? action.questionId : undefined, action.do === "pick" ? action.seatClass : undefined);
             if (pickId !== undefined) dispatch({ type: "sentOk", clientMessageId: pickId });
             end("used");
           } catch {
