@@ -409,6 +409,8 @@ describe("결제 흐름 검토 반영 (실제 Postgres, 실제 연결과 목 모
     expect(await errands.claimPlacement(errand.id)).toBe(true);
     const detail = await errands.getDetail(userId, errand.id);
     expect(detail.cancellable).toBe(false);
+    // 자리 잡은 시각(updated_at)은 실제 now()라 가짜 시계 기준으로 오래된 시각에 둔다 (실제 날짜가 NOW를 지나도 같은 결과)
+    await t.pool.query("update errands set updated_at = $2 where id = $1", [errand.id, new Date(NOW - 3600_000)]);
     await svc.recoverPlacing(errand.id);
     expect(await errands.get(userId, errand.id)).toMatchObject({ status: "waiting_external", substep: "accepted" });
     expect(JOB_PLACE_RECOVER).toBe("errand.place_recover");

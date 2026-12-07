@@ -507,6 +507,8 @@ describe("고객센터 환불 전화 (실제 Postgres, 가짜 브리지가 보�
 
     it("지우기가 실패하면 운영 알림을 남기고 삼키지 않는다: 점검은 계속 돌고 다음 점검이 다시 지운다", async () => {
       const d = await draft();
+      // DB의 updated_at은 실제 now()라 가짜 시계(NOON)에 맞춘다 (실제 날짜가 NOON을 지나도 같은 결과)
+      await t.pool.query("update errands set updated_at = $2 where id = $1", [d.errandId, new Date(NOON)]);
       clock.now = NOON + 2 * 3600_000;
       const log = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
       const fail = vi.spyOn(errands, "replaceQuote").mockRejectedValueOnce(new Error("db down"));
