@@ -44,7 +44,7 @@ export const CardActionSchema = z.discriminatedUnion("do", [
   z.object({ do: z.literal("answer"), optionId: z.string(), questionId: z.string().min(1).optional() }),
   z.object({ do: z.literal("connect"), serviceId: z.string() }),
   // seatClass: 열차 세부 시트에서 고른 좌석 등급 (없으면 서버가 가장 싼 자리). 값은 시트가 서버 글에서 그대로 받은 것
-  z.object({ do: z.literal("pick"), optionId: z.string(), text: z.string(), seatClass: z.string().min(1).optional() }),
+  z.object({ do: z.literal("pick"), optionId: z.string(), text: z.string(), seatClass: z.string().min(1).max(20).optional() }),
   z.object({ do: z.literal("rate"), face: z.union([z.literal(1), z.literal(2), z.literal(3)]) }),
   z.object({
     do: z.literal("market"),

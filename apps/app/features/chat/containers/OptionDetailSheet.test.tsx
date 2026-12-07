@@ -128,6 +128,30 @@ describe("후보 세부 시트 (ReserveDetail, TrainDetail, DR-63)", () => {
     expect(screen.getAllByText("강남 화로로 해 줘", HIDDEN)).toHaveLength(1);
   });
 
+  it("열차: 고른 등급 보내기가 실패하면 시트는 글을 다시 읽고(매진이 보인다), 다른 등급으로 다시 보내면 새 말풍선과 새 글이 간다", async () => {
+    let gets = 0;
+    let posts = 0;
+    const soldOut: OptionDetail = train.kind === "train" ? { ...train, choices: train.choices.map((c) => (c.id === "특실" ? { ...c, available: false, note: "매진" } : c)) } : train;
+    const { app } = await renderChatHarness(<Both optionId="t1" label="서울 09:00 출발" />, {
+      history,
+      handlers: {
+        "GET /api/errands/e1/options/t1": () => ({ body: ++gets === 1 ? train : soldOut }),
+        "POST /api/errands/e1/answer": () => (++posts === 1 ? { status: 409, body: { error: { code: "OFFER_SOLD_OUT", message: "x" } } } : answered),
+      },
+    });
+    await waitFor(() => expect(screen.getByRole("radio", { name: "특실, 70,000원" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("radio", { name: "특실, 70,000원" }));
+    await fireEvent.press(screen.getByRole("button", { name: "특실로 정하기" }));
+    await waitFor(() => expect(posts).toBe(1));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "특실, 70,000원, 매진" })).toBeDisabled());
+    expect(mockRouter.back).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "일반실로 정하기" }));
+    await waitFor(() => expect(posts).toBe(2));
+    expect(app.mockApi.requests.filter((r) => r.key === "POST /api/errands/e1/answer").map((r) => r.body)).toEqual([{ optionId: "t1", seatClass: "특실" }, { optionId: "t1", seatClass: "일반실" }]);
+    await waitFor(() => expect(screen.getByText("09:00 열차 일반실로 해 줘", HIDDEN)).toBeTruthy());
+    expect(screen.getByText("09:00 열차 특실로 해 줘", HIDDEN)).toBeTruthy();
+  });
+
   it("글을 못 받으면 비어 있다 (버튼 없음). 끊김이면 버튼이 비활성", async () => {
     await renderChatHarness(<Both optionId="s1" label="강남 화로" />, { history, handlers: { "GET /api/errands/e1/options/s1": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } } });
     await waitFor(() => expect(screen.getByRole("button", { name: /^강남 화로/, ...HIDDEN })).toBeTruthy());

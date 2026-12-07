@@ -1175,6 +1175,8 @@ export class ErrandActionsService implements OnModuleInit {
       if (picked !== undefined) {
         const first = await this.errands.lastPayload(errandId, "info_answered");
         if (first !== null && first["optionId"] === picked) {
+          // 첫 고르기와 다른 등급이면 첫 결과를 돌려주지 않는다 (사용자가 본 값과 다른 심부름을 200으로 주지 않는다)
+          if ((first["seatClass"] ?? undefined) !== seatClass) throw new AppError("VALIDATION", "이미 다른 좌석 등급으로 골랐다", { field: "seatClass" });
           const next = (await this.errands.lastPayload(errandId, "declined"))?.["pickedErrandId"];
           return { errand: this.cards.view(typeof next === "string" ? await this.mustGet(next) : await this.mustGet(errandId)) };
         }

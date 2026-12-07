@@ -5,7 +5,7 @@ import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useOnline } from "../../net/use-online";
-import { useOptionDetail } from "../../errands/hooks/use-option-detail";
+import { optionDetailKey, useOptionDetail } from "../../errands/hooks/use-option-detail";
 import { useCardAction } from "../hooks/use-card-action";
 import { chatKey } from "../hooks/use-chat-state";
 import { cardLife, emptyChatState } from "../store/chat-state";
@@ -41,9 +41,13 @@ export function OptionDetailSheetContainer({ errandId, optionId, cardKey, label 
       sending.current = false;
       setBusy(false);
     }
-    // 카드가 씀으로 바뀌었으면(보내기 성공) 닫는다. 실패나 다른 버튼 진행 중이면 그대로 둔다
+    // 카드가 씀으로 바뀌었으면(보내기 성공) 닫는다. 실패나 다른 버튼 진행 중이면 그대로 두되, 값이 바뀌었을 수 있어(매진 등) 글을 다시 읽는다
     const state = queryClient.getQueryData<ChatState>(chatKey) ?? emptyChatState;
     if (cardLife(state, cardKey).life === "used") router.back();
+    else {
+      setPicked(undefined);
+      void queryClient.invalidateQueries({ queryKey: optionDetailKey(errandId, optionId) });
+    }
   };
 
   const data = detail.data;

@@ -247,6 +247,17 @@ describe("열차 흐름: 후보 카드(TrainPick), 고르기, 좌석 등급과 �
     expect(q.amount).toBe((140_000n * 10n ** 18n).toString());
   });
 
+  it("응답을 놓치고 다시 누를 때: 같은 등급이면 첫 결과를 그대로, 다른 등급이면 첫 결과를 돌려주지 않고 거절한다", async () => {
+    const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "09:00" })), done], [text("골라 주세용"), done]] }]);
+    const [card] = cardsOf(await run(llm, "예매"));
+    const optionId = card?.options?.[0]?.id ?? "";
+    const first = await errandActions.answer(userId, card?.errandId ?? "", { optionId, seatClass: "일반실" });
+    const again = await errandActions.answer(userId, card?.errandId ?? "", { optionId, seatClass: "일반실" });
+    expect(again.errand.id).toBe(first.errand.id);
+    await expect(errandActions.answer(userId, card?.errandId ?? "", { optionId, seatClass: "특실" })).rejects.toMatchObject({ code: "VALIDATION" });
+    await expect(errandActions.answer(userId, card?.errandId ?? "", { optionId })).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
   it("고른 등급이 고르는 때 매진이면 싼 등급으로 바꾸지 않고 그 고르기만 실패한다 (카드는 다시 고를 수 있다). 없는 등급은 400", async () => {
     const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "09:00" })), done], [text("골라 주세용"), done]] }]);
     const [card] = cardsOf(await run(llm, "예매"));
