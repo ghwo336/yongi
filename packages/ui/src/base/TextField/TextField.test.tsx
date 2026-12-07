@@ -88,4 +88,13 @@ describe("TextField", () => {
     await fireEvent(input, "focus");
     expect(screen.getByTestId("text-field-text")).toHaveStyle({ backgroundColor: color.surface });
   });
+
+  test("grow: 라벨과 도움말을 그리고 칸은 남은 높이를 채운다", async () => {
+    await render(
+      <TextField label="사람 › 가족 › 엄마" value="글" onChangeText={() => undefined} multiline grow help="여기 적힌 대로 기억해요." />,
+    );
+    expect(screen.getByText("사람 › 가족 › 엄마")).toBeTruthy();
+    expect(screen.getByText("여기 적힌 대로 기억해요.")).toBeTruthy();
+    expect(screen.getByTestId("text-field-text")).toHaveStyle({ flexGrow: 1, borderRadius: 16, fontSize: 15, lineHeight: 24 });
+  });
 });

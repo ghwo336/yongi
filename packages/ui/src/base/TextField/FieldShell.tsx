@@ -10,24 +10,26 @@ export type FieldShellProps = {
   hideLabel?: boolean;
   help?: string;
   error?: string;
+  /** 남은 높이를 채우는 칸 (NoteEdit): 칸 둘레도 늘어나고 라벨과 도움말은 13 */
+  grow?: boolean;
   children: ReactNode;
 };
 
 /** 입력칸 둘레: 라벨 위, 도움말이나 오류 글 아래. 오류가 나타나면 읽어 준다 (iOS announce, Android live region). */
-export function FieldShell({ label, hideLabel, help, error, children }: FieldShellProps) {
+export function FieldShell({ label, hideLabel, help, error, grow, children }: FieldShellProps) {
   useEffect(() => {
     if (error && Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(error);
   }, [error]);
   return (
-    <View style={styles.field}>
-      {hideLabel ? null : <Text style={styles.label}>{label}</Text>}
+    <View style={[styles.field, grow ? styles.fieldGrow : null]}>
+      {hideLabel ? null : <Text style={[styles.label, grow ? styles.labelGrow : null]}>{label}</Text>}
       {children}
       {error ? (
         <Text accessibilityLiveRegion="polite" style={styles.error}>
           {error}
         </Text>
       ) : help ? (
-        <Text style={styles.help}>{help}</Text>
+        <Text style={[styles.help, grow ? styles.helpGrow : null]}>{help}</Text>
       ) : null}
     </View>
   );
