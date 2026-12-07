@@ -87,7 +87,7 @@ export const OptionDetailSchema = z.discriminatedUnion("kind", [
     /** 시간대 칩 위 글 ("금요일 빈 시간"). 시간대가 없으면 없다 */
     slotsLabel: z.string().optional(),
     /** 고를 수 있는 빈 시간대 (연결이 알려 준 것만). 없으면 `button` 하나 */
-    slots: z.array(z.object({ id: z.string().min(1), label: z.string(), button: CardButtonSchema })).optional(),
+    slots: z.array(z.object({ id: z.string().min(1).max(20), label: z.string(), button: CardButtonSchema })).optional(),
     /** 처음 고른 시간대 (`slots[].id`): 후보가 가진 시각, 없으면 첫 시간대 */
     chosen: z.string().min(1).optional(),
   }),

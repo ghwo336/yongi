@@ -1275,13 +1275,15 @@ export class ErrandActionsService implements OnModuleInit {
    * 예약 후보를 골랐다 (ReserveOptions의 `pick`): 후보를 견적으로 받아 예약 심부름 초안(`draftReservation`, 자리 보류)과 확인 카드를 낸다.
    * 후보 검색의 문맥은 이 심부름의 견적 JSON `quoteParams`({kind: reservation, startAtMs, partySize})와 서비스 id다: 없으면 이어 갈 수 없어 null (agent가 이어 간다).
    * 카드가 나오면 원래 심부름은 그만두고(`declined`, 새 심부름 id를 적는다) 새 심부름을 돌려준다. 전화로 확인하는 가게와 자리 없음은
-   * 새 초안을 접고 null (이 모듈은 agent를 부를 수 없어 `errand.answered` 사건으로 이어 가게 한다).
+   * 새 초안을 접고 null (이 모듈은 agent를 부를 수 없어 `errand.answered` 사건으로 이어 가게 한다). 시간대(`slot`)를 골랐으면 그렇게 이어 가지 않는다
+   * (agent가 후보의 원래 시각으로 예약하게 된다): 자리 없음은 OFFER_SOLD_OUT, 전화 확인 가게는 VALIDATION으로 거절하고 후보 카드를 되살린다.
    */
   private async continuePick(errand: ErrandRecord, option: { id: string; title: string }, slot?: string): Promise<ErrandRecord | null> {
     const ctx = ReservePickContextSchema.safeParse(errand.quote);
     const cand = ctx.success ? ctx.data.pick.candidates.find((c) => c.id === option.id) : undefined;
     if (!ctx.success || cand === undefined) return null;
     let startAtMs = cand.startAtMs;
+    let made: Awaited<ReturnType<ErrandActionsService["draftReservation"]>>;
     try {
       if (slot !== undefined) {
         // 세부 시트에서 고른 시간대: 고르는 때 연결에서 그 시간대를 다시 읽는다. 시각은 클라이언트가 아니라 연결이 준 값만 쓴다 (없어졌거나 자리가 없으면 다른 시간으로 바꾸지 않고 거절)
@@ -1309,14 +1311,14 @@ export class ErrandActionsService implements OnModuleInit {
         expiresAtMs: fresh.expiresAtMs,
         lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(10), amountAokrw: l.amountAokrw.toString(10) })),
       };
-      const made = await this.draftReservation({ userId: errand.userId, kind: "reservation", serviceId: cand.serviceId, quote: stored, parentId: errand.id });
-      if (made.kind !== "card") {
-        await this.errands.applyEvent(made.errand.id, { type: "declined", source: "server" });
-        return null;
+      made = await this.draftReservation({ userId: errand.userId, kind: "reservation", serviceId: cand.serviceId, quote: stored, parentId: errand.id });
+      if (made.kind !== "card" && slot !== undefined) {
+        // 시간대를 고른 고르기는 후보가 가진 원래 시각으로 이어 가지 않는다 (사용자가 고른 시간이 아니다): 새 초안을 접고 거절한다
+        const draftId = made.errand.id;
+        await this.errands.applyEvent(draftId, { type: "declined", source: "server" }).catch((err: unknown) => this.logger.warn("식당 초안을 접지 못했다 errand=" + draftId + " " + (err instanceof Error ? err.name : "unknown")));
+        if (made.kind === "no_seat") throw new AppError("OFFER_SOLD_OUT", "그 시간은 자리가 없다");
+        throw new AppError("VALIDATION", "전화로 확인하는 가게는 시간을 골라 예약할 수 없다", { field: "slot" });
       }
-      await this.errands.applyEvent(errand.id, { type: "declined", source: "server", payload: { pickedErrandId: made.errand.id } });
-      await this.publish(errand.userId, { type: "confirm_card", card: made.card });
-      return made.errand;
     } catch (e) {
       if (slot !== undefined) {
         // 시간대를 고른 고르기: 후보 카드는 살려 둔다 (열차와 같다). 누른 답(`info_answered`)을 되돌려 다른 시간이나 다른 가게를 고를 수 있게 한다
@@ -1327,6 +1329,14 @@ export class ErrandActionsService implements OnModuleInit {
       await this.errands.applyEvent(errand.id, { type: "failed", source: "server", code: codeOf(e) });
       throw e;
     }
+    // 초안은 이미 만들어졌다: 뒤 기록이 실패해도 후보 카드를 되살리거나 심부름을 실패로 두지 않는다 (열차와 같다)
+    if (made.kind !== "card") {
+      await this.errands.applyEvent(made.errand.id, { type: "declined", source: "server" });
+      return null;
+    }
+    await this.errands.applyEvent(errand.id, { type: "declined", source: "server", payload: { pickedErrandId: made.errand.id } });
+    await this.publish(errand.userId, { type: "confirm_card", card: made.card });
+    return made.errand;
   }
 
   /**
@@ -1392,7 +1402,7 @@ export class ErrandActionsService implements OnModuleInit {
       const cand = ctx.success ? ctx.data.trainPick.candidates.find((c) => c.id === optionId) : undefined;
       if (cand === undefined) throw new AppError("VALIDATION", "후보 문맥이 없다");
       const offer = await getOffer.call(this.connectors, userId, cand.serviceId as never, cand.offerRef);
-      const detail = trainDetail({ offer, optionId });
+      const detail = trainDetail({ offer, optionId, ...(ctx.success ? { seatCount: ctx.data.trainPick.seatCount } : {}) });
       if (detail === undefined) throw new AppError("OFFER_NOT_FOUND", "열차 정보를 읽지 못했다");
       return detail;
     }

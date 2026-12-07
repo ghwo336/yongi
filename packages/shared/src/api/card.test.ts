@@ -168,6 +168,7 @@ describe("OptionDetailSchema (DR-63 세부 시트)", () => {
     };
     expect(OptionDetailSchema.parse(JSON.parse(JSON.stringify(detail)))).toEqual(detail);
     expect(OptionDetailSchema.safeParse({ ...detail, slots: [{ id: "", label: "7:00", button: detail.slots[0]?.button }] }).success).toBe(false);
+    expect(OptionDetailSchema.safeParse({ ...detail, slots: [{ id: "가".repeat(21), label: "7:00", button: detail.slots[0]?.button }] }).success).toBe(false);
     expect(CardActionSchema.safeParse({ ...slot, slot: "" }).success).toBe(false);
     expect(CardActionSchema.safeParse({ ...slot, slot: "가".repeat(21) }).success).toBe(false);
   });

@@ -232,6 +232,25 @@ describe("취소 시트 (Cancel)", () => {
     expect(screen.queryByText("못 불러왔어요")).toBeNull();
   });
 
+  it("끊긴 채 열면 prepare를 부르지 않고, 다시 이어지면 한 번 부른다 (점이 영원히 돌지 않는다). 실패한 뒤 이어져도 자동으로 다시 하지 않는다", async () => {
+    useOnlineStore.setState({ online: false });
+    const { app } = await renderIt(<CancelSheetContainer id="e1" />, { body: {} }, { "POST /api/errands/e1/cancel/prepare": { body: { card } } });
+    await act(async () => undefined);
+    expect(app.mockApi.count("POST /api/errands/e1/cancel/prepare")).toBe(0);
+    await act(async () => useOnlineStore.setState({ online: true }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "취소하기" })).not.toBeDisabled());
+    expect(app.mockApi.count("POST /api/errands/e1/cancel/prepare")).toBe(1);
+  });
+
+  it("prepare가 실패한 뒤 끊겼다 이어져도 자동으로 다시 부르지 않는다", async () => {
+    const { app } = await renderIt(<CancelSheetContainer id="e1" />, { body: {} }, { "POST /api/errands/e1/cancel/prepare": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
+    await waitFor(() => expect(screen.getByText("못 불러왔어요")).toBeTruthy());
+    await act(async () => useOnlineStore.setState({ online: false }));
+    await act(async () => useOnlineStore.setState({ online: true }));
+    await act(async () => undefined);
+    expect(app.mockApi.count("POST /api/errands/e1/cancel/prepare")).toBe(1);
+  });
+
   it("취소 실패는 시트 그대로 busy만 풀고 다시 보내지 않는다", async () => {
     const { app } = await renderIt(<CancelSheetContainer id="e1" />, { body: {} }, {
       "POST /api/errands/e1/cancel/prepare": { body: { card } },

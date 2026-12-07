@@ -30,20 +30,24 @@ export function CancelSheetContainer({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const failedAttempt = useRef(-1);
   const sending = useRef(false);
   const { haptics } = useServices();
   const species = me.data?.user.species;
 
   useEffect(() => {
-    if (!online) return;
+    if (!online || card !== undefined || failedAttempt.current === attempt) return; // 실패한 시도는 다시 이어져도 자동으로 다시 하지 않는다
     const abort = new AbortController();
     setFailed(false);
     prepare(id, abort.signal).then(setCard, () => {
-      if (!abort.signal.aborted) setFailed(true); // 실패하면 "다시 시도" (자동으로 다시 하지 않는다)
+      if (!abort.signal.aborted) {
+        failedAttempt.current = attempt;
+        setFailed(true);
+      } // 실패하면 "다시 시도" (자동으로 다시 하지 않는다)
     });
     return () => abort.abort();
-    // 열 때 한 번 (끊김에서 이어져도 다시 부르지 않는다: 새 카드는 시트를 다시 열 때 또는 사람이 "다시 시도"를 누를 때)
-  }, [id, attempt]);
+    // 열 때 한 번, 끊긴 채 열었으면 다시 이어졌을 때 한 번 (읽기뿐인 첫 요청이다). 실패 뒤는 사람이 "다시 시도"를 누를 때만 (attempt)
+  }, [id, attempt, online]);
   const slow = useAfterDelay(card === undefined && !failed && online, LOADING_AFTER_MS);
 
   const closeRef = useRef<() => void>(() => undefined);

@@ -233,6 +233,14 @@ describe("열차 흐름: 후보 카드(TrainPick), 고르기, 좌석 등급과 �
     await expect(errandActions.optionDetail(stranger, card?.errandId ?? "", first)).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
+  it("세부 시트 버튼 값은 확인 카드와 같은 합계(한 장 값 x 장수), 등급 줄의 값은 한 장 값", async () => {
+    const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "09:00", seatCount: 2 })), done], [text("골라 주세용"), done]] }]);
+    const [card] = cardsOf(await run(llm, "예매"));
+    const detail = await errandActions.optionDetail(userId, card?.errandId ?? "", card?.options?.[0]?.id ?? "");
+    if (detail.kind !== "train") throw new Error("열차가 아니다");
+    expect(detail.choices.map((c) => [c.price, c.button.label])).toEqual([["50,000원", "일반실로 정하기 · 100,000원"], ["70,000원", "특실로 정하기 · 140,000원"]]);
+  });
+
   it("세부 시트에서 고른 등급(seatClass)으로 확인 카드가 나온다: 특실이면 특실 값, 시트를 연 뒤 고르는 때 값을 다시 읽는다", async () => {
     const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "09:00", seatCount: 2 })), done], [text("골라 주세용"), done]] }]);
     const [card] = cardsOf(await run(llm, "예매"));

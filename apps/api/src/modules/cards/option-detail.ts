@@ -66,9 +66,9 @@ export function durationText(depAtMs: number, arrAtMs: number): string {
 
 /**
  * 열차 세부. 등급은 연결이 준 순서대로, 처음 고른 등급은 가장 싼 자리 (지금까지 고르기가 정하던 값). 값 글은 한 장 값.
- * 연결은 남은 자리 수를 모르므로 안 팔면 "매진"만 쓴다.
+ * 버튼 값은 확인 카드와 같게 장수(`seatCount`)를 곱한 합계다 (장수를 모르면 값을 쓰지 않는다). 연결은 남은 자리 수를 모르므로 안 팔면 "매진"만 쓴다.
  */
-export function trainDetail(input: { offer: Offer; optionId: string }): OptionDetail | undefined {
+export function trainDetail(input: { offer: Offer; optionId: string; seatCount?: number }): OptionDetail | undefined {
   const { train, options } = input.offer;
   if (train === undefined) return undefined;
   const hm = trainHm(train.depAtMs);
@@ -83,7 +83,7 @@ export function trainDetail(input: { offer: Offer; optionId: string }): OptionDe
         ...(o.available ? {} : { note: "매진" }),
         available: o.available,
         button: {
-          label: withParticle(label, "으로/로") + " 정하기 · " + formatWon(o.priceAokrw),
+          label: withParticle(label, "으로/로") + " 정하기" + (input.seatCount === undefined ? "" : " · " + formatWon(o.priceAokrw * BigInt(input.seatCount))),
           action: { do: "pick" as const, optionId: input.optionId, text: hm + " 열차 " + withParticle(label, "으로/로") + " 해 줘", seatClass: o.id },
         },
       },

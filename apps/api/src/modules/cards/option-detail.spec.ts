@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Offer } from "@yongi/connectors";
-import { durationText, reserveDetail } from "./option-detail";
+import { durationText, reserveDetail, trainDetail } from "./option-detail";
 
 describe("durationText (TrainDetail 소요)", () => {
   it("시간과 분", () => {
@@ -47,5 +47,18 @@ describe("reserveDetail 시간대 (ReserveDetail 보드)", () => {
     const gone = reserveDetail({ ...input, offer: offer([{ id: "19:00", label: ext("19:00"), available: false, startAtMs: at(19, 0) }]) });
     if (gone.kind !== "reserve") throw new Error("식당이 아니다");
     expect(gone.rows[0]).toMatchObject({ label: "빈 시간", value: "없음" });
+  });
+});
+
+describe("trainDetail 버튼 값 (확인 카드와 같은 합계)", () => {
+  const ext = (text: string) => ({ text, source: "transport-mock" }) as never;
+  const offer = { offerRef: "t", title: ext("KTX"), available: true, fields: {}, train: { depAtMs: Date.UTC(2026, 11, 8, 0, 0), arrAtMs: Date.UTC(2026, 11, 8, 2, 40), trainType: "KTX", depStation: "서울", arrStation: "부산" }, options: [{ id: "특실", label: ext("특실"), priceAokrw: 70_000n * 10n ** 18n, available: true }] } as never as Offer;
+  it("장수를 곱한 합계, 장수를 모르면 값 없이", () => {
+    const two = trainDetail({ offer, optionId: "o", seatCount: 2 });
+    const none = trainDetail({ offer, optionId: "o" });
+    if (two?.kind !== "train" || none?.kind !== "train") throw new Error("열차가 아니다");
+    expect(two.choices[0]?.price).toBe("70,000원");
+    expect(two.choices[0]?.button.label).toBe("특실로 정하기 · 140,000원");
+    expect(none.choices[0]?.button.label).toBe("특실로 정하기");
   });
 });

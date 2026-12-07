@@ -277,6 +277,37 @@ describe("POST /errands/:id/answer 나눔 (HTTP, 실제 Postgres, 가짜 환불 
     expect(ok.data.errand.status).toBe("awaiting_confirm");
   });
 
+  it("예약 후보 pick + slot: 보류가 자리 없음이거나 전화로 확인하는 가게면 후보의 원래 시각으로 잇지 않고 거절한다 (errand.answered 없음, 후보 카드는 다시 고를 수 있다)", async () => {
+    const answered: unknown[] = [];
+    const listener = (x: unknown) => answered.push(x);
+    events.on(EVENTS.errandAnswered, listener);
+    try {
+      const { e, cand } = await optionsErrand();
+      const hold = vi.spyOn(connectors, "hold").mockRejectedValue(new AppError("OFFER_SOLD_OUT", "자리 없음"));
+      try {
+        expect((await answer(e.id, { optionId: cand.offerRef, slot: "19:00" })).status).toBe(409);
+      } finally {
+        hold.mockRestore();
+      }
+      expect((await errands.get(userId, e.id)).status).toBe("needs_info");
+      const real = connectors.getOffer.bind(connectors);
+      const call = vi.spyOn(connectors, "getOffer").mockImplementation(async (u, sid, ref) => ({ ...(await real(u, sid, ref)), confirmBy: "call" as const }));
+      try {
+        expect((await answer(e.id, { optionId: cand.offerRef, slot: "19:00" })).status).toBe(400);
+      } finally {
+        call.mockRestore();
+      }
+      expect((await errands.get(userId, e.id)).status).toBe("needs_info");
+      expect(published.filter((p) => p.type === "confirm_card")).toHaveLength(0);
+      expect(answered).toEqual([]);
+      // 같은 후보를 시간 없이 고르는 기존 길은 그대로 카드가 나온다
+      const ok = await callRoute(app, API_ROUTES.errandsAnswer, { token: "tok", params: { id: e.id }, body: { optionId: cand.offerRef, slot: "19:00" } });
+      expect(ok.data.errand.status).toBe("awaiting_confirm");
+    } finally {
+      events.off(EVENTS.errandAnswered, listener);
+    }
+  });
+
   it("slot은 식당 후보에만 있다 (다른 종류에 보내면 400)", async () => {
     const e = await errands.create({ userId, kind: "order" });
     await errands.applyEvent(e.id, { type: "planning_started", source: "server" });
