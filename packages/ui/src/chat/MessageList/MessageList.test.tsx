@@ -3,7 +3,10 @@ import { createRef } from "react";
 import { AccessibilityInfo, Text } from "react-native";
 import type { FlatList } from "react-native";
 import { MessageList } from "./MessageList";
-import { LIST_BOTTOM_PAD, LIST_TOP_PAD } from "./MessageList.styles";
+import { LIST_BOTTOM_PAD, LIST_TOP_PAD, styles as listStyles } from "./MessageList.styles";
+import { space } from "../../tokens";
+
+const SEPARATOR_HEIGHT = (listStyles.separator as { height: number }).height;
 
 type Item = { id: string; text: string };
 const items: Item[] = [
@@ -78,5 +81,11 @@ describe("MessageList", () => {
     );
     expect(announce).toHaveBeenCalledTimes(1);
     announce.mockRestore();
+  });
+
+  test("항목 사이 간격은 chatUnit 16", async () => {
+    await render(<MessageList items={["b", "a"]} keyOf={(x) => x} renderItem={(x) => <Text>{x}</Text>} />);
+    expect(SEPARATOR_HEIGHT).toBe(space.chatUnit);
+    expect(space.chatUnit).toBe(16);
   });
 });

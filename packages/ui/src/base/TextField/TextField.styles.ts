@@ -34,6 +34,8 @@ export const styles = StyleSheet.create({
   },
   /** 시안 ComponentStates 초점: 테두리 1.5 ink, 바탕 흰색 */
   inputFocus: { borderWidth: 1.5, borderColor: color.ink, backgroundColor: color.bg },
+  /** 시안 ComponentStates 비활성: 바탕, 테두리 그대로, 글 #A3A9B0 */
+  inputDisabled: { color: color.chevron },
   inputError: { borderWidth: 1.5, borderColor: color.danger },
   help: { fontSize: fontSize.small, color: color.muted },
   error: { fontSize: fontSize.small, color: color.danger },

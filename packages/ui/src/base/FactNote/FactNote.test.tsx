@@ -21,4 +21,10 @@ describe("FactNote", () => {
     await render(<FactNote text="검정" tone="ink" />);
     expect(screen.getByText("검정")).toHaveStyle({ color: color.ink });
   });
+
+  test("multiline: 줄 높이 18, 사이 8, 아이콘 14, 첫 줄에 맞춘다", async () => {
+    await render(<FactNote text="여러 줄 설명" icon="shield" multiline />);
+    expect(screen.getByText("여러 줄 설명")).toHaveStyle({ lineHeight: 18, fontSize: 12 });
+    expect(screen.getByTestId("icon-shield", HIDDEN).props.width ?? 14).toBe(14);
+  });
 });

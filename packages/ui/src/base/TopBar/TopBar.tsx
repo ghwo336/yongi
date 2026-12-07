@@ -11,15 +11,24 @@ export type TopBarProps = {
   onBack?: () => void;
   backLabel?: string;
   right?: ReactNode;
+  /** 뒤로 갈 수 없는 동안 (시안 ComponentStates): 아이콘 투명도 0.4, 눌러도 부르지 않는다. */
+  backDisabled?: boolean;
 };
 
 /** 쌓이는 화면 머리. 안전 영역(위)은 이 부품이 맡는다. onBack이 없으면 뒤로 버튼을 그리지 않고 머리 높이는 그대로. */
-export function TopBar({ title, onBack, backLabel, right }: TopBarProps) {
+export function TopBar({ title, onBack, backLabel, right, backDisabled }: TopBarProps) {
   const insets = useContext(SafeAreaInsetsContext);
   return (
     <View testID="top-bar" style={[styles.bar, { paddingTop: insets?.top ?? 0 }]}>
       {onBack ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} style={styles.back}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={backLabel}
+          accessibilityState={{ disabled: Boolean(backDisabled) }}
+          disabled={backDisabled}
+          onPress={backDisabled ? undefined : onBack}
+          style={[styles.back, backDisabled ? styles.backDisabled : null]}
+        >
           <Icon name="back" size={BACK_ICON_SIZE} />
         </Pressable>
       ) : null}

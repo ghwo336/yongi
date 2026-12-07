@@ -21,4 +21,9 @@ describe("SignWait", () => {
     const text = JSON.stringify(order);
     expect(text.indexOf("요약")).toBeLessThan(text.indexOf("pulse-dots"));
   });
+
+  test("gap으로 세로 사이를 바꾼다 (기본 24, 서명 화면 22)", async () => {
+    const { toJSON } = await render(<SignWait species="flower" title="제목" gap={22} />);
+    expect(JSON.stringify(toJSON())).toContain('"gap":22');
+  });
 });

@@ -32,4 +32,14 @@ describe("TopBar", () => {
     );
     expect(screen.getByTestId("top-bar")).toHaveStyle({ paddingTop: 47 });
   });
+
+  test("backDisabled: 아이콘 투명도 0.4, 눌러도 부르지 않는다", async () => {
+    const onBack = jest.fn();
+    await render(<TopBar title="알림" onBack={onBack} backLabel="뒤로" backDisabled />);
+    const back = screen.getByRole("button", { name: "뒤로" });
+    expect(back).toHaveStyle({ opacity: 0.4 });
+    expect(back).toBeDisabled();
+    await userEvent.press(back);
+    expect(onBack).not.toHaveBeenCalled();
+  });
 });

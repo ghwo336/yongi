@@ -79,4 +79,13 @@ describe("TextField", () => {
     await render(<TextField label="끝나는 날" value="12월 7일까지" onChangeText={() => undefined} kind="date" />);
     expect(screen.getByLabelText("끝나는 날")).toHaveStyle({ fontSize: 17, fontFamily: fontFamilyFor("600")});
   });
+
+  test("disabled: 글 #A3A9B0, 입력 못 함, 초점 모양 없음", async () => {
+    await render(<TextField label="가게" value="강남 화로" onChangeText={() => undefined} disabled />);
+    const input = screen.getByTestId("text-field-text");
+    expect(input.props.editable).toBe(false);
+    expect(input).toHaveStyle({ color: color.chevron, backgroundColor: color.surface });
+    await fireEvent(input, "focus");
+    expect(screen.getByTestId("text-field-text")).toHaveStyle({ backgroundColor: color.surface });
+  });
 });

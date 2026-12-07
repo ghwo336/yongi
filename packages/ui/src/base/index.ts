@@ -10,6 +10,7 @@ export * from "./TextButton";
 export * from "./KvRow";
 export * from "./Divider";
 export * from "./Panel";
+export * from "./NoticeRow";
 export * from "./ListGroup";
 export * from "./FactNote";
 export * from "./SectionLabel";

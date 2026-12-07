@@ -8,6 +8,7 @@ export const BACK_ICON_SIZE = 22;
 export const styles = StyleSheet.create({
   bar: { minHeight: size.touchMin, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8 },
   back: { width: size.touchMin, height: size.touchMin, alignItems: "center", justifyContent: "center" },
+  backDisabled: { opacity: 0.4 },
   title: { flexShrink: 1, flexGrow: 1, fontSize: fontSize.header, fontWeight: weight.semibold, color: color.ink },
   spacer: { flexGrow: 1 },
 });

@@ -13,6 +13,10 @@ export const TOUCH = 44;
 export const MIC_HIT_SLOP = (TOUCH - MIC) / 2;
 export const SEND_HIT_SLOP = (TOUCH - SEND) / 2;
 export const SEND_STROKE = 2;
+/** 마이크와 보내기 크로스페이드 (docs 움직임 표: 120ms) */
+export const CROSSFADE_MS = 120;
+/** 두 버튼이 겹쳐 서는 자리: 마이크 40 = 보내기 36 + 옆 2 + 2 */
+export const SLOT = MIC;
 
 export const styles = StyleSheet.create({
   bar: {
@@ -34,6 +38,8 @@ export const styles = StyleSheet.create({
   barTyping: { paddingLeft: 18 },
   spacer: { width: 8 },
   input: { flexGrow: 1, flexShrink: 1, minWidth: 0, padding: 0, fontSize: fontSize.body, color: color.ink },
+  slot: { width: SLOT, height: SLOT },
+  layer: { position: "absolute", left: 0, top: 0, width: SLOT, height: SLOT, alignItems: "center", justifyContent: "center" },
   mic: { width: MIC, height: MIC, borderRadius: MIC / 2, backgroundColor: color.ink, alignItems: "center", justifyContent: "center" },
-  send: { width: SEND, height: SEND, marginHorizontal: 2, borderRadius: SEND / 2, alignItems: "center", justifyContent: "center" },
+  send: { width: SEND, height: SEND, borderRadius: SEND / 2, alignItems: "center", justifyContent: "center" },
 });
