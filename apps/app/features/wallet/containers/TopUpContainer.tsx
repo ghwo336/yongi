@@ -1,4 +1,4 @@
-import { BlockButton, KvRow, Panel, TopBar, color, fontFamily, fontSize } from "@yongi/ui";
+import { BlockButton, KvRow, Panel, TopBar, color, fontFamily, fontFamilyFor, fontSize } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useRef } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -63,8 +63,8 @@ export function TopUpContainer() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   content: { flex: 1, paddingTop: 12, paddingHorizontal: 20, gap: 22 },
-  title: { fontFamily, fontSize: fontSize.title2, lineHeight: 32, fontWeight: "700", color: color.ink },
+  title: { fontFamily: fontFamilyFor("700"), fontSize: fontSize.title2, lineHeight: 32, fontWeight: "700", color: color.ink },
   desc: { marginTop: -12, fontFamily, fontSize: fontSize.sub, lineHeight: 21, color: color.muted },
-  amount: { paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: color.ink, fontFamily, fontSize: fontSize.display34, lineHeight: 44, fontWeight: "700", color: color.ink },
+  amount: { paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: color.ink, fontFamily: fontFamilyFor("700"), fontSize: fontSize.display34, lineHeight: 44, fontWeight: "700", color: color.ink },
   footer: { paddingTop: 12, paddingHorizontal: 20, paddingBottom: 40 },
 });

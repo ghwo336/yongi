@@ -1,5 +1,5 @@
-import { IBMPlexSansKR_400Regular } from "@expo-google-fonts/ibm-plex-sans-kr";
-import { fontFamily } from "@yongi/ui";
+import { IBMPlexSansKR_400Regular, IBMPlexSansKR_500Medium, IBMPlexSansKR_600SemiBold, IBMPlexSansKR_700Bold } from "@expo-google-fonts/ibm-plex-sans-kr";
+import { fontFamilyFor } from "@yongi/ui";
 import { useFonts } from "expo-font";
 import { Stack, useRouter } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
@@ -23,7 +23,13 @@ void SplashScreen.preventAutoHideAsync();
 export default function RootLayout() {
   const router = useRouter();
   const queryClient = useMemo(() => createQueryClient(), []);
-  const [fontsLoaded] = useFonts({ [fontFamily]: IBMPlexSansKR_400Regular });
+  // 굵기마다 다른 파일이라 굵기별 이름으로 싣는다 (packages/ui Text가 fontWeight로 이름을 고른다)
+  const [fontsLoaded] = useFonts({
+    [fontFamilyFor("400")]: IBMPlexSansKR_400Regular,
+    [fontFamilyFor("500")]: IBMPlexSansKR_500Medium,
+    [fontFamilyFor("600")]: IBMPlexSansKR_600SemiBold,
+    [fontFamilyFor("700")]: IBMPlexSansKR_700Bold,
+  });
   const authRequired = useRef<() => void>(() => undefined);
   authRequired.current = () => {
     // Q-30 (Claude 제안, 호재 님 확인 필요): 세션이 만료되면 바로 Start로 보낸다. 입력 중 글은 버린다.

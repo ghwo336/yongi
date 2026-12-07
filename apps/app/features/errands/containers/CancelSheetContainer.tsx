@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { BlockButton, FactNote, KvRow, Panel, Sheet, TextButton, YongiChip, color, fontFamily } from "@yongi/ui";
+import { BlockButton, FactNote, KvRow, Panel, Sheet, TextButton, YongiChip, color, fontFamilyFor } from "@yongi/ui";
 import type { ConfirmCard } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -94,5 +94,5 @@ export function CancelSheetContainer({ id }: { id: string }) {
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 Cancel 값 그대로).
 const styles = StyleSheet.create({
   body: { gap: 14, padding: 20 },
-  title: { fontFamily, fontSize: 22, lineHeight: 30, fontWeight: "700", color: color.ink },
+  title: { fontFamily: fontFamilyFor("700"), fontSize: 22, lineHeight: 30, fontWeight: "700", color: color.ink },
 });

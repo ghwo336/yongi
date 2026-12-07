@@ -1,4 +1,4 @@
-import { BlockButton, FactNote, PhotoStrip, RadioRow, Sheet, TextField, color, fontFamily } from "@yongi/ui";
+import { BlockButton, FactNote, PhotoStrip, RadioRow, Sheet, TextField, color, fontFamilyFor } from "@yongi/ui";
 import type { DisputeReason } from "@yongi/shared";
 import { AppError } from "@yongi/shared";
 import { useRouter } from "expo-router";
@@ -99,6 +99,6 @@ export function DisputeSheetContainer({ id }: { id: string }) {
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 DisputeSheet 값 그대로).
 const styles = StyleSheet.create({
   body: { gap: 14, padding: 20 },
-  title: { fontFamily, fontSize: 22, lineHeight: 30, fontWeight: "700", color: color.ink },
+  title: { fontFamily: fontFamilyFor("700"), fontSize: 22, lineHeight: 30, fontWeight: "700", color: color.ink },
   reasons: { gap: 8 },
 });

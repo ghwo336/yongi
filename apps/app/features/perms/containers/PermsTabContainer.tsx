@@ -36,9 +36,9 @@ export function PermsTabContainer() {
   );
 }
 
-type FrameProps = { right?: ReactNode; children: ReactNode; refreshing: boolean; onRefresh: () => void };
+type FrameProps = { right?: ReactNode; children: ReactNode; refreshing: boolean; onRefresh: () => void; empty?: boolean };
 
-function Frame({ right, children, refreshing, onRefresh }: FrameProps) {
+function Frame({ right, children, refreshing, onRefresh, empty = false }: FrameProps) {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   // 내 권한 탭을 다시 누르면 맨 위로 (perms.md "탭 다시 누름")
   useTabRepress("perms", () => scroll.current?.scrollTo({ y: 0, animated: true }));
@@ -47,7 +47,7 @@ function Frame({ right, children, refreshing, onRefresh }: FrameProps) {
       <View style={styles.header}>
         <TabTitle title={copy.title} {...(right !== undefined ? { right } : {})} />
       </View>
-      <ScrollView ref={scroll} testID="perms-scroll" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
+      <ScrollView ref={scroll} testID="perms-scroll" contentContainerStyle={empty ? styles.empty : styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         {children}
       </ScrollView>
     </>
@@ -169,7 +169,7 @@ function EmptyView({ refreshing, onRefresh }: { refreshing: boolean; onRefresh: 
   const me = useMe();
   const user = me.data?.user;
   return (
-    <Frame refreshing={refreshing} onRefresh={onRefresh}>
+    <Frame empty refreshing={refreshing} onRefresh={onRefresh}>
       {user?.yongiName && user.species ? (
         <YongiNotice species={user.species} title={fill(emptyCopy.titleTemplate, { name: user.yongiName })} desc={emptyCopy.desc} action={{ label: emptyCopy.action, onPress: () => router.navigate("/") }} />
       ) : null}
@@ -254,6 +254,8 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   /** 시안 Perms header: padding 62px 20px 0 */
   header: { paddingTop: 62, paddingHorizontal: 20 },
+  /** 시안 PermsEmpty: 남은 자리 가운데, padding 0 40px 140px */
+  empty: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 40, paddingBottom: 140 },
   content: { paddingTop: 12, paddingHorizontal: 20, paddingBottom: 110, gap: 12 },
   desc: { fontFamily, fontSize: fontSize.sub, lineHeight: 21, color: color.muted },
 });

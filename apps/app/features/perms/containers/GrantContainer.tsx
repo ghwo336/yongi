@@ -1,4 +1,4 @@
-import { BlockButton, FactNote, KvRow, ListGroup, Sheet, TextButton, YongiChip, color, fontFamily, fontSize } from "@yongi/ui";
+import { BlockButton, FactNote, KvRow, ListGroup, Sheet, TextButton, YongiChip, color, fontFamily, fontFamilyFor, fontSize } from "@yongi/ui";
 import { ServiceId } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
@@ -92,6 +92,6 @@ export function GrantContainer({ serviceId }: { serviceId: string }) {
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 Grant 값 그대로).
 const styles = StyleSheet.create({
   body: { gap: 14, padding: 20 },
-  title: { fontFamily, fontSize: fontSize.title3, lineHeight: 30, fontWeight: "700", color: color.ink },
+  title: { fontFamily: fontFamilyFor("700"), fontSize: fontSize.title3, lineHeight: 30, fontWeight: "700", color: color.ink },
   desc: { fontFamily, fontSize: fontSize.sub, lineHeight: 21, color: color.muted },
 });

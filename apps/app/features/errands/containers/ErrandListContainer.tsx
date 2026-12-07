@@ -102,11 +102,13 @@ export function ErrandListContainer() {
         <ReadState query={query} hasData={errands !== undefined}>
           {errands !== undefined && errands.length === 0 ? (
             species ? (
-              tab === "all" ? (
-                <YongiNotice species={species} title={copy.emptyTitle} desc={copy.emptyDesc} action={{ label: copy.emptyAction, onPress: () => router.navigate("/") }} />
-              ) : (
-                <YongiNotice species={species} title={copy.tabEmpty[tab]} />
-              )
+              <View style={styles.empty}>
+                {tab === "all" ? (
+                  <YongiNotice species={species} title={copy.emptyTitle} desc={copy.emptyDesc} action={{ label: copy.emptyAction, onPress: () => router.navigate("/") }} />
+                ) : (
+                  <YongiNotice species={species} title={copy.tabEmpty[tab]} />
+                )}
+              </View>
             ) : null
           ) : (
             <FlatList<Row>
@@ -141,6 +143,8 @@ const styles = StyleSheet.create({
   /** 시안 Errands header: padding 62px 20px 0 */
   header: { paddingTop: 62, paddingHorizontal: 20 },
   content: { flex: 1 },
+  /** 시안 ErrandsEmpty, ErrandsTabEmpty: 남은 자리 가운데, padding 0 40px 140px */
+  empty: { flex: 1, justifyContent: "center", paddingHorizontal: 40, paddingBottom: 140 },
   list: { paddingTop: 16, paddingHorizontal: 20, paddingBottom: 110 },
   label: { paddingBottom: 2 },
   labelGap: { paddingTop: 18 },

@@ -1,5 +1,5 @@
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 파일은 없어진다 (시안 보드 값 그대로).
-import { Icon, color, fontFamily, fontSize, radius, useYongiTheme } from "@yongi/ui";
+import { Icon, color, fontFamily, fontFamilyFor, fontSize, radius, useYongiTheme } from "@yongi/ui";
 import type { IconName } from "@yongi/shared";
 import { StyleSheet, Text, View } from "react-native";
 
@@ -50,9 +50,9 @@ const styles = StyleSheet.create({
   notice: { flexDirection: "row", gap: 10, backgroundColor: color.surface, borderRadius: radius.card, paddingVertical: 14, paddingHorizontal: 16 },
   noticeIcon: { flexShrink: 0 },
   noticeText: { flex: 1, gap: 4 },
-  noticeTitle: { fontFamily, fontSize: fontSize.sub2, lineHeight: 19, fontWeight: semibold, color: color.ink },
+  noticeTitle: { fontFamily: fontFamilyFor(semibold), fontSize: fontSize.sub2, lineHeight: 19, fontWeight: semibold, color: color.ink },
   noticeDesc: { fontFamily, fontSize: fontSize.sub2, lineHeight: 19, color: color.muted },
   address: { alignSelf: "stretch", gap: 3, alignItems: "flex-start", backgroundColor: color.surface, borderRadius: radius.fieldLg, paddingVertical: 14, paddingHorizontal: 16 },
-  addressLabel: { fontFamily, fontSize: fontSize.small, fontWeight: semibold, color: color.muted },
-  addressValue: { fontFamily, fontSize: fontSize.body, fontWeight: semibold, color: color.ink, fontVariant: ["tabular-nums"] },
+  addressLabel: { fontFamily: fontFamilyFor(semibold), fontSize: fontSize.small, fontWeight: semibold, color: color.muted },
+  addressValue: { fontFamily: fontFamilyFor(semibold), fontSize: fontSize.body, fontWeight: semibold, color: color.ink, fontVariant: ["tabular-nums"] },
 });
