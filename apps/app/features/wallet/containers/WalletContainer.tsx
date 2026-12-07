@@ -1,11 +1,12 @@
 import { BalanceCard, FactNote, SectionLabel, TopBar, TxRow, color, fontFamily, fontSize } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { common } from "../../../copy/common";
 import { wallet as copy } from "../../../copy/Wallet";
 import { useServices } from "../../../lib/services";
 import { ReadState } from "../../layout/ReadState";
+import { RefreshGlyph } from "../components/Glyphs";
 import { useWallet } from "../hooks/use-wallet";
 
 /** 복사했어요 글이 보이는 시간 (WalletEmpty 보드: 2초, 다시 누르면 2초를 새로 센다) */
@@ -35,7 +36,16 @@ export function WalletContainer() {
 
   return (
     <View style={styles.screen}>
-      <TopBar title={copy.title} backLabel={copy.back} onBack={() => router.back()} />
+      <TopBar
+        title={copy.title}
+        backLabel={copy.back}
+        onBack={() => router.back()}
+        right={
+          <Pressable accessibilityRole="button" accessibilityLabel={copy.refresh} accessibilityState={{ busy: query.isFetching }} disabled={query.isFetching} onPress={() => void query.refetch()} style={styles.refresh}>
+            <RefreshGlyph />
+          </Pressable>
+        }
+      />
       <ReadState query={query} hasData={data !== undefined}>
         {data ? (
           <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} />}>
@@ -70,6 +80,7 @@ export function WalletContainer() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   content: { paddingTop: 8, paddingHorizontal: 20, gap: 20, paddingBottom: 40 },
+  refresh: { width: 44, height: 44, marginRight: 8, alignItems: "center", justifyContent: "center" }, // 시안 Wallet: 머리 오른쪽 44 x 44, 아이콘 22
   recent: { gap: 2 }, // 시안 Wallet: 제목 아래 2
   empty: { paddingVertical: 10, fontFamily, fontSize: fontSize.sub, color: color.muted },
 });

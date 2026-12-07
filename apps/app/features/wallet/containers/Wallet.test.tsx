@@ -125,11 +125,34 @@ describe("테스트 돈 받기 (TopUp)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "50,000원 받기" })).toBeDisabled());
   });
 
-  it("미리 보기(faucet)가 없으면 받기를 그리지 않는다", async () => {
+  it("미리 보기(faucet)가 없으면 TopUpEmpty: 안내, 전체 주소, 복사 아이콘과 큰 버튼이 둘 다 주소를 복사한다", async () => {
     const { faucet: _faucet, ...mainnet } = view;
-    await renderIt(<TopUpContainer />, { body: mainnet });
-    await waitFor(() => expect(screen.getByRole("button", { name: "뒤로" })).toBeTruthy());
-    await act(async () => undefined);
+    const { app } = await renderIt(<TopUpContainer />, { body: mainnet });
+    await waitFor(() => expect(screen.getByText(ADDRESS)).toBeTruthy());
+    for (const text of ["지금은 테스트 돈을\n받을 수 없어요", "내 지갑 주소"]) expect(screen.getByText(text)).toBeTruthy();
     expect(screen.queryByText("테스트 돈 받기")).toBeNull();
+    const buttons = screen.getAllByRole("button", { name: "주소 복사" });
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) await fireEvent.press(button);
+    expect(app.clipboard.copy).toHaveBeenCalledTimes(2);
+    expect(app.clipboard.copy).toHaveBeenCalledWith(ADDRESS);
+  });
+
+  it("받기를 눌렀더니 SERVICE_UNAVAILABLE이면 TopUpEmpty로 바뀐다 (다시 보내지 않는다)", async () => {
+    const { app } = await renderIt(<TopUpContainer />, { body: view }, { "POST /api/wallet/faucet": { status: 503, body: { error: { code: "SERVICE_UNAVAILABLE", message: "x" } } } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "50,000원 받기" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "50,000원 받기" }));
+    await waitFor(() => expect(screen.getByText("내 지갑 주소")).toBeTruthy());
+    expect(app.mockApi.count("POST /api/wallet/faucet")).toBe(1);
+  });
+});
+
+describe("지갑 새로고침", () => {
+  it("머리 오른쪽 새로고침 버튼이 잔액과 최근을 다시 읽는다", async () => {
+    const { app } = await renderIt(<WalletContainer />, { body: view });
+    await waitFor(() => expect(screen.getByText("54,000원")).toBeTruthy());
+    app.mockApi.on("GET /api/wallet", { body: { ...view, balanceText: "99,000원" } });
+    await fireEvent.press(screen.getByRole("button", { name: "새로고침" }));
+    await waitFor(() => expect(screen.getByText("99,000원")).toBeTruthy());
   });
 });

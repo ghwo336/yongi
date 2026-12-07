@@ -14,15 +14,28 @@
       "bundleIdentifier": "com.hojae.yongi.dev"
     },
     "android": {
-      "package": "com.hojae.yongi.dev"
+      "package": "com.hojae.yongi.dev",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FBE6EE"
+      }
     },
     "plugins": [
       "expo-router",
       "expo-secure-store",
       "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-logo.png",
+          "backgroundColor": "#FBE6EE",
+          "imageWidth": 200
+        }
+      ],
       "expo-notifications",
       "@yongi/pouchi-native",
       "expo-web-browser"
-    ]
+    ],
+    "icon": "./assets/icon.png"
   }
 }
