@@ -69,21 +69,26 @@ export function CancelSheetContainer({ id }: { id: string }) {
   if (!species) return null;
   return (
     <Sheet onClose={close}>
-      <View style={styles.body}>
+      {/* 시안 Cancel: 칩과 제목 gap 10, 시트 안 간격 18은 Sheet가 쥔다, 버튼 둘 gap 4 */}
+      <View style={styles.head}>
         {card ? <YongiChip species={species} text={card.say} /> : null}
         {card?.title ? (
           <Text accessibilityRole="header" style={styles.title}>
             {card.title}
           </Text>
         ) : null}
-        {card ? (
-          <Panel tone="surface">
+      </View>
+      {card ? (
+        <Panel tone="surface">
+          <View style={styles.rows}>
             {card.lines.map((line, index) => (
               <KvRow key={String(index)} label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />
             ))}
-          </Panel>
-        ) : null}
-        <FactNote icon="shield" tone="muted" size={13} text={copy.note} />
+          </View>
+        </Panel>
+      ) : null}
+      <FactNote icon="shield" tone="muted" size={13} text={copy.note} />
+      <View style={styles.buttons}>
         <BlockButton kind="danger" size="sheet" label={card?.primary?.label ?? copy.primary} busy={busy} disabled={!card || !online} onPress={() => void submit()} />
         <TextButton tone="muted" label={card?.secondary?.label ?? copy.secondary} disabled={busy} onPress={close} />
       </View>
@@ -93,6 +98,8 @@ export function CancelSheetContainer({ id }: { id: string }) {
 
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 Cancel 값 그대로).
 const styles = StyleSheet.create({
-  body: { gap: 14, padding: 20 },
+  head: { gap: 10 },
+  rows: { gap: 10 },
+  buttons: { gap: 4 },
   title: { fontFamily: fontFamilyFor("700"), fontSize: 22, lineHeight: 30, color: color.ink },
 });

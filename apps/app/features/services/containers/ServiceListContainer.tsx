@@ -77,7 +77,7 @@ export function ServiceListContainer() {
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 Services 값 그대로).
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
-  content: { paddingTop: 12, paddingHorizontal: 20, paddingBottom: 40, gap: 16 },
+  content: { paddingTop: 8, paddingHorizontal: 20, paddingBottom: 40, gap: 16 },
   desc: { fontFamily, fontSize: fontSize.sub, lineHeight: 21, color: color.muted },
   group: { gap: 8 },
 });

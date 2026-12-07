@@ -65,22 +65,30 @@ export function GrantContainer({ serviceId }: { serviceId: string }) {
   return (
     <Sheet onClose={close}>
       <View accessibilityLabel={copy.sheetLabel} style={styles.body}>
-        <YongiChip species={user.species} text={fill(copy.chipTemplate, { subject: user.yongiNameForms.subject })} />
-        <ReadState query={query} hasData={perm !== undefined}>
+        <View style={styles.head}>
+          <YongiChip species={user.species} text={fill(copy.chipTemplate, { subject: user.yongiNameForms.subject })} />
           {perm ? (
             <>
               <Text accessibilityRole="header" style={styles.title}>
                 {fill(copy.titleTemplate, { service: perm.name })}
               </Text>
               <Text style={styles.desc}>{copy.desc}</Text>
+            </>
+          ) : null}
+        </View>
+        <ReadState query={query} hasData={perm !== undefined}>
+          {perm ? (
+            <>
               <ListGroup>
                 <KvRow size="lg" label={copy.perTxLabel} value={perm.text.perTx} />
                 <KvRow size="lg" label={copy.limitLabel} value={perm.text.limit} />
                 <KvRow size="lg" label={copy.untilLabel} value={perm.text.until} />
               </ListGroup>
               <FactNote icon="shield" tone="muted" size={13} text={copy.note} />
-              <BlockButton size="sheet" label={copy.approve} busy={busy} disabled={!online} onPress={() => void approve()} />
-              <TextButton tone="muted" label={copy.later} disabled={busy} onPress={close} />
+              <View style={styles.buttons}>
+                <BlockButton size="sheet" label={copy.approve} busy={busy} disabled={!online} onPress={() => void approve()} />
+                <TextButton tone="muted" label={copy.later} disabled={busy} onPress={close} />
+              </View>
             </>
           ) : null}
         </ReadState>
@@ -91,7 +99,12 @@ export function GrantContainer({ serviceId }: { serviceId: string }) {
 
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 Grant 값 그대로).
 const styles = StyleSheet.create({
-  body: { gap: 14, padding: 20 },
+  /** 시안 Grant: 시트 안(옆 20, 간격 18)은 Sheet가 정한다. 여기서 또 띄우지 않는다 (예전엔 옆이 40이 됐다) */
+  body: { gap: 18 },
+  /** 시안 Grant: 칩, 제목, 설명 묶음 gap 10 */
+  head: { gap: 10 },
+  /** 시안 Grant: 승인과 다음에 gap 4 */
+  buttons: { gap: 4 },
   title: { fontFamily: fontFamilyFor("700"), fontSize: fontSize.title3, lineHeight: 30, color: color.ink },
   desc: { fontFamily, fontSize: fontSize.sub, lineHeight: 21, color: color.muted },
 });

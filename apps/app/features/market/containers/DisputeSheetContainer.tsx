@@ -98,7 +98,8 @@ export function DisputeSheetContainer({ id }: { id: string }) {
 
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 DisputeSheet 값 그대로).
 const styles = StyleSheet.create({
-  body: { gap: 14, padding: 20 },
+  // 시안 DisputeSheet: 안 간격 14 (옆 20, 위 10, 아래 34는 Sheet 부품이 준다)
+  body: { gap: 14 },
   title: { fontFamily: fontFamilyFor("700"), fontSize: 22, lineHeight: 30, color: color.ink },
   reasons: { gap: 8 },
 });

@@ -3,7 +3,7 @@ import { AppError } from "@yongi/shared";
 import type { Species } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { common } from "../../../copy/common";
 import { pick } from "../../../copy/Pick";
 import { KeyboardAvoider } from "../../../lib/keyboard";
@@ -67,6 +67,7 @@ export function PickContainer() {
           head={<TopBar backLabel={common.back} onBack={canGoBack ? () => router.back() : undefined} />}
           bottom={<BlockButton size="md" label={pick.cta} busy={saving} disabled={!online || nameDraft.trim() === ""} onPress={() => void save()} />}
         >
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
           <View style={styles.intro}>
             <ScreenTitle text={pick.title.join("\n")} />
             <ScreenDesc text={pick.desc} lineHeight={22} />
@@ -88,6 +89,7 @@ export function PickContainer() {
             }}
             error={nameError}
           />
+          </ScrollView>
         </OnboardingFrame>
       </KeyboardAvoider>
     </YongiThemeProvider>
@@ -96,6 +98,8 @@ export function PickContainer() {
 
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
+  // 시안 Pick: 내용 칸 gap 22. 작은 화면과 키보드에서 잘리지 않게 스크롤 (값은 그대로)
+  scroll: { gap: 22, paddingBottom: 12 },
   intro: { gap: 8 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   cell: { flexGrow: 1, flexBasis: "45%" },

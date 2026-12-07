@@ -105,7 +105,9 @@ export function MyMarketContainer() {
   return (
     <View style={styles.screen}>
       <TopBar title={copy.title} backLabel={copy.back} onBack={() => router.back()} />
-      <SegmentTabs items={[...copy.tabs]} active={tab} onChange={(key) => setTab(key as TabKey)} />
+      <View style={styles.tabs}>
+        <SegmentTabs items={[...copy.tabs]} active={tab} onChange={(key) => setTab(key as TabKey)} />
+      </View>
       <ReadState query={query} hasData={data !== undefined && rep !== undefined}>
         {body()}
       </ReadState>
@@ -116,5 +118,7 @@ export function MyMarketContainer() {
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 MyMarket 값 그대로).
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
-  content: { paddingTop: 12, paddingHorizontal: 20, paddingBottom: 40, gap: 16 },
+  // 시안 MyMarket: 탭 줄 padding 8px 20px 0, 탭 아래 간격과 블록 사이 gap 18
+  tabs: { paddingTop: 8, paddingHorizontal: 20 },
+  content: { paddingTop: 18, paddingHorizontal: 20, paddingBottom: 40, gap: 18 },
 });

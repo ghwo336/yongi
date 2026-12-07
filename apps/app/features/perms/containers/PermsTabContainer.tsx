@@ -256,6 +256,8 @@ const styles = StyleSheet.create({
   header: { paddingTop: 62, paddingHorizontal: 20 },
   /** 시안 PermsEmpty: 남은 자리 가운데, padding 0 40px 140px */
   empty: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 40, paddingBottom: 140 },
-  content: { paddingTop: 12, paddingHorizontal: 20, paddingBottom: 110, gap: 12 },
-  desc: { fontFamily, fontSize: fontSize.sub, lineHeight: 21, color: color.muted },
+  /** 시안 Perms 내용: padding 18px 20px 110px, gap 10px */
+  content: { paddingTop: 18, paddingHorizontal: 20, paddingBottom: 110, gap: 10 },
+  /** 시안 Perms 설명: margin 6px 20px 0 (내용 위 18 안에서 머리 아래 6만 띄운다) */
+  desc: { fontFamily, fontSize: fontSize.sub, color: color.muted, marginTop: -12 },
 });

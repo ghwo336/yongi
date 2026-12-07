@@ -55,9 +55,11 @@ export function DeleteAccountContainer() {
           <StackedRow label={copy.keptLabel} value={copy.keptValue} />
         </ListGroup>
         <Text style={styles.wallet}>{copy.wallet}</Text>
+      </ScrollView>
+      <View style={styles.footer}>
         <BlockButton kind="danger" size="md" label={copy.confirm} busy={busy} disabled={!online} onPress={() => void run()} />
         <TextButton tone="muted" label={copy.keep} disabled={busy} onPress={close} />
-      </ScrollView>
+      </View>
     </View>
   );
 }
@@ -65,6 +67,9 @@ export function DeleteAccountContainer() {
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 DeleteAccount 값 그대로).
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
-  content: { paddingTop: 16, paddingHorizontal: 20, paddingBottom: 40, gap: 16 },
-  wallet: { fontFamily, fontSize: fontSize.body, color: color.ink },
+  content: { flexGrow: 1, paddingTop: 8, paddingHorizontal: 20, gap: 14 },
+  // 시안 DeleteAccount: 글 padding 0 4px, 15/22
+  wallet: { paddingHorizontal: 4, fontFamily, fontSize: fontSize.body, lineHeight: 22, color: color.ink },
+  // 시안 DeleteAccount: padding 12px 20px 40px, gap 4 (화면 아래에 붙는다)
+  footer: { paddingTop: 12, paddingHorizontal: 20, paddingBottom: 40, gap: 4 },
 });

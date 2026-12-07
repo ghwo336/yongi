@@ -1,4 +1,4 @@
-import { FactNote, ListGroup, Panel, PillButton, SwitchRow, TopBar, color, fontFamily, fontSize } from "@yongi/ui";
+import { FactNote, ListGroup, PillButton, SwitchRow, TopBar, color, fontFamily, fontSize } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { AppState, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -78,12 +78,10 @@ export function AlertsContainer() {
         {settings ? (
           <ScrollView contentContainerStyle={styles.content}>
             {off ? (
-              <Panel tone="surface">
+              <View style={styles.offBanner}>
                 <Text style={styles.offText}>{alertsOff.text}</Text>
-                <View style={styles.offAction}>
-                  <PillButton kind="secondary" size="sm" label={alertsOff.openSettings} onPress={() => void openSettings()} />
-                </View>
-              </Panel>
+                <PillButton kind="secondary" size="sm" label={alertsOff.openSettings} onPress={() => void openSettings()} />
+              </View>
             ) : null}
             <ListGroup>
               {KEYS.map((key) => (
@@ -111,7 +109,8 @@ export function AlertsContainer() {
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 Alerts, AlertsOff 값 그대로).
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
-  content: { paddingTop: 16, paddingHorizontal: 20, paddingBottom: 40, gap: 14 },
-  offText: { fontFamily, fontSize: fontSize.body, color: color.ink },
-  offAction: { alignItems: "flex-start", paddingTop: 10 },
+  content: { paddingTop: 8, paddingHorizontal: 20, paddingBottom: 40, gap: 12 },
+  // 시안 AlertsOff: padding 12px 12px 12px 16px, 가로 줄, 가운데 맞춤, gap 12, radius 20, 글 15/22
+  offBanner: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, paddingRight: 12, paddingLeft: 16, borderRadius: 20, backgroundColor: color.surface },
+  offText: { flex: 1, fontFamily, fontSize: fontSize.body, lineHeight: 22, color: color.ink },
 });

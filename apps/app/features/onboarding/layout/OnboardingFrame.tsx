@@ -1,6 +1,8 @@
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 폴더는 없어진다.
 import { StyleSheet, View } from "react-native";
+import { useContext } from "react";
 import type { ReactNode } from "react";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { color } from "@yongi/ui";
 
 /**
@@ -30,6 +32,9 @@ const BOTTOM_PAD = 40;
 const TOP_CONTENT_PAD = 20;
 
 export function OnboardingFrame({ head, centered, gap, bottom, bottomGap = 4, topPad, side, bottomPadTop, children }: OnboardingFrameProps) {
+  // 시안 Start 등: 아래 줄 아래 40. 기기 아래 안전 영역(제스처 줄, 안드로이드 내비게이션 바)이 40보다 크면 그만큼 비운다.
+  const insets = useContext(SafeAreaInsetsContext);
+  const bottomPad = Math.max(BOTTOM_PAD, insets?.bottom ?? 0);
   return (
     <View style={styles.root}>
       {head ?? null}
@@ -44,7 +49,7 @@ export function OnboardingFrame({ head, centered, gap, bottom, bottomGap = 4, to
       >
         {children}
       </View>
-      {bottom ? <View style={[styles.bottom, { gap: bottomGap }, bottomPadTop === undefined ? null : { paddingTop: bottomPadTop }]}>{bottom}</View> : null}
+      {bottom ? <View style={[styles.bottom, { gap: bottomGap, paddingBottom: bottomPad }, bottomPadTop === undefined ? null : { paddingTop: bottomPadTop }]}>{bottom}</View> : null}
     </View>
   );
 }
@@ -55,5 +60,5 @@ const styles = StyleSheet.create({
   content: { flex: 1 },
   centered: { justifyContent: "center", alignItems: "center", paddingHorizontal: SIDE_CENTERED },
   top: { paddingTop: TOP_CONTENT_PAD, paddingHorizontal: SIDE_TOP },
-  bottom: { paddingHorizontal: BOTTOM_SIDE, paddingBottom: BOTTOM_PAD },
+  bottom: { paddingHorizontal: BOTTOM_SIDE },
 });

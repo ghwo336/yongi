@@ -71,6 +71,7 @@ export function ServiceDisconnectSheetContainer({ id }: { id: string }) {
 
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
-  body: { gap: 14, padding: 20 },
+  // 옆 20, 위 10, 아래 34는 Sheet 부품이 준다 (시안 ServiceDisconnect padding 10px 20px 34px). 따로 주면 옆이 40이 된다
+  body: { gap: 14 },
   title: { fontFamily: fontFamilyFor("700"), fontSize: 22, lineHeight: 30, color: color.ink },
 });
