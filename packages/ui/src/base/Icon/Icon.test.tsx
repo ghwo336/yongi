@@ -5,7 +5,7 @@ import { Icon } from "./Icon";
 
 describe("Icon", () => {
   test("이름마다 그림이 있다", () => {
-    expect(Object.keys(ICON_PATHS)).toHaveLength(37);
+    expect(Object.keys(ICON_PATHS)).toHaveLength(51);
   });
 
   test("접근성에서 숨긴다 (장식)", async () => {
