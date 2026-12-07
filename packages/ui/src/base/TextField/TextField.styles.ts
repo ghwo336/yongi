@@ -1,6 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, elevation, fontSize, radius, shadow, size } from "../../tokens";
-import { s6, s12, s14, s16 } from "../../scale";
+import { s6, s8, s12, s14, s16 } from "../../scale";
 import { weight } from "../../typography";
 
 /**
@@ -33,6 +33,22 @@ export const styles = StyleSheet.create({
     fontSize: fontSize.sub,
     textAlignVertical: "top",
   },
+  /**
+   * 시안 NoteEdit (grow): 칸이 남은 높이를 채운다. 라벨 13 muted(굵기 없음), 사이 8, 칸 모서리 16, 안쪽 14 / 16, 글 15 / 24, 도움말 13.
+   * 초점 모양(테두리 1.5 ink, 그림자)은 inputFocus 그대로. 초점 아닌 때 모양은 보드에 없어 여러 줄 기본을 따른다.
+   */
+  fieldGrow: { flexGrow: 1, flexShrink: 1, gap: s8 },
+  multilineGrow: {
+    flexGrow: 1,
+    flexShrink: 1,
+    paddingVertical: s14,
+    paddingHorizontal: s16,
+    borderRadius: radius.fieldLg,
+    fontSize: fontSize.body,
+    lineHeight: 24,
+  },
+  labelGrow: { fontWeight: weight.regular },
+  helpGrow: { fontSize: fontSize.sub2 },
   /** 시안 ComponentStates 초점: 테두리 1.5 ink, 바탕 흰색 */
   inputFocus: {
     borderWidth: 1.5,

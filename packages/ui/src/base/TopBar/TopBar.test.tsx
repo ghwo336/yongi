@@ -42,4 +42,39 @@ describe("TopBar", () => {
     await userEvent.press(back);
     expect(onBack).not.toHaveBeenCalled();
   });
+
+  test("글자 버튼 둘: 최소 폭 60, 높이 44, 누르면 콜백, 제목은 가운데", async () => {
+    const onLeft = jest.fn();
+    const onRight = jest.fn();
+    await render(
+      <TopBar title="고치기" leftAction={{ label: "그만", onPress: onLeft }} rightAction={{ label: "저장", onPress: onRight }} />,
+    );
+    const left = screen.getByRole("button", { name: "그만" });
+    const right = screen.getByRole("button", { name: "저장" });
+    expect(left).toHaveStyle({ minWidth: 60, height: 44 });
+    expect(right).toHaveStyle({ minWidth: 60, height: 44 });
+    expect(screen.getByRole("header")).toHaveStyle({ textAlign: "center" });
+    await userEvent.press(left);
+    await userEvent.press(right);
+    expect(onLeft).toHaveBeenCalledTimes(1);
+    expect(onRight).toHaveBeenCalledTimes(1);
+  });
+
+  test("leftAction이 있으면 뒤로 아이콘 대신 글자 버튼", async () => {
+    await render(<TopBar onBack={() => undefined} backLabel="뒤로" leftAction={{ label: "그만", onPress: () => undefined }} />);
+    expect(screen.queryByRole("button", { name: "뒤로" })).toBeNull();
+    expect(screen.getByRole("button", { name: "그만" })).toBeTruthy();
+  });
+
+  test("rightAction busy, disabled: 글 모양이 달라지고 눌러도 부르지 않는다", async () => {
+    const onPress = jest.fn();
+    const { rerender } = await render(<TopBar rightAction={{ label: "저장", onPress, busy: true }} />);
+    expect(screen.getByRole("button", { name: "저장" })).toBeDisabled();
+    expect(screen.getByText("저장")).toHaveStyle({ opacity: 0.7 });
+    await userEvent.press(screen.getByRole("button", { name: "저장" }));
+    await rerender(<TopBar rightAction={{ label: "저장", onPress, disabled: true }} />);
+    expect(screen.getByRole("button", { name: "저장" })).toBeDisabled();
+    await userEvent.press(screen.getByRole("button", { name: "저장" }));
+    expect(onPress).not.toHaveBeenCalled();
+  });
 });

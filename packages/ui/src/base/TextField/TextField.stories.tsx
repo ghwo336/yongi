@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-native";
+import { View } from "react-native";
 import { TextField } from "./TextField";
 
 const meta = {
@@ -21,4 +22,19 @@ export const WithError: Story = {
 export const WithHelp: Story = { args: { label: "합쳐서 쓸 돈", value: "150,000원", help: "지금까지 20,000원 씀" } };
 export const Multiline: Story = {
   args: { label: "자세히 적어 주세요", value: "", multiline: true, placeholder: "자세히 적어 주세요 (안 적어도 돼요)" },
+};
+/** 여러 줄 늘림 (NoteEdit): 남은 높이를 채운다. 라벨 위, 도움말 아래 */
+export const MultilineGrow: Story = {
+  args: {
+    label: "사람 › 가족 › 엄마",
+    value: "- 생신: 3월 2일\n- 좋아하는 것: 꽃, 특히 프리지어\n- 사는 곳: [[장소/엄마 집]]",
+    multiline: true,
+    grow: true,
+    help: "여기 적힌 대로 꽃용이가 기억해요.",
+  },
+  render: (args) => (
+    <View style={{ height: 420, padding: 20 }}>
+      <TextField {...args} />
+    </View>
+  ),
 };

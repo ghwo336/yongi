@@ -19,16 +19,18 @@ export type TextFieldProps = {
   keyboard?: "tel" | "number";
   /** 바꿀 수 없는 칸 (시안 ComponentStates): 글 #A3A9B0, 바탕과 테두리는 그대로. 입력과 초점이 없다. */
   disabled?: boolean;
+  /** 여러 줄 칸이 남은 높이를 채운다 (NoteEdit, 키보드 위까지). multiline과 함께 쓴다. 부모가 높이를 가진 열이어야 한다. */
+  grow?: boolean;
 };
 
 /**
  * 라벨 있는 입력칸. 여러 줄은 라벨 없이 placeholder만 그리고 접근성 라벨은 label.
  * 초점은 테두리 1.5 ink + 흰 바탕 (시안 ComponentStates). kind="date"의 글자는 17 / 600 (PermEdit, InputError 보드)이고, 고르는 모양은 보드에 없다 (디자인 요청 대상).
  */
-export function TextField({ label, value, onChangeText, help, error, invalid, kind = "text", multiline, placeholder, keyboard, disabled }: TextFieldProps) {
+export function TextField({ label, value, onChangeText, help, error, invalid, kind = "text", multiline, placeholder, keyboard, disabled, grow }: TextFieldProps) {
   const [focused, setFocused] = useState(false);
   return (
-    <FieldShell label={label} hideLabel={multiline} help={help} error={error}>
+    <FieldShell label={label} hideLabel={multiline && !grow} help={help} error={error} grow={grow}>
       <TextInput
         testID={`text-field-${kind}`}
         accessibilityLabel={label}
@@ -46,6 +48,7 @@ export function TextField({ label, value, onChangeText, help, error, invalid, ki
           styles.input,
           kind === "date" ? styles.amount : null,
           multiline ? styles.multiline : null,
+          multiline && grow ? styles.multilineGrow : null,
           disabled ? styles.inputDisabled : null,
           focused && !disabled ? styles.inputFocus : null,
           error || invalid ? styles.inputError : null,
