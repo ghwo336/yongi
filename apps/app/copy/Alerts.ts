@@ -8,6 +8,8 @@ export const alerts = {
     failed: { title: "못 갔을 때", desc: "이유와 할 수 있는 것" },
     subscriptionReminder: { title: "정기 결제 하루 전", desc: "커피 구독 같은 것" },
   },
+  /** DR-45: 목록 위 한 줄. {subject} = user.yongiNameForms.subject ("꽃용이가", 이/가는 이름 받침에 맞다) */
+  introTemplate: "{subject} 보내는 알림",
   /** {subject} = user.yongiNameForms.subject ("꽃용이가") */
   noteTemplate: "한도를 넘어서 물어볼 때는 알림을 끌 수 없어요. {subject} 답을 기다려야 하거든용.",
 } as const;

@@ -198,8 +198,8 @@ export const ServiceViewSchema = z.object({
   connectable: z.boolean(),
   connected: z.boolean(),
   connectionId: z.string().optional(),
-  /** 끊기 시트 글은 서버가. */
-  disconnect: z.object({ title: z.string(), lines: z.array(FactLineSchema) }).optional(),
+  /** 끊기 시트 글은 서버가. `say` = 용이 한마디 (DR-45, 없으면 앱이 보드 글). */
+  disconnect: z.object({ title: z.string(), lines: z.array(FactLineSchema), say: z.string().optional() }).optional(),
 });
 export type ServiceView = z.infer<typeof ServiceViewSchema>;
 

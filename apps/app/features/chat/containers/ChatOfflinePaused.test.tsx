@@ -95,6 +95,37 @@ describe("끊김 멈춤 카드 (Offline, OfflinePaid)", () => {
     expect(screen.getByText("전화하는 중")).toBeTruthy();
     expect(screen.getByRole("button", { name: "그만 기다릴래" })).toBeDisabled();
     expect(screen.queryByText("잠깐 멈췄어요")).toBeNull();
+    // DR-50: "멈춤" 꼬리표와 끊김 줄, 통화 카드는 시간을 세지 않는다
+    expect(screen.getByText("멈춤")).toBeTruthy();
+    expect(screen.getByTestId("offline-line")).toBeTruthy(); // 위 Banner와 같은 글이라 줄 자체를 본다
+    expect(screen.queryByTestId("live-card-time")).toBeNull();
+  });
+
+  it("중고 거래 진행 카드(건넸어 버튼)도 그대로 두고 버튼만 비활성, 멈춤 꼬리표와 마루 체인 줄 (DR-51)", async () => {
+    const marketLive: ChatHistoryItem["event"] = {
+      type: "live_card",
+      live: {
+        errandId: "a1",
+        state: "waiting",
+        icon: "order",
+        title: "자전거 거래",
+        sub: "상대 용이와 건네는 중",
+        market: { dealId: "d1", peerName: "별용이", statusLabel: "건네는 중" },
+        actions: [{ label: "건넸어", action: { do: "market", op: "handed", dealId: "d1" } }, { label: "못 만났어", action: { do: "market", op: "not_received", dealId: "d1" } }],
+      },
+    };
+    await renderOffline([mine, item("e1", marketLive)]);
+    expect(screen.getByText("자전거 거래")).toBeTruthy();
+    expect(screen.getByText("멈춤")).toBeTruthy();
+    expect(screen.queryByText("건네는 중")).toBeNull();
+    expect(screen.getByText("값은 마루 체인에 안전하게 묶여 있어요")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "건넸어" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "못 만났어" })).toBeDisabled();
+    expect(screen.queryByText("잠깐 멈췄어요")).toBeNull();
+    // 이어지면 서버가 준 카드로 돌아온다
+    await act(async () => useOnlineStore.setState({ online: true }));
+    await waitFor(() => expect(screen.queryByText("멈춤")).toBeNull());
+    expect(screen.getByRole("button", { name: "건넸어" })).not.toBeDisabled();
   });
 
   it("A가 돈 나가는 중(진행 카드)인데 B의 새 확인 카드가 마지막이면 B도 서명 이후 글", async () => {

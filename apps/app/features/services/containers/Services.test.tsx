@@ -17,7 +17,7 @@ beforeEach(() => {
 const row = (id: string, name: string, group: string, patch: Record<string, unknown> = {}) => ({ id, name, desc: name + " 설명", icon: "reserve", group: "schedule", groupLabel: group, connectable: false, connected: true, ...patch });
 const list = {
   services: [
-    row("google-calendar", "구글 캘린더", "일정과 메일", { connectionId: "c1", disconnect: { title: "구글 캘린더 연결을 끊을까요?", lines: [{ label: "지우는 것", value: "받아 둔 연결 정보" }, { label: "멈추는 것", value: "일정 보고 미리 챙기기" }, { label: "그대로인 것", value: "지난 심부름 기록" }] } }),
+    row("google-calendar", "구글 캘린더", "일정과 메일", { connectionId: "c1", disconnect: { title: "구글 캘린더 연결을 끊을까요?", say: "구글 캘린더 연결을 끊었어용. 언제든 다시 켤 수 있어용.", lines: [{ label: "지우는 것", value: "받아 둔 연결 정보" }, { label: "멈추는 것", value: "일정 보고 미리 챙기기" }, { label: "그대로인 것", value: "지난 심부름 기록" }] } }),
     row("gmail", "Gmail", "일정과 메일", { connectable: true, connected: false }),
     row("ktx", "KTX", "교통", { icon: "train" }),
   ],
@@ -102,7 +102,7 @@ describe("서비스 연결 끊기 시트 (ServiceDisconnect)", () => {
   it("보드 글: 용이 한마디, 제목, 세 줄, 두 버튼", async () => {
     await renderIt(<ServiceDisconnectSheetContainer id="google-calendar" />);
     await waitFor(() => expect(screen.getByText("구글 캘린더 연결을 끊을까요?")).toBeTruthy());
-    for (const text of ["끊으면 일정을 못 봐용", "지우는 것", "받아 둔 연결 정보", "멈추는 것", "일정 보고 미리 챙기기", "그대로인 것", "지난 심부름 기록"]) expect(screen.getByText(text)).toBeTruthy();
+    for (const text of ["구글 캘린더 연결을 끊었어용. 언제든 다시 켤 수 있어용.", "지우는 것", "받아 둔 연결 정보", "멈추는 것", "일정 보고 미리 챙기기", "그대로인 것", "지난 심부름 기록"]) expect(screen.getByText(text)).toBeTruthy();
     expect(screen.getByRole("button", { name: "연결 끊기" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "그대로 둘래" })).toBeTruthy();
   });

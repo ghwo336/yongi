@@ -24,9 +24,16 @@ export const SERVICE_CATALOG: readonly CatalogEntry[] = [
   { id: "call", name: "전화 걸기", desc: "AI라고 먼저 밝히고, 용이 번호로 걸어요", icon: "phone", group: "call", groupLabel: "전화" },
 ];
 
+/** 서비스 끊기 화면의 용이 말 (DR-45). */
+export function disconnectSay(serviceName: string): string {
+  return serviceName + " 연결을 끊었어용. 언제든 다시 켤 수 있어용.";
+}
+
 /** 끊기 시트 글 (ServiceDisconnect 보드: 지우는 것, 멈추는 것, 그대로인 것). 서비스마다 멈추는 일이 달라 서버가 쓴다. */
 export const GOOGLE_DISCONNECT = {
   title: "구글 캘린더 연결을 끊을까요?",
+  /** 용이 한마디 (DR-45): "{서비스} 연결을 끊었어용. 언제든 다시 켤 수 있어용." */
+  say: disconnectSay("구글 캘린더"),
   lines: [
     { label: "지우는 것", value: "받아 둔 연결 정보" },
     { label: "멈추는 것", value: "일정 보고 미리 챙기기" },

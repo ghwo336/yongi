@@ -76,6 +76,7 @@ describe("계정 지우기 (DeleteAccount)", () => {
     await waitFor(() => expect(app.mockApi.count("POST /api/me/delete/prepare")).toBe(1));
     await waitFor(() => expect(screen.getByRole("button", { name: "계정 지우기" })).not.toBeDisabled());
     expect(mockRouter.push).not.toHaveBeenCalled();
+    expect(screen.getByText("아직 끝나지 않은 심부름이 있어요. 끝난 뒤에 지울 수 있어요.")).toBeTruthy();
   });
 
   it("그만둘래와 쓸기는 한 번씩 닫는다. 끊김이면 지우기는 비활성", async () => {

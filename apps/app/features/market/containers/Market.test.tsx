@@ -141,7 +141,7 @@ describe("내 중고 거래 (MyMarket)", () => {
     await waitFor(() => expect(screen.getByText("게임기")).toBeTruthy());
     expect(screen.getAllByText("보여 줄 가격 95,000원").length).toBe(2);
     expect(screen.getByText("이야기 중")).toBeTruthy();
-    expect(screen.getByText("올려 둠")).toBeTruthy();
+    expect(screen.getByText("올림")).toBeTruthy();
     expect(screen.queryByText("내린 물건")).toBeNull();
     for (const text of ["내 평판", "거래", "12번", "별점", "4.9", "약속 안 지킴", "0번", "본인 인증됨", "최저가와 최고가는 나만 봐요"]) expect(screen.getByText(text)).toBeTruthy();
   });
@@ -158,6 +158,9 @@ describe("내 중고 거래 (MyMarket)", () => {
     // 어느 쪽 행이든 내 쪽 심부름(deal.errandId)으로 연다. 사는 쪽은 매물 심부름(판매자 것)이 아니다. 가격은 원 글
     expect(screen.getByText("보여 줄 가격 85,000원")).toBeTruthy();
     expect(screen.getByText("보여 줄 가격 70,000원")).toBeTruthy();
+    // DR-44 상태 글: 구매자 쪽은 샀어요, 판매자 쪽은 팔렸어요
+    expect(screen.getByText("샀어요")).toBeTruthy();
+    expect(screen.getByText("팔렸어요")).toBeTruthy();
     mockRouter.push.mockClear();
     await fireEvent.press(screen.getByRole("button", { name: /^에어팟 프로 2세대, 보여 줄 가격 85,000원/ }));
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/errands/[id]", params: { id: "eb1" } });

@@ -111,3 +111,12 @@ describe("LiveCard", () => {
     expect(screen.getByText("안쪽 줄")).toBeTruthy();
   });
 });
+
+describe("LiveCard 꼬리표 (DR-50/51)", () => {
+  test("tag가 있으면 점과 시간 대신 꼬리표만 보이고 읽는 글에 들어간다", async () => {
+    await render(<LiveCard icon="order" title="자전거 거래" sub="상대 용이와 건네는 중" state="waiting" startedAtMs={Date.now() - 5000} tag="멈춤" />);
+    expect(screen.getByText("멈춤")).toBeTruthy();
+    expect(screen.queryByTestId("live-card-time")).toBeNull();
+    expect(screen.getByLabelText("자전거 거래, 상대 용이와 건네는 중, 멈춤")).toBeTruthy();
+  });
+});

@@ -7,6 +7,7 @@ import { Icon } from "../../base/Icon";
 import { PulseDots } from "../../base/PulseDots";
 import { useYongiTheme } from "../../base/theme";
 import { formatElapsed } from "./LiveCard.elapsed";
+import { LiveCardTag } from "./LiveCard.tag";
 import { BOX, BOX_RADIUS, DONE_ICON, DONE_ICON_STROKE, ICON_IN_BOX, STATUS_GAP, TIME_GAP, styles } from "./LiveCard.styles";
 
 export type LiveCardProps = {
@@ -17,6 +18,8 @@ export type LiveCardProps = {
   startedAtMs?: number;
   doneLabel?: string;
   statusLabel?: string;
+  /** 끊겨서 멈춘 카드의 오른쪽 꼬리표 ("멈춤", DR-50/51). 있으면 점과 시간 대신 이것만 보인다. */
+  tag?: string;
   compact?: boolean;
   inlineNote?: ReactNode;
   children?: ReactNode;
@@ -48,6 +51,7 @@ export function LiveCard({
   startedAtMs,
   doneLabel,
   statusLabel,
+  tag,
   compact,
   inlineNote,
   children,
@@ -56,12 +60,14 @@ export function LiveCard({
   const theme = useYongiTheme();
   const key = compact ? "compact" : "normal";
   const counting = state === "paying" || state === "calling" || state === "waiting";
-  const elapsed = useElapsed(startedAtMs, counting && !statusLabel);
+  const elapsed = useElapsed(startedAtMs, counting && !statusLabel && !tag);
   const accentText = { color: theme.accent };
   const still = Boolean(compact);
 
   let right: ReactNode = null;
-  if (state === "done") {
+  if (tag) {
+    right = <LiveCardTag label={tag} />;
+  } else if (state === "done") {
     right = doneLabel ? (
       <View style={[styles.right, { gap: 4 }]}>
         <Icon name="check" size={DONE_ICON} color="muted" strokeWidth={DONE_ICON_STROKE} />
@@ -108,7 +114,7 @@ export function LiveCard({
     </>
   );
   // 시간은 읽지 않는다. 끝(걸린 시간)과 진행 중 글은 읽는다.
-  const label = [title, sub, state === "done" ? doneLabel : statusLabel].filter(Boolean).join(", ");
+  const label = [title, sub, state === "done" ? doneLabel : (tag ?? statusLabel)].filter(Boolean).join(", ");
   const shell = [styles.shell, state === "done" ? styles.shellDone : null];
   return (
     <View testID="live-card" style={shell}>

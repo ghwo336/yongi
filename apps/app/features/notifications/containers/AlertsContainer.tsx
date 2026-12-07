@@ -1,7 +1,7 @@
-import { FactNote, ListGroup, NoticeRow, SwitchRow, TopBar, color } from "@yongi/ui";
+import { FactNote, ListGroup, NoticeRow, SwitchRow, TopBar, color, fontFamily, fontSize } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { AppState, ScrollView, StyleSheet, View } from "react-native";
+import { AppState, ScrollView, StyleSheet, Text, View } from "react-native";
 import { alerts as copy, alertsOff } from "../../../copy/Alerts";
 import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
@@ -80,6 +80,7 @@ export function AlertsContainer() {
             {off ? (
               <NoticeRow text={alertsOff.text} actionLabel={alertsOff.openSettings} onAction={() => void openSettings()} />
             ) : null}
+            {subject !== undefined ? <Text style={styles.intro}>{fill(copy.introTemplate, { subject })}</Text> : null}
             <ListGroup>
               {KEYS.map((key) => (
                 <SwitchRow
@@ -112,4 +113,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   content: { paddingTop: 8, paddingHorizontal: 20, paddingBottom: 40, gap: 12 },
   note: { paddingHorizontal: 4 }, // 시안 Alerts: 글 padding 0 4px
+  // DR-45: 글만 정해졌고 자리와 크기는 보드에 없다. Services, Perms의 안내 줄과 같은 값 (디자인 요청)
+  intro: { paddingHorizontal: 4, fontFamily, fontSize: fontSize.sub, lineHeight: 21, color: color.muted },
 });
