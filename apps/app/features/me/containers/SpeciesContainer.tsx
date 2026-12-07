@@ -44,6 +44,7 @@ export function SpeciesContainer() {
               species={species}
               name={copy.names[species]}
               selected={species === current}
+              check={false}
               tag={species === current ? { text: copy.current, tone: "accent" } : { text: copy.change, tone: "muted" }}
               onPress={() => void choose(species)}
             />
