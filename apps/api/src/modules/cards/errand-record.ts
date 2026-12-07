@@ -149,6 +149,8 @@ export type ErrandRecord = {
   lastCard?: unknown;
   /** 마지막으로 바뀐 시각 (접수 중에서 멈췄는지 보려고). */
   updatedAtMs?: number;
+  /** 환불 영수증이 있다 (돈이 돌아왔다). 내역 행의 "환불됨" 보조 꼬리표 (DR-33). */
+  refunded?: boolean;
 };
 
 export const KIND_ICON: Record<ErrandKind, IconName> = {

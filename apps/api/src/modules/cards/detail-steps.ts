@@ -1,5 +1,5 @@
 import type { ErrandView } from "@yongi/shared";
-import { formatKstTime, formatWon } from "@yongi/shared";
+import { formatKstDateTime, formatKstTime, formatWon } from "@yongi/shared";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
 import { reservationVisitText } from "./reserve-cards";
 
@@ -37,6 +37,18 @@ export function buildSteps(errand: ErrandRecord, quote: StoredQuote, events: rea
   // 예약의 "방문" 줄 오른쪽 글은 사건 시각이 아니라 방문 날짜다 (Detail 보드 "12월 4일 저녁 7시", 아직 안 왔어도 보인다)
   const startAtMs = quote.quoteParams?.["startAtMs"];
   const visitAt = errand.kind === "reservation" && typeof startAtMs === "number" ? reservationVisitText(startAtMs) : undefined;
+  // 환불된 심부름 (DetailRefund 보드, DR-49): 보냄 -> 취소함 -> 돌아옴. 가게 단계는 거치지 못해 빼고, 돌아온 줄이 지금 줄이다
+  const refunded = events.find((e) => e.type === "refunded");
+  if (paid !== undefined && refunded !== undefined) {
+    const cancel = events.find((e) => e.type === "cancel_requested");
+    const noun = errand.kind === "reservation" ? "예약" : errand.kind === "order" ? "주문" : errand.kind === "train" ? "예매" : "결제";
+    const back = (errand.kind === "reservation" ? "보증금 " : "") + amount + " 돌아옴";
+    return [
+      { label: sent, at: formatKstTime(paid.atMs), state: "done" },
+      ...(cancel === undefined ? [] : [{ label: noun + " 취소함", at: formatKstDateTime(cancel.atMs), state: "done" as const }]),
+      { label: back, at: formatKstDateTime(refunded.atMs), state: "now" },
+    ];
+  }
   if (paid === undefined) return [...steps, ...stages.map((s): Step => ({ label: s.label, ...(s.label === "방문" && visitAt !== undefined ? { at: visitAt } : {}), state: "todo" }))];
 
   const reachedAt = (subs: readonly string[]): number | null => events.find((e) => e.substep !== null && subs.includes(e.substep))?.atMs ?? null;

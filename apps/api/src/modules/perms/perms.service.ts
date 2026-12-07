@@ -16,7 +16,7 @@ import { CallsService } from "../calls/calls.service";
 import { PaymentService } from "../payment/payment.service";
 import { SubscriptionsService } from "../subscriptions/subscriptions.service";
 import { UsersService } from "../users/users.service";
-import { isConfigured, isEnded, PERM_SERVICES, toServicePerm } from "./perm-view";
+import { isConfigured, isEnded, PERM_SERVICES, toServicePerm, UNTIL_ENDLESS } from "./perm-view";
 
 const UINT128_MAX = 2n ** 128n - 1n;
 
@@ -103,13 +103,13 @@ export class PermsService {
           args: [onchainServiceId(serviceId), next.enabled, next.perTxCap, next.periodLimit, BigInt(next.windowSec), BigInt(Math.floor(next.expiresAtMs / 1000))],
         }),
       },
-      // 서명 창 제목과 줄 이름은 시안이 없다: 서비스 이름(보드 글)과 PermEdit 보드의 칸 이름을 쓴다. 끝나는 날이 없으면 그 줄을 만들지 않는다 (글의 출처가 없다)
-      service.name,
+      // 서명 창 제목은 "{서비스}에 쓸 돈 정하기", 줄 이름은 PermEdit 보드의 칸 이름 (DR-39). 끝나는 날이 없으면 "계속"
+      service.name + "에 쓸 돈 정하기",
       [
         { label: "한 번에 쓸 돈", value: formatWon(next.perTxCap) + "까지" },
         // 세는 기간도 서명 창에 보이게 값 앞에 붙인다 (시안 Grant "7일에 150,000원까지" 꼴, Opus 검토). 날 단위가 아니면 줄 글은 그대로
         { label: "합쳐서 쓸 돈", value: (next.windowSec > 0 && next.windowSec % 86400 === 0 ? next.windowSec / 86400 + "일에 " : "") + formatWon(next.periodLimit) + "까지" },
-        ...(next.expiresAtMs > 0 ? [{ label: "끝나는 날", value: formatKstDate(next.expiresAtMs) + "까지" }] : []),
+        { label: "끝나는 날", value: next.expiresAtMs > 0 ? formatKstDate(next.expiresAtMs) + "까지" : UNTIL_ENDLESS },
       ],
       idempotencyKey,
     );

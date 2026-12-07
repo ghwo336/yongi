@@ -37,7 +37,7 @@ export class ErrandsController {
   ): Promise<{ errand: ErrandView; receipt?: Receipt; refundReceipt?: Receipt; call?: { transcript: TranscriptLine[] }; cancellable: boolean }> {
     const detail = await this.errands.getDetail(user.userId, params.id);
     return {
-      errand: this.cards.view(detail.errand, { detail: true, events: detail.events }),
+      errand: this.cards.view(detail.errand, { detail: true, events: detail.events, ...(detail.refundReceipt === undefined ? {} : { refundReceipt: detail.refundReceipt }) }),
       ...(detail.receipt === undefined ? {} : { receipt: detail.receipt }),
       ...(detail.refundReceipt === undefined ? {} : { refundReceipt: detail.refundReceipt }),
       cancellable: detail.cancellable,

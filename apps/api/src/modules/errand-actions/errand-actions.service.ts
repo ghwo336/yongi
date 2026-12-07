@@ -19,7 +19,7 @@ import { CardsService } from "../cards/cards.service";
 import { ReservePickContextSchema, StoredQuoteSchema, TrainPickContextSchema, SubscriptionPlanSchema } from "../cards/errand-record";
 import type { ErrandRecord, StoredQuote, SubscriptionPlan } from "../cards/errand-record";
 import { WEEK_SEC, planLastRoundMs } from "../cards/subscription-cards";
-import { REFUND_LATE_TEXT, SHOP_REJECTED_RESERVATION_TEXT, SHOP_REJECTED_TEXT } from "../cards/live-card";
+import { REFUND_LATE_TEXT, SHOP_REJECTED_RESERVATION_TEXT, SHOP_REJECTED_TEXT, shopNameOf, storeConfirmedText } from "../cards/live-card";
 import { ConnectorsService } from "../connectors/connectors.service";
 import { ConsentService } from "../consent/consent.service";
 import { ErrandsService } from "../errands/errands.service";
@@ -801,6 +801,8 @@ export class ErrandActionsService implements OnModuleInit {
       }
     } else if (reported && errand.status === "running" && errand.substep !== "submitted") {
       await this.errands.applyEvent(errand.id, { type: "progressed", source: "server", substep: "submitted" });
+      // 승인은 됐는데 체인이 아직 확인하지 않았다 (DR-43): 서명 화면을 떠났어도 같은 카드가 "확인하는 중"으로 바뀐다. 다른 줄은 더하지 않는다
+      await this.publish(errand.userId, { type: "live_card", live: this.cards.live(await this.mustGet(errand.id), "checking") });
     }
   }
 
@@ -900,7 +902,14 @@ export class ErrandActionsService implements OnModuleInit {
       await this.finish(await this.mustGet(errand.id));
       return;
     }
-    await this.publish(errand.userId, { type: "live_card", live: this.cards.live(errand, "waiting", errand.substep, await this.liveExtras(errand)) });
+    // 가게가 예약을 확인했다 (DR-41): 진행 카드가 "예약 됨"으로 바뀌고, 처음 확인한 때만 용이 말이 붙는다 (다음 단계 upcoming에서는 카드만 같은 자리에서)
+    if (errand.kind === "reservation" && (errand.substep === "confirmed_by_shop" || errand.substep === "upcoming")) {
+      const stored = StoredQuoteSchema.safeParse(errand.quote);
+      if (errand.substep === "confirmed_by_shop" && stored.success) await this.publish(errand.userId, { type: "say", messageId: uuidv7(), text: storeConfirmedText(shopNameOf(stored.data)), errandId: errand.id });
+      await this.publish(errand.userId, { type: "live_card", live: this.cards.live(errand, "confirmed") });
+    } else {
+      await this.publish(errand.userId, { type: "live_card", live: this.cards.live(errand, "waiting", errand.substep, await this.liveExtras(errand)) });
+    }
     if (status.nextStepAtMs !== undefined) await this.jobs.enqueue(JOB_STATUS_POLL, errand.id + ":" + status.nextStepAtMs, { errandId: errand.id }, new Date(status.nextStepAtMs));
   }
 

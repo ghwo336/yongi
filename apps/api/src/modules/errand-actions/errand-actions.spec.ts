@@ -437,6 +437,13 @@ describe("ErrandActionsService (실제 Postgres, 체인은 가짜 전송, 파우
       expect(res.errand.status).toBe("running");
       expect(await errands.get(userId, errand.id)).toMatchObject({ status: "running", substep: "submitted" });
       expect(connectors.place).not.toHaveBeenCalled();
+      // 같은 카드가 "확인하는 중"으로 바뀐다 (Checking, DR-43): 꼬리표와 한 줄뿐, 같은 errandId라 앱이 그 자리에서 바꾼다
+      const checking = published.filter((e) => e.type === "live_card" && e.live.state === "checking");
+      expect(checking).toHaveLength(1);
+      expect(checking[0]).toMatchObject({ live: { errandId: errand.id, tag: { label: "확인하는 중", tone: "muted" }, note: "결제 결과를 기다리고 있어요" } });
+      // 같은 승인으로 한 번 더 물어도 카드는 다시 나가지 않는다
+      await svc.complete(userId, errand.id, { result: { txHash: TX } });
+      expect(published.filter((e) => e.type === "live_card" && e.live.state === "checking")).toHaveLength(1);
     });
 
     it("체인 기록이 카드와 다르면(금액) 풀지 않은 채 둔다: unresolved + 운영 알림, paid 없음", async () => {

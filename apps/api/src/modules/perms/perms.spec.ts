@@ -136,8 +136,8 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
     const res = await svc.prepare("u", "reservation-mock", { enabled: true, perTxCap: (40_000n * WON).toString(), periodLimit: (150_000n * WON).toString(), windowSec: 604_800, expiresAtMs: Date.UTC(2026, 11, 7) });
     if (res.next !== "sign") throw new Error("서명이 아니다");
     expect(res.step.sign.mode).toBe("request");
-    // 서명 창 제목은 서비스 이름, 줄 이름은 PermEdit 보드의 칸 이름 (시안 없는 글을 지어 쓰지 않는다)
-    expect(res.step.sign).toMatchObject({ title: "예약 서비스" });
+    // 서명 창 제목은 "{서비스}에 쓸 돈 정하기" (DR-39), 줄 이름은 PermEdit 보드의 칸 이름
+    expect(res.step.sign).toMatchObject({ title: "예약 서비스에 쓸 돈 정하기" });
     expect(res.step.summary).toEqual([
       { label: "한 번에 쓸 돈", value: "40,000원까지" },
       { label: "합쳐서 쓸 돈", value: "7일에 150,000원까지" },
@@ -192,9 +192,16 @@ describe("PermsService (체인 읽기는 가짜, 서명 지시는 목 파우치)
     expect(changed).toEqual([{ userId: "u", serviceId: "order-mock" }, { userId: "u", paused: false }]);
   });
 
-  it("끝나는 날이 없는 서비스는 글을 지어내지 않고 비운다", async () => {
+  it("끝나는 날이 없는 서비스는 기간 글이 \"계속\"이다 (DR-39: 줄을 빼지 않는다), 멈춤이면 \"계속, 멈춤\"", async () => {
     status["order-mock"] = { ...unset, enabled: true, perTxCap: 0n, periodLimit: 100_000n * WON, windowSec: 604_800, expiresAtMs: 0 };
-    expect((await svc.get("u", "order-mock")).text.until).toBe("");
+    expect((await svc.get("u", "order-mock")).text.until).toBe("계속");
+  });
+
+  it("끝나는 날 없이 서명하면 서명 창 줄도 \"끝나는 날: 계속\" (DR-39)", async () => {
+    const res = await svc.prepare("u", "order-mock", { enabled: true, perTxCap: (40_000n * WON).toString(), periodLimit: (150_000n * WON).toString(), windowSec: 604_800, expiresAtMs: 0 });
+    if (res.next !== "sign") throw new Error("서명이 아니다");
+    expect(res.step.sign).toMatchObject({ title: "주문 서비스에 쓸 돈 정하기" });
+    expect(res.step.summary).toContainEqual({ label: "끝나는 날", value: "계속" });
   });
 
   it("모두 멈추기: 서버 멈춤을 즉시 켜고 setPaused(true) 서명을 청한다. 서명을 취소해도 서버 멈춤은 남는다", async () => {
