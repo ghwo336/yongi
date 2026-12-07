@@ -3,6 +3,7 @@ import type { AppServices } from "../services";
 import type { SseTransport } from "../sse";
 import { meReply } from "../../testing/mock-api";
 import { chatScenario } from "./chat";
+import { screenReply } from "./screens";
 import type { ChatScenario } from "./chat";
 
 /**
@@ -26,11 +27,14 @@ export const applied: { text: string | undefined } = { text: undefined };
 const ME = meReply({ verified: true, species: "flower", yongiName: "꽃용이", awake: true });
 
 function fixtureFetch(): typeof fetch {
-  return (async (input: string | URL | Request) => {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
     if (url.pathname === "/api/me") return json(ME);
-    if (url.pathname === "/api/chat/history") return json({ messages: chatScenario(await scenarioNameOf()).history });
+    const scene = await scenarioNameOf();
+    if (url.pathname === "/api/chat/history") return json({ messages: chatScenario(scene).history });
+    const reply = screenReply(init?.method ?? "GET", url.pathname, url.searchParams, scene);
+    if (reply !== undefined) return json(reply);
     return json({ error: { code: "INTERNAL", message: "고정 데이터에 없는 경로: " + url.pathname } }, 500);
   }) as unknown as typeof fetch;
 }
