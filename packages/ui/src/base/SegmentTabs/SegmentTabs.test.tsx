@@ -20,4 +20,10 @@ describe("SegmentTabs", () => {
     await userEvent.press(screen.getByRole("tab", { name: "하는 중" }));
     expect(onChange).toHaveBeenCalledWith("doing");
   });
+
+  test("edge면 시안 Errands 여백(위 6, 양옆 20)을 줄에 준다", async () => {
+    await render(<SegmentTabs edge items={items} active="all" onChange={() => undefined} />);
+    const style = [screen.getByTestId("segment-tabs").props.style].flat(Infinity);
+    expect(style).toEqual(expect.arrayContaining([expect.objectContaining({ paddingTop: 6, paddingHorizontal: 20 })]));
+  });
 });

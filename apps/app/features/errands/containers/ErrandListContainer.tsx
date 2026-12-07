@@ -94,8 +94,10 @@ export function ErrandListContainer() {
 
   return (
     <View style={styles.screen}>
-      <TabTitle title={copy.title} />
-      <SegmentTabs items={[...copy.tabs]} active={tab} onChange={(key) => setTab(key as ErrandTab)} />
+      <View style={styles.header}>
+        <TabTitle title={copy.title} />
+      </View>
+      <SegmentTabs edge items={[...copy.tabs]} active={tab} onChange={(key) => setTab(key as ErrandTab)} />
       <View style={styles.content}>
         <ReadState query={query} hasData={errands !== undefined}>
           {errands !== undefined && errands.length === 0 ? (
@@ -136,6 +138,8 @@ export function ErrandListContainer() {
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
+  /** 시안 Errands header: padding 62px 20px 0 */
+  header: { paddingTop: 62, paddingHorizontal: 20 },
   content: { flex: 1 },
   list: { paddingTop: 16, paddingHorizontal: 20, paddingBottom: 110 },
   label: { paddingBottom: 2 },

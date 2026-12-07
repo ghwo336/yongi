@@ -44,7 +44,9 @@ function Frame({ right, children, refreshing, onRefresh }: FrameProps) {
   useTabRepress("perms", () => scroll.current?.scrollTo({ y: 0, animated: true }));
   return (
     <>
-      <TabTitle title={copy.title} {...(right !== undefined ? { right } : {})} />
+      <View style={styles.header}>
+        <TabTitle title={copy.title} {...(right !== undefined ? { right } : {})} />
+      </View>
       <ScrollView ref={scroll} testID="perms-scroll" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         {children}
       </ScrollView>
@@ -250,6 +252,8 @@ function PausedView({ data, refreshing, onRefresh, half }: { data: PermsView; re
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
+  /** 시안 Perms header: padding 62px 20px 0 */
+  header: { paddingTop: 62, paddingHorizontal: 20 },
   content: { paddingTop: 12, paddingHorizontal: 20, paddingBottom: 110, gap: 12 },
   desc: { fontFamily, fontSize: fontSize.sub, lineHeight: 21, color: color.muted },
 });
