@@ -6,6 +6,7 @@ import { MarketService } from "../../market/market.service";
 import { CallsService } from "../../calls/calls.service";
 import { CardsService } from "../../cards/cards.service";
 import { ErrandActionsService } from "../../errand-actions/errand-actions.service";
+import { CalendarService } from "../../connectors/calendar.service";
 import { ConnectorsService } from "../../connectors/connectors.service";
 import { ErrandsService } from "../../errands/errands.service";
 import { APP_CONFIG } from "../../../config/config";
@@ -27,6 +28,7 @@ export class AgentToolsRegistrar implements OnModuleInit {
   constructor(
     @Inject(AgentToolRegistry) private readonly registry: AgentToolRegistry,
     @Inject(ConnectorsService) private readonly connectors: ConnectorsService,
+    @Inject(CalendarService) private readonly calendar: CalendarService,
     @Inject(ErrandsService) private readonly errands: ErrandsService,
     @Inject(ErrandActionsService) private readonly errandActions: ErrandActionsService,
     @Inject(CallsService) private readonly calls: CallsService,
@@ -41,7 +43,7 @@ export class AgentToolsRegistrar implements OnModuleInit {
 
   /** 도구와 이어가기(follow-ups)가 같이 쓰는 서버 모듈들. */
   get deps(): ToolDeps {
-    return { connectors: this.connectors, errands: this.errands, errandActions: this.errandActions, calls: this.calls, market: this.market, subscriptions: this.subscriptions, cards: this.cards, users: this.users, clock: this.clock, limits: this.limits, cardCooldownMs: this.config.agent.cardCooldownSec * 1000 };
+    return { connectors: this.connectors, calendar: this.calendar, errands: this.errands, errandActions: this.errandActions, calls: this.calls, market: this.market, subscriptions: this.subscriptions, cards: this.cards, users: this.users, clock: this.clock, limits: this.limits, cardCooldownMs: this.config.agent.cardCooldownSec * 1000 };
   }
 
   onModuleInit(): void {
