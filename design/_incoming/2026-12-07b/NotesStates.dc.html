@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>용이 노트: 기다림과 실패</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1E2320}
+button{font-family:inherit;cursor:pointer}
+@keyframes yd{0%,100%{opacity:.25}50%{opacity:1}}
+.yd{animation:yd 1.2s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.yd{animation:none;opacity:.6}}
+</style>
+</helmet>
+<div style="width: 1180px; height: 720px; box-sizing: border-box; background: #FFFFFF; font-family: 'IBM Plex Sans KR', sans-serif; color: #1E2320; padding: 36px 40px; overflow: hidden"><h1 style="margin: 0 0 6px; font-size: 24px; font-weight: 700">용이 노트: 기다림과 실패</h1><p style="margin: 0 0 24px; font-size: 14px; color: #5D6660">DR-76. 노트 첫 화면, 가지, 문서가 같은 모양을 쓴다. 300ms 안에 끝나면 아무 표시 없음 (waiting-and-failure.md).</p><div style="display: flex; gap: 20px; margin-bottom: 20px; align-items: flex-start"><div style="box-sizing: border-box; width: 346px; border: 1px solid #E6E8EB; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px"><div><div style="font-size: 14px; font-weight: 700">불러오는 중</div><div style="font-size: 12px; color: #5D6660; margin-top: 2px; line-height: 17px">틀은 그대로, 가운데 PulseDots (StateLoading과 같음)</div></div><div style="display: flex; flex-direction: column; gap: 12px"><div style="height: 420px; border: 1px solid #E6E8EB; border-radius: 28px; overflow: hidden; display: flex; flex-direction: column; background: #FFFFFF"><div style="padding: 18px 8px 0; display: flex; align-items: center; gap: 4px; min-height: 44px"><span style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1E2320" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink: 0"><path d="M15 5 8 12l7 7"></path></svg></span><span style="font-size: 17px; font-weight: 600; flex-grow: 1">용이 노트</span></div><div style="flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 0 30px 40px; text-align: center"><span style="display: flex; gap: 5px"><span class="yd" style="width: 8px; height: 8px; border-radius: 4px; background: #5D6660; animation-delay: 0s"></span><span class="yd" style="width: 8px; height: 8px; border-radius: 4px; background: #5D6660; animation-delay: 0.2s"></span><span class="yd" style="width: 8px; height: 8px; border-radius: 4px; background: #5D6660; animation-delay: 0.4s"></span></span></div></div></div></div><div style="box-sizing: border-box; width: 346px; border: 1px solid #E6E8EB; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px"><div><div style="font-size: 14px; font-weight: 700">불러오기 실패</div><div style="font-size: 12px; color: #5D6660; margin-top: 2px; line-height: 17px">캐시가 없을 때만. 글과 "다시 시도" (StateFail과 같음)</div></div><div style="display: flex; flex-direction: column; gap: 12px"><div style="height: 420px; border: 1px solid #E6E8EB; border-radius: 28px; overflow: hidden; display: flex; flex-direction: column; background: #FFFFFF"><div style="padding: 18px 8px 0; display: flex; align-items: center; gap: 4px; min-height: 44px"><span style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1E2320" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink: 0"><path d="M15 5 8 12l7 7"></path></svg></span><span style="font-size: 17px; font-weight: 600; flex-grow: 1">용이 노트</span></div><div style="flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 0 30px 40px; text-align: center"><p style="margin: 0; font-size: 15px">불러오지 못했어요</p><a href="#" style="text-decoration: none; height: 44px; padding: 0 22px; border-radius: 22px; border: 1px solid #E6E8EB; background: #FFFFFF; display: flex; align-items: center; font-size: 15px; font-weight: 600">다시 시도</a></div></div></div></div><div style="box-sizing: border-box; width: 346px; border: 1px solid #E6E8EB; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px"><div><div style="font-size: 14px; font-weight: 700">찾은 것 없음</div><div style="font-size: 12px; color: #5D6660; margin-top: 2px; line-height: 17px">찾기 칸은 그대로, 가운데 한 줄</div></div><div style="display: flex; flex-direction: column; gap: 12px"><div style="height: 420px; border: 1px solid #E6E8EB; border-radius: 28px; overflow: hidden; display: flex; flex-direction: column; background: #FFFFFF"><div style="padding: 18px 16px 0; display: flex; align-items: center; gap: 8px"><div style="flex-grow: 1"><label style="display: flex; align-items: center; gap: 8px; height: 44px; border-radius: 22px; border: 1.5px solid #1E2320; background: #FFFFFF; padding: 0 14px; box-sizing: border-box"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5D6660" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink: 0"><circle cx="11" cy="11" r="6.5"></circle><path d="m20 20-4.2-4.2"></path></svg><span style="font-size: 15px; color: #1E2320">할머니<span style="display: inline-block; width: 2px; height: 18px; background: #B03A64; vertical-align: -3px; margin-left: 1px"></span></span></label></div><span style="font-size: 15px; color: #5D6660">취소</span></div><div style="flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 0 30px 40px; text-align: center"><p style="margin: 0; font-size: 15px">'할머니'는 노트에 없어요</p></div></div></div></div></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1180,"height":720}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
