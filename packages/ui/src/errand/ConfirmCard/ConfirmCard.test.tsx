@@ -1,5 +1,5 @@
 import { render, screen, userEvent } from "@testing-library/react-native";
-import { Text } from "react-native";
+import { StyleSheet, Text } from "react-native";
 import { HIDDEN } from "../../testing";
 import { color, radius } from "../../tokens";
 import { ConfirmCard } from "./ConfirmCard";
@@ -118,5 +118,13 @@ describe("ConfirmCard", () => {
   test("media가 없으면 아무것도 더하지 않는다", async () => {
     await render(<ConfirmCard say="말" />);
     expect(screen.queryByText("사진 줄")).toBeNull();
+  });
+
+  test("버튼 칸은 글자 크기를 기준으로 남는 폭을 나눈다 (기준 0이면 글에 맞춰 줄어든 껍데기에서 버튼 글이 잘렸다)", async () => {
+    await render(<ConfirmCard {...base} />);
+    const slot = StyleSheet.flatten(screen.getByRole("button", { name: "다녀와" }).parent?.props.style) as { flexGrow?: number; flexBasis?: unknown; flex?: number };
+    expect(slot.flex).toBeUndefined();
+    expect(slot.flexGrow).toBe(1);
+    expect(slot.flexBasis).toBe("auto");
   });
 });

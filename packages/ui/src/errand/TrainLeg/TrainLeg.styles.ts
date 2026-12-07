@@ -7,7 +7,7 @@ import { tabularNums, weight } from "../../typography";
 export const TIME_SIZE = { md: 20, lg: fontSize.title3 } as const;
 
 export const styles = StyleSheet.create({
-  row: { flexGrow: 1, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   end: { alignItems: "flex-end" },
   middle: { alignItems: "center", gap: s2 },
   time: { fontWeight: weight.bold, color: color.ink, ...tabularNums },

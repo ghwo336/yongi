@@ -27,7 +27,8 @@ export const styles = StyleSheet.create({
   say: { fontSize: fontSize.body, lineHeight: lineHeight.body, color: color.ink },
   lines: { gap: s8 },
   buttons: { flexDirection: "row", gap: s8 },
-  slot: { flex: 1 },
+  /** 글자 크기만큼은 차지한다 (flex: 1은 기준 0이라 껍데기가 글에 맞춰 줄 때 버튼이 찌그러졌다). 남는 폭은 반씩 */
+  slot: { flexGrow: 1, flexBasis: "auto" },
   result: { flexDirection: "row", alignItems: "center", gap: s6 },
   resultLabel: { fontSize: fontSize.sub2, color: color.muted, fontWeight: weight.regular },
   signCancel: { fontSize: fontSize.small, lineHeight: lineHeight.tight, color: color.muted, paddingHorizontal: s2 },

@@ -1,7 +1,7 @@
-import { Bubble, FaceRating, Icon, TextButton, color, fontSize } from "@yongi/ui";
+import { Bubble, FaceRating, Icon, color, fontSize } from "@yongi/ui";
 import type { StoredChatEvent } from "@yongi/shared";
 import { useRouter } from "expo-router";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { common } from "../../../copy/common";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
@@ -24,12 +24,16 @@ export function ResultBubbleContainer({ result }: { result: ResultEvent }) {
   return (
     <Bubble from="yongi" text={result.text} speakerLabel={speaker}>
       {result.receipt ? (
-        <TextButton
-          icon="shield"
-          tone="muted"
-          label={common.receiptLink}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={common.receiptLink}
+          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
           onPress={() => router.push({ pathname: "/errands/[id]/receipt", params: { id: result.errandId } })}
-        />
+          style={styles.receipt}
+        >
+          <Icon name="shield" size={13} color="muted" strokeWidth={2} />
+          <Text style={styles.receiptLabel}>{common.receiptLink}</Text>
+        </Pressable>
       ) : null}
     </Bubble>
   );
@@ -77,7 +81,10 @@ export function RatingContainer({ itemKey, rating }: { itemKey: string; rating: 
 }
 
 // DR-34, DR-40: 임시. 씀 줄은 CardStates 보드의 결과 줄(체크 14, 글 13 muted, 간격 6)과 같다.
+// OrderDone 보드: 영수증 줄은 왼쪽 맞춤, 아이콘 13과 글 13 muted, 사이 5, 높이 24 (터치는 hitSlop으로 44). 말풍선 안 사이는 6이라 부품의 10에서 4를 당긴다
 const styles = StyleSheet.create({
+  receipt: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 24, marginTop: -4 },
+  receiptLabel: { fontSize: fontSize.sub2, color: color.muted },
   used: { flexDirection: "row", alignItems: "center", gap: 6 },
   usedLabel: { fontSize: fontSize.sub2, color: color.muted },
 });
