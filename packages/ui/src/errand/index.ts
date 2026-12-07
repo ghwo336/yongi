@@ -6,3 +6,4 @@ export * from "./ErrandRow";
 export * from "./StepTimeline";
 export * from "./OptionRow";
 export * from "./TrainLeg";
+export * from "./OfflineLine";

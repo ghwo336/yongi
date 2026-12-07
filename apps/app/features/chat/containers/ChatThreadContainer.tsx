@@ -100,8 +100,8 @@ function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand, 
       // 버튼, 넘기기 띠, 중고 거래, 끼어들기가 있는 진행 카드는 그대로 둔다 (끊기면 그 버튼이 비활성으로 보이고, 이어질 때 이어 쓴다)
       const live = item.event.live;
       const interactive = (live.actions?.length ?? 0) > 0 || live.handoff !== undefined || live.market !== undefined || live.interject !== undefined;
-      // DR-51: 버튼이 있는 진행 카드의 끊김 모양은 시안 대기
-      if (interactive) rows.push({ key: item.key, node: <LiveCardContainer live={live} /> });
+      // DR-50, DR-51: 버튼이 있는 진행 카드는 카드를 그대로 두고 버튼만 비활성 ("멈춤" 꼬리표와 끊김 줄)
+      if (interactive) rows.push({ key: item.key, node: <LiveCardContainer live={live} frozen /> });
       else rows.push({ key: item.key, node: <PausedLiveCardContainer paused={paused} /> });
     } else {
       const node = eventNode(item.key, item.event, yongiName, item.key === revealKey);

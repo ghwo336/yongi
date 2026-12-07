@@ -1,6 +1,6 @@
 import { PRE_MONEY_STATUSES } from "@yongi/shared";
 import type { CardAction, ErrandStatus, LiveCardView } from "@yongi/shared";
-import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, PeerMessage, PillButton, TextButton, TranscriptBubble, color, fontFamily, fontSize, radius } from "@yongi/ui";
+import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, OfflineLine, PeerMessage, PillButton, TextButton, TranscriptBubble, color, fontFamily, fontSize, radius } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -8,6 +8,7 @@ import { call } from "../../../copy/Call";
 import { offline } from "../../../copy/Offline";
 import { offlinePaid } from "../../../copy/OfflinePaid";
 import { market as marketCopy } from "../../../copy/Market";
+import { offline as offlineCopy } from "../../../copy/Offline";
 import { refundHandoff } from "../../../copy/RefundHandoff";
 import { useAnnounceWhenShown } from "../../../lib/announce";
 import { common } from "../../../copy/common";
@@ -35,7 +36,7 @@ const GAP = 10;
  * 통화 카드 아래: 사용자 번호가 있어 서버가 `handoff`를 줄 때 넘기기 띠, 넘기는 중(`state: handoff`)이면 안내 한 줄.
  * 앱은 통화 상태를 판단하지 않고, 걸지도 않는다 (버튼은 서버 값, 확인 카드가 유일한 입구). 누르면 심부름 상세.
  */
-export function LiveCardContainer({ live }: { live: LiveCardView }) {
+export function LiveCardContainer({ live, frozen = false }: { live: LiveCardView; /** 끊겨서 멈춘 버튼 있는 카드 (DR-50, DR-51): "멈춤" 꼬리표, 끊김 줄, 모든 버튼 비활성 */ frozen?: boolean }) {
   const router = useRouter();
   const me = useMe();
   const online = useOnline();
@@ -60,12 +61,12 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
   const olderCount = peerLines.length - shownPeer.length;
   // 끝난 통화 요약 (CallDone 보드): 줄만 있고 맨 아래에 글자 버튼이 붙는 판
   const summary = lines.length > 0 && checks.length === 0 && transcript.length === 0 && market === undefined;
-  const inside = transcript.length + checks.length + lines.length + actions.length + (market?.lines !== undefined ? 1 : 0) > 0;
+  const inside = frozen || transcript.length + checks.length + lines.length + actions.length + (market?.lines !== undefined ? 1 : 0) > 0;
 
   const lifeOf = (button: string) => cardLife(state, keyOf(button));
   const inactive = (action: CardAction, button: string): boolean => {
     const life = lifeOf(button);
-    return (!online && callsServer(action)) || life.life === "used" || life.otherBusy;
+    return frozen || (!online && callsServer(action)) || life.life === "used" || life.otherBusy;
   };
 
   const card = (
@@ -74,8 +75,9 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
       icon={live.icon}
       title={live.title}
       {...(live.sub !== undefined ? { sub: live.sub } : {})}
-      {...(market === undefined && live.startedAtMs !== undefined ? { startedAtMs: live.startedAtMs } : {})}
-      {...(market !== undefined ? { statusLabel: market.statusLabel } : {})}
+      {...(market === undefined && live.startedAtMs !== undefined && !frozen ? { startedAtMs: live.startedAtMs } : {})}
+      {...(market !== undefined && !frozen ? { statusLabel: market.statusLabel } : {})}
+      {...(frozen ? { tag: offlineCopy.liveTag } : {})}
       {...(live.doneText !== undefined ? { doneLabel: live.doneText } : {})}
       onPress={() => router.push({ pathname: "/errands/[id]", params: { id: live.errandId } })}
     >
@@ -102,6 +104,7 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
             </View>
           ) : null}
           {market?.lines !== undefined ? <FactNote icon="lock" tone="muted" size={12} text={marketCopy.priceNote} /> : null}
+          {frozen ? <OfflineLine text={market !== undefined ? offlineCopy.liveMarketLine : offlineCopy.banner} /> : null}
           {market !== undefined && actions.length > 0 ? (
             // 중고 거래 진행 카드의 버튼 줄 (DealHandoff 보드): 둘이 반씩, 사이 8. 첫째는 주 버튼, 나머지는 흰 알약
             <View style={styles.buttons}>
@@ -197,7 +200,7 @@ function InsideTextButton({ label, onPress, busy, disabled }: { label: string; o
       onPress={inactive ? undefined : onPress}
       style={styles.insideButton}
     >
-      <Text style={[styles.insideButtonText, disabled && !busy ? { color: color.switchOff } : null]}>{label}</Text>
+      <Text style={[styles.insideButtonText, disabled && !busy ? { color: color.chevron } : null]}>{label}</Text>
     </Pressable>
   );
 }
