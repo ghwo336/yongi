@@ -20,6 +20,7 @@ import { callsServer, useCardAction } from "../hooks/use-card-action";
 import { useChatState } from "../hooks/use-chat-state";
 import { cardLife, emptyChatState, errandIdOf } from "../store/chat-state";
 import type { ChatState } from "../store/chat-state";
+import { StatusCardContainer } from "./StatusCardContainer";
 
 /** 카드 안 자막은 마지막 4줄만 (calls.md, 시안 줄 수). 전체는 상세 */
 const TRANSCRIPT_LINES = 4;
@@ -36,6 +37,12 @@ const GAP = 10;
  * 앱은 통화 상태를 판단하지 않고, 걸지도 않는다 (버튼은 서버 값, 확인 카드가 유일한 입구). 누르면 심부름 상세.
  */
 export function LiveCardContainer({ live }: { live: LiveCardView }) {
+  // 꼬리표가 있는 카드 (확인하는 중, 예약 됨): 다른 모양이라 따로 그린다 (StatusCardContainer)
+  if (live.state === "checking" || live.state === "confirmed") return <StatusCardContainer live={live} />;
+  return <LiveCardBody live={live} state={live.state} />;
+}
+
+function LiveCardBody({ live, state: cardState }: { live: LiveCardView; state: Exclude<LiveCardView["state"], "checking" | "confirmed"> }) {
   const router = useRouter();
   const me = useMe();
   const online = useOnline();
@@ -70,7 +77,7 @@ export function LiveCardContainer({ live }: { live: LiveCardView }) {
 
   const card = (
     <LiveCard
-      state={live.state}
+      state={cardState}
       icon={live.icon}
       title={live.title}
       {...(live.sub !== undefined ? { sub: live.sub } : {})}

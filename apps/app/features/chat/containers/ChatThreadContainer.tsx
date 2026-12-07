@@ -13,6 +13,7 @@ import { useTabRepress } from "../../layout/tab-press";
 import { useChatItems, useLoadOlderChat } from "../hooks/use-chat-state";
 import { useSendMessage } from "../hooks/use-send-message";
 import type { ChatState } from "../store/chat-state";
+import { AskCardContainer } from "./AskCardContainer";
 import { ConsentCardContainer } from "./ConsentCardContainer";
 import { SuggestionCardContainer } from "./SuggestionCardContainer";
 import { InfoCardContainer } from "./InfoCardContainer";
@@ -93,7 +94,7 @@ function emptyRows(greeting: string, yongiName: string, onPrompt: (text: string)
 function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand, revealKey?: string): Row[] {
   const rows: Row[] = [];
   let pausedPlaced = false;
-  for (const item of state.items) {
+  for (const [index, item] of state.items.entries()) {
     if (item.kind === "user") rows.push({ key: item.key, node: <MyBubble text={item.text} {...(item.interjected === true ? { footnote: fill(callInterject.interjectedTemplate, { name: yongiName }) } : {})} /> });
     else if (paused !== undefined && item.event.type === "live_card" && item.event.live.errandId === paused.errandId) {
       pausedPlaced = true; // 같은 심부름은 진행 카드 하나만 보인다 (두 장이 되지 않게 붙이지 않는다)
@@ -104,7 +105,9 @@ function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand, 
       if (interactive) rows.push({ key: item.key, node: <LiveCardContainer live={live} /> });
       else rows.push({ key: item.key, node: <PausedLiveCardContainer paused={paused} /> });
     } else {
-      const node = eventNode(item.key, item.event, yongiName, item.key === revealKey);
+      // 질문 아래 선택지 줄은 그 뒤에 내 말이 오면 이미 답한 것이다 (눌리지 않는다)
+      const answered = state.items.slice(index + 1).some((later) => later.kind === "user");
+      const node = eventNode(item.key, item.event, yongiName, item.key === revealKey, answered);
       if (node) rows.push({ key: item.key, node });
     }
   }
@@ -113,7 +116,7 @@ function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand, 
   return rows.reverse();
 }
 
-function eventNode(key: string, event: StoredChatEvent, yongiName: string, reveal = false): ReactNode {
+function eventNode(key: string, event: StoredChatEvent, yongiName: string, reveal = false, answered = false): ReactNode {
   switch (event.type) {
     case "say":
       return <Bubble from="yongi" text={event.text} speakerLabel={yongiName} {...(reveal ? { reveal: true } : {})} />;
@@ -129,6 +132,8 @@ function eventNode(key: string, event: StoredChatEvent, yongiName: string, revea
       return <ResultBubbleContainer result={event} />;
     case "rating":
       return <RatingContainer itemKey={key} rating={event} />;
+    case "ask_card":
+      return <AskCardContainer options={event.options} answered={answered} />;
     default:
       return null; // errand(상태 사건)는 대화에 그리지 않는다. 먼저 제안은 단계 후반
   }

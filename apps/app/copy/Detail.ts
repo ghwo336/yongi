@@ -1,7 +1,10 @@
-/** Detail 보드 (design/_incoming/2026-11-30b/Detail.dc.html). */
+/** Detail 보드 (design/_incoming/2026-11-30b/Detail.dc.html), DetailRefund 보드 (2026-12-07). */
 export const detail = {
   back: "뒤로",
   receiptLink: "마루 체인 영수증",
+  /** DetailRefund 보드 (DR-49): 환불된 심부름은 영수증 줄이 둘이다. 결제 영수증이 먼저, 환불 영수증이 다음. 환불 영수증만 있으면 그 줄만 */
+  payReceiptLink: "결제 영수증",
+  refundReceiptLink: "환불 영수증",
   cancel: "예약 취소",
   /** TrainTicket 보드: 열차 심부름일 때의 글 (errand.kind가 train) */
   cancelTrain: "예매 취소",
