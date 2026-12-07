@@ -14,8 +14,11 @@ const input = (c: SearchInput["constraints"], extra: Partial<SearchInput> = {}):
 });
 
 describe("transport-timetable 검색 (녹화한 목 시간표)", () => {
-  it("서울 부산 토요일: 시안의 열차 셋이 출발 순으로", async () => {
-    const found = await transportTimetable.search(input({}), ctx);
+  it("서울 부산 토요일: 시안의 열차 셋(08:00, 08:30, 09:00)이 출발 순으로 들어 있다", async () => {
+    const all = await transportTimetable.search(input({}, { limit: 50 }), ctx);
+    expect(all.length).toBeGreaterThan(3);
+    expect(all.map((c) => c.train?.depAtMs)).toEqual(all.map((c) => c.train?.depAtMs ?? 0).sort((a, b) => a - b));
+    const found = (await transportTimetable.search(input({ time: "08:00" }, { limit: 50 }), ctx)).filter((c) => (c.train?.depAtMs ?? 0) <= kstStartMs("2026-12-12", "09:00"));
     expect(found.map((c) => c.train && [c.train.depAtMs, c.train.arrAtMs])).toEqual([
       [kstStartMs("2026-12-12", "08:00"), kstStartMs("2026-12-12", "10:40")],
       [kstStartMs("2026-12-12", "08:30"), kstStartMs("2026-12-12", "11:05")],
@@ -27,12 +30,17 @@ describe("transport-timetable 검색 (녹화한 목 시간표)", () => {
     expect(Object.keys(found[0]?.fields ?? {}).sort()).toEqual(["arrStation", "arrTime", "depStation", "depTime", "trainType"]);
   });
   it("출발 이후 시각, 도착 상한, limit", async () => {
-    expect((await transportTimetable.search(input({ time: "08:30" }), ctx)).map((c) => c.train?.depAtMs)).toEqual([
-      kstStartMs("2026-12-12", "08:30"),
-      kstStartMs("2026-12-12", "09:00"),
-    ]);
-    expect(await transportTimetable.search(input({ arriveBy: "11:00" }), ctx)).toHaveLength(1);
+    const after = await transportTimetable.search(input({ time: "21:00" }, { limit: 50 }), ctx);
+    expect(after.map((c) => c.train?.depAtMs)).toEqual([kstStartMs("2026-12-12", "21:00")]);
+    const early = await transportTimetable.search(input({ arriveBy: "08:42" }, { limit: 50 }), ctx);
+    expect(early.every((c) => (c.train?.arrAtMs ?? 0) <= kstStartMs("2026-12-12", "08:42"))).toBe(true);
+    expect(early).toHaveLength(2);
     expect(await transportTimetable.search(input({}, { limit: 2 }), ctx)).toHaveLength(2);
+  });
+  it("반대 방향 부산 서울도 하루 종일 있다 (목)", async () => {
+    const back = await transportTimetable.search({ kind: "train", constraints: { depStation: "부산", arrStation: "서울", date: "2026-12-12" }, limit: 50 }, ctx);
+    expect(back.length).toBeGreaterThan(10);
+    expect(back.every((c) => c.train?.depStation === "부산" && c.train.arrStation === "서울")).toBe(true);
   });
   it("없는 구간, 빠진 칸, 다른 심부름 종류는 빈 목록", async () => {
     expect(await transportTimetable.search(input({ arrStation: "대전" }), ctx)).toEqual([]);

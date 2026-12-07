@@ -1,7 +1,7 @@
 # transport-timetable: 열차 시간표 조회
 
 - 무엇: 출발역, 도착역, 날짜로 열차 목록과 시각. 조회 전용. 결제 없음, 체인 서비스 id 없음.
-- 데이터 출처와 약관: 실제 소스는 아직 없다 (스파이크 K1, 제공 기관, 약관, 실시간 여부 미확인). 지금 구현은 소스 포트(`TimetableSource`)와 녹화한 목 시간표(`fixtures/trains.json`)뿐이다. 실제 소스(공공데이터포털 열차 정보 같은 공식 공개 데이터)가 정해지면 `client.ts`로 `TimetableSource`를 구현해 `createTransportTimetable(source)`에 넣는다. k-skill `railway-timetable`의 코드는 가져오지 않는다 (Y-11, AGPL 프록시 금지). 약관 확인 날짜: 없음 (확인 필요: 호재 님, K1). 시험용 값: 서울에서 부산 가는 KTX 셋과 시각은 시안 train-pick.md의 값이고 실제 시간표가 아니다. 다른 구간은 빈 목록이다. 날짜는 무엇이든 같은 시각표를 그 날로 옮긴다.
+- 데이터 출처와 약관: 실제 소스는 아직 없다 (스파이크 K1, 제공 기관, 약관, 실시간 여부 미확인). 지금 구현은 소스 포트(`TimetableSource`)와 녹화한 목 시간표(`fixtures/trains.json`)뿐이다. 실제 소스(공공데이터포털 열차 정보 같은 공식 공개 데이터)가 정해지면 `client.ts`로 `TimetableSource`를 구현해 `createTransportTimetable(source)`에 넣는다. k-skill `railway-timetable`의 코드는 가져오지 않는다 (Y-11, AGPL 프록시 금지). 약관 확인 날짜: 없음 (확인 필요: 호재 님, K1). 시험용 값: 서울에서 부산 가는 KTX 08:00, 08:30, 09:00 셋만 시안 train-pick.md의 값이고, 나머지 서울 부산과 부산 서울 하루치는 `mock: true`로 표시한 목 값이다 (실제 시간표가 아니다). 다른 구간은 빈 목록이다. 기본 개수(limit)는 3이라 더 보려면 `limit`을 준다. 날짜는 무엇이든 같은 시각표를 그 날로 옮긴다.
 - 인증: 서버 키 (실제 소스가 키를 쓴다면). 지금은 없음. 키는 `EXPO_PUBLIC_*`에 두지 않는다. `createTransportTimetable(unconfiguredTimetableSource)`는 키가 없을 때 `UNAVAILABLE`로 거절하는 모양이다.
 - 읽기, 쓰기: 읽기만. 연결 안에 저장하는 것은 없다 (`ctx.mock` 안 씀).
 - LLM에 넘기는 칸: `depStation`, `arrStation`, `depTime`, `arrTime`, `trainType` (모두 `ExternalText`)
