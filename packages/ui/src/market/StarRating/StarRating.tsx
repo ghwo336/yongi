@@ -15,7 +15,7 @@ const STARS = [1, 2, 3, 4, 5] as const;
 
 /**
  * 별 다섯. 누른 별까지 채운다 (중고 상대 평판에만 쓴다).
- * DR-42: 채운 별의 모양은 보드에 없다. 누른 별까지 채워야 하므로 종 색 채움만 둔다.
+ * 채운 별은 강조색, 빈 별은 흰 바탕에 chevron 테두리 (MoreStates 보드, DR-42).
  * 별은 보드 크기 30이라 base Icon(최대 26, 채움 없음)으로 못 그려 직접 그린다.
  */
 export function StarRating({ value, onRate, disabled, starLabel }: StarRatingProps) {
@@ -34,7 +34,7 @@ export function StarRating({ value, onRate, disabled, starLabel }: StarRatingPro
             onPress={() => onRate(n)}
             style={styles.cell}
           >
-            <Svg width={STAR} height={STAR} viewBox="0 0 24 24" fill={filled ? theme.accent : "none"} stroke={filled ? theme.accent : color.switchOff} strokeWidth={STROKE} strokeLinecap="round" strokeLinejoin="round">
+            <Svg width={STAR} height={STAR} viewBox="0 0 24 24" fill={filled ? theme.accent : color.bg} stroke={filled ? theme.accent : color.chevron} strokeWidth={STROKE} strokeLinecap="round" strokeLinejoin="round">
               <Path d={STAR_PATH} />
             </Svg>
           </Pressable>
