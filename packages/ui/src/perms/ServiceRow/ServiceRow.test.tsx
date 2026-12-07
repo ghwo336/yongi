@@ -1,4 +1,5 @@
 import { render, screen, userEvent } from "@testing-library/react-native";
+import { fontFamilyFor } from "../../Text";
 import { HIDDEN } from "../../testing";
 import { color } from "../../tokens";
 import { ServiceRow } from "./ServiceRow";
@@ -35,5 +36,42 @@ describe("ServiceRow", () => {
     await userEvent.press(screen.getByRole("button"));
     expect(onConnect).not.toHaveBeenCalled();
     expect(screen.getByRole("button")).toBeBusy();
+  });
+
+  test("등급 줄: 12 / 600 회색 글, 알약 배지가 아니다", async () => {
+    await render(<ServiceRow {...base} connected access="읽기와 쓰기" />);
+    const access = screen.getByText("읽기와 쓰기");
+    expect(access).toHaveStyle({ color: color.muted, fontSize: 12, fontFamily: fontFamilyFor("600"), marginTop: 1 });
+    expect(access).not.toHaveStyle({ backgroundColor: color.surface });
+    expect(screen.getByTestId("service-row")).toBeTruthy();
+  });
+
+  test("연결됨 행의 라벨에 등급이 들어간다", async () => {
+    await render(<ServiceRow {...base} state="on" access="읽기만" onPress={() => undefined} />);
+    expect(screen.getByRole("button", { name: "Gmail, 메일 정리, 읽기만, 연결됨" })).toBeTruthy();
+  });
+
+  test("만료: 같은 자리에 danger 글, 버튼은 다시 연결, 누르면 onConnect", async () => {
+    const onConnect = jest.fn();
+    await render(
+      <ServiceRow
+        {...base}
+        state="expired"
+        access="읽기와 쓰기"
+        expiredLabel="연결이 만료됐어요"
+        reconnectLabel="다시 연결"
+        onConnect={onConnect}
+      />,
+    );
+    expect(screen.getByText("연결이 만료됐어요")).toHaveStyle({ color: color.danger, fontSize: 12 });
+    expect(screen.queryByText("읽기와 쓰기")).toBeNull();
+    expect(screen.queryByText("연결됨")).toBeNull();
+    await userEvent.press(screen.getByRole("button", { name: "Gmail, 연결이 만료됐어요, 다시 연결" }));
+    expect(onConnect).toHaveBeenCalledTimes(1);
+  });
+
+  test("state가 connected보다 먼저다", async () => {
+    await render(<ServiceRow {...base} connected state="off" />);
+    expect(screen.getByRole("button", { name: "Gmail, 연결" })).toBeTruthy();
   });
 });

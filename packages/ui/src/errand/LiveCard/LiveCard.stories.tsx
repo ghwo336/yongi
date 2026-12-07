@@ -16,6 +16,14 @@ const checks = (
   </Panel>
 );
 
+/** 웹 찾기 사이트 줄 (WebSearching 보드). 부품 문서가 없어 스토리용 임시 줄이다 (디자인 요청 후보: SiteLine) */
+const sites = (
+  <Panel tone="white">
+    <Text style={styles.inlineNoteText}>letskorail.com 봤어요</Text>
+    <Text style={styles.inlineNoteText}>srail.kr 보는 중</Text>
+  </Panel>
+);
+
 const meta = {
   title: "errand/LiveCard",
   component: LiveCard,
@@ -54,4 +62,21 @@ export const Compact: Story = {
     ),
     onPress: () => {},
   },
+};
+
+/** 웹 찾는 중: 사이트 줄 + 멈추기 (WebSearching 보드) */
+export const Searching: Story = {
+  args: {
+    state: "searching",
+    icon: "globe",
+    title: "웹에서 찾는 중",
+    sub: "토요일 부산 가는 SRT 남은 자리",
+    startedAtMs: NOW - 18000,
+    children: sites,
+    action: { icon: "stop", label: "멈추기", onPress: () => undefined },
+  },
+};
+/** 웹 멈춤: 시간 없음, 멈추기 없음 (WebCardStates 보드) */
+export const Stopped: Story = {
+  args: { state: "stopped", icon: "globe", title: "웹에서 찾기 멈춤", sub: "1분이 넘게 걸렸어요", startedAtMs: undefined, children: sites },
 };

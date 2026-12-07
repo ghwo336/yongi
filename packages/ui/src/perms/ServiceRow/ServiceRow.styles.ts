@@ -13,6 +13,9 @@ export const styles = StyleSheet.create({
   texts: { flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 1 },
   name: { fontSize: fontSize.body, fontWeight: weight.semibold, color: color.ink },
   desc: { fontSize: fontSize.small, color: color.muted },
+  /** 셋째 줄 (ServicesCatalog 보드): 12 / 600, 위 1. 등급은 회색, 만료는 danger (배지 아님) */
+  access: { marginTop: 1, fontSize: fontSize.small, fontWeight: weight.semibold, color: color.muted },
+  expired: { marginTop: 1, fontSize: fontSize.small, fontWeight: weight.semibold, color: color.danger },
   connected: { flexDirection: "row", alignItems: "center", gap: s4 },
   connectedText: { fontSize: fontSize.sub2, fontWeight: weight.semibold, color: color.good },
   button: {

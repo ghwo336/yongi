@@ -20,6 +20,9 @@ export const TIME_DOT = 6;
 export const TIME_GAP = { normal: 3, compact: 4 } as const;
 /** 진행 중 글(statusLabel) 옆 점과의 사이 4 (PeerTalk, DealHandoff, Call 보드) */
 export const STATUS_GAP = 4;
+/** 안쪽 판 아래 가운데 글자 버튼 (WebSearching 보드): 높이 40, 아이콘 16 + 14 / 600 회색, 사이 6 */
+export const ACTION_HEIGHT = 40;
+export const ACTION_ICON = 16;
 
 export const styles = StyleSheet.create({
   shell: { alignSelf: "stretch", gap: s6, padding: s6, borderRadius: radius.card, backgroundColor: color.surface },
@@ -34,6 +37,8 @@ export const styles = StyleSheet.create({
   doneLabel: { fontSize: fontSize.sub2, color: color.muted, fontWeight: weight.regular },
   /** 안쪽 한 줄 메모 글 (Errands 보드: 13 회색). 컨테이너가 글을 넣을 때 쓴다 */
   inlineNoteText: { fontSize: fontSize.sub2, color: color.muted },
+  action: { alignSelf: "center", height: ACTION_HEIGHT, flexDirection: "row", alignItems: "center", gap: s6 },
+  actionLabel: { fontSize: fontSize.sub, fontWeight: weight.semibold, color: color.muted },
   inlineNote: {
     flexDirection: "row",
     alignItems: "center",
