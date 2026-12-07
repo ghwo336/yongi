@@ -41,4 +41,18 @@ describe("StepTimeline", () => {
     expect(screen.getByText("방문")).toBeTruthy();
     expect(screen.queryByText(/오후/)).toBeNull();
   });
+
+  test("줄마다 statusLabel이 stateLabels보다 앞선다 (DR-37)", async () => {
+    await render(
+      <StepTimeline
+        stateLabels={{ done: "끝남", now: "지금", todo: "아직" }}
+        steps={[
+          { label: "방문", state: "todo", statusLabel: "예정" },
+          { label: "확인", state: "now" },
+        ]}
+      />,
+    );
+    expect(screen.getByLabelText("방문, 예정")).toBeTruthy();
+    expect(screen.getByLabelText("확인, 지금")).toBeTruthy();
+  });
 });

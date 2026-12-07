@@ -12,6 +12,8 @@ export const FONT = { 12: fontSize.small, 13: fontSize.sub2 } as const;
 
 export const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center" },
+  rowCenter: { justifyContent: "center" },
+  textCenter: { textAlign: "center" },
   rowMulti: { alignItems: "flex-start" },
   /** 아이콘 14를 줄 높이 18 안에 가운데 두어 첫 줄과 맞춘다 */
   iconFirstLine: { height: MULTI_LINE, justifyContent: "center" },

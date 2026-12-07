@@ -27,4 +27,9 @@ describe("FactNote", () => {
     expect(screen.getByText("여러 줄 설명")).toHaveStyle({ lineHeight: 18, fontSize: 12 });
     expect(screen.getByTestId("icon-shield", HIDDEN).props.width ?? 14).toBe(14);
   });
+
+  test("align center: 글이 가운데 맞춤 (DR-31)", async () => {
+    await render(<FactNote text="가운데" align="center" />);
+    expect(screen.getByText("가운데")).toHaveStyle({ textAlign: "center" });
+  });
 });

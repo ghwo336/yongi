@@ -8,7 +8,7 @@ import { DIM_OPACITY, RING_ART_RATIO, SURFACE_RATIO, TINT_RATIO, styles } from "
 
 export type YongiAvatarProps = {
   species: Species;
-  size: 20 | 24 | 36 | 56 | 64 | 72 | 76 | 80 | 84 | 88 | 120;
+  size: 20 | 24 | 36 | 56 | 64 | 72 | 76 | 80 | 88 | 120;
   backdrop?: "none" | "ring" | "surface" | "tint";
   dim?: boolean;
 };
@@ -21,9 +21,7 @@ export function YongiAvatar({ species, size, backdrop = "none", dim }: YongiAvat
     backdrop === "ring"
       ? size
       : backdrop === "tint"
-        ? size === 84
-          ? 112 // 나 화면 보드: 그림 84 / 원 112
-          : Math.round(size * TINT_RATIO)
+        ? Math.round(size * TINT_RATIO)
         : backdrop === "surface"
           ? Math.round(size * SURFACE_RATIO)
           : size;
