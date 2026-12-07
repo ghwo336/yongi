@@ -26,3 +26,18 @@ export const speciesScreen = {
   change: "바꾸기",
   note: "바꿔도 심부름 기록과 권한은 그대로예요. 앱 색만 바뀌어요.",
 } as const;
+
+/** RenameYongi 보드 (design/_incoming/2026-12-07/RenameYongi.dc.html, DR-65). 용이 바꾸기 안의 "이름 바꾸기" 줄에서 들어온다. */
+export const renameYongi = {
+  /** 용이 바꾸기 화면 안 줄 (값은 지금 이름) */
+  row: "이름 바꾸기",
+  title: "용이 이름",
+  back: "뒤로",
+  label: "이름",
+  help: "2~12자. 중고 거래에서 상대 용이에게도 이 이름이 보여요.",
+  save: "저장",
+  /** 서버가 거절했을 때 서버 글이 없으면 */
+  rejected: "이름은 2~12자로 적어 주세요",
+  NAME_MIN: 2,
+  NAME_MAX: 12,
+} as const;
