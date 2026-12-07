@@ -82,6 +82,21 @@ export const ReservePickContextSchema = z.object({
 });
 
 /**
+ * 열차 후보를 묻는 심부름(`needs_info`, 열차 후보 카드가 `lastCard`)의 `quote_json`: 열차를 고른 뒤 견적을 받는 데 쓰는 검색 문맥 (agent의 search_services가 적는다).
+ * 후보마다 시간표 후보 id(offerRef)와 좌석 등급(연결이 준 가장 싼 자리), 장수는 하나다. 결제 서비스 id는 서버가 정한다 (모델이 아니다).
+ */
+export const TrainPickContextSchema = z.object({
+  trainPick: z.object({
+    seatCount: z.number().int().min(1),
+    payServiceId: z.string().min(1),
+    candidates: z
+      .array(z.object({ id: z.string().min(1), title: z.string(), offerRef: z.string().min(1), seatClass: z.string().min(1) }))
+      .min(1),
+  }),
+});
+export type TrainPickContext = z.infer<typeof TrainPickContextSchema>["trainPick"];
+
+/**
  * 전화 심부름(call_shop, call_refund)의 `errands.quote_json`. 돈이 없어 견적 모양(StoredQuote)이 아니다.
  * 카드에 보이는 값(받는 곳, 물어볼 것)과 통화 계획의 재료다. 번호 원문은 가게 대표번호(번호 목록)만 넣는다. 사용자 번호는 어디에도 없다.
  * `numberId`로 통화 시작 때 번호 목록에서 번호를 다시 찾는다 (이 JSON의 표시용 번호로 걸지 않는다).

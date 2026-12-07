@@ -1,8 +1,9 @@
 import type { Candidate, RecentErrand, SearchConstraints } from "@yongi/connectors";
-import { AppError, formatWon, wonToAokrw } from "@yongi/shared";
+import { AppError, formatWon, kstDateToMs, wonToAokrw } from "@yongi/shared";
 import type { ConfirmCard, ErrandKind } from "@yongi/shared";
 import { z } from "zod";
 import { StoredQuoteSchema } from "../../cards/errand-record";
+import type { TrainPickCandidate } from "../../cards/train-cards";
 import { kstText } from "./format";
 import { whenText } from "./reservation-flow";
 import { defineTool, wrapData } from "./tool";
@@ -53,6 +54,20 @@ export function candidateView(c: Candidate): Record<string, unknown> {
   };
 }
 
+/** 열차 후보는 카드로 가장 가까운 것을 고르려고 하루치를 받는다 (연결의 기본 개수는 3). */
+const TRAIN_SEARCH_LIMIT = 60;
+/** 모델에 주는 열차 후보 수 (카드는 셋까지). */
+const TRAIN_MODEL_MAX = 8;
+const TRAIN_CARD_MAX = 3;
+
+/** 한국 날짜와 시각 글을 UTC ms로. 날짜가 없으면 undefined. */
+function requestedMs(date: string | undefined, time: string | undefined): number | undefined {
+  if (date === undefined || time === undefined) return undefined;
+  const [y, m, d] = date.split("-").map(Number);
+  const [hh, mm] = time.split(":").map(Number);
+  return kstDateToMs(y ?? 0, m ?? 0, d ?? 0) + ((hh ?? 0) * 60 + (mm ?? 0)) * 60_000;
+}
+
 /**
  * 연결로 후보 찾기. "늘 먹던 거"(`usual`)는 모델이 고르는 것이 아니라 서버가 지난 심부름을 `SearchInput.recent`로 넘긴다
  * (LLM은 지난 심부름의 값을 만들 수 없다). 연결이 서비스 꺼짐, 못 찾음을 내면 오류로 돌려준다.
@@ -80,12 +95,31 @@ export function searchServicesTool(deps: ToolDeps) {
           return [{ errandRef: e.id, serviceId: e.serviceId as RecentErrand["serviceId"], offerRef: quote.data.searchOfferRef ?? quote.data.offerRef ?? "", title: quote.data.title, atMs: e.createdAtMs }];
         });
       }
-      const found = await deps.connectors.search(ctx.userId, {
-        kind: args.kind,
-        ...(args.query === undefined ? {} : { query: args.query }),
-        constraints: toConstraints(args.constraints ?? {}),
-        ...(recent === undefined ? {} : { recent }),
-      });
+      const constraints = toConstraints(args.constraints ?? {});
+      const run = (c: SearchConstraints): Promise<Candidate[]> =>
+        deps.connectors.search(ctx.userId, {
+          kind: args.kind,
+          ...(args.query === undefined ? {} : { query: args.query }),
+          constraints: c,
+          ...(recent === undefined ? {} : { recent }),
+          ...(args.kind === "train" ? { limit: TRAIN_SEARCH_LIMIT } : {}),
+        });
+      let found = await run(constraints);
+      // 열차: 원한 시각에 맞는 게 둘 미만이면 시각 조건을 풀고 가장 가까운 열차를 보여 준다 (카드가 답이다). 가까운 순으로 정렬한다
+      let nearest = false;
+      if (args.kind === "train") {
+        const wanted = requestedMs(args.constraints?.date, args.constraints?.time);
+        if (found.length < 2 && (constraints.time !== undefined || constraints.arriveBy !== undefined)) {
+          const { time: _t, arriveBy: _a, ...loose } = constraints;
+          const all = await run(loose);
+          if (all.length > found.length) {
+            found = all;
+            nearest = true;
+          }
+        }
+        const gap = (c: Candidate): number => (wanted === undefined ? (c.startAtMs ?? 0) : Math.abs((c.startAtMs ?? 0) - wanted));
+        found = [...found].sort((a, b) => gap(a) - gap(b) || (a.startAtMs ?? 0) - (b.startAtMs ?? 0));
+      }
       if (found.length === 0) throw new AppError("OFFER_NOT_FOUND", "맞는 후보를 찾지 못했다");
       // 예약 후보가 여럿이면 후보 카드(ReserveOptions)로도 보여 준다: 고르면 그 후보로 예약 카드가 이어진다.
       // 보증금 0원 가게는 아직 고를 수 없어 뺀다 (Q-69: 0원은 결제할 수 없다). 모델에 몇 곳을 뺐는지 알린다
@@ -111,12 +145,50 @@ export function searchServicesTool(deps: ToolDeps) {
           optionsCard = await deps.errandActions.issueReserveOptions(ctx.userId, container.id, card, pick);
         }
       }
+      // 열차 후보가 둘 이상이면 후보 카드(TrainPick)로 보여 준다: 고르면 그 열차의 확인 카드가 이어진다. 좌석 등급은 연결이 준 가장 싼 자리로 정한다
+      if (args.kind === "train" && found.length >= 2 && !(await deps.users.get(ctx.userId)).serverPaused) {
+        const seatCount = args.constraints?.seatCount ?? 1;
+        const payable = deps.connectors.payableFor("train");
+        const open: Array<{ c: Candidate; seatClass: string }> = [];
+        for (const c of found) {
+          if (open.length >= TRAIN_CARD_MAX) break;
+          if (!c.available || c.train === undefined) continue;
+          const offer = await deps.connectors.getOffer(ctx.userId, c.serviceId, c.offerRef);
+          const cheapest = (offer.options ?? []).filter((o) => o.available && o.priceAokrw !== undefined).sort((a, b) => Number((a.priceAokrw ?? 0n) - (b.priceAokrw ?? 0n)))[0];
+          if (cheapest !== undefined) open.push({ c, seatClass: cheapest.id });
+        }
+        if (open.length >= 2) {
+          const shownTrains: TrainPickCandidate[] = open.map(({ c }) => ({
+            id: c.offerRef,
+            depStation: c.train?.depStation ?? "",
+            arrStation: c.train?.arrStation ?? "",
+            trainType: c.train?.trainType ?? "",
+            depAtMs: c.train?.depAtMs ?? 0,
+            arrAtMs: c.train?.arrAtMs ?? 0,
+          }));
+          const container = await deps.errands.create({ userId: ctx.userId, kind: "train", source: "server" });
+          await deps.errands.applyEvent(container.id, { type: "info_asked", source: "server" });
+          const card = deps.cards.trainOptions({ errandId: container.id, candidates: shownTrains, mock: payable.id === "transport-mock" });
+          const pick = { seatCount, payServiceId: payable.id, candidates: open.map(({ c, seatClass }) => ({ id: c.offerRef, title: c.title.text.slice(0, 60), offerRef: c.offerRef, seatClass })) };
+          optionsCard = await deps.errandActions.issueTrainOptions(ctx.userId, container.id, card, pick);
+        }
+      }
+      const forModel = args.kind === "train" ? found.slice(0, TRAIN_MODEL_MAX) : found;
       return {
         result: {
           count: found.length,
-          candidates: found.map(candidateView),
+          candidates: forModel.map(candidateView),
+          ...(args.kind === "train" && nearest ? { nearest: true, note: "원한 시각에 맞는 열차가 없어 가장 가까운 열차를 보여 준다. 사용자에게 한 줄로 알린다" } : {}),
           ...(omitted === 0 ? {} : { omittedZeroDeposit: omitted, note: "보증금이 없는 가게 " + omitted + "곳은 아직 예약할 수 없어 목록에서 뺐다. 사용자에게 한 줄로 알린다" }),
-          ...(optionsCard === undefined ? {} : { optionsCard: "shown", message: "후보 카드를 띄웠다. 사용자가 고르면 서버가 그 후보로 예약 카드를 이어서 띄우니, 다른 도구를 더 부르지 말고 카드를 봐 달라고 한 줄로 말한다." }),
+          ...(optionsCard === undefined
+            ? {}
+            : {
+                optionsCard: "shown",
+                message:
+                  args.kind === "train"
+                    ? "열차 카드를 띄웠다. 사용자가 고르면 서버가 그 열차의 확인 카드를 이어서 띄우니, 시각을 하나씩 나열하지 말고 다른 도구도 더 부르지 말고 카드를 보고 골라 달라고 한 줄로 말한다."
+                    : "후보 카드를 띄웠다. 사용자가 고르면 서버가 그 후보로 예약 카드를 이어서 띄우니, 다른 도구를 더 부르지 말고 카드를 봐 달라고 한 줄로 말한다.",
+              }),
         },
         ...(optionsCard === undefined ? {} : { card: optionsCard, onDropped: async () => void (await deps.errands.applyEvent(optionsCard.errandId, { type: "declined", source: "server" })) }),
       };

@@ -16,7 +16,7 @@ import { CallsService } from "../calls/calls.service";
 import { ASK_ANSWER_WINDOW_MS, RefundCallService } from "../calls/refund-call.service";
 import { AgentsService } from "../agents/agents.service";
 import { CardsService } from "../cards/cards.service";
-import { ReservePickContextSchema, StoredQuoteSchema, SubscriptionPlanSchema } from "../cards/errand-record";
+import { ReservePickContextSchema, StoredQuoteSchema, TrainPickContextSchema, SubscriptionPlanSchema } from "../cards/errand-record";
 import type { ErrandRecord, StoredQuote, SubscriptionPlan } from "../cards/errand-record";
 import { WEEK_SEC, planLastRoundMs } from "../cards/subscription-cards";
 import { REFUND_LATE_TEXT, SHOP_REJECTED_RESERVATION_TEXT, SHOP_REJECTED_TEXT } from "../cards/live-card";
@@ -1197,8 +1197,50 @@ export class ErrandActionsService implements OnModuleInit {
       const next = await this.continuePick(await this.mustGet(errandId), option);
       if (next !== null) return { errand: this.cards.view(next) };
     }
+    if (option !== undefined && errand.kind === "train") {
+      const next = await this.continueTrainPick(await this.mustGet(errandId), option);
+      if (next !== null) return { errand: this.cards.view(next) };
+    }
     await this.events.emitAsync(EVENTS.errandAnswered, { userId, errandId, answer: body } satisfies ErrandAnsweredEvent);
     return { errand: this.cards.view(await this.mustGet(errandId)) };
+  }
+
+  /**
+   * 열차를 골랐다 (TrainPick의 `pick`): 고른 열차와 후보를 찾을 때 정해 둔 좌석 등급(가장 싼 자리)으로 견적을 받아 열차 심부름 초안과 확인 카드를 낸다.
+   * 돈은 여기서 나가지 않는다: 확인 카드(토큰)를 사용자가 눌러야 결제가 시작된다. 문맥이 없으면 null (agent가 이어 간다).
+   * 카드가 나오면 후보 고르기 심부름은 그만두고(`declined`, 새 심부름 id를 적는다) 새 심부름을 돌려준다.
+   */
+  private async continueTrainPick(errand: ErrandRecord, option: { id: string; title: string }): Promise<ErrandRecord | null> {
+    const ctx = TrainPickContextSchema.safeParse(errand.quote);
+    const cand = ctx.success ? ctx.data.trainPick.candidates.find((c) => c.id === option.id) : undefined;
+    if (!ctx.success || cand === undefined) return null;
+    const { payServiceId, seatCount } = ctx.data.trainPick;
+    const params = { kind: "train", seatClass: cand.seatClass, seatCount, together: false };
+    try {
+      const fresh = await this.connectorCalls().quote(errand.userId, payServiceId, cand.offerRef, params);
+      const serviceName = SERVICE_LABELS[payServiceId] ?? "서비스";
+      const stored: StoredQuote = {
+        title: cand.title.slice(0, 60),
+        sub: serviceName,
+        serviceName,
+        amountAokrw: fresh.amountAokrw.toString(10),
+        quoteHash: fresh.quoteHash,
+        offerRef: fresh.offerRef,
+        searchOfferRef: cand.offerRef,
+        quoteParams: params,
+        payeeLabel: cand.title.slice(0, 60) + " (" + serviceName + ")",
+        expiresAtMs: fresh.expiresAtMs,
+        lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(10), amountAokrw: l.amountAokrw.toString(10) })),
+      };
+      const made = await this.draft({ userId: errand.userId, kind: "train", serviceId: payServiceId, quote: stored, parentId: errand.id });
+      await this.errands.applyEvent(errand.id, { type: "declined", source: "server", payload: { pickedErrandId: made.errand.id } });
+      await this.publish(errand.userId, { type: "confirm_card", card: made.card });
+      return made.errand;
+    } catch (e) {
+      // 견적을 못 받았다 (매진 등): 심부름을 실패로 두고 사람이 다시 시키게 한다 (자동 재시도는 없다)
+      await this.errands.applyEvent(errand.id, { type: "failed", source: "server", code: codeOf(e) });
+      throw e;
+    }
   }
 
   /**
@@ -1258,6 +1300,25 @@ export class ErrandActionsService implements OnModuleInit {
     const ids = new Set(known.data.pick.candidates.map((c) => c.id));
     if (!(parsed.options ?? []).every((o) => ids.has(o.id))) throw new AppError("VALIDATION", "카드의 후보가 문맥에 없다");
     if (pick !== undefined) await this.errands.replaceQuote(errand.id, context, null);
+    await this.errands.setLastCard(errand.id, parsed);
+    return parsed;
+  }
+
+  /**
+   * 열차 후보 카드를 낸다 (agent의 search_services가 열차 검색 뒤 부른다): `issueReserveOptions`와 같은 모양. 후보 문맥(`trainPick`)을 심부름 견적 JSON에 적고
+   * 카드를 마지막 카드로 남겨, 사용자가 누른 열차가 이 카드의 것인지 `answer`가 알아본다. 카드는 호출한 쪽이 대화에 싣는다.
+   */
+  async issueTrainOptions(userId: string, containerErrandId: string, card: ConfirmCard, pick: z.infer<typeof TrainPickContextSchema>["trainPick"]): Promise<ConfirmCard> {
+    const errand = await this.errands.get(userId, containerErrandId);
+    if (errand.kind !== "train" || errand.status !== "needs_info") throw new AppError("VALIDATION", "열차를 묻는 심부름이 아니다");
+    const parsed = ConfirmCardSchema.parse(card);
+    if (parsed.errandId !== errand.id || (parsed.options ?? []).length === 0) throw new AppError("VALIDATION", "이 심부름의 열차 카드가 아니다");
+    const context = { trainPick: pick };
+    const known = TrainPickContextSchema.safeParse(context);
+    if (!known.success) throw new AppError("VALIDATION", "열차 문맥이 없다");
+    const ids = new Set(known.data.trainPick.candidates.map((c) => c.id));
+    if (!(parsed.options ?? []).every((o) => ids.has(o.id))) throw new AppError("VALIDATION", "카드의 열차가 문맥에 없다");
+    await this.errands.replaceQuote(errand.id, context, null);
     await this.errands.setLastCard(errand.id, parsed);
     return parsed;
   }
