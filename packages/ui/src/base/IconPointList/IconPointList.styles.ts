@@ -1,5 +1,6 @@
 import { StyleSheet } from "react-native";
-import { color, fontSize, radius } from "../../tokens";
+import { color, fontSize, lineHeight, radius } from "../../tokens";
+import { s6, s10, s12, s14, s16, s18, s20 } from "../../scale";
 import { weight } from "../../typography";
 
 /**
@@ -12,18 +13,18 @@ export const ICON_SIZE = 20;
 export const CHECK_SIZE = 14;
 
 export const styles = StyleSheet.create({
-  list: { alignSelf: "center", gap: 14 },
+  list: { alignSelf: "center", gap: s14 },
   panel: { alignSelf: "stretch", backgroundColor: color.surface, borderRadius: radius.card },
-  panelDivided: { paddingVertical: 6, paddingHorizontal: 16 },
-  panelPlain: { paddingVertical: 18, paddingHorizontal: 20, gap: 12 },
-  row: { flexDirection: "row", gap: 12 },
-  rowDivided: { paddingVertical: 12 },
+  panelDivided: { paddingVertical: s6, paddingHorizontal: s16 },
+  panelPlain: { paddingVertical: s18, paddingHorizontal: s20, gap: s12 },
+  row: { flexDirection: "row", gap: s12 },
+  rowDivided: { paddingVertical: s12 },
   rowLine: { borderBottomWidth: 1, borderBottomColor: color.line },
-  rowCenter: { alignItems: "center", gap: 10 },
+  rowCenter: { alignItems: "center", gap: s10 },
   rowTop: { alignItems: "flex-start" },
   marker: { width: MARKER_BOX, height: MARKER_BOX, alignItems: "center", justifyContent: "center", flexShrink: 0 },
   dot: { width: DOT, height: DOT, borderRadius: DOT / 2 },
-  textIcon: { flexShrink: 1, fontSize: fontSize.sub, lineHeight: 21, color: color.ink },
+  textIcon: { flexShrink: 1, fontSize: fontSize.sub, lineHeight: lineHeight.sub2, color: color.ink },
   textDot: { flexShrink: 1, fontSize: fontSize.body, color: color.ink },
   textNow: { fontWeight: weight.semibold },
   textTodo: { color: color.muted },

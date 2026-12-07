@@ -1,5 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize, radius } from "../../tokens";
+import { s6, s8, s12, s16 } from "../../scale";
 import { weight } from "../../typography";
 
 /** 시안 Pick, Species 보드: 모서리 20, 안쪽 16 / 8 / 12, 그림 76, 이름 15 / 600, 고르면 테두리 2 종 색과 오른쪽 위 체크 원 22 */
@@ -9,10 +10,10 @@ export const CHECK = 12;
 export const styles = StyleSheet.create({
   card: {
     alignItems: "center",
-    gap: 6,
-    paddingTop: 16,
-    paddingHorizontal: 8,
-    paddingBottom: 12,
+    gap: s6,
+    paddingTop: s16,
+    paddingHorizontal: s8,
+    paddingBottom: s12,
     borderRadius: radius.card,
     borderWidth: 1,
     borderColor: color.line,

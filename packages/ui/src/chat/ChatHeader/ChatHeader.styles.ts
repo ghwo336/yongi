@@ -1,5 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize, size, space } from "../../tokens";
+import { s10 } from "../../scale";
 import { weight } from "../../typography";
 
 /**
@@ -28,7 +29,7 @@ export const styles = StyleSheet.create({
   name: {
     marginTop: -8,
     paddingVertical: 3,
-    paddingHorizontal: 10,
+    paddingHorizontal: s10,
     // 이름 알약 모서리 12는 시안 값이다. 맞는 토큰 이름이 없어 숫자로 둔다 (디자인 요청 대상)
     borderRadius: 12,
     borderWidth: 1,

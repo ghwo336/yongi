@@ -1,5 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize, radius, shadow, size } from "../../tokens";
+import { s6, s8, s18 } from "../../scale";
 
 /**
  * 시안 Home, ComposerTyping 보드: 높이 52, 모서리 26, 테두리 1 line, 그림자는 tokens.
@@ -23,8 +24,8 @@ export const styles = StyleSheet.create({
     height: size.inputHeight,
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingRight: 6,
+    gap: s6,
+    paddingRight: s6,
     borderRadius: radius.input,
     borderWidth: 1,
     borderColor: color.line,
@@ -34,8 +35,8 @@ export const styles = StyleSheet.create({
     shadowRadius: shadow.input.blur / 2,
     shadowOpacity: 1,
   },
-  barEmpty: { paddingLeft: 8 },
-  barTyping: { paddingLeft: 18 },
+  barEmpty: { paddingLeft: s8 },
+  barTyping: { paddingLeft: s18 },
   spacer: { width: 8 },
   input: { flexGrow: 1, flexShrink: 1, minWidth: 0, padding: 0, fontSize: fontSize.body, color: color.ink },
   slot: { width: SLOT, height: SLOT },

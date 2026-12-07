@@ -1,5 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize } from "../../tokens";
+import { s10 } from "../../scale";
 
 /**
  * 시안 RefundConfirm 보드: 상자 18, 글 14, 사이 10, 행 최소 높이 28.
@@ -11,7 +12,7 @@ export const BOX = 18;
 export const ROW_SLOP = 8;
 
 export const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 28 },
+  row: { flexDirection: "row", alignItems: "center", gap: s10, minHeight: 28 },
   box: { width: BOX, height: BOX, borderRadius: 4, borderWidth: 1.5, borderColor: color.switchOff, alignItems: "center", justifyContent: "center" },
   label: { fontSize: fontSize.sub, color: color.ink },
 });

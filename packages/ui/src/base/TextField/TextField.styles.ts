@@ -1,5 +1,6 @@
 import { StyleSheet } from "react-native";
-import { color, fontSize, radius, size } from "../../tokens";
+import { color, elevation, fontSize, radius, shadow, size } from "../../tokens";
+import { s6, s12, s14, s16 } from "../../scale";
 import { weight } from "../../typography";
 
 /**
@@ -9,11 +10,11 @@ import { weight } from "../../typography";
  * 여러 줄: 최소 높이 72, 모서리 14, 라벨 안 보임, 글 14 (문서는 96, 시안은 72: 시안을 따른다).
  */
 export const styles = StyleSheet.create({
-  field: { gap: 6 },
+  field: { gap: s6 },
   label: { fontSize: fontSize.sub2, fontWeight: weight.semibold, color: color.muted },
   input: {
     height: size.inputHeight,
-    paddingHorizontal: 16,
+    paddingHorizontal: s16,
     borderRadius: radius.fieldLg,
     borderWidth: 1,
     borderColor: color.line,
@@ -26,14 +27,23 @@ export const styles = StyleSheet.create({
     height: undefined,
     borderWidth: 0,
     minHeight: 72,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
+    paddingVertical: s12,
+    paddingHorizontal: s14,
     borderRadius: radius.field,
     fontSize: fontSize.sub,
     textAlignVertical: "top",
   },
   /** 시안 ComponentStates 초점: 테두리 1.5 ink, 바탕 흰색 */
-  inputFocus: { borderWidth: 1.5, borderColor: color.ink, backgroundColor: color.bg },
+  inputFocus: {
+    borderWidth: 1.5,
+    borderColor: color.ink,
+    backgroundColor: color.bg,
+    shadowColor: shadow.input.color,
+    shadowOffset: { width: shadow.input.offsetX, height: shadow.input.offsetY },
+    shadowRadius: shadow.input.blur / 2,
+    shadowOpacity: 1,
+    elevation: elevation.input,
+  },
   /** 시안 ComponentStates 비활성: 바탕, 테두리 그대로, 글 #A3A9B0 */
   inputDisabled: { color: color.chevron },
   inputError: { borderWidth: 1.5, borderColor: color.danger },

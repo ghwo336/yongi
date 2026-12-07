@@ -1,5 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize, radius } from "../../tokens";
+import { s4, s6, s8, s10, s12 } from "../../scale";
 import { tabularNums, weight } from "../../typography";
 
 /**
@@ -21,9 +22,9 @@ export const TIME_GAP = { normal: 3, compact: 4 } as const;
 export const STATUS_GAP = 4;
 
 export const styles = StyleSheet.create({
-  shell: { alignSelf: "stretch", gap: 6, padding: 6, borderRadius: radius.card, backgroundColor: color.surface },
-  shellDone: { paddingBottom: 10 },
-  head: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 8, paddingHorizontal: 10, paddingBottom: 4 },
+  shell: { alignSelf: "stretch", gap: s6, padding: s6, borderRadius: radius.card, backgroundColor: color.surface },
+  shellDone: { paddingBottom: s10 },
+  head: { flexDirection: "row", alignItems: "center", gap: s10, paddingTop: s8, paddingHorizontal: s10, paddingBottom: s4 },
   box: { alignItems: "center", justifyContent: "center", flexShrink: 0, backgroundColor: color.bg },
   texts: { flexGrow: 1, flexShrink: 1, gap: 1 },
   title: { fontSize: fontSize.body, fontWeight: weight.semibold, color: color.ink },
@@ -36,9 +37,9 @@ export const styles = StyleSheet.create({
   inlineNote: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
+    gap: s8,
+    paddingVertical: s10,
+    paddingHorizontal: s12,
     borderRadius: radius.cardInner,
     backgroundColor: color.bg,
   },
