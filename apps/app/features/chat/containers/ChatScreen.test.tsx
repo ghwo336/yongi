@@ -323,6 +323,16 @@ describe("키보드가 열린 대화 (ChatKeyboard, ChatKeyboardEmpty)", () => {
     expect(screen.queryByTestId("composer-dock-open")).toBeNull();
   });
 
+  it("키보드가 열려도 입력칸은 다시 만들어지지 않는다 (다시 만들어지면 초점을 잃어 키보드가 바로 닫힌다)", async () => {
+    const emit = captureKeyboard();
+    await renderChat();
+    const before = screen.getByPlaceholderText("꽃용이에게 시키기");
+    await act(async () => emit("keyboardWillShow"));
+    expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBe(before);
+    await act(async () => emit("keyboardWillHide"));
+    expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBe(before);
+  });
+
   it("열려도 입력창 상태는 그대로: 빈 글이면 마이크, 글이 있으면 보내기 (ChatKeyboardEmpty는 마이크 유지)", async () => {
     const emit = captureKeyboard();
     await renderChat();

@@ -57,25 +57,22 @@ export function ComposerContainer() {
     />
   );
 
-  // 키보드가 열리면 입력창이 키보드 바로 위에 붙고(메뉴바는 숨는다), 그 위 24만 흰색으로 흐린다 (ChatKeyboard 보드)
-  if (keyboardOpen) {
-    return (
-      <View testID="composer-dock-open" style={styles.openDock}>
-        <View pointerEvents="none" style={styles.openFade}>
-          <Fade id="composerFadeOpen" stop={1} />
-        </View>
-        {composer}
-      </View>
-    );
-  }
-
+  // 키보드가 열리면 입력창이 키보드 바로 위에 붙고(메뉴바는 숨는다), 그 위 24만 흰색으로 흐린다 (ChatKeyboard 보드).
+  // 트리 모양은 열림과 닫힘이 같아야 한다: 입력칸이 다시 만들어지면 초점을 잃어 키보드가 바로 닫힌다. 스타일만 바꾼다.
   return (
     <>
       {/* 대화를 올려 볼 때 말풍선이 입력창과 메뉴바 밑으로 비쳐 보이지 않게 바닥을 흰색으로 덮는다 (ChatBottomFade 보드, DR-62) */}
-      <View pointerEvents="none" style={styles.fade}>
-        <Fade id="composerFade" stop={FADE / FADE_HEIGHT} />
+      <View pointerEvents="none" style={keyboardOpen ? styles.hidden : styles.fade}>
+        {keyboardOpen ? null : <Fade id="composerFade" stop={FADE / FADE_HEIGHT} />}
       </View>
-      <View testID="composer-dock" style={styles.dock}>{composer}</View>
+      <View testID={keyboardOpen ? "composer-dock-open" : "composer-dock"} style={keyboardOpen ? styles.openDock : styles.dock}>
+        {composer}
+        {keyboardOpen ? (
+          <View pointerEvents="none" style={styles.openFade}>
+            <Fade id="composerFadeOpen" stop={1} />
+          </View>
+        ) : null}
+      </View>
     </>
   );
 }
@@ -102,4 +99,5 @@ const styles = StyleSheet.create({
   openDock: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: SIDE, paddingTop: DOCK_PAD_TOP, paddingBottom: DOCK_PAD_BOTTOM, backgroundColor: color.bg },
   openFade: { position: "absolute", left: 0, right: 0, top: -OPEN_FADE, height: OPEN_FADE },
   fade: { position: "absolute", left: 0, right: 0, bottom: 0, height: FADE_HEIGHT },
+  hidden: { display: "none" },
 });
