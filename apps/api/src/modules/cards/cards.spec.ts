@@ -174,7 +174,7 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
 
     it("하는 중이면 live가 있다, 금액이 아직 없으면 amount가 없다", async () => {
       const running = svc.view(await errand({ status: "running", amountAokrw: null }));
-      expect(running.live).toEqual({ startedAtMs: clock.now, note: "주문 서비스, 오후 12:10" });
+      expect(running.live).toEqual({ startedAtMs: clock.now, note: "가는 중이에요" });
       expect(running.amount).toBeUndefined();
     });
 
@@ -182,7 +182,7 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
       const startAtMs = Date.UTC(2026, 11, 4, 10, 0);
       const reserved = quote({ sub: "예약 서비스", serviceName: "예약 서비스", title: "강남 화로 예약", quoteParams: { startAtMs, partySize: 4 }, refundDeadlineMs: startAtMs - 86_400_000 });
       const running = svc.view(await errand({ quote: reserved, kind: "reservation", status: "waiting_external", amountAokrw: 20_000n * WON }, { kind: "reservation", status: "waiting_external" }), { detail: true });
-      expect(running).toMatchObject({ sub: "보증금 20,000원 들고 가는 중", live: { note: "가게가 자리 확인하는 중이에용" } });
+      expect(running).toMatchObject({ sub: "보증금 20,000원 들고 가는 중", live: { note: "도착해서 기다리고 있어요" } });
       expect(running.detail).toMatchObject({ subtitle: "12월 4일 금요일 저녁 7시, 4명", condition: "12월 3일까지 취소하면 전부 내 지갑으로 돌아와요." });
       const round = { subscriptionId: "s", round: 1, atMs: startAtMs, nextAtMs: null, label: "커피", productName: "아메리카노" };
       expect(svc.view(await errand({ quote: quote({ sub: "구독 서비스", subscription: round }), kind: "subscription_charge", status: "done" }, { kind: "subscription_charge", status: "done" })).sub).toBe("정기 결제, 1주차");

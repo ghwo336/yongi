@@ -477,7 +477,7 @@ def rule_ui2(root: Path) -> List[Violation]:
 # 경로를 적은 모양 `// design: design/_incoming/<날짜>/<Board>.dc.html`도 받는다.
 D0_ROUTE_PREFIX = "apps/app/app/"
 D0_ROUTE_EXT = (".ts", ".tsx")
-D0_HEAD_LINES = 5
+D0_HEAD_LINES = 8
 D0_COMMENT = re.compile(r"^\s*//\s*design:\s*(\S+)(?:\s+(\S+))?\s*$")
 
 

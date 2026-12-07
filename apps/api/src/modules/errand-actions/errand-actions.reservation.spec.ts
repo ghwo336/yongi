@@ -254,9 +254,17 @@ describe("예약 끝까지 (실제 예약 연결과 목 모듈, 가짜 체인, �
     clock.now = NOW + 40_000;
     await svc.pollStatus(d.errand.id);
     expect((await errands.get(userId, d.errand.id)).substep).toBe("confirmed_by_shop");
+    // 가게가 확인했다 (StoreConfirmed, DR-41): 용이 말 한 번, 진행 카드가 "예약 됨"으로 (같은 errandId)
+    const confirmedCards = () => published.filter((e) => e.type === "live_card" && e.live.state === "confirmed");
+    expect(confirmedCards()).toHaveLength(1);
+    expect(confirmedCards()[0]).toMatchObject({ live: { errandId: d.errand.id, title: "강남 화로", tag: { label: "예약 됨", tone: "good" }, lines: expect.arrayContaining([{ label: "보증금", value: "20,000원", tone: "strong" }]) } });
+    expect(published.filter((e) => e.type === "say" && e.text === "강남 화로가 예약을 확인했어용. 보증금도 냈어용.")).toHaveLength(1);
     clock.now = NOW + 70_000;
     await svc.pollStatus(d.errand.id);
     expect((await errands.get(userId, d.errand.id)).substep).toBe("upcoming");
+    // 다음 단계에서는 카드만 같은 자리에서 바뀌고 용이 말은 또 하지 않는다
+    expect(confirmedCards()).toHaveLength(2);
+    expect(published.filter((e) => e.type === "say" && e.text.includes("예약을 확인했어용"))).toHaveLength(1);
     clock.now = d.startAtMs + 1000;
     await svc.pollStatus(d.errand.id);
     expect((await errands.get(userId, d.errand.id)).status).toBe("done");
@@ -315,12 +323,11 @@ describe("예약 끝까지 (실제 예약 연결과 목 모듈, 가짜 체인, �
     expect(detail.refundReceipt?.proofs).toHaveLength(3);
   });
 
-  it("환불 기한이 지난 취소: 시트가 '못 돌려받아용'만 알리고(환불 안내 글, 제목, 줄 없음), 그래도 취소하면 환불 없이 바로 cancelled", async () => {
+  it("환불 기한이 지난 취소 (CancelLate, DR-41): 시트가 '지금 취소하면 ... 돌려받지 못해요'와 못 돌려받는 돈을 알리고(환불 안내 글 없음), 그래도 취소하면 환불 없이 바로 cancelled", async () => {
     const d = await paidAndPlaced(FUTURE);
     clock.now = d.startAtMs - 23 * 3_600_000; // 방문 24시간 전 기한이 지났다 (방문은 아직)
     const prep = await svc.cancelPrepare(userId, d.errand.id);
-    expect(prep.card).toMatchObject({ say: "기한이 지나서 보증금은 못 돌려받아용", primary: { label: "그래도 취소" }, secondary: { label: "그만" }, lines: [], notes: [] });
-    expect(prep.card.title).toBeUndefined();
+    expect(prep.card).toMatchObject({ noRefund: true, title: "지금 취소하면", say: "취소 기한이 지나서 보증금 20,000원은 돌려받지 못해요.", primary: { label: "그래도 취소" }, secondary: { label: "안 할래요" }, lines: [{ label: "못 돌려받는 돈", value: "20,000원" }], notes: [] });
     const res = await svc.cancel(userId, d.errand.id, { consentToken: tokenOf(prep.card) });
     expect(res.errand.status).toBe("cancelled");
     expect(refunds).toHaveLength(0);
@@ -335,7 +342,7 @@ describe("예약 끝까지 (실제 예약 연결과 목 모듈, 가짜 체인, �
     await expect(svc.cancel(userId, d.errand.id, { consentToken: tokenOf(prep.card) })).rejects.toMatchObject({ code: "CONSENT_INVALID" });
     expect((await errands.get(userId, d.errand.id)).status).toBe("waiting_external");
     const again = await svc.cancelPrepare(userId, d.errand.id);
-    expect(again.card.say).toBe("기한이 지나서 보증금은 못 돌려받아용");
+    expect(again.card).toMatchObject({ noRefund: true, say: "취소 기한이 지나서 보증금 20,000원은 돌려받지 못해요." });
   });
 
   it("이미 환불 기한이 지난 시간의 예약은 카드를 만들지 않는다 (처음부터 환불이 없다, 시안이 정해질 때까지). 환불 기한을 모르면 카드를 만들지 않는다", async () => {

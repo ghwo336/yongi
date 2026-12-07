@@ -112,4 +112,15 @@ describe("화면 모양 왕복", () => {
     const agent = { awake: false, wakeSteps: [{ id: "register" as const, label: "등록", state: "now" as const }, { id: "enroll" as const, label: "연결", state: "todo" as const }] };
     expect(roundTrip(AgentViewSchema, agent)).toEqual(agent);
   });
+
+  it("꼬리표 있는 진행 카드 (확인하는 중, 예약 됨)와 환불된 상세의 보조 꼬리표, 돌려받음 줄", () => {
+    const checking = { errandId: "e1", state: "checking" as const, icon: "order" as const, title: "점심", tag: { label: "확인하는 중", tone: "muted" as const }, note: "결제 결과를 기다리고 있어요" };
+    expect(roundTrip(LiveCardViewSchema, checking)).toEqual(checking);
+    const confirmed = { errandId: "e1", state: "confirmed" as const, icon: "reserve" as const, title: "강남 화로", tag: { label: "예약 됨", tone: "good" as const }, lines: [{ label: "보증금", value: "20,000원" }] };
+    expect(roundTrip(LiveCardViewSchema, confirmed)).toEqual(confirmed);
+    expect(LiveCardViewSchema.safeParse({ ...checking, tag: { label: "x", tone: "danger" } }).success).toBe(false);
+    const refunded = ErrandViewSchema.parse({ id: "e1", kind: "reservation", status: "cancelled", icon: "reserve", title: "t", sub: "s", statusTag: { label: "취소됨", tone: "muted" }, amountTag: { label: "환불됨", tone: "muted" }, struck: false, dayLabel: "오늘", detail: { headerIcon: "reserve", subtitle: "s", steps: [], lines: [], refund: { label: "돌려받음", value: "20,000원" } } });
+    expect(refunded.amountTag?.label).toBe("환불됨");
+    expect(refunded.detail?.refund?.value).toBe("20,000원");
+  });
 });

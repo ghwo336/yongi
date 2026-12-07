@@ -141,6 +141,24 @@ describe("중고 타입", () => {
     expect(terms.amountAokrw).toBe(10n ** 24n + 1n);
     expect(MarketTermsSchema.safeParse({ ...terms, amountAokrw: 1 }).success).toBe(false);
   });
+
+  it("취소 카드의 noRefund: 환불 기한이 지난 모양 (제목, 설명, 못 돌려받는 돈 줄)", () => {
+    const late = ConfirmCardSchema.parse({
+      errandId: "e1",
+      action: "cancel",
+      variant: "pay",
+      noRefund: true,
+      title: "지금 취소하면",
+      say: "취소 기한이 지나서 보증금 20,000원은 돌려받지 못해요.",
+      lines: [{ label: "못 돌려받는 돈", value: "20,000원" }],
+      notes: [],
+      primary: { label: "그래도 취소", action: { do: "cancel" } },
+      secondary: { label: "안 할래요", action: { do: "dismiss" } },
+      consentToken: "tok",
+      expiresAtMs: 1,
+    });
+    expect(late.noRefund).toBe(true);
+  });
 });
 
 describe("OptionDetailSchema (DR-63 세부 시트)", () => {

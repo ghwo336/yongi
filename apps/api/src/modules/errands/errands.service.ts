@@ -61,7 +61,12 @@ export function toRecord(row: ErrandRow): ErrandRecord {
     signRequestIds: Array.isArray(row.signRequestIds) ? (row.signRequestIds as string[]) : [],
     lastCard: row.lastCardJson,
     updatedAtMs: row.updatedAt.getTime(),
+    ...(hasRefundReceipt(row.receiptJson) ? { refunded: true } : {}),
   };
+}
+
+function hasRefundReceipt(receiptJson: unknown): boolean {
+  return typeof receiptJson === "object" && receiptJson !== null && (receiptJson as { refund?: unknown }).refund !== undefined;
 }
 
 /**

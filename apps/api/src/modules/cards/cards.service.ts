@@ -10,7 +10,7 @@ import { UsersService } from "../users/users.service";
 import { buildBlockedCard } from "./blocked-card";
 import { buildSteps } from "./detail-steps";
 import type { StepEvent } from "./detail-steps";
-import { buildLiveCard, buildRating, buildResult, listTitle, refundedText, shopNameOf } from "./live-card";
+import { buildLiveCard, buildRating, buildResult, LIVE_NOTES, listTitle, refundedText, shopNameOf } from "./live-card";
 import { trainCardLines, trainFactsOf, trainOptionsCard, trainSubtitle, trainTitle } from "./train-cards";
 import { reservationPayCard, reservationWhenText, reserveNoSeatCard, reserveOptionsCard } from "./reserve-cards";
 import { subscriptionCancelCard, subscriptionRoundCard, subscriptionStartCard } from "./subscription-cards";
@@ -25,19 +25,21 @@ import type { ErrandRecord, StoredQuote } from "./errand-record";
 
 const CANCEL_NOUN: Record<string, string> = { order: "주문", reservation: "예약", subscription_charge: "결제", train: "예매" };
 
-/** 내역 행 오른쪽 글 (errands 보드: "다녀옴", "못 감"). 나머지 상태 글은 보드에 없어 고른 값이다 (보고 대상). */
+/** 내역 행 오른쪽 글 (DR-33 표, DECISIONS.md): 상위 상태 하나당 꼬리표 하나. 진행 하위(서명 기다림, 가는 중, 밖에서 기다림)는 꼬리표가 아니라 `live.note`다. `draft`는 표에 없어 `planning`과 같은 글이다. */
 const STATUS_TAGS: Record<ErrandRecord["status"], { label: string; tone: "muted" | "danger" | "accent" }> = {
-  draft: { label: "준비 중", tone: "accent" },
-  needs_info: { label: "물어보는 중", tone: "accent" },
-  planning: { label: "찾는 중", tone: "accent" },
-  awaiting_confirm: { label: "확인 기다림", tone: "accent" },
-  running: { label: "하는 중", tone: "accent" },
-  waiting_external: { label: "기다리는 중", tone: "accent" },
+  draft: { label: "준비 중", tone: "muted" },
+  planning: { label: "준비 중", tone: "muted" },
+  awaiting_confirm: { label: "확인 기다림", tone: "muted" },
+  running: { label: "하는 중", tone: "muted" },
+  waiting_external: { label: "밖에서 기다림", tone: "muted" },
+  needs_info: { label: "물어볼 게 있음", tone: "muted" },
   done: { label: "다녀옴", tone: "muted" },
-  blocked: { label: "못 감", tone: "danger" },
   failed: { label: "못 감", tone: "danger" },
+  blocked: { label: "막혔어요", tone: "danger" },
   cancelled: { label: "취소됨", tone: "muted" },
 };
+/** 환불된 심부름의 보조 꼬리표 (DR-33). */
+const REFUNDED_TAG = { label: "환불됨", tone: "muted" } as const;
 const STRUCK: ReadonlySet<ErrandRecord["status"]> = new Set(["blocked", "failed", "cancelled"]);
 /** 예약 상세의 부제 ("12월 4일 금요일 저녁 7시, 4명")와 환불 기한. */
 function reservationFacts(quote: StoredQuote): { subtitle?: string; deadlineMs?: number } {
@@ -49,6 +51,13 @@ function reservationFacts(quote: StoredQuote): { subtitle?: string; deadlineMs?:
   };
 }
 const LIVE: ReadonlySet<ErrandRecord["status"]> = new Set(["running", "waiting_external"]);
+
+function liveNote(errand: ErrandRecord): string {
+  if (errand.status === "waiting_external") return LIVE_NOTES.waiting;
+  if (errand.substep === "signing") return LIVE_NOTES.signing;
+  if (errand.substep === "submitted") return LIVE_NOTES.checking;
+  return LIVE_NOTES.going;
+}
 
 /**
  * 화면에 그대로 찍히는 글 만들기 (cards.md): 확인 카드, 심부름 보기. 카드 글과 버튼 동작은 이 모듈 한 곳에서만 만든다.
@@ -147,7 +156,7 @@ export class CardsService {
       return subscriptionStartCard({ errandId: errand.id, plan: quote.subscriptionPlan, token, expiresAtMs });
     }
     if (action === "pay") return this.payCard(errand, quote, token, expiresAtMs, options.withinPermission === true);
-    return options.noRefund === true ? this.lateCancelCard(errand, token, expiresAtMs) : this.cancelCard(errand, quote, token, expiresAtMs);
+    return options.noRefund === true ? this.lateCancelCard(errand, quote, token, expiresAtMs) : this.cancelCard(errand, quote, token, expiresAtMs);
   }
 
   /** 구독 그만두기 카드의 내용 해시: 구독과 시작 심부름에 묶인다 (심부름 취소 토큰으로는 못 그만두고, 이 토큰으로는 심부름을 못 취소한다). */
@@ -249,7 +258,7 @@ export class CardsService {
   }
 
   /** 심부름 한 건의 화면 모양 (내역 행, 상세). `detail`은 상세에서만 (단계별 글은 심부름 종류 명세와 함께 단계 2). */
-  view(errand: ErrandRecord, options: { detail?: boolean; events?: readonly StepEvent[] } = {}): ErrandView {
+  view(errand: ErrandRecord, options: { detail?: boolean; events?: readonly StepEvent[]; refundReceipt?: { amount: string } } = {}): ErrandView {
     const quote = StoredQuoteSchema.safeParse(errand.quote);
     const call = this.callOf(errand);
     const train = quote.success && errand.kind === "train" ? trainFactsOf(quote.data) : undefined;
@@ -279,8 +288,9 @@ export class CardsService {
       dayLabel: formatDayLabel(errand.createdAtMs, this.clock.nowMs()),
     };
     if (errand.amountAokrw !== null) view.amount = formatWon(errand.amountAokrw);
-    // 하는 중 행의 한 줄 (Errands 보드 "가게가 자리 확인하는 중이에용"): 예약만 보드가 있고 나머지는 부제 그대로
-    if (live) view.live = { startedAtMs: errand.createdAtMs, note: errand.kind === "reservation" ? "가게가 자리 확인하는 중이에용" : sub };
+    // 하는 중 행의 한 줄 (DR-33): 서명 기다림, 확인하는 중, 가는 중(running), 도착해서 기다림(waiting_external)
+    if (live) view.live = { startedAtMs: errand.createdAtMs, note: liveNote(errand) };
+    if (errand.refunded === true) view.amountTag = REFUNDED_TAG;
     if (options.detail === true) {
       // 줄 (Detail 보드): 예약의 "보증금 20,000원"은 값이 굵다. 열차는 칸 아래 "결제" 한 줄 (TrainTicket 보드, 열차 칸과 좌석 배정은 예매가 끝난 뒤의 값이라 여기 없다)
       const lines: FactLine[] =
@@ -303,6 +313,8 @@ export class CardsService {
         detail.mockNote = "연습 예매예요. 진짜 표가 아니에요";
         if (active) detail.condition = "출발 전에 취소하면 전부 내 지갑으로 돌아와요.";
       }
+      // 환불된 돈 줄 (DetailRefund, DR-49): 환불 영수증이 있을 때만. 값은 영수증의 금액 글에서 부호만 뗀다
+      if (options.refundReceipt !== undefined) detail.refund = { label: "돌려받음", value: options.refundReceipt.amount.replace(/^\+/, "") };
       view.detail = detail;
     }
     return view;
@@ -348,20 +360,23 @@ export class CardsService {
   }
 
   /**
-   * 환불 기한이 지난 취소 시트 카드: 시안은 없고 reservation.md 예외 표의 글("기한이 지나서 보증금은 못 돌려받아용", "그래도 취소", "그만")만 쓴다.
-   * 돌려받는 돈 줄과 방패 문장은 없다 (돌려받지 않고, 체인이 막는 일도 아니다).
+   * 환불 기한이 지난 취소 시트 카드 (CancelLate 보드, DR-41): 제목 "지금 취소하면", 설명 글, 못 돌려받는 돈 줄, "그래도 취소", "안 할래요".
+   * 못 돌려받는 돈은 견적의 금액(bigint 10진 문자열)에서 서버가 쓴다. 환불 방패 글과 용이 칩은 없다 (돌려받지 않고, 체인이 막는 일도 아니다).
+   * 취소는 환불 있는 시트와 같은 길(확인 토큰, `cancel`)이고 토큰은 "환불 없음" 모양에 묶인다 (payloadHash의 `no-refund`).
    */
-  private lateCancelCard(errand: ErrandRecord, token: string, expiresAtMs: number): ConfirmCard {
+  private lateCancelCard(errand: ErrandRecord, quote: StoredQuote, token: string, expiresAtMs: number): ConfirmCard {
+    const amount = formatWon(BigInt(quote.amountAokrw));
     return {
       errandId: errand.id,
       action: "cancel",
       variant: "pay",
-      // 시안이 없다: reservation.md 예외 표의 글만 쓴다 (취소 시트의 환불 안내 글, 제목, 줄은 쓰지 않는다)
-      say: "기한이 지나서 보증금은 못 돌려받아용",
-      lines: [],
+      noRefund: true,
+      title: "지금 취소하면",
+      say: "취소 기한이 지나서 보증금 " + withParticle(amount, "은/는") + " 돌려받지 못해요.",
+      lines: [{ label: "못 돌려받는 돈", value: amount }],
       notes: [],
       primary: { label: "그래도 취소", action: { do: "cancel" } },
-      secondary: { label: "그만", action: { do: "dismiss" } },
+      secondary: { label: "안 할래요", action: { do: "dismiss" } },
       consentToken: token,
       expiresAtMs,
     };

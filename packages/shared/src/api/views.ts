@@ -15,13 +15,18 @@ export type TranscriptLine = z.infer<typeof TranscriptLineSchema>;
 
 export const LiveCardViewSchema = z.object({
   errandId: z.string().min(1),
-  state: z.enum(["paying", "calling", "waiting", "paused", "done", "handoff"]),
+  /** checking: 승인은 됐는데 체인이 아직 확인하지 않음 (DR-43). confirmed: 가게가 확인함 (DR-41). 둘은 `tag`와 `note` 또는 `lines`로 그린다. */
+  state: z.enum(["paying", "calling", "waiting", "paused", "done", "handoff", "checking", "confirmed"]),
   icon: IconNameSchema,
   title: z.string(),
   sub: z.string().optional(),
   startedAtMs: z.number().int().nonnegative().optional(),
-  /** 끝난 통화 요약 줄. */
+  /** 끝난 통화 요약 줄. confirmed 카드는 보증금, 취소 기한 줄. */
   lines: z.array(FactLineSchema).optional(),
+  /** checking, confirmed 카드의 꼬리표 ("확인하는 중" muted, "예약 됨" good). */
+  tag: z.object({ label: z.string(), tone: z.enum(["muted", "good"]) }).optional(),
+  /** checking 카드 안 한 줄 ("결제 결과를 기다리고 있어요", 점 세 개와 함께). */
+  note: z.string().optional(),
   /** 통화 진행 카드일 때. hangup, handoff가 이 값으로 부른다. */
   callRef: z.string().min(1).optional(),
   /** 사람과 통화 중일 때만: 입력창이 끼어들기로 바뀐다. */
@@ -69,6 +74,8 @@ export const ErrandViewSchema = z.object({
   /** 표시 글 ("9,000원"). */
   amount: z.string().optional(),
   statusTag: z.object({ label: z.string(), tone: z.enum(["muted", "danger", "accent"]) }),
+  /** 환불된 심부름의 보조 꼬리표 ("환불됨", muted). 상태 꼬리표는 그대로고 금액은 취소선 없이 둔다 (DR-33). */
+  amountTag: z.object({ label: z.string(), tone: z.literal("muted") }).optional(),
   struck: z.boolean(),
   /** 날짜 묶음 글. */
   dayLabel: z.string(),
@@ -82,6 +89,8 @@ export const ErrandViewSchema = z.object({
         z.object({ label: z.string(), at: z.string().optional(), state: z.enum(["done", "now", "todo"]) }),
       ),
       lines: z.array(FactLineSchema),
+      /** 환불된 돈 ("돌려받음 20,000원"). 값은 good 색으로 그린다 (DetailRefund, DR-49). */
+      refund: z.object({ label: z.string(), value: z.string() }).optional(),
       condition: z.string().optional(),
       mockNote: z.string().optional(),
       train: TrainSchema.optional(),

@@ -76,3 +76,22 @@ describe("ChatHistoryItem", () => {
     expect(ChatHistoryItemSchema.safeParse({ eventId: "1", atMs: 1, event: { type: "done", messageId: "m" } }).success).toBe(false);
   });
 });
+
+describe("선택지 질문 줄 (ask_card, DR-38)", () => {
+  const ask: ChatEvent = {
+    type: "ask_card",
+    options: [{ id: "o0", title: "강남 화로", sub: "강남역 3번 출구 2분", button: { label: "강남 화로", action: { do: "send", text: "강남 화로" } } }],
+  };
+
+  it("저장되는 사건이고 기록에도 실린다 (심부름 id가 없다)", () => {
+    expect(roundTrip(ChatEventSchema, ask)).toEqual(ask);
+    const item: ChatHistoryItem = { eventId: "e1", atMs: 1, event: ask as ChatHistoryItem["event"] };
+    expect(roundTrip(ChatHistoryItemSchema, item)).toEqual(item);
+    expect(JSON.stringify(ask)).not.toContain("errandId");
+  });
+
+  it("선택지가 없는 줄이나 이름 없는 줄은 거절한다", () => {
+    expect(ChatEventSchema.safeParse({ type: "ask_card", options: [] }).success).toBe(false);
+    expect(ChatEventSchema.safeParse({ type: "ask_card", options: [{ id: "o0", title: "", button: { label: "x", action: { do: "send", text: "x" } } }] }).success).toBe(false);
+  });
+});

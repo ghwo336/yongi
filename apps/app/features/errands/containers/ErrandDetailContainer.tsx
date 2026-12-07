@@ -8,6 +8,7 @@ import { useDraftStore } from "../../chat/store/draft-store";
 import { ReadState } from "../../layout/ReadState";
 import { useMe } from "../../me/hooks/use-me";
 import { useErrand } from "../hooks/use-errands";
+import { GoodKvRow, ReceiptLink } from "./DetailRefundParts";
 
 /**
  * 심부름 상세 (detail.md): 어떤 단계를 거쳤는지, 돈과 취소 조건, 영수증. 읽기만 한다 (서버 호출 없는 버튼만).
@@ -50,7 +51,7 @@ export function ErrandDetailContainer({ id }: { id: string }) {
                   ))}
                 </View>
               ) : null}
-              {data.errand.detail && (data.errand.detail.train !== undefined || data.errand.detail.lines.length > 0 || data.errand.detail.condition !== undefined || data.receipt !== undefined) ? (
+              {data.errand.detail && (data.errand.detail.train !== undefined || data.errand.detail.lines.length > 0 || data.errand.detail.condition !== undefined || data.errand.detail.refund !== undefined || data.receipt !== undefined || data.refundReceipt !== undefined) ? (
                 <View style={styles.panel}>
                   <View style={styles.panelInner}>
                     {data.errand.detail.train ? (
@@ -64,8 +65,15 @@ export function ErrandDetailContainer({ id }: { id: string }) {
                     {data.errand.detail.lines.map((line, index) => (
                       <KvRow key={String(index)} label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />
                     ))}
+                    {data.errand.detail.refund !== undefined ? <GoodKvRow label={data.errand.detail.refund.label} value={data.errand.detail.refund.value} /> : null}
                     {data.errand.detail.condition !== undefined ? <Text style={styles.condition}>{data.errand.detail.condition}</Text> : null}
-                    {data.receipt !== undefined ? (
+                    {data.refundReceipt !== undefined ? (
+                      // 환불된 심부름 (DetailRefund, DR-49): 결제 영수증 줄 다음에 환불 영수증 줄. 결제 영수증이 없으면 환불 영수증 줄만
+                      <>
+                        {data.receipt !== undefined ? <ReceiptLink label={copy.payReceiptLink} onPress={() => router.push({ pathname: "/errands/[id]/receipt", params: { id } })} /> : null}
+                        <ReceiptLink label={copy.refundReceiptLink} onPress={() => router.push({ pathname: "/errands/[id]/receipt", params: { id, kind: "refund" } })} />
+                      </>
+                    ) : data.receipt !== undefined ? (
                       <TextButton icon="shield" tone="ink" topBorder label={common.receiptLink} onPress={() => router.push({ pathname: "/errands/[id]/receipt", params: { id } })} />
                     ) : null}
                   </View>

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { BlockButton, FactNote, KvRow, Panel, Sheet, TextButton, YongiChip, color, fontFamilyFor } from "@yongi/ui";
+import { BlockButton, FactNote, KvRow, Panel, Sheet, TextButton, YongiChip, color, fontFamily, fontFamilyFor, fontSize, lineHeight } from "@yongi/ui";
 import type { ConfirmCard } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -67,6 +67,33 @@ export function CancelSheetContainer({ id }: { id: string }) {
   };
 
   if (!species) return null;
+  // 환불 기한이 지난 취소 (CancelLate 보드, DR-41): 용이 칩과 환불 방패 글 없이 제목, 설명, 못 돌려받는 돈 줄, "그래도 취소", "안 할래요".
+  // 글과 금액은 서버 카드 그대로고, 같은 취소 길(확인 토큰)로 간다. 그냥 취소가 아니라 "환불 없음" 토큰이 필요하다 (서버가 모양을 묶는다)
+  if (card?.noRefund === true) {
+    return (
+      <Sheet onClose={close}>
+        <View style={styles.lateHead}>
+          {card.title ? (
+            <Text accessibilityRole="header" style={styles.title}>
+              {card.title}
+            </Text>
+          ) : null}
+          <Text style={styles.lateBody}>{card.say}</Text>
+        </View>
+        <Panel tone="surface">
+          <View style={styles.rows}>
+            {card.lines.map((line, index) => (
+              <KvRow key={String(index)} label={line.label} value={line.value} tone="strong" />
+            ))}
+          </View>
+        </Panel>
+        <View style={styles.lateButtons}>
+          <BlockButton kind="primary" size="md" label={card.primary?.label ?? ""} busy={busy} disabled={!online} onPress={() => void submit()} />
+          <TextButton tone="muted" label={card.secondary?.label ?? ""} disabled={busy} onPress={close} />
+        </View>
+      </Sheet>
+    );
+  }
   return (
     <Sheet onClose={close}>
       {/* 시안 Cancel: 칩과 제목 gap 10, 시트 안 간격 18은 Sheet가 쥔다, 버튼 둘 gap 4 */}
@@ -102,4 +129,8 @@ const styles = StyleSheet.create({
   rows: { gap: 10 },
   buttons: { gap: 4 },
   title: { fontFamily: fontFamilyFor("700"), fontSize: 22, lineHeight: 30, color: color.ink },
+  /** 시안 CancelLate: 제목과 설명 사이 6, 설명 15 / 23, 버튼 둘 사이 6 */
+  lateHead: { gap: 6 },
+  lateBody: { fontFamily, fontSize: fontSize.body, lineHeight: lineHeight.relaxed, color: color.muted },
+  lateButtons: { gap: 6 },
 });

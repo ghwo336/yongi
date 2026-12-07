@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { AppError, formatWon } from "@yongi/shared";
-import type { ConfirmCard } from "@yongi/shared";
+import type { AskOption, ConfirmCard } from "@yongi/shared";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import { EventEmitter2 } from "@nestjs/event-emitter";
@@ -29,10 +29,10 @@ import { AgentToolRegistry } from "./tools/registry";
 /** 에이전트 차례를 여는 이유 (agent-runtime.md "확장 지점"). 지금은 사용자 말 하나. 사건 trigger는 뒤 단계가 더한다. */
 export type AgentTrigger = { kind: "user_message"; text: string } | { kind: "peer_turn"; side: "seller" | "buyer"; threadId: string; dealId: string };
 /** 차례가 내보내는 것: 글 조각, 서버가 만든 확인 카드 (chat이 confirm_card 사건으로 저장하고 보낸다). */
-export type AgentTurnEvent = { type: "token"; text: string } | { type: "card"; card: ConfirmCard };
+export type AgentTurnEvent = { type: "token"; text: string } | { type: "card"; card: ConfirmCard } | { type: "ask"; options: AskOption[] };
 
 type Counters = { toolCalls: number; cardTools: number };
-type ToolRun = { content: string; card?: ConfirmCard };
+type ToolRun = { content: string; card?: ConfirmCard; ask?: { question: string; options: AskOption[] } };
 
 const json = (value: unknown): string => JSON.stringify(value, (_k, v: unknown) => (typeof v === "bigint" ? v.toString(10) : v));
 
@@ -112,6 +112,8 @@ export class AgentService {
     const filter = new DashFilter();
     const counters: Counters = { toolCalls: 0, cardTools: 0 };
     const cards: ConfirmCard[] = [];
+    /** ask_user의 선택지 (한 차례에 하나, 마지막 것). 말이 끝난 뒤 맨 끝에 내보낸다: 줄이 질문 말풍선 아래에 붙게 (DR-38) */
+    let asked: { question: string; options: AskOption[] } | undefined;
     let spoke = false;
     const usage = { prompt: 0, completion: 0, rounds: 0 };
     const maxCalls = this.config.agent.maxToolCalls;
@@ -160,6 +162,7 @@ export class AgentService {
             cards.push(run.card);
             yield { type: "card", card: run.card };
           }
+          if (run.ask !== undefined) asked = run.ask;
         }
       }
     } catch (error) {
@@ -172,6 +175,8 @@ export class AgentService {
     // 카드는 떴는데 모델이 말을 안 했으면 카드의 용이 말(서버가 쓴 글)을 쓴다. 새 문구를 만들지 않는다
     const first = cards[0];
     if (!spoke && first !== undefined) yield { type: "token", text: first.say };
+    else if (!spoke && asked !== undefined) yield { type: "token", text: asked.question };
+    if (asked !== undefined) yield { type: "ask", options: asked.options };
   }
 
   /**
@@ -180,9 +185,11 @@ export class AgentService {
    */
   async runAndPublish(userId: string, trigger: AgentTrigger, history: readonly LlmMessage[]): Promise<void> {
     let text = "";
+    let ask: AskOption[] | undefined;
     try {
       for await (const e of this.runTurn(userId, trigger, history)) {
         if (e.type === "token") text += e.text;
+        else if (e.type === "ask") ask = e.options;
         else await this.events.emitAsync(EVENTS.chatPublish, { userId, event: { type: "confirm_card", card: e.card } } satisfies ChatPublishEvent);
       }
     } catch (e) {
@@ -190,6 +197,7 @@ export class AgentService {
       return;
     }
     if (text.trim() !== "") await this.events.emitAsync(EVENTS.chatPublish, { userId, event: { type: "say", messageId: uuidv7(), text } } satisfies ChatPublishEvent);
+    if (ask !== undefined && text.trim() !== "") await this.events.emitAsync(EVENTS.chatPublish, { userId, event: { type: "ask_card", options: ask } } satisfies ChatPublishEvent);
   }
 
   /** 도구 호출 하나: 허용 목록과 등록부, 상한, 입력 검사 순서로 거르고 실행한다. 어떤 실패도 모델에게 오류 결과로 돌려주고 차례는 계속된다. */
@@ -222,7 +230,7 @@ export class AgentService {
         }
         counters.cardTools += 1;
       }
-      return { content: json(out.result), ...(out.card === undefined ? {} : { card: out.card }) };
+      return { content: json(out.result), ...(out.card === undefined ? {} : { card: out.card }), ...(out.ask === undefined ? {} : { ask: out.ask }) };
     } catch (error) {
       if (error instanceof AppError) return { content: json({ error: error.code, message: error.message }) };
       this.logger.error("도구 오류 name=" + tool.name + " " + (error instanceof Error ? error.name : "unknown"));

@@ -13,6 +13,9 @@ export const PERM_SERVICES: ReadonlyArray<{ id: ServiceId; name: string; icon: I
   { id: "transport-mock", name: "교통 서비스", icon: "train" },
 ];
 
+/** 끝나는 날이 없는 한도의 기간 글 (DR-39). */
+export const UNTIL_ENDLESS = "계속";
+
 export type PermStatus = Pick<RouterServiceStatus, "enabled" | "perTxCap" | "periodLimit" | "windowSec" | "expiresAtMs" | "used" | "resetAtMs">;
 
 /** 한도를 정한 적이 있는 서비스 (체인 periodLimit이 0이면 아직 안 켠 서비스, errand-router.md "0 값"). */
@@ -32,10 +35,10 @@ function ratio(used: bigint, limit: bigint): number {
 export function toServicePerm(service: { id: ServiceId; name: string; icon: IconName }, s: PermStatus, globalPerTx: bigint, opts: { paused: boolean; nowMs: number; subscription?: { label: string; nextAtMs: number | null } }): ServicePerm {
   const perTx = s.perTxCap > 0n && (globalPerTx === 0n || s.perTxCap < globalPerTx) ? s.perTxCap : globalPerTx;
   const ended = isEnded(s, opts.nowMs);
-  // 끝나는 날이 없을 때의 글은 시안에 없다: 지어내지 않고 비운다 (디자인 요청 대상)
+  // 끝나는 날이 없는 한도는 "계속"이다 (DR-39, DECISIONS.md): 줄을 빼지 않고 이 글을 쓴다
   // 구독 서비스 줄 (Perms 보드): 이름 "커피 구독", 오른쪽 위 "매주 월요일", 메모 "다음 결제 12월 7일". 켜진 구독이 없으면 다른 서비스와 같은 모양
   const sub = opts.subscription !== undefined && opts.subscription.nextAtMs !== null ? { label: opts.subscription.label, nextAtMs: opts.subscription.nextAtMs } : undefined;
-  const until = sub !== undefined ? "매주 " + kstWeekdayName(sub.nextAtMs) + "요일" : s.expiresAtMs > 0 ? formatKstDate(s.expiresAtMs) + "까지" : "";
+  const until = sub !== undefined ? "매주 " + kstWeekdayName(sub.nextAtMs) + "요일" : s.expiresAtMs > 0 ? formatKstDate(s.expiresAtMs) + "까지" : UNTIL_ENDLESS;
   return {
     serviceId: service.id,
     name: sub === undefined ? service.name : sub.label + " 구독",
@@ -49,7 +52,7 @@ export function toServicePerm(service: { id: ServiceId; name: string; icon: Icon
     used: s.used.toString(),
     resetAtMs: s.resetAtMs,
     text: {
-      until: opts.paused ? (until === "" ? "멈춤" : until + ", 멈춤") : until,
+      until: opts.paused ? until + ", 멈춤" : until,
       used: formatWon(s.used) + " 씀",
       limit: formatWon(s.periodLimit) + "까지",
       perTx: formatWon(perTx) + "까지",

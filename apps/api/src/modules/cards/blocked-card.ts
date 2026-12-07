@@ -21,6 +21,8 @@ export type BlockedContext = {
 
 const CHAIN_NOTE = { icon: "shield", text: "보내기 전에 마루 체인에 물어봐서 돈은 안 나갔어요", chain: true } as const;
 const QUIT = { label: "그만둘래", action: { do: "decline" } } as const;
+const SEARCH_AGAIN = { label: "다시 찾기", action: { do: "send", text: "다시 찾아줘" } } as const;
+const STOP = { label: "그만", action: { do: "decline" } } as const;
 
 /**
  * 서비스 기간 한도 카드의 금액 줄 이름: 시안(blocked.md)은 주문의 "이번 주문"뿐이다. 다른 종류는 이름의 출처가 없어 줄을 만들지 않는다.
@@ -90,6 +92,12 @@ export function buildBlockedCard(errand: ErrandRecord, quote: StoredQuote, code:
         secondary: QUIT,
       });
     }
+    // 다 팔림, 없어진 후보 (DR-39, DECISIONS.md): 제목 없이 용이 말, 줄과 방패 없음, "다시 찾기"(주)와 "그만". 돈은 안 나갔고 체인이 막은 일도 아니다.
+    // "다시 찾기"는 내 말 한 줄("다시 찾아줘")로 보낸다 (심부름을 새로 찾는 일은 용이가 하고, 결제는 그 뒤 확인 카드에서만)
+    case "OFFER_SOLD_OUT":
+      return base(errand, "방금 다 팔렸어용.", [], { primary: SEARCH_AGAIN, secondary: STOP });
+    case "OFFER_NOT_FOUND":
+      return base(errand, "이 후보가 사라졌어용. 다시 찾아볼까용?", [], { primary: SEARCH_AGAIN, secondary: STOP });
     // 시안에 카드가 없는 막힘: 줄과 주 버튼을 만들지 않고 errors.md의 용이 말과 공통 "그만둘래"만 둔다 (글은 errors.md 그대로, 시안 요청 대상).
     case "CHAIN_SERVICE_PER_TX":
       return base(errand, service + "에서 한 번에 쓸 돈을 넘어용", [], { secondary: QUIT });

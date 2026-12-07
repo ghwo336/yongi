@@ -1,6 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
-import type { ChatEvent, ChatHistoryItem, UserMessage } from "@yongi/shared";
+import type { AskOption, ChatEvent, ChatHistoryItem, UserMessage } from "@yongi/shared";
 import type { LlmMessage } from "../agent/llm/llm-provider";
 import { AppError, ChatEventSchema, ChatHistoryItemSchema, UserMessageSchema } from "@yongi/shared";
 import { EVENTS } from "../../common/events";
@@ -28,6 +28,8 @@ export const MAX_USER_TEXT = 2000;
 const REPLY_KEY_PREFIX = "yongi-reply:";
 /** 이 말의 차례에서 나간 카드를 저장한 행의 client_message_id = 이 접두사 + 사용자 말의 clientMessageId + ":" + 차례 번호. 같은 말이 다시 오면 차례를 다시 돌리지 않고 이 카드를 다시 보낸다 (심부름이 둘 생기지 않게). */
 const CARD_KEY_PREFIX = "yongi-card:";
+/** 질문 아래 선택지 줄(ask_card)의 저장 키 (DR-38). 답(say) 키와 같은 말에 묶여 같은 말이 다시 와도 한 번만 저장된다. */
+const ASK_KEY_PREFIX = "yongi-ask:";
 /** 한 말에 카드는 최대 이만큼 (agent 카드 도구 상한). */
 const MAX_CARDS_PER_TURN = 2;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -138,7 +140,7 @@ export class ChatService {
   async *reply(userId: string, body: { text: string; clientMessageId: string }): AsyncGenerator<ReplyFrame> {
     if (body.text.length > MAX_USER_TEXT) throw new AppError("VALIDATION", "말이 너무 길다 (" + MAX_USER_TEXT + "자까지)", { field: "text" });
     // 용이 답을 저장하는 키와 겹치지 못하게 한다
-    if (body.clientMessageId.startsWith(REPLY_KEY_PREFIX) || body.clientMessageId.startsWith(CARD_KEY_PREFIX)) throw new AppError("VALIDATION", "clientMessageId를 이렇게 시작할 수 없다", { field: "clientMessageId" });
+    if (body.clientMessageId.startsWith(REPLY_KEY_PREFIX) || body.clientMessageId.startsWith(CARD_KEY_PREFIX) || body.clientMessageId.startsWith(ASK_KEY_PREFIX)) throw new AppError("VALIDATION", "clientMessageId를 이렇게 시작할 수 없다", { field: "clientMessageId" });
     const replyKey = REPLY_KEY_PREFIX + body.clientMessageId;
 
     const running = this.inFlight.get(userId);
@@ -148,7 +150,7 @@ export class ChatService {
       await running.done;
       const after = await this.repo.findByClientId(userId, replyKey);
       if (after === undefined) throw new AppError("SERVICE_UNAVAILABLE", "답을 만들지 못했다");
-      return yield* this.replayFrames(after);
+      return yield* this.replayFrames(userId, body.clientMessageId, after);
     }
     let release!: () => void;
     this.inFlight.set(userId, { clientMessageId: body.clientMessageId, done: new Promise<void>((resolve) => (release = resolve)) });
@@ -161,7 +163,7 @@ export class ChatService {
       }
       // 슬롯을 잡은 뒤에 다시 본다 (앞서 끝난 요청이 방금 저장했을 수 있다)
       const stored = await this.repo.findByClientId(userId, replyKey);
-      if (stored !== undefined) return yield* this.replayFrames(stored);
+      if (stored !== undefined) return yield* this.replayFrames(userId, body.clientMessageId, stored);
 
       // 이 말의 차례에서 카드가 이미 나갔는데 답(say)이 없다: 차례를 다시 돌리면 심부름과 카드가 또 생긴다. 저장된 카드와 그 카드의 용이 말로 답을 마무리한다
       const earlier = await this.cardsOfMessage(userId, body.clientMessageId);
@@ -178,7 +180,12 @@ export class ChatService {
       const history = await this.historyForModel(userId, saved.eventId);
       let cardCount = 0;
       let text = "";
+      let ask: AskOption[] | undefined;
       for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: body.text }, history)) {
+        if (turnEvent.type === "ask") {
+          ask = turnEvent.options; // 질문 말풍선(say)을 저장한 뒤에 그 아래 줄로 저장한다
+          continue;
+        }
         if (turnEvent.type === "card") {
           // 서버가 만든 확인 카드: 저장하고(기록과 이어받기) 이 응답과 연결된 스트림에 보낸다
           const card = await this.publishWithId(userId, uuidv7(), { type: "confirm_card", card: turnEvent.card }, CARD_KEY_PREFIX + body.clientMessageId + ":" + cardCount++);
@@ -192,6 +199,10 @@ export class ChatService {
       const messageId = uuidv7();
       const item = await this.publishWithId(userId, messageId, { type: "say", messageId, text }, replyKey);
       yield { event: item.event, eventId: item.eventId };
+      if (ask !== undefined) {
+        const asked = await this.publishWithId(userId, uuidv7(), { type: "ask_card", options: ask }, ASK_KEY_PREFIX + body.clientMessageId);
+        yield { event: asked.event, eventId: asked.eventId };
+      }
       yield { event: { type: "done", messageId: item.eventId } };
     } finally {
       this.inFlight.delete(userId);
@@ -208,8 +219,10 @@ export class ChatService {
     return rows;
   }
 
-  private *replayFrames(row: ChatRow): Generator<ReplyFrame> {
+  private async *replayFrames(userId: string, clientMessageId: string, row: ChatRow): AsyncGenerator<ReplyFrame> {
     yield { event: ChatEventSchema.parse(row.contentJson), eventId: row.id };
+    const asked = await this.repo.findByClientId(userId, ASK_KEY_PREFIX + clientMessageId);
+    if (asked !== undefined) yield { event: ChatEventSchema.parse(asked.contentJson), eventId: asked.id };
     yield { event: { type: "done", messageId: row.id } };
   }
 
