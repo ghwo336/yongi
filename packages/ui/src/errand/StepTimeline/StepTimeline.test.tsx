@@ -1,3 +1,4 @@
+import { fontFamilyFor } from "../../Text";
 import { render, screen } from "@testing-library/react-native";
 import { HIDDEN } from "../../testing";
 import { color, species } from "../../tokens";
@@ -31,7 +32,7 @@ describe("StepTimeline", () => {
     expect(screen.getByTestId("step-dot-done", HIDDEN)).toHaveStyle({ backgroundColor: color.ink });
     expect(screen.getByTestId("step-dot-now", HIDDEN)).toHaveStyle({ backgroundColor: species.flower.accent });
     expect(screen.getByTestId("step-dot-todo", HIDDEN)).toHaveStyle({ borderColor: color.chevron });
-    expect(screen.getByText("가게가 확인함")).toHaveStyle({ fontWeight: weight.semibold });
+    expect(screen.getByText("가게가 확인함")).toHaveStyle({ fontFamily: fontFamilyFor(weight.semibold)});
     expect(screen.getByText("방문")).toHaveStyle({ color: color.muted });
   });
 

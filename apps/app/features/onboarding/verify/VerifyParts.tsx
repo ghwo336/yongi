@@ -50,9 +50,9 @@ const styles = StyleSheet.create({
   notice: { flexDirection: "row", gap: 10, backgroundColor: color.surface, borderRadius: radius.card, paddingVertical: 14, paddingHorizontal: 16 },
   noticeIcon: { flexShrink: 0 },
   noticeText: { flex: 1, gap: 4 },
-  noticeTitle: { fontFamily: fontFamilyFor(semibold), fontSize: fontSize.sub2, lineHeight: 19, fontWeight: semibold, color: color.ink },
+  noticeTitle: { fontFamily: fontFamilyFor(semibold), fontSize: fontSize.sub2, lineHeight: 19, color: color.ink },
   noticeDesc: { fontFamily, fontSize: fontSize.sub2, lineHeight: 19, color: color.muted },
   address: { alignSelf: "stretch", gap: 3, alignItems: "flex-start", backgroundColor: color.surface, borderRadius: radius.fieldLg, paddingVertical: 14, paddingHorizontal: 16 },
-  addressLabel: { fontFamily: fontFamilyFor(semibold), fontSize: fontSize.small, fontWeight: semibold, color: color.muted },
-  addressValue: { fontFamily: fontFamilyFor(semibold), fontSize: fontSize.body, fontWeight: semibold, color: color.ink, fontVariant: ["tabular-nums"] },
+  addressLabel: { fontFamily: fontFamilyFor(semibold), fontSize: fontSize.small, color: color.muted },
+  addressValue: { fontFamily: fontFamilyFor(semibold), fontSize: fontSize.body, color: color.ink, fontVariant: ["tabular-nums"] },
 });

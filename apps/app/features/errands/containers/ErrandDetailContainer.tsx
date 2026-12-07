@@ -94,7 +94,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   content: { paddingTop: 12, paddingHorizontal: 20, gap: 24, paddingBottom: 24 },
   head: { gap: 6 },
-  title: { marginTop: 8, fontFamily: fontFamilyFor("700"), fontSize: fontSize.title2, lineHeight: 32, fontWeight: "700", letterSpacing: -0.3, color: color.ink },
+  title: { marginTop: 8, fontFamily: fontFamilyFor("700"), fontSize: fontSize.title2, lineHeight: 32, letterSpacing: -0.3, color: color.ink },
   subtitle: { fontFamily, fontSize: fontSize.body, color: color.ink },
   transcript: { gap: 6 },
   panel: { gap: 10 },

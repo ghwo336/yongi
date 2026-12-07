@@ -23,7 +23,7 @@ const bold: TextStyle["fontWeight"] = "700";
 
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
-  title: { fontFamily: fontFamilyFor(bold), fontWeight: bold, color: color.ink },
+  title: { fontFamily: fontFamilyFor(bold), color: color.ink },
   title2: { fontSize: fontSize.title2, lineHeight: 32, letterSpacing: -0.3 },
   title3: { fontSize: fontSize.title3, lineHeight: 30 },
   desc: { fontFamily, fontSize: fontSize.body, color: color.muted },

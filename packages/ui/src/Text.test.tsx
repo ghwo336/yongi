@@ -10,7 +10,8 @@ describe("Text, TextInput", () => {
 
   test("굵기마다 그 굵기 글꼴 이름을 고른다 (한 파일로 600이 얇게 나오던 문제)", async () => {
     await render(<Text style={{ fontWeight: "600" }}>글</Text>);
-    expect(screen.getByText("글")).toHaveStyle({ fontFamily: `${font.family} 600`, fontWeight: "600" });
+    expect(screen.getByText("글")).toHaveStyle({ fontFamily: `${font.family} 600` });
+    expect(screen.getByText("글").props.style.fontWeight).toBeUndefined();
   });
 
   test("다른 글꼴을 직접 주면 건드리지 않는다", async () => {

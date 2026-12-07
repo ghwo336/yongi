@@ -1,3 +1,4 @@
+import { fontFamilyFor } from "../../Text";
 import { render, screen, userEvent } from "@testing-library/react-native";
 import { color, species } from "../../tokens";
 import { KvRow } from "./KvRow";
@@ -19,7 +20,7 @@ describe("KvRow", () => {
 
   test("강조는 600", async () => {
     await render(<KvRow label="가" value="값" tone="strong" />);
-    expect(screen.getByText("값")).toHaveStyle({ fontWeight: "600" });
+    expect(screen.getByText("값")).toHaveStyle({ fontFamily: fontFamilyFor("600")});
   });
 
   test("동작을 누르면 콜백", async () => {

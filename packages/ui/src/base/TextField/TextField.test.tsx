@@ -1,3 +1,4 @@
+import { fontFamilyFor } from "../../Text";
 import { AccessibilityInfo, Platform } from "react-native";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { color, size } from "../../tokens";
@@ -76,6 +77,6 @@ describe("TextField", () => {
 
   test("날짜 칸의 글자는 17, 600", async () => {
     await render(<TextField label="끝나는 날" value="12월 7일까지" onChangeText={() => undefined} kind="date" />);
-    expect(screen.getByLabelText("끝나는 날")).toHaveStyle({ fontSize: 17, fontWeight: "600" });
+    expect(screen.getByLabelText("끝나는 날")).toHaveStyle({ fontSize: 17, fontFamily: fontFamilyFor("600")});
   });
 });

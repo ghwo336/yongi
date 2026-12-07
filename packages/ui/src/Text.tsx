@@ -24,12 +24,21 @@ export function fontFamilyFor(weight: TextStyle["fontWeight"]): string {
   return `${fontFamily} 700`;
 }
 
-/** 글꼴을 따로 주지 않았거나 기본 가족이면, 굵기에 맞는 파일 이름을 고른다 */
+/**
+ * 글꼴을 따로 주지 않았거나 기본 가족이면, 굵기에 맞는 파일 이름을 고르고 fontWeight는 지운다.
+ * 파일이 이미 그 굵기라 fontWeight를 같이 넘기면 Android가 재는 폭과 그리는 글꼴이 달라져
+ * 두 줄 글의 뒷줄이 잘린다 (2026-12-07 실기기, PermsEmpty 제목).
+ */
 function withFont(style: StyleProp<TextStyle>): StyleProp<TextStyle> {
   const flat = StyleSheet.flatten(style) as TextStyle | undefined;
   const given = flat?.fontFamily;
-  if (given !== undefined && given !== fontFamily) return style;
-  return [style, { fontFamily: fontFamilyFor(flat?.fontWeight) }];
+  if (given !== undefined && !isOurFamily(given)) return style;
+  const { fontWeight, ...rest } = flat ?? {};
+  return { ...rest, fontFamily: given !== undefined && given !== fontFamily ? given : fontFamilyFor(fontWeight) };
+}
+
+function isOurFamily(name: string): boolean {
+  return name === fontFamily || FONT_WEIGHTS.some((w) => name === fontFamilyFor(w));
 }
 
 /** 부품은 react-native의 Text 대신 이것을 쓴다 */

@@ -1,3 +1,4 @@
+import { fontFamilyFor } from "../../Text";
 import { render, screen } from "@testing-library/react-native";
 import { HIDDEN } from "../../testing";
 import { color } from "../../tokens";
@@ -45,7 +46,7 @@ describe("IconPointList", () => {
     );
     expect(screen.getByTestId("icon-check", HIDDEN)).toBeTruthy();
     expect(screen.getAllByTestId("pulse-dot", HIDDEN)).toHaveLength(3);
-    expect(screen.getByText("돈 정하기")).toHaveStyle({ fontWeight: "600" });
+    expect(screen.getByText("돈 정하기")).toHaveStyle({ fontFamily: fontFamilyFor("600")});
     expect(screen.getByText("길 열기")).toHaveStyle({ color: color.muted });
   });
 });

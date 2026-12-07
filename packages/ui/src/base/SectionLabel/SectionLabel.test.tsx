@@ -1,3 +1,4 @@
+import { fontFamilyFor } from "../../Text";
 import { render, screen } from "@testing-library/react-native";
 import { color } from "../../tokens";
 import { SectionLabel } from "./SectionLabel";
@@ -12,6 +13,6 @@ describe("SectionLabel", () => {
     await render(<SectionLabel text="가" tone="muted" />);
     expect(screen.getByText("가")).toHaveStyle({ color: color.muted });
     await render(<SectionLabel text="나" tone="ink" />);
-    expect(screen.getByText("나")).toHaveStyle({ color: color.ink, fontWeight: "600" });
+    expect(screen.getByText("나")).toHaveStyle({ color: color.ink, fontFamily: fontFamilyFor("600")});
   });
 });
