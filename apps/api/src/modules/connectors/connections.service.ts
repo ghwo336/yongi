@@ -149,7 +149,7 @@ export class ConnectionsService {
     throw new ConnectionUnusableError("expired");
   }
 
-  private async usableHandle(google: NonNullable<AppConfig["google"]>, row: ConnectionRow, force: boolean): Promise<{ handle: ConnectionHandle; tokenEnc: string; refreshed: boolean }> {
+  private async usableHandle(google: NonNullable<AppConfig["google"]>, row: ConnectionRow, force: boolean, retried = false): Promise<{ handle: ConnectionHandle; tokenEnc: string; refreshed: boolean }> {
     let tokens: { accessToken?: string; refreshToken?: string };
     try {
       tokens = JSON.parse(decryptText(google.tokenKey, row.tokenEnc)) as { accessToken?: string; refreshToken?: string };
@@ -174,6 +174,9 @@ export class ConnectionsService {
     } catch (error) {
       // 토큰과 응답 본문은 로그에 넣지 않는다
       if (error instanceof GoogleOAuthError && error.kind === "rejected") {
+        // 동시에 온 다른 요청이 이미 갱신해 갱신 토큰이 바뀌었을 수 있다 (회전): 행을 다시 읽어 바뀌었으면 새 토큰으로 한 번만 다시 한다
+        const latest = retried ? undefined : await this.repo.find(row.id);
+        if (latest !== undefined && latest.status === "connected" && latest.tokenEnc !== row.tokenEnc) return this.usableHandle(google, latest, false, true);
         await this.expire(row.id, row.tokenEnc);
         throw new ConnectionUnusableError("expired");
       }
@@ -187,6 +190,10 @@ export class ConnectionsService {
     return { handle: { connectionId: row.id, serviceId: PROVIDER, accessToken: next.accessToken, expiresAtMs: newExpiresAtMs, scopes }, tokenEnc, refreshed: true };
   }
 
+  /**
+   * 연결을 expired로 둔다. 아직 `connection_expired` 알림은 보내지 않는다 (google-calendar.md MUST: "연결이 만료되면 제안을 멈추고 `connection_expired` 알림 한 번",
+   * 알림 종류는 notification-kinds.ts에 있다). 문구와 딥링크가 정해지면 여기서 한 번만 보낸다 (이미 expired인 행은 `withConnection`이 먼저 막아 두 번 오지 않는다).
+   */
   private async expire(id: string, tokenEnc: string): Promise<void> {
     await this.repo.markExpired(id, tokenEnc);
     this.log.warn("구글 연결이 만료됐다 (다시 연결 필요): " + id);

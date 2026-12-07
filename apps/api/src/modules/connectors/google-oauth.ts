@@ -89,8 +89,10 @@ export class FetchGoogleOAuth implements GoogleOAuthPort {
     if (res.status >= 500 || res.status === 429) throw new GoogleOAuthError("unavailable", "구글이 지금 답하지 못한다");
     if (!res.ok) {
       const error = await res.json().then((b: { error?: unknown }) => b.error, () => undefined);
-      if (res.status === 401 || error === "invalid_client" || error === "unauthorized_client") throw new GoogleOAuthError("misconfigured", "구글이 클라이언트를 알아보지 못했다");
-      throw new GoogleOAuthError("rejected", "구글이 갱신 토큰을 받아 주지 않았다");
+      // 갱신 토큰이 정말 죽은 경우(invalid_grant)만 다시 연결이 필요하다. 그 밖의 4xx(invalid_request, unsupported_grant_type, invalid_client,
+      // unauthorized_client, 읽을 수 없는 본문)는 우리 쪽 설정이나 요청 문제라 연결을 끊지 않는다.
+      if (error === "invalid_grant") throw new GoogleOAuthError("rejected", "구글이 갱신 토큰을 받아 주지 않았다");
+      throw new GoogleOAuthError("misconfigured", "구글이 갱신 요청을 받아 주지 않았다 (설정 확인)");
     }
     const body = (await res.json().catch(() => null)) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown } | null;
     if (body === null || typeof body.access_token !== "string" || typeof body.expires_in !== "number") throw new GoogleOAuthError("unavailable", "구글 응답 모양이 다르다");

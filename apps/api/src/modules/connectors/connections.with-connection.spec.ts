@@ -10,7 +10,7 @@ import { decryptText, encryptText } from "../../common/crypto";
 import { connections } from "../../db/schema";
 import { ConnectionsRepository } from "./connections.repository";
 import { ConnectionUnusableError, ConnectionsService } from "./connections.service";
-import { GoogleOAuthError } from "./google-oauth";
+import { FetchGoogleOAuth, GoogleOAuthError } from "./google-oauth";
 import type { GoogleOAuthPort, GoogleRefreshed, GoogleTokens } from "./google-oauth";
 
 const KEY = "test-connection-key";
@@ -130,6 +130,42 @@ describe("저장된 구글 연결 꺼내기 withConnection (실제 Postgres, 구
     expect(oauth.refreshes).toHaveLength(1);
     for (const call of warn.mock.calls) expect(String(call[0])).not.toMatch(/ref-1|acc-old/);
     warn.mockRestore();
+  });
+
+  it("갱신 요청이 거절되어도 invalid_grant가 아니면 연결을 끊지 않는다 (invalid_request 등 4xx, 읽을 수 없는 본문은 설정 문제: SERVICE_UNAVAILABLE, 상태는 connected)", async () => {
+    const log = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const id = await seed({ expiresInMs: -1000 });
+    const svc = new ConnectionsService(new ConnectionsRepository(t.db), new FetchGoogleOAuth(), testConfig({ google: { clientId: "cid", tokenKey: KEY } }), { nowMs: () => now } as never);
+    const respond = (status: number, body: unknown): void => {
+      vi.stubGlobal("fetch", async () => ({ status, ok: status < 300, json: async () => { if (body === undefined) throw new Error("not json"); return body; } }));
+    };
+    for (const [status, body] of [[400, { error: "invalid_request" }], [400, { error: "unsupported_grant_type" }], [400, { error: "invalid_client" }], [401, { error: "unauthorized_client" }], [400, undefined], [403, {}]] as const) {
+      respond(status, body);
+      await expect(svc.withConnection(userId, async (h) => h)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+      expect((await rowOf(id))?.status).toBe("connected");
+    }
+    for (const call of log.mock.calls) expect(String(call[0])).not.toMatch(/ref-1|acc-old/);
+    // invalid_grant만 연결을 끊는다
+    respond(400, { error: "invalid_grant", error_description: "Token has been expired or revoked." });
+    await expect(svc.withConnection(userId, async (h) => h)).rejects.toMatchObject({ reason: "expired" });
+    expect((await rowOf(id))?.status).toBe("expired");
+    vi.unstubAllGlobals();
+    log.mockRestore();
+  });
+
+  it("갱신이 거절됐는데 그 사이 다른 요청이 이미 갱신했다면(토큰 칸이 바뀜) 새 토큰으로 한 번 다시 한다. expired로 두지 않는다", async () => {
+    const id = await seed({ expiresInMs: -1000 });
+    const other = encryptText(KEY, JSON.stringify({ accessToken: "acc-by-other", refreshToken: "ref-rotated" }));
+    oauth.refresh = async (args) => {
+      oauth.refreshes.push(args);
+      // 우리 요청이 구글에 가 있는 동안 다른 요청이 갱신을 끝내 행을 바꿨다 (옛 갱신 토큰은 회전으로 죽었다)
+      await t.db.update(connections).set({ tokenEnc: other, expiresAt: new Date(NOW + 3000_000), status: "connected" }).where(eq(connections.id, id));
+      throw new GoogleOAuthError("rejected", "invalid_grant");
+    };
+    const got = await make().withConnection(userId, async (h) => h);
+    expect(got.accessToken).toBe("acc-by-other");
+    expect((await rowOf(id))?.status).toBe("connected");
+    expect(oauth.refreshes).toHaveLength(1);
   });
 
   it("갱신 토큰이 없는 만료 연결은 expired", async () => {
