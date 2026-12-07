@@ -117,17 +117,13 @@ describe("열차 (Train, TrainPick)", () => {
     ],
   });
 
-  it("TrainPick: 줄마다 열차 읽기 글, 누르면 고른 글 말풍선과 answer, 고른 줄 글이 씀으로 남는다 (진동 없음)", async () => {
-    const { app } = await renderChatHarness(<ChatThreadContainer />, {
-      history: history(pick),
-      handlers: { "POST /api/errands/e1/answer": { body: { errand: { id: "e1", kind: "train", status: "running", icon: "train", title: "t", sub: "s", statusTag: { label: "하는 중", tone: "accent" }, struck: false, dayLabel: "오늘" } } } },
-    });
+  it("TrainPick: 줄마다 열차 읽기 글, 누르면 세부 시트를 열고 서버로 보내지 않는다 (고르기는 시트의 버튼, 진동 없음)", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: history(pick) });
     await waitFor(() => expect(screen.getByText("연습 예매예요. 진짜 표가 아니에요")).toBeTruthy());
-    const row = screen.getByRole("button", { name: "서울 08:00 출발, 부산 10:40 도착, KTX" });
-    await fireEvent.press(row);
-    await waitFor(() => expect(screen.getByText("8시 열차로 해 줘")).toBeTruthy());
-    await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/answer")).toBe(1));
-    expect(app.mockApi.requests.find((r) => r.key === "POST /api/errands/e1/answer")?.body).toEqual({ optionId: "t1" });
+    await fireEvent.press(screen.getByRole("button", { name: "서울 08:00 출발, 부산 10:40 도착, KTX" }));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/errands/[id]/option/[optionId]", params: { id: "e1", optionId: "t1", cardKey: expect.any(String), label: "8시 열차" } });
+    expect(app.mockApi.count("POST /api/errands/e1/answer")).toBe(0);
+    expect(screen.queryByText("8시 열차로 해 줘")).toBeNull();
     expect(app.haptics.impactLight).not.toHaveBeenCalled();
   });
 

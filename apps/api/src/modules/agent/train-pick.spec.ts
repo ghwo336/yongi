@@ -1,6 +1,6 @@
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Logger } from "@nestjs/common";
-import { ConfirmCardSchema } from "@yongi/shared";
+import { ConfirmCardSchema, OptionDetailSchema } from "@yongi/shared";
 import type { ChatEvent, ConfirmCard } from "@yongi/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testConfig } from "../../../test/config";
@@ -209,6 +209,77 @@ describe("열차 흐름: 후보 카드(TrainPick), 고르기, 좌석 등급과 �
     if (pay?.type !== "confirm_card") throw new Error("카드가 없다");
     const q = (await t.pool.query("select quote_json from errands where id = $1", [pay.card.errandId])).rows[0] as { quote_json: { quoteParams: Record<string, unknown> } };
     expect(q.quote_json.quoteParams).toMatchObject({ seatClass: "일반실", seatCount: 2, together: true });
+  });
+
+  it("세부 시트 글(optionDetail): 소요, 등급마다 한 장 값과 {등급}로 정하기 버튼(pick + seatClass), 처음 고른 등급은 가장 싼 일반실. 카드에 없는 후보와 남의 심부름은 거절", async () => {
+    const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "09:00" })), done], [text("골라 주세용"), done]] }]);
+    const [card] = cardsOf(await run(llm, "예매"));
+    const first = card?.options?.[0]?.id ?? "";
+    const detail = await errandActions.optionDetail(userId, card?.errandId ?? "", first);
+    expect(OptionDetailSchema.safeParse(detail).success).toBe(true);
+    expect(detail).toMatchObject({ kind: "train", title: "KTX", rows: [{ label: "소요", value: expect.stringMatching(/시간|분/) }], chosen: "일반실" });
+    if (detail.kind !== "train") throw new Error("열차가 아니다");
+    expect(detail.sub).toMatch(/^수요일 09:00 → \d{2}:\d{2}$/);
+    expect(detail.choices.map((c) => [c.id, c.price, c.available, c.button.label])).toEqual([
+      ["일반실", "50,000원", true, "일반실로 정하기"],
+      ["특실", "70,000원", true, "특실로 정하기"],
+    ]);
+    expect(detail.choices[1]?.button.action).toEqual({ do: "pick", optionId: first, text: "09:00 열차 특실로 해 줘", seatClass: "특실" });
+    // 세부를 보는 것은 읽기뿐이다: 심부름은 그대로 고르는 중이고 확인 카드는 나가지 않는다
+    expect((await t.pool.query("select status from errands where id = $1", [card?.errandId])).rows).toEqual([{ status: "needs_info" }]);
+    expect(published.find((e) => e.type === "confirm_card")).toBeUndefined();
+    await expect(errandActions.optionDetail(userId, card?.errandId ?? "", "없는 후보")).rejects.toMatchObject({ code: "VALIDATION" });
+    const stranger = await insertUser(t.db);
+    await expect(errandActions.optionDetail(stranger, card?.errandId ?? "", first)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("세부 시트에서 고른 등급(seatClass)으로 확인 카드가 나온다: 특실이면 특실 값, 시트를 연 뒤 고르는 때 값을 다시 읽는다", async () => {
+    const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "09:00", seatCount: 2 })), done], [text("골라 주세용"), done]] }]);
+    const [card] = cardsOf(await run(llm, "예매"));
+    await errandActions.answer(userId, card?.errandId ?? "", { optionId: card?.options?.[0]?.id ?? "", seatClass: "특실" });
+    await tick();
+    const pay = published.find((e) => e.type === "confirm_card");
+    if (pay?.type !== "confirm_card") throw new Error("카드가 없다");
+    expect(pay.card).toMatchObject({ action: "pay", consentToken: expect.any(String) });
+    expect(JSON.stringify(pay.card.lines)).toContain("특실");
+    const q = (await t.pool.query("select quote_json, amount::text from errands where id = $1", [pay.card.errandId])).rows[0] as { quote_json: { quoteParams: Record<string, unknown> }; amount: string };
+    expect(q.quote_json.quoteParams).toMatchObject({ seatClass: "특실", seatCount: 2 });
+    expect(q.amount).toBe((140_000n * 10n ** 18n).toString());
+  });
+
+  it("응답을 놓치고 다시 누를 때: 같은 등급이면 첫 결과를 그대로, 다른 등급이면 첫 결과를 돌려주지 않고 거절한다", async () => {
+    const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "09:00" })), done], [text("골라 주세용"), done]] }]);
+    const [card] = cardsOf(await run(llm, "예매"));
+    const optionId = card?.options?.[0]?.id ?? "";
+    const first = await errandActions.answer(userId, card?.errandId ?? "", { optionId, seatClass: "일반실" });
+    const again = await errandActions.answer(userId, card?.errandId ?? "", { optionId, seatClass: "일반실" });
+    expect(again.errand.id).toBe(first.errand.id);
+    await expect(errandActions.answer(userId, card?.errandId ?? "", { optionId, seatClass: "특실" })).rejects.toMatchObject({ code: "VALIDATION" });
+    await expect(errandActions.answer(userId, card?.errandId ?? "", { optionId })).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
+  it("고른 등급이 고르는 때 매진이면 싼 등급으로 바꾸지 않고 그 고르기만 실패한다 (카드는 다시 고를 수 있다). 없는 등급은 400", async () => {
+    const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "09:00" })), done], [text("골라 주세용"), done]] }]);
+    const [card] = cardsOf(await run(llm, "예매"));
+    const optionId = card?.options?.[0]?.id ?? "";
+    const real = connectors.getOffer.bind(connectors);
+    const spy = vi.spyOn(connectors, "getOffer").mockImplementation(async (u, sid, ref) => {
+      const o = await real(u, sid, ref);
+      return { ...o, options: (o.options ?? []).map((x) => (x.id === "특실" ? { ...x, available: false } : x)) };
+    });
+    try {
+      await expect(errandActions.answer(userId, card?.errandId ?? "", { optionId, seatClass: "특실" })).rejects.toMatchObject({ code: "OFFER_SOLD_OUT" });
+      expect((await t.pool.query("select status from errands where id = $1", [card?.errandId])).rows).toEqual([{ status: "needs_info" }]);
+      expect(published.find((e) => e.type === "confirm_card")).toBeUndefined();
+      // 시트를 다시 열면 특실은 고를 수 없다고 나온다
+      const detail = await errandActions.optionDetail(userId, card?.errandId ?? "", optionId);
+      if (detail.kind !== "train") throw new Error("열차가 아니다");
+      expect(detail.choices.find((c) => c.id === "특실")).toMatchObject({ available: false, note: "매진" });
+    } finally {
+      spy.mockRestore();
+    }
+    await expect(errandActions.answer(userId, card?.errandId ?? "", { optionId, seatClass: "우등실" })).rejects.toMatchObject({ code: "VALIDATION" });
+    expect((await t.pool.query("select status from errands where id = $1", [card?.errandId])).rows).toEqual([{ status: "needs_info" }]);
   });
 
   it("get_offer가 열차의 좌석 등급과 한 장 값, 매진 여부를 준다 (시간표만으로는 모르던 값)", async () => {

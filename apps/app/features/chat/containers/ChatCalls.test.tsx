@@ -356,20 +356,16 @@ describe("예약 후보 고르기 (ReserveOptions)", () => {
     expect(screen.getByRole("button", { name: "다른 데 찾아 줘" })).toBeTruthy();
   });
 
-  it("줄을 누르면 고른 글을 내 말풍선으로 바로 그리고 answer { optionId }. 줄은 남지만 누를 수 없고 고른 이름이 씀으로 남는다 (진동 없음)", async () => {
-    const { app } = await renderChatHarness(<Screen />, {
-      history: base(confirmEvent(options)),
-      handlers: { "POST /api/errands/e1/answer": { body: { errand: { id: "e1", kind: "reservation", status: "running", icon: "reserve", title: "t", sub: "s", statusTag: { label: "하는 중", tone: "accent" }, struck: false, dayLabel: "오늘" } } } },
-    });
+  it("줄을 누르면 세부 시트를 연다 (DR-63): 서버로 보내지 않고, 줄은 그대로 남아 누를 수 있다 (고르기는 시트의 버튼이 한다)", async () => {
+    const { app } = await renderChatHarness(<Screen />, { history: base(confirmEvent(options)) });
     const name = "강남 화로, 금요일 7시, 4명 자리 있음, 보증금 20,000원";
     await waitFor(() => expect(screen.getByRole("button", { name })).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name }));
-    await waitFor(() => expect(screen.getByText("강남 화로로 해 줘")).toBeTruthy());
-    await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/answer")).toBe(1));
-    expect(app.mockApi.requests.find((r) => r.key === "POST /api/errands/e1/answer")?.body).toEqual({ optionId: "s1" });
-    await waitFor(() => expect(screen.getByRole("button", { name })).toBeDisabled());
-    expect(screen.getByRole("button", { name: "역삼 숯불집, 금요일 7시, 4명 자리 있음, 보증금 30,000원" })).toBeDisabled();
-    expect(screen.getByLabelText("강남 화로")).toBeTruthy();
+    expect(mockRouter.push).toHaveBeenCalledTimes(1);
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/errands/[id]/option/[optionId]", params: { id: "e1", optionId: "s1", cardKey: expect.any(String), label: "강남 화로" } });
+    expect(app.mockApi.count("POST /api/errands/e1/answer")).toBe(0);
+    expect(screen.queryByText("강남 화로로 해 줘")).toBeNull();
+    expect(screen.getByRole("button", { name })).not.toBeDisabled();
     expect(app.haptics.impactLight).not.toHaveBeenCalled();
   });
 
@@ -549,28 +545,6 @@ describe("같은 키와 읽어 주기 (검토 반영)", () => {
     await waitFor(() => expect(attempts).toBe(3));
     expect(new Set(seen).size).toBe(1);
     expect(new Set(bodies.map((b) => JSON.stringify(b))).size).toBe(1);
-  });
-
-  it("pick: 실패하면 말풍선에 실패 표시, 다시 누르면 말풍선은 하나", async () => {
-    const options = card({
-      action: "none",
-      variant: "result",
-      say: "어디로 할까용?",
-      options: [{ id: "s1", title: "강남 화로", button: { label: "강남 화로", action: { do: "pick", optionId: "s1", text: "강남 화로로 해 줘" } } }],
-    });
-    let attempts = 0;
-    await renderChatHarness(<Screen />, {
-      history: base(confirmEvent(options)),
-      handlers: { "POST /api/errands/e1/answer": () => (++attempts === 1 ? { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } : { body: { errand: {} } }) },
-    });
-    await waitFor(() => expect(screen.getByRole("button", { name: "강남 화로" })).toBeTruthy());
-    await fireEvent.press(screen.getByRole("button", { name: "강남 화로" }));
-    await waitFor(() => expect(attempts).toBe(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: "강남 화로" })).not.toBeDisabled());
-    expect(screen.getAllByText("강남 화로로 해 줘")).toHaveLength(1);
-    await fireEvent.press(screen.getByRole("button", { name: "강남 화로" }));
-    await waitFor(() => expect(attempts).toBe(2));
-    expect(screen.getAllByText("강남 화로로 해 줘")).toHaveLength(1);
   });
 
   it("전했어요 줄은 나타날 때 한 번 읽어 주고, 기록을 다시 여는 것은 읽지 않는다", async () => {

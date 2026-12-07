@@ -3,7 +3,7 @@ import { CallStatus, ServiceId } from "../domain/status";
 import { AppErrorCode } from "../errors/codes";
 import { ChatEventSchema, ChatHistoryItemSchema, StoredChatEventSchema } from "../events/chat";
 import { AokrwStringSchema } from "../money";
-import { ConfirmCardSchema, ReceiptSchema, SignResultBodySchema, SignStepSchema } from "./card";
+import { ConfirmCardSchema, OptionDetailSchema, ReceiptSchema, SignResultBodySchema, SignStepSchema } from "./card";
 import { IdParamsSchema, json, noContent, sse } from "./route";
 import type { RouteDef } from "./route";
 import {
@@ -68,13 +68,15 @@ export const ConfirmCompleteResponseSchema = z.union([
 ]);
 
 export const AnswerBodySchema = z.union([
-  z.object({ optionId: z.string().min(1), questionId: z.string().min(1).optional() }),
+  // seatClass: 열차 후보를 세부 시트에서 등급까지 골랐을 때만 (그 등급의 자리와 값을 고르는 때 다시 읽는다)
+  z.object({ optionId: z.string().min(1), questionId: z.string().min(1).optional(), seatClass: z.string().min(1).max(20).optional() }),
   z.object({ text: z.string().min(1) }),
 ]);
 
 /** ServiceId 열거형만 받는다: global, pause 같은 고정 경로 이름이 :serviceId에 걸리지 않게 한다. */
 const ServiceParamsSchema = z.object({ serviceId: ServiceId });
 const CallRefParamsSchema = z.object({ callRef: z.string().min(1) });
+const OptionParamsSchema = z.object({ id: z.string().min(1), optionId: z.string().min(1) });
 const errandOut = json(z.object({ errand: ErrandViewSchema }));
 
 export const PermsPrepareBodySchema = z.object({
@@ -156,6 +158,11 @@ export const ERRAND_ROUTES = {
   errandsAnswer: {
     server: "api", method: "POST", path: "/errands/:id/answer", auth: "session", params: IdParamsSchema,
     body: AnswerBodySchema, response: errandOut,
+  },
+  /** 후보 줄의 세부 시트 글 (DR-63): 아직 고를 수 있는 후보 카드의 후보만. 읽기만 하고 돈과 상태는 건드리지 않는다. */
+  errandsOptionDetail: {
+    server: "api", method: "GET", path: "/errands/:id/options/:optionId", auth: "session", params: OptionParamsSchema,
+    response: json(OptionDetailSchema),
   },
   permsGet: { server: "api", method: "GET", path: "/perms/:serviceId", auth: "session", params: ServiceParamsSchema, response: json(ServicePermSchema) },
   permsList: { server: "api", method: "GET", path: "/perms", auth: "session", response: json(PermsViewSchema) },
