@@ -37,6 +37,18 @@ const ratingEvent = z.object({
   say: z.string(),
   options: z.array(CardButtonSchema),
 });
+/**
+ * 심부름 전 선택지 질문 (AskCard, DR-38). 질문 글은 바로 앞의 용이 말(say)이고 이 사건은 그 아래 줄들만 낸다.
+ * 심부름 id가 없다. 줄을 누르면 `button.action`(`send`)의 글을 내 말로 보낸다.
+ */
+export const AskOptionSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  sub: z.string().optional(),
+  button: CardButtonSchema,
+});
+export type AskOption = z.infer<typeof AskOptionSchema>;
+const askCardEvent = z.object({ type: z.literal("ask_card"), options: z.array(AskOptionSchema).min(1) });
 /** 이 답을 저장한 say의 eventId. */
 const doneEvent = z.object({ type: z.literal("done"), messageId: z.string().min(1) });
 
@@ -50,6 +62,7 @@ export const ChatEventSchema = z.discriminatedUnion("type", [
   resultEvent,
   sayEvent,
   ratingEvent,
+  askCardEvent,
   doneEvent,
 ]);
 export type ChatEvent = z.infer<typeof ChatEventSchema>;
@@ -64,6 +77,7 @@ export const StoredChatEventSchema = z.discriminatedUnion("type", [
   resultEvent,
   sayEvent,
   ratingEvent,
+  askCardEvent,
 ]);
 export type StoredChatEvent = z.infer<typeof StoredChatEventSchema>;
 
@@ -89,6 +103,7 @@ export const ChatHistoryItemSchema = z.object({
     resultEvent,
     sayEvent,
     ratingEvent,
+    askCardEvent,
     UserMessageSchema,
   ]),
 });

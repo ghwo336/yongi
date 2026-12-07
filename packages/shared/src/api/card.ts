@@ -113,6 +113,11 @@ export const ConfirmCardSchema = z
       .optional(),
     mockNote: z.string().optional(),
     market: MarketCardPartSchema.optional(),
+    /**
+     * 취소 시트(action cancel)에서만: 환불 기한이 지나 돌려받는 돈이 없는 모양 (CancelLate, DR-41). 참이면 `title`은 시트 제목, `say`는 그 아래 설명 글,
+     * `lines`는 못 돌려받는 돈 줄이다 (용이 칩과 환불 방패 글은 없다). 금액은 서버가 견적에서 써 보낸다. 그래도 취소는 같은 취소 길(확인 토큰)로만 간다.
+     */
+    noRefund: z.boolean().optional(),
     /** action이 none이 아닐 때만. */
     consentToken: z.string().min(1).optional(),
     expiresAtMs: z.number().int().nonnegative().optional(),
