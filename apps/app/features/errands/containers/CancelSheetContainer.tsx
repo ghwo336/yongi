@@ -1,11 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { BlockButton, FactNote, KvRow, Panel, Sheet, TextButton, YongiChip, color, fontFamilyFor } from "@yongi/ui";
+import { BlockButton, FactNote, KvRow, Panel, Sheet, SheetFail, SheetLoading, TextButton, YongiChip, color, fontFamilyFor } from "@yongi/ui";
 import type { ConfirmCard } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { cancel as copy } from "../../../copy/Cancel";
+import { common } from "../../../copy/common";
 import { useServices } from "../../../lib/services";
+import { LOADING_AFTER_MS, useAfterDelay } from "../../layout/ReadState";
 import { useOnline } from "../../net/use-online";
 import { useMe } from "../../me/hooks/use-me";
 import { useBackAction } from "../../onboarding/hooks/use-back-action";
@@ -14,7 +16,7 @@ import { errandKey } from "../hooks/use-errands";
 
 /**
  * 예약 취소 시트 (cancel.md): 열 때 서버에서 취소 카드(돌려받는 돈, 받는 곳)를 받고, 받기 전에는 "취소하기"가 비활성이다.
- * 카드를 못 받아도 글 없이 비활성 그대로 (시안 없음, waiting-and-failure.md). 취소하기는 서버가 준 확인 토큰을 그대로 돌려보내고,
+ * 카드를 기다리는 동안은 점, 못 받으면 "못 불러왔어요"와 "다시 시도"(MoreStates 보드, 시트 안 모양)이고 취소하기는 비활성 그대로. 다시 시도는 사람이 누를 때만. 취소하기는 서버가 준 확인 토큰을 그대로 돌려보내고,
  * 실패하면 busy만 풀고 자동으로 다시 하지 않는다. 성공하면 상세를 다시 읽고 시트를 닫는다. 끊김이면 prepare도 부르지 않는다.
  */
 export function CancelSheetContainer({ id }: { id: string }) {
@@ -26,6 +28,8 @@ export function CancelSheetContainer({ id }: { id: string }) {
   const cancel = useCancel();
   const [card, setCard] = useState<ConfirmCard | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const sending = useRef(false);
   const { haptics } = useServices();
   const species = me.data?.user.species;
@@ -33,10 +37,14 @@ export function CancelSheetContainer({ id }: { id: string }) {
   useEffect(() => {
     if (!online) return;
     const abort = new AbortController();
-    prepare(id, abort.signal).then(setCard, () => undefined); // 실패해도 글 없이 비활성
+    setFailed(false);
+    prepare(id, abort.signal).then(setCard, () => {
+      if (!abort.signal.aborted) setFailed(true); // 실패하면 "다시 시도" (자동으로 다시 하지 않는다)
+    });
     return () => abort.abort();
-    // 열 때 한 번 (끊김에서 이어져도 다시 부르지 않는다: 새 카드는 시트를 다시 열 때)
-  }, [id]);
+    // 열 때 한 번 (끊김에서 이어져도 다시 부르지 않는다: 새 카드는 시트를 다시 열 때 또는 사람이 "다시 시도"를 누를 때)
+  }, [id, attempt]);
+  const slow = useAfterDelay(card === undefined && !failed && online, LOADING_AFTER_MS);
 
   const closeRef = useRef<() => void>(() => undefined);
   const { release } = useBackAction(() => closeRef.current());
@@ -78,6 +86,8 @@ export function CancelSheetContainer({ id }: { id: string }) {
           </Text>
         ) : null}
       </View>
+      {card === undefined && failed ? <SheetFail label={common.sheetFailed} retryLabel={common.retry} disabled={!online} onRetry={() => setAttempt((n) => n + 1)} /> : null}
+      {card === undefined && !failed && slow ? <SheetLoading label={common.sheetLoading} /> : null}
       {card ? (
         <Panel tone="surface">
           <View style={styles.rows}>

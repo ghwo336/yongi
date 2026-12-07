@@ -7,6 +7,9 @@ export const common = {
   /** StateFail 보드 */
   loadFailed: "불러오지 못했어요",
   retry: "다시 시도",
+  /** 시트 안 불러오기와 실패 (MoreStates 보드, DR-40) */
+  sheetLoading: "불러오는 중",
+  sheetFailed: "못 불러왔어요",
   /** 진행 카드의 확인 줄 읽기 앞글 (screens/chat/main.md, order-live.md `a11yPrefix`) */
   checkA11y: { pass: "확인됨", wait: "기다리는 중", todo: "아직" },
   /** 다녀옴 말풍선과 상세의 영수증 링크 (OrderDone, Main, Detail 보드) */

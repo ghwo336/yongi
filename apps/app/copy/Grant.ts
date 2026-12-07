@@ -11,8 +11,10 @@ export const grant = {
   limitTemplate: "{period}에 {limit}",
   untilLabel: "끝나는 날",
   note: "이 약속은 마루 체인이 지켜요. 앱도 서버도 못 넘어요.",
-  approve: "파우치로 승인",
-  later: "다음에",
+  /** MoreStates 보드(2026-12-07)가 Grant 시트의 주 버튼 글을 "서명하고 켜기"로 보였다 (11-30b Grant 보드는 "파우치로 승인") */
+  approve: "서명하고 켜기",
+  /** 서명 취소 줄 (MoreStates 보드, 11-30b Grant 보드는 "다음에") */
+  later: "안 할래요",
   /** 보드 aria-label */
   sheetLabel: "쓸 돈 정하기",
 } as const;

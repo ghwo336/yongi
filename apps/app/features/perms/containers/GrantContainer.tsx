@@ -6,7 +6,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { grant as copy } from "../../../copy/Grant";
 import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
-import { ReadState } from "../../layout/ReadState";
+import { SheetReadState } from "../../layout/SheetReadState";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
 import { useBackAction } from "../../onboarding/hooks/use-back-action";
@@ -15,8 +15,8 @@ import { usePerm, usePerms, usePermsPrepare } from "../hooks/use-perms";
 
 /**
  * 쓸 돈 정하기 시트 (grant.md): 처음 쓰는 서비스의 한 번에, 합쳐서, 끝나는 날을 보이고 파우치로 승인한다.
- * 값은 서버가 쓴 글(`ServicePerm.text`) 그대로. 승인은 prepare 뒤 서명 지시를 서명 스토어에 넣고 sign 화면으로 간다 (판정 뒤 sign 화면이 이 시트도 닫는다).
- * "다음에"는 시트만 닫는다 (서버 호출 없음). 승인이 진행 중이면 끌어 닫기, 뒤로를 막고, 끊김이면 승인만 비활성.
+ * 글을 받기 전과 못 받았을 때는 시트 안 모양(MoreStates 보드)이다. 값은 서버가 쓴 글(`ServicePerm.text`) 그대로. 승인은 prepare 뒤 서명 지시를 서명 스토어에 넣고 sign 화면으로 간다 (판정 뒤 sign 화면이 이 시트도 닫는다).
+ * "안 할래요"(MoreStates 보드의 서명 취소 줄)는 시트만 닫는다 (서버 호출 없음). 승인이 진행 중이면 끌어 닫기, 뒤로를 막고, 끊김이면 승인만 비활성.
  * 줄 "바꾸기"(GrantEdit 단계)는 시안 부품이 없어 만들지 않았다 (보고).
  */
 export function GrantContainer({ serviceId }: { serviceId: string }) {
@@ -81,7 +81,7 @@ export function GrantContainer({ serviceId }: { serviceId: string }) {
             </>
           ) : null}
         </View>
-        <ReadState query={query} hasData={perm !== undefined}>
+        <SheetReadState query={query} hasData={perm !== undefined}>
           {perm ? (
             <>
               <ListGroup>
@@ -96,7 +96,7 @@ export function GrantContainer({ serviceId }: { serviceId: string }) {
               </View>
             </>
           ) : null}
-        </ReadState>
+        </SheetReadState>
       </View>
     </Sheet>
   );

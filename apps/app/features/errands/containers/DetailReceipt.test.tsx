@@ -219,12 +219,17 @@ describe("취소 시트 (Cancel)", () => {
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
   });
 
-  it("카드를 못 받으면 글 없이 취소하기는 계속 비활성", async () => {
-    const { app } = await renderIt(<CancelSheetContainer id="e1" />, { body: {} }, { "POST /api/errands/e1/cancel/prepare": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
-    await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/cancel/prepare")).toBe(1));
-    await act(async () => undefined);
-    expect(screen.getAllByRole("button")[0]).toBeDisabled();
+  it("카드를 못 받으면 \"못 불러왔어요\"와 \"다시 시도\", 취소하기는 계속 비활성. 다시 시도는 사람이 누를 때만, 받으면 카드가 나온다", async () => {
+    let prepares = 0;
+    const { app } = await renderIt(<CancelSheetContainer id="e1" />, { body: {} }, { "POST /api/errands/e1/cancel/prepare": () => (++prepares === 1 ? { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } : { body: { card } }) });
+    await waitFor(() => expect(screen.getByText("못 불러왔어요")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "취소하기" })).toBeDisabled();
     expect(screen.queryByText("정말 취소할까용?")).toBeNull();
+    await act(async () => undefined);
+    expect(app.mockApi.count("POST /api/errands/e1/cancel/prepare")).toBe(1);
+    await fireEvent.press(screen.getByRole("button", { name: "다시 시도" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "취소하기" })).not.toBeDisabled());
+    expect(screen.queryByText("못 불러왔어요")).toBeNull();
   });
 
   it("취소 실패는 시트 그대로 busy만 풀고 다시 보내지 않는다", async () => {
