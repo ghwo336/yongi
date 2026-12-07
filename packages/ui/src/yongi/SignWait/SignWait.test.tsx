@@ -26,4 +26,11 @@ describe("SignWait", () => {
     const { toJSON } = await render(<SignWait species="flower" title="제목" gap={22} />);
     expect(JSON.stringify(toJSON())).toContain('"gap":22');
   });
+
+  test("기다림 점은 label로 읽히고 기본 글이 있다 (DR-35)", async () => {
+    await render(<SignWait species="flower" title="제목" label="서명 기다리는 중" />);
+    expect(screen.getByLabelText("서명 기다리는 중")).toBeTruthy();
+    await render(<SignWait species="flower" title="제목" />);
+    expect(screen.getByLabelText("기다리는 중")).toBeTruthy();
+  });
 });

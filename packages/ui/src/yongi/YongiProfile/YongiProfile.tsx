@@ -12,12 +12,12 @@ export type YongiProfileProps = {
 
 /**
  * 나 화면 위쪽: 큰 용이(종 색 연한 원), 이름(header), 한 줄.
- * 보드 그림 84 / 원 112 (Me 보드)를 그대로 쓴다.
+ * 그림 88 / 원 120 (DR-42, DR-47).
  */
 export function YongiProfile({ species, name, line }: YongiProfileProps) {
   return (
     <View style={styles.column}>
-      <YongiAvatar species={species} size={84} backdrop="tint" />
+      <YongiAvatar species={species} size={88} backdrop="tint" />
       <Text accessibilityRole="header" style={styles.name}>
         {name}
       </Text>

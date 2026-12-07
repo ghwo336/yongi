@@ -1,5 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize, lineHeight, radius } from "../../tokens";
+import { s2, s6, s8, s10, s16 } from "../../scale";
 import { weight } from "../../typography";
 
 /** 시안 Confirm, CardStates 보드: 회색 껍데기 모서리 20, 안쪽 11 / 16, 사이 10, 최대 320. 흰 판 안 줄 사이 8, 버튼 둘은 반씩 사이 8 */
@@ -14,9 +15,9 @@ export const styles = StyleSheet.create({
   shell: {
     alignSelf: "flex-start",
     maxWidth: MAX_WIDTH,
-    gap: 10,
+    gap: s10,
     paddingVertical: 11,
-    paddingHorizontal: 16,
+    paddingHorizontal: s16,
     borderRadius: radius.card,
     backgroundColor: color.surface,
   },
@@ -24,10 +25,10 @@ export const styles = StyleSheet.create({
   wide: { width: "100%" },
   expired: { opacity: EXPIRED_OPACITY },
   say: { fontSize: fontSize.body, lineHeight: lineHeight.body, color: color.ink },
-  lines: { gap: 8 },
-  buttons: { flexDirection: "row", gap: 8 },
+  lines: { gap: s8 },
+  buttons: { flexDirection: "row", gap: s8 },
   slot: { flex: 1 },
-  result: { flexDirection: "row", alignItems: "center", gap: 6 },
+  result: { flexDirection: "row", alignItems: "center", gap: s6 },
   resultLabel: { fontSize: fontSize.sub2, color: color.muted, fontWeight: weight.regular },
-  signCancel: { fontSize: fontSize.small, lineHeight: 18, color: color.muted, paddingHorizontal: 2 },
+  signCancel: { fontSize: fontSize.small, lineHeight: lineHeight.tight, color: color.muted, paddingHorizontal: s2 },
 });

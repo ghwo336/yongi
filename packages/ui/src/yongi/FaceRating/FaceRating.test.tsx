@@ -63,4 +63,11 @@ describe("faceArt", () => {
       }
     }
   });
+
+  test("sent: 얼굴 셋 대신 체크와 보낸 글 (MoreStates)", async () => {
+    await render(<FaceRating species="flower" items={[{ face: 1, label: "좋아" }]} onPick={() => undefined} sent={{ label: "좋았어요로 보냈어요" }} />);
+    expect(screen.getByTestId("face-rating-sent")).toBeTruthy();
+    expect(screen.getByText("좋았어요로 보냈어요")).toBeTruthy();
+    expect(screen.queryByTestId("face-rating")).toBeNull();
+  });
 });

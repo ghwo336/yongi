@@ -3,7 +3,7 @@ import { Text } from "../../Text";
 import { useYongiTheme } from "../../base/theme";
 import { styles } from "./StepTimeline.styles";
 
-export type TimelineStep = { label: string; at?: string; state: "done" | "now" | "todo" };
+export type TimelineStep = { label: string; at?: string; state: "done" | "now" | "todo"; /** 이 줄의 상태 읽기 글 (DR-37). 있으면 stateLabels보다 앞선다. */ statusLabel?: string };
 export type StepTimelineStateLabels = { done: string; now: string; todo: string };
 export type StepTimelineProps = {
   steps: TimelineStep[];
@@ -20,7 +20,7 @@ export function StepTimeline({ steps, stateLabels }: StepTimelineProps) {
     <View testID="step-timeline" accessibilityRole="list" style={styles.list}>
       {steps.map((step, index) => {
         const last = index === steps.length - 1;
-        const spoken = [step.label, stateLabels?.[step.state], step.at].filter((part): part is string => part !== undefined && part !== "").join(", ");
+        const spoken = [step.label, step.statusLabel ?? stateLabels?.[step.state], step.at].filter((part): part is string => part !== undefined && part !== "").join(", ");
         return (
           <View
             key={`${index}-${step.label}`}

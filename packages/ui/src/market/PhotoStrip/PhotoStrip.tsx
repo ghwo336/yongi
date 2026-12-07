@@ -1,9 +1,10 @@
 import { useEffect } from "react";
-import { AccessibilityInfo, Image, Platform, Pressable, ScrollView, View } from "react-native";
+import { AccessibilityInfo, Image, Platform, Pressable, ScrollView } from "react-native";
 import { Text } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { PulseDots } from "../../base/PulseDots";
-import { size } from "../../tokens";
+import Svg, { Circle, Path } from "react-native-svg";
+import { color, size } from "../../tokens";
 import { styles } from "./PhotoStrip.styles";
 
 export type PhotoStripProps = {
@@ -46,15 +47,18 @@ export function PhotoStrip({ photos, canAdd, onAdd, onOpen, onRetry, help, addLa
             accessibilityState={{ busy: Boolean(photo.uploading) }}
             disabled={photo.uploading}
             onPress={press}
-            style={[styles.cell, photo.failed ? styles.failed : null]}
+            style={[styles.cell, photo.uploading ? styles.uploading : null, photo.failed ? styles.failed : null]}
           >
-            <Image source={{ uri: photo.url }} accessible={false} style={styles.image} />
-            {/* DR-42: 올리는 중, 실패 모양은 보드에 없다. 문서의 PulseDots, 빨간 테두리만 둔다 */}
             {photo.uploading ? (
-              <View style={{ position: "absolute" }}>
-                <PulseDots size={8} count={3} tone="accent" />
-              </View>
-            ) : null}
+              <PulseDots size={6} count={3} tone="muted" />
+            ) : photo.failed ? (
+              <Svg width={size.icon[6]} height={size.icon[6]} viewBox="0 0 24 24" fill="none" stroke={color.danger} strokeWidth={2} strokeLinecap="round" accessible={false}>
+                <Path d="M12 8v5M12 16v.5" />
+                <Circle cx="12" cy="12" r="9" />
+              </Svg>
+            ) : (
+              <Image source={{ uri: photo.url }} accessible={false} style={styles.image} />
+            )}
           </Pressable>
         );
       })}

@@ -1,5 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize, size } from "../../tokens";
+import { s6 } from "../../scale";
 import { weight } from "../../typography";
 
 export const ICON_GAP = 8;
@@ -23,7 +24,7 @@ export const styles = StyleSheet.create({
     justifyContent: "flex-start",
     borderTopWidth: 1,
     borderTopColor: color.line,
-    paddingTop: 6,
+    paddingTop: s6,
   },
   topBorderText: { fontSize: fontSize.sub, fontWeight: weight.regular },
 });

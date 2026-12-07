@@ -72,6 +72,9 @@ def render(data: dict) -> str:
         ("shadow", {k: parse_shadow(v) for k, v in data["shadow"].items()}),
         ("motion", data["motion"]),
     ]
+    for optional in ("opacity", "elevation"):
+        if optional in data:
+            sections.append((optional, data[optional]))
     for name, value in sections:
         out.append("export const " + name + " = " + ts_literal(value) + " as const;\n")
     out.append(

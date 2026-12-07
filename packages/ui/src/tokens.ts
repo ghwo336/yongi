@@ -140,6 +140,20 @@ export const motion = {
   },
 } as const;
 
+export const opacity = {
+  switchOff: 0.4,
+  dimYongi: 0.55,
+  pressed: 0.6,
+  backDisabled: 0.4,
+} as const;
+
+export const elevation = {
+  tabBar: 3,
+  input: 1,
+  card: 0,
+  sheet: 8,
+} as const;
+
 export type SpeciesKey = keyof typeof species;
 export type ColorKey = keyof typeof color;
 /** 종 강조색 이름 (종별 테마가 정한다) */

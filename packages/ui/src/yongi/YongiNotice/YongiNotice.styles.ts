@@ -1,5 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize, radius } from "../../tokens";
+import { s4, s6, s10, s14, s18 } from "../../scale";
 import { weight } from "../../typography";
 
 /**
@@ -10,11 +11,11 @@ import { weight } from "../../typography";
 export const AVATAR = { empty: 80, framed: 72 } as const;
 
 export const styles = StyleSheet.create({
-  column: { alignItems: "center", gap: 14 },
-  columnFramed: { gap: 10, padding: 18, borderWidth: 1.5, borderColor: color.ink, borderRadius: radius.notice },
+  column: { alignItems: "center", gap: s14 },
+  columnFramed: { gap: s10, padding: s18, borderWidth: 1.5, borderColor: color.ink, borderRadius: radius.notice },
   title: { textAlign: "center", fontSize: fontSize.header, fontWeight: weight.semibold, color: color.ink },
   desc: { textAlign: "center", fontSize: fontSize.sub, color: color.muted },
-  action: { marginTop: 6 },
-  actionFramed: { marginTop: 4 },
+  action: { marginTop: s6 },
+  actionFramed: { marginTop: s4 },
   secondary: { marginTop: -6 },
 });

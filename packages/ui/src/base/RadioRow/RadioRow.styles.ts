@@ -1,5 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize, radius } from "../../tokens";
+import { s12, s14 } from "../../scale";
 
 /** 시안 DisputeSheet 보드: 높이 48, 모서리 14, 테두리 1.5, 왼쪽 원 20 (테두리 2), 고르면 안쪽 점 10 */
 export const styles = StyleSheet.create({
@@ -7,8 +8,8 @@ export const styles = StyleSheet.create({
     minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 14,
+    gap: s12,
+    paddingHorizontal: s14,
     borderRadius: radius.field,
     borderWidth: 1.5,
     borderColor: color.line,
