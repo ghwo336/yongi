@@ -3,6 +3,7 @@ import type { AppServices } from "../services";
 import type { SseTransport } from "../sse";
 import { meReply } from "../../testing/mock-api";
 import { chatScenario } from "./chat";
+import { screenReply } from "./screens";
 import type { ChatScenario } from "./chat";
 
 /**
@@ -26,11 +27,19 @@ export const applied: { text: string | undefined } = { text: undefined };
 const ME = meReply({ verified: true, species: "flower", yongiName: "꽃용이", awake: true });
 
 function fixtureFetch(): typeof fetch {
-  return (async (input: string | URL | Request) => {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
     if (url.pathname === "/api/me") return json(ME);
-    if (url.pathname === "/api/chat/history") return json({ messages: chatScenario(await scenarioNameOf()).history });
+    const scene = await scenarioNameOf();
+    if (url.pathname === "/api/chat/history") return json({ messages: chatScenario(scene).history });
+    // 시트 안 읽기 상태 (MoreStates 보드): `~slow`는 응답이 오지 않고, `~fail`은 서버 오류
+    if (/\/(cancel\/prepare|options\/)/.test(url.pathname)) {
+      if (scene.endsWith("~slow")) return new Promise<Response>(() => undefined);
+      if (scene.endsWith("~fail")) return json({ error: { code: "INTERNAL", message: "고정 데이터 실패" } }, 500);
+    }
+    const reply = screenReply(init?.method ?? "GET", url.pathname, url.searchParams, scene);
+    if (reply !== undefined) return json(reply);
     return json({ error: { code: "INTERNAL", message: "고정 데이터에 없는 경로: " + url.pathname } }, 500);
   }) as unknown as typeof fetch;
 }
@@ -52,6 +61,6 @@ export function devFixtureServices(real: AppServices): AppServices {
     api: createApiClient({ baseUrl: "https://fixture.invalid", getToken: () => "dev", fetchImpl: fixtureFetch() }),
     session,
     sse,
-    push: { ...real.push, hasAsked: async () => true, isGranted: async () => true },
+    push: { ...real.push, hasAsked: async () => true, isGranted: async () => (await scenarioNameOf()) !== "alerts~off" },
   };
 }

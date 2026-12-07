@@ -1,6 +1,7 @@
 import { useRouter } from "expo-router";
-import { useEffect } from "react";
-import { DevSettings } from "react-native";
+import { useEffect, useState } from "react";
+import { DevSettings, StyleSheet, View } from "react-native";
+import { VerifyGallery } from "./VerifyGallery";
 import { applied, readScenarioText } from "./index";
 
 /**
@@ -10,6 +11,7 @@ import { applied, readScenarioText } from "./index";
  */
 export function DevWatcher() {
   const router = useRouter();
+  const [overlay, setOverlay] = useState<string | undefined>(undefined);
   useEffect(() => {
     let alive = true;
     const tick = async (): Promise<void> => {
@@ -20,7 +22,10 @@ export function DevWatcher() {
         return;
       }
       applied.text = text;
-      const [first = "/", ...rest] = (text.split("|")[1] ?? "/").split(",");
+      const all = (text.split("|")[1] ?? "/").split(",");
+      // `@verify:form` 같은 칸은 라우트가 아니라 화면 위에 덮어 그리는 보기 (눌러야 닿는 상태를 찍으려고)
+      setOverlay(all.find((path) => path.startsWith("@"))?.slice(1));
+      const [first = "/", ...rest] = all.filter((path) => !path.startsWith("@"));
       if (router.canDismiss()) router.dismissAll();
       router.replace(first as "/");
       rest.forEach((path) => setTimeout(() => router.push(path as "/"), 600));
@@ -31,5 +36,9 @@ export function DevWatcher() {
       clearInterval(timer);
     };
   }, [router]);
-  return null;
+  return overlay === undefined ? null : (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 1000, elevation: 1000 }]}>
+      <VerifyGallery name={overlay} />
+    </View>
+  );
 }
