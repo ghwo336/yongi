@@ -62,6 +62,12 @@ export const lineHeight = {
   body: 22,
   titleMin: 32,
   titleMax: 34,
+  tight: 18,
+  sub: 20,
+  sub2: 21,
+  relaxed: 23,
+  display30: 38,
+  display34: 44,
 } as const;
 
 export const radius = {
@@ -94,8 +100,12 @@ export const size = {
   pillLg: 50,
   blockSheetHeight: 54,
   iconBox: [36, 40, 44],
-  yongi: [24, 36, 56, 64, 88, 120],
+  yongi: [20, 24, 36, 56, 64, 72, 76, 80, 88, 120],
   icon: [13, 14, 16, 18, 20, 21, 22, 26],
+  switch: [52, 32],
+  switchHandle: 26,
+  menuRow: 50,
+  yongiBg: [112, 120],
 } as const;
 
 export const space = {
@@ -103,6 +113,7 @@ export const space = {
   screenList: 20,
   screenOnboarding: 24,
   chatUnit: 16,
+  scale: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 34],
 } as const;
 
 export const shadow = {
