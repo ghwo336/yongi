@@ -4,10 +4,18 @@ import { color, fontSize } from "../../tokens";
 /** 글 12는 아이콘 13, 글 13은 아이콘 16 (Confirm, Cancel 보드) */
 export const ICON_SIZE = { 12: 13, 13: 16 } as const;
 export const GAP = { 12: 6, 13: 8 } as const;
+/** 여러 줄 (Wallet 보드): 아이콘 14, 사이 8, 줄 높이 18 */
+export const MULTI_ICON = 14;
+export const MULTI_GAP = 8;
+export const MULTI_LINE = 18;
 export const FONT = { 12: fontSize.small, 13: fontSize.sub2 } as const;
 
 export const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center" },
+  rowMulti: { alignItems: "flex-start" },
+  /** 아이콘 14를 줄 높이 18 안에 가운데 두어 첫 줄과 맞춘다 */
+  iconFirstLine: { height: MULTI_LINE, justifyContent: "center" },
+  multiText: { lineHeight: MULTI_LINE },
   text: { flexShrink: 1 },
   muted: { color: color.muted },
   ink: { color: color.ink },

@@ -47,4 +47,12 @@ describe("TextButton", () => {
     const slop = screen.getByRole("button").props.hitSlop as number;
     expect(40 + slop * 2).toBeGreaterThanOrEqual(44);
   });
+
+  test("compact: 높이 40, 글 13, 터치 영역은 hitSlop 2로 44", async () => {
+    await render(<TextButton label="더 보기" size="compact" onPress={() => undefined} />);
+    const button = screen.getByRole("button", { name: "더 보기" });
+    expect(button).toHaveStyle({ minHeight: 40 });
+    expect(button.props.hitSlop).toBe(2);
+    expect(screen.getByText("더 보기")).toHaveStyle({ fontSize: 13 });
+  });
 });

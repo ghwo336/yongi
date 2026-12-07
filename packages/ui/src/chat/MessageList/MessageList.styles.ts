@@ -17,5 +17,5 @@ export const styles = StyleSheet.create({
     paddingTop: LIST_BOTTOM_PAD,
     paddingBottom: LIST_TOP_PAD,
   },
-  separator: { height: 10 },
+  separator: { height: space.chatUnit },
 });

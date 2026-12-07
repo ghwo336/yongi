@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
 import { color, species } from "../../tokens";
 import { Composer } from "./Composer";
+import { CROSSFADE_MS } from "./Composer.styles";
 
 const base = {
   placeholder: "꽃용이에게 시키기",
@@ -68,5 +69,13 @@ describe("Composer", () => {
     await render(<Composer {...base} value={value} onSubmit={onSubmit} />);
     await fireEvent(screen.getByTestId("composer-input"), "submitEditing");
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  test("마이크와 보내기는 같은 자리에서 크로스페이드하고, 안 보이는 쪽은 읽히지 않는다", async () => {
+    await render(<Composer {...base} value="" />);
+    const mic = screen.getByRole("button", { name: "말로 시키기" });
+    expect(mic).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "보내기" })).toBeNull();
+    expect(CROSSFADE_MS).toBe(120);
   });
 });

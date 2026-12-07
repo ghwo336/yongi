@@ -1,7 +1,7 @@
-import { FactNote, ListGroup, PillButton, SwitchRow, TopBar, color, fontFamily, fontSize } from "@yongi/ui";
+import { FactNote, ListGroup, NoticeRow, SwitchRow, TopBar, color } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { AppState, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AppState, ScrollView, StyleSheet, View } from "react-native";
 import { alerts as copy, alertsOff } from "../../../copy/Alerts";
 import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
@@ -78,10 +78,7 @@ export function AlertsContainer() {
         {settings ? (
           <ScrollView contentContainerStyle={styles.content}>
             {off ? (
-              <View style={styles.offBanner}>
-                <Text style={styles.offText}>{alertsOff.text}</Text>
-                <PillButton kind="secondary" size="sm" label={alertsOff.openSettings} onPress={() => void openSettings()} />
-              </View>
+              <NoticeRow text={alertsOff.text} actionLabel={alertsOff.openSettings} onAction={() => void openSettings()} />
             ) : null}
             <ListGroup>
               {KEYS.map((key) => (
@@ -114,8 +111,5 @@ export function AlertsContainer() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   content: { paddingTop: 8, paddingHorizontal: 20, paddingBottom: 40, gap: 12 },
-  // 시안 AlertsOff: padding 12px 12px 12px 16px, 가로 줄, 가운데 맞춤, gap 12, radius 20, 글 15/22
   note: { paddingHorizontal: 4 }, // 시안 Alerts: 글 padding 0 4px
-  offBanner: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, paddingRight: 12, paddingLeft: 16, borderRadius: 20, backgroundColor: color.surface },
-  offText: { flex: 1, fontFamily, fontSize: fontSize.body, lineHeight: 22, color: color.ink },
 });

@@ -43,4 +43,11 @@ describe("BlockButton", () => {
     expect(screen.getByRole("button", { name: "나" })).toHaveStyle({ backgroundColor: color.ink });
     expect(screen.getAllByTestId("block-dot")).toHaveLength(3);
   });
+
+  test("기본은 그림자가 있고 비활성은 없다", async () => {
+    const { rerender } = await render(<BlockButton label="주문하기" onPress={() => undefined} />);
+    expect(screen.getByRole("button", { name: "주문하기" })).toHaveStyle({ shadowOpacity: 1 });
+    await rerender(<BlockButton label="주문하기" disabled onPress={() => undefined} />);
+    expect(screen.getByRole("button", { name: "주문하기" })).toHaveStyle({ shadowOpacity: 0, backgroundColor: color.surface });
+  });
 });

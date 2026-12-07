@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react-native";
-import { Text } from "react-native";
+import { act, render, screen } from "@testing-library/react-native";
+import { AccessibilityInfo, Platform, Text } from "react-native";
 import { color, species } from "../../tokens";
 import { Bubble } from "./Bubble";
 
@@ -33,5 +33,58 @@ describe("Bubble", () => {
     );
     expect(screen.getByText("부품")).toBeTruthy();
     expect(screen.getByText("가게에 전했어요")).toHaveStyle({ fontSize: 12, color: color.muted });
+  });
+
+  describe("reveal (타이핑)", () => {
+    afterEach(() => {
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    });
+
+    test("0.5초 안에 글이 다 드러나고, 처음부터 전체 글이 자리를 잡는다", async () => {
+      jest.useFakeTimers();
+      jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(false);
+      const text = "예약 가능한 시간을 찾아봤어요. 저녁 일곱 시가 제일 좋아요.";
+      await render(<Bubble from="yongi" text={text} speakerLabel="꽃용이" reveal />);
+      expect(screen.getByLabelText(`꽃용이: ${text}`)).toBeTruthy();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(250);
+      });
+      const mid = screen.getByLabelText(`꽃용이: ${text}`);
+      expect(String(mid.props.children[0]).length).toBeGreaterThan(0);
+      expect(String(mid.props.children[0]).length).toBeLessThan(text.length);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(300);
+      });
+      expect(screen.getByText(text)).toBeTruthy();
+    });
+
+    test("동작 줄이기면 즉시 전체", async () => {
+      jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
+      await render(<Bubble from="yongi" text="바로 보여요" speakerLabel="꽃용이" reveal />);
+      expect(await screen.findByText("바로 보여요")).toBeTruthy();
+    });
+
+    test("reveal이 없으면 처음부터 전체", async () => {
+      await render(<Bubble from="yongi" text="그대로" speakerLabel="꽃용이" />);
+      expect(screen.getByText("그대로")).toBeTruthy();
+    });
+
+    test("끝났을 때 완성된 글을 한 번만 읽어 준다 (iOS)", async () => {
+      jest.useFakeTimers();
+      const platform = Platform.OS;
+      Platform.OS = "ios";
+      jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(false);
+      const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
+      announce.mockClear();
+      await render(<Bubble from="yongi" text="안녕하세용 반가워요" speakerLabel="꽃용이" reveal />);
+      expect(announce).not.toHaveBeenCalled();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(700);
+      });
+      expect(announce).toHaveBeenCalledTimes(1);
+      expect(announce).toHaveBeenCalledWith("꽃용이: 안녕하세용 반가워요");
+      Platform.OS = platform;
+    });
   });
 });
