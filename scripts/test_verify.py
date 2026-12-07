@@ -680,7 +680,7 @@ class D0Test(unittest.TestCase):
         root = make_repo(
             {
                 self.BOARD: "<html></html>\n",
-                "apps/app/app/a.tsx": "\n\n\n\n\n\n// design: Start.dc.html 2026-11-30b\n",
+                "apps/app/app/a.tsx": "\n\n\n\n\n\n\n\n\n// design: Start.dc.html 2026-11-30b\n",
                 "apps/app/app/b.tsx": "// design: Start.tsx 2026-11-30b\n",
             }
         )
