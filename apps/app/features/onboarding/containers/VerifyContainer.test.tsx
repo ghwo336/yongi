@@ -101,15 +101,55 @@ describe("소개 (Verify)", () => {
     expect(mockRouter.push).not.toHaveBeenCalled();
   });
 
-  it("서명 창을 못 열면(UNSUPPORTED) 소개 화면 그대로, 버튼은 다시 눌린다", async () => {
+  it("서명 창을 못 열면(UNSUPPORTED) VerifySignFail 화면, 다시 시도로 다시 서명한다 (DR-59)", async () => {
     const app = setup();
     jest.spyOn(app.pouchi, "signSiweMessage").mockRejectedValueOnce(Object.assign(new Error("x"), { name: "PouchiError", code: "UNSUPPORTED" }));
     await renderVerify(app);
     await press("카카오로 인증하기");
-    await waitFor(() => expect(app.pouchi.signSiweMessage).toHaveBeenCalled());
-    await act(async () => undefined);
+    await waitFor(() => expect(screen.getByText("인증을 시작할 수 없어요")).toBeTruthy());
+    expect(screen.getByText(/파우치에서 서명을 받지 못했어요/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "나중에" })).toBeTruthy();
+    expect(app.pouchi.signSiweMessage).toHaveBeenCalledTimes(1);
+    await press("다시 시도");
+    await waitFor(() => expect(screen.getByText("인증 정보를 입력해 주세요")).toBeTruthy());
+    expect(app.pouchi.signSiweMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("VerifySignFail: 뒤로는 소개로, 쌓이는 화면에는 나중에가 없다", async () => {
+    const app = setup();
+    jest.spyOn(app.pouchi, "signSiweMessage").mockRejectedValueOnce(new Error("x"));
+    await renderVerify(app, true);
+    await press("카카오로 인증하기");
+    await waitFor(() => expect(screen.getByText("인증을 시작할 수 없어요")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "나중에" })).toBeNull();
+    await press("뒤로");
     expect(screen.getByText("본인 인증을 해 주세요")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "카카오로 인증하기" })).toBeEnabled();
+  });
+
+  it("KYC 서버에 닿지 않으면(소개) VerifyServerError, 다시 시도로 같은 동작을 사람이 다시 한다 (자동 재시도 없음)", async () => {
+    const app = setup();
+    app.kyc.login.mockRejectedValueOnce(new MarooKycError("unavailable", "x"));
+    await renderVerify(app);
+    await press("카카오로 인증하기");
+    await waitFor(() => expect(screen.getByText("인증 서버에 연결하지 못했어요")).toBeTruthy());
+    expect(app.kyc.login).toHaveBeenCalledTimes(1);
+    await tick(POLL_MS * 5);
+    expect(app.kyc.login).toHaveBeenCalledTimes(1);
+    await press("다시 시도");
+    await waitFor(() => expect(screen.getByText("인증 정보를 입력해 주세요")).toBeTruthy());
+    expect(app.kyc.login).toHaveBeenCalledTimes(2);
+  });
+
+  it("KYC 서버에 닿지 않으면(요청 보내기) VerifyServerError, 입력값은 그대로 두고 다시 시도하면 같은 요청을 다시 보낸다", async () => {
+    const app = setup();
+    await toForm(app);
+    await fillForm();
+    app.kyc.request.mockRejectedValueOnce(new MarooKycError("unavailable", "x"));
+    await press("인증 요청 보내기");
+    await waitFor(() => expect(screen.getByText("인증 서버에 연결하지 못했어요")).toBeTruthy());
+    await press("다시 시도");
+    await waitFor(() => expect(screen.getByText("휴대폰에서 승인해 주세요")).toBeTruthy());
+    expect(app.kyc.request).toHaveBeenCalledTimes(2);
   });
 
   it("KYC 주소가 없으면(닫힌 쪽) 소개 화면 그대로", async () => {
@@ -205,18 +245,31 @@ describe("입력 (VerifyForm, VerifyFormError)", () => {
     expect(birth).toHaveDisplayValue("1996.03.21");
   });
 
-  it("전화번호만 오류 글이 있고(보드), 이름과 생년월일은 글 없이 테두리만. 눌러도 KYC로 안 간다. 고치면 사라진다", async () => {
+  it("틀린 칸마다 1.5px danger 테두리와 danger 안내 글 (VerifyFormError 패턴). 눌러도 KYC로 안 간다. 고치면 그 칸만 사라진다", async () => {
     const { app } = await toForm();
     await press("인증 요청 보내기");
+    expect(screen.getByText("이름을 올바르게 입력해 주세요")).toBeTruthy();
     expect(screen.getByText("전화번호 형식이 올바르지 않아요")).toBeTruthy();
-    expect(screen.queryByText(/형식이 올바르지 않아요/, { exact: false })).toBeTruthy();
-    expect(screen.queryAllByText(/형식이 올바르지 않아요/)).toHaveLength(1);
+    expect(screen.getByText("생년월일 형식이 올바르지 않아요")).toBeTruthy();
     for (const label of ["이름", "전화번호", "생년월일"]) expect(screen.getByLabelText(label)).toHaveStyle({ borderWidth: 1.5 });
-    expect(screen.getByText("실명으로 입력해 주세요")).toBeTruthy();
+    expect(screen.queryByText("실명으로 입력해 주세요")).toBeNull();
     expect(app.kyc.request).not.toHaveBeenCalled();
     await fireEvent.changeText(screen.getByLabelText("전화번호"), "01012345678");
     expect(screen.queryByText("전화번호 형식이 올바르지 않아요")).toBeNull();
     expect(screen.getByLabelText("전화번호")).not.toHaveStyle({ borderWidth: 1.5 });
+    expect(screen.getByText("이름을 올바르게 입력해 주세요")).toBeTruthy();
+  });
+
+  it("전화번호만 틀리면 그 칸만 표시한다 (보드 VerifyFormError)", async () => {
+    const { app } = await toForm();
+    await fillForm({ ...FILL, phone: "01012345" });
+    await press("인증 요청 보내기");
+    expect(screen.getByText("전화번호 형식이 올바르지 않아요")).toBeTruthy();
+    expect(screen.queryByText("이름을 올바르게 입력해 주세요")).toBeNull();
+    expect(screen.queryByText("생년월일 형식이 올바르지 않아요")).toBeNull();
+    expect(screen.getByText("실명으로 입력해 주세요")).toBeTruthy();
+    expect(screen.getByLabelText("이름")).not.toHaveStyle({ borderWidth: 1.5 });
+    expect(app.kyc.request).not.toHaveBeenCalled();
   });
 
   it("없는 날짜, 미래 날짜(KST 기준)도 틀린 것", async () => {
@@ -363,17 +416,45 @@ describe("대기 (VerifyWait)", () => {
     expect(app.mockApi.count(COMPLETE)).toBe(1);
   });
 
-  it("서버가 체인에서 인증됨이 아니라고(verified:false) 하면 확인을 멈추고 만료 화면 (KYC도 서버도 더 부르지 않는다)", async () => {
+  it("서버가 체인에서 인증됨이 아니라고(verified:false) 하면 확인을 멈추고 VerifyChainUnconfirmed (KYC도 서버도 더 부르지 않는다)", async () => {
     const app = setup();
     await toWait(app);
     app.mockApi.on(COMPLETE, { body: { identity: { verified: false } } });
     app.kyc.verify.mockResolvedValue({ kind: "verified", attestationUid: UID });
     await tick(POLL_MS);
-    expect(screen.getByText("인증 요청이 만료됐어요")).toBeTruthy();
+    expect(screen.getByText("인증을 아직 확인하지 못했어요")).toBeTruthy();
     await tick(POLL_MS * 5);
     expect(app.kyc.verify).toHaveBeenCalledTimes(1);
     expect(app.mockApi.count(COMPLETE)).toBe(1);
     expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+
+  it("VerifyChainUnconfirmed: 다시 확인은 받아 둔 id로 대기에 돌아가 체인 확인을 다시 한다 (새 요청 없음). 되면 넘어간다", async () => {
+    const app = setup();
+    await toWait(app);
+    app.mockApi.on(COMPLETE, { body: { identity: { verified: false } } });
+    app.kyc.verify.mockResolvedValue({ kind: "verified", attestationUid: UID });
+    await tick(POLL_MS);
+    expect(screen.getByRole("button", { name: "나중에" })).toBeTruthy();
+    app.mockApi.on(COMPLETE, { body: { identity: { verified: true } } });
+    const requests = app.kyc.request.mock.calls.length;
+    await press("다시 확인");
+    expect(screen.getByText("휴대폰에서 승인해 주세요")).toBeTruthy();
+    await tick(POLL_MS);
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/pick"));
+    expect(app.kyc.request).toHaveBeenCalledTimes(requests);
+    expect(app.kyc.verify).toHaveBeenCalledTimes(1);
+    expect(app.mockApi.count(COMPLETE)).toBe(2);
+  });
+
+  it("VerifyChainUnconfirmed: 쌓이는 화면에는 나중에가 없다", async () => {
+    const app = setup();
+    await toWait(app, true);
+    app.mockApi.on(COMPLETE, { body: { identity: { verified: false } } });
+    app.kyc.verify.mockResolvedValue({ kind: "verified", attestationUid: UID });
+    await tick(POLL_MS);
+    expect(screen.getByText("인증을 아직 확인하지 못했어요")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "나중에" })).toBeNull();
   });
 
   it("서버가 SERVICE_UNAVAILABLE이면 같은 id로 계속 부르지 않고 간격을 늘린다 (3초 에서 15초), 되살아나면 넘어간다", async () => {
@@ -392,13 +473,13 @@ describe("대기 (VerifyWait)", () => {
     expect(app.kyc.verify).toHaveBeenCalledTimes(1);
   });
 
-  it("끝내 인증됨이 안 되면 5분 뒤 만료 화면 (서버가 계속 못 답해도)", async () => {
+  it("끝내 인증됨이 안 되면 5분 뒤 체인 확인 안 됨 화면 (승인 id는 받았는데 서버가 계속 못 답해도)", async () => {
     const app = setup();
     await toWait(app);
     app.mockApi.on(COMPLETE, { status: 503, body: { error: { code: "SERVICE_UNAVAILABLE", message: "x" } } });
     app.kyc.verify.mockResolvedValue({ kind: "verified", attestationUid: UID });
     await tick(WAIT_LIMIT_MS + BACKOFF_POLL_MS);
-    expect(screen.getByText("인증 요청이 만료됐어요")).toBeTruthy();
+    expect(screen.getByText("인증을 아직 확인하지 못했어요")).toBeTruthy();
     const count = app.mockApi.count(COMPLETE);
     await tick(BACKOFF_POLL_MS * 3);
     expect(app.mockApi.count(COMPLETE)).toBe(count);

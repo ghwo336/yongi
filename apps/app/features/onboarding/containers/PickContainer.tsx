@@ -1,4 +1,4 @@
-import { BlockButton, SpeciesCard, TextField, TopBar, YongiThemeProvider } from "@yongi/ui";
+import { BlockButton, ScreenFrame, ScreenTitle, SpeciesCard, TextField, TopBar, YongiThemeProvider } from "@yongi/ui";
 import { AppError } from "@yongi/shared";
 import type { Species } from "@yongi/shared";
 import { useRouter } from "expo-router";
@@ -11,8 +11,6 @@ import { useMe, useUpdateMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
 import { useBackAction } from "../hooks/use-back-action";
 import { useGoNext } from "../hooks/use-go-next";
-import { OnboardingFrame } from "../layout/OnboardingFrame";
-import { ScreenDesc, ScreenTitle } from "../layout/ScreenText";
 
 /** 종 카드 순서(2 x 2)는 시안: 숲, 물, 꽃, 별 */
 const ORDER: Species[] = ["forest", "water", "flower", "star"];
@@ -62,16 +60,13 @@ export function PickContainer() {
   return (
     <YongiThemeProvider species={selected}>
       <KeyboardAvoider>
-        <OnboardingFrame
+        <ScreenFrame
           gap={22}
           head={<TopBar backLabel={common.back} onBack={canGoBack ? () => router.back() : undefined} />}
           bottom={<BlockButton size="md" label={pick.cta} busy={saving} disabled={!online || nameDraft.trim() === ""} onPress={() => void save()} />}
         >
           <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-          <View style={styles.intro}>
-            <ScreenTitle text={pick.title.join("\n")} />
-            <ScreenDesc text={pick.desc} lineHeight={22} />
-          </View>
+          <ScreenTitle size="title2" gap={8} title={pick.title.join("\n")} description={pick.desc} descriptionLineHeight={22} />
           <View accessibilityRole="radiogroup" style={styles.grid}>
             {ORDER.map((species) => (
               <View key={species} style={styles.cell}>
@@ -90,7 +85,7 @@ export function PickContainer() {
             error={nameError}
           />
           </ScrollView>
-        </OnboardingFrame>
+        </ScreenFrame>
       </KeyboardAvoider>
     </YongiThemeProvider>
   );
@@ -100,7 +95,6 @@ export function PickContainer() {
 const styles = StyleSheet.create({
   // 시안 Pick: 내용 칸 gap 22. 작은 화면과 키보드에서 잘리지 않게 스크롤 (값은 그대로)
   scroll: { gap: 22, paddingBottom: 12 },
-  intro: { gap: 8 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   cell: { flexGrow: 1, flexBasis: "45%" },
 });

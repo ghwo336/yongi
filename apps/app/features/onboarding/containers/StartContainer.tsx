@@ -1,14 +1,13 @@
-import { BlockButton, FactNote, OnboardingHero } from "@yongi/ui";
+import { BlockButton, FactNote, OnboardingHero, ScreenFrame } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { StyleSheet, View } from "react-native";
 import { start } from "../../../copy/Start";
-import { OnboardingFrame } from "../layout/OnboardingFrame";
 
 /** Start: 시작. 정적 화면, 서버를 부르지 않는다 (docs/wiki/design/screens/onboarding/start.md). */
 export function StartContainer() {
   const router = useRouter();
   return (
-    <OnboardingFrame
+    <ScreenFrame
       centered
       gap={28}
       bottomGap={6}
@@ -22,7 +21,7 @@ export function StartContainer() {
       }
     >
       <OnboardingHero title={[...start.title] as [string, string]} desc={[...start.desc] as [string, string]} />
-    </OnboardingFrame>
+    </ScreenFrame>
   );
 }
 

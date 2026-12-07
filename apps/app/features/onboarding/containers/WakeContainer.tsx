@@ -1,4 +1,4 @@
-import { BlockButton, IconPointList, TextButton, YongiAvatar } from "@yongi/ui";
+import { BlockButton, IconPointList, ScreenFrame, ScreenTitle, TextButton, YongiAvatar } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -12,8 +12,6 @@ import { useOnline } from "../../net/use-online";
 import { useBackAction } from "../hooks/use-back-action";
 import { leaveOnboarding } from "../leave-onboarding";
 import { useWakeComplete, useWakePrepare } from "../hooks/use-wake";
-import { OnboardingFrame } from "../layout/OnboardingFrame";
-import { ScreenDesc, ScreenTitle } from "../layout/ScreenText";
 import { StatusLine } from "../layout/StatusLine";
 
 /**
@@ -85,7 +83,7 @@ export function WakeContainer() {
   const items = (me.data?.agent.wakeSteps ?? []).map((step) => (busy ? { text: stepText(step), state: step.state } : { text: stepText(step) }));
 
   return (
-    <OnboardingFrame
+    <ScreenFrame
       centered
       gap={22}
       bottom={
@@ -100,19 +98,15 @@ export function WakeContainer() {
       }
     >
       <YongiAvatar species={user.species ?? "flower"} size={88} backdrop="tint" />
-      <View style={styles.heading}>
-        <ScreenTitle size="title3" center text={fill(wake.titleTemplate, { name: forms.object })} />
-        <ScreenDesc center text={fill(wake.descTemplate, { name: forms.subject })} />
-      </View>
+      <ScreenTitle size="title3" center gap={8} title={fill(wake.titleTemplate, { name: forms.object })} description={fill(wake.descTemplate, { name: forms.subject })} />
       <View style={styles.steps}>
         <IconPointList marker="dot" items={items} />
       </View>
-    </OnboardingFrame>
+    </ScreenFrame>
   );
 }
 
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 값 그대로).
 const styles = StyleSheet.create({
-  heading: { gap: 8 },
   steps: { marginTop: 4, alignSelf: "center" },
 });
