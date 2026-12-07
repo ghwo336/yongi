@@ -37,6 +37,7 @@ export function ChatThreadContainer() {
   const listRef = useRef<FlatList<Row>>(null);
   // 대화 탭을 다시 누르면 맨 아래(마지막 메시지)로 (navigation.md "탭 다시 누름", 뒤집힌 목록이라 offset 0)
   useTabRepress("chat", () => listRef.current?.scrollToOffset({ offset: 0, animated: true }));
+  const reveal = useFreshSayKey(chat.state);
   const user = me.data?.user;
   const state = chat.state;
   if (!user?.yongiName || !state) return null;
@@ -44,7 +45,7 @@ export function ChatThreadContainer() {
   const yongiName = user.yongiName;
   const rows = isEmpty(state)
     ? emptyRows(fill(home.greetingTemplate, { name: user.displayName }), yongiName, (text) => void send(text))
-    : threadRows(state, yongiName, online ? undefined : pausedErrandOf(state));
+    : threadRows(state, yongiName, online ? undefined : pausedErrandOf(state), reveal);
 
   return (
     <MessageList
@@ -89,7 +90,7 @@ function emptyRows(greeting: string, yongiName: string, onPrompt: (text: string)
  * `paused`가 있으면(끊김, 진행 중 심부름) 그 심부름의 진행 카드 자리를 멈춤 카드로 바꾸고(버튼이 있는 진행 카드는 그대로), 진행 카드가 없으면 맨 아래에 붙인다
  * (같은 심부름은 그 자리에서 바뀐다, offline.md 보드). 다시 이어지면 서버가 준 카드로 돌아간다.
  */
-function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand): Row[] {
+function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand, revealKey?: string): Row[] {
   const rows: Row[] = [];
   let pausedPlaced = false;
   for (const item of state.items) {
@@ -103,7 +104,7 @@ function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand):
       if (interactive) rows.push({ key: item.key, node: <LiveCardContainer live={live} /> });
       else rows.push({ key: item.key, node: <PausedLiveCardContainer paused={paused} /> });
     } else {
-      const node = eventNode(item.key, item.event, yongiName);
+      const node = eventNode(item.key, item.event, yongiName, item.key === revealKey);
       if (node) rows.push({ key: item.key, node });
     }
   }
@@ -112,10 +113,10 @@ function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand):
   return rows.reverse();
 }
 
-function eventNode(key: string, event: StoredChatEvent, yongiName: string): ReactNode {
+function eventNode(key: string, event: StoredChatEvent, yongiName: string, reveal = false): ReactNode {
   switch (event.type) {
     case "say":
-      return <Bubble from="yongi" text={event.text} speakerLabel={yongiName} />;
+      return <Bubble from="yongi" text={event.text} speakerLabel={yongiName} {...(reveal ? { reveal: true } : {})} />;
     case "confirm_card":
       return event.card.consentToken !== undefined ? <ConsentCardContainer itemKey={key} card={event.card} /> : <InfoCardContainer itemKey={key} card={event.card} />;
     case "blocked":
@@ -131,6 +132,26 @@ function eventNode(key: string, event: StoredChatEvent, yongiName: string): Reac
     default:
       return null; // errand(상태 사건)는 대화에 그리지 않는다. 먼저 제안은 단계 후반
   }
+}
+
+/**
+ * 타이핑으로 드러낼 용이 말 하나의 key (motion.md, Main 보드): 화면이 뜬 뒤 목록 맨 아래에 새로 붙은 say만.
+ * 처음 불러온 기록, 위로 불러온 옛 기록, 오는 중 글(draft)로 이미 보인 말은 드러내지 않는다 (같은 글을 두 번 치지 않게).
+ */
+function useFreshSayKey(state: ChatState | undefined): string | undefined {
+  const seen = useRef<Set<string> | null>(null);
+  const lastDraft = useRef("");
+  const fresh = useRef<string | undefined>(undefined);
+  if (state === undefined) return undefined;
+  const last = state.items[state.items.length - 1];
+  if (seen.current === null) {
+    seen.current = new Set(state.items.map((i) => i.key));
+  } else if (last !== undefined && !seen.current.has(last.key)) {
+    if (last.kind === "event" && last.event.type === "say" && lastDraft.current === "") fresh.current = last.key;
+    for (const i of state.items) seen.current.add(i.key);
+  }
+  lastDraft.current = state.draft;
+  return fresh.current;
 }
 
 /** 내 말풍선 ("전했어요" 줄은 전해진 순간 한 번 읽어 준다: `useSendInterject`). */

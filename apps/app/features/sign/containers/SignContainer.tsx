@@ -246,7 +246,7 @@ export function SignContainer() {
       bottom={<TextButton tone="muted" label={pouchiSign.reopen} onPress={reopen} disabled={!online || busy} />}
     >
       <View style={styles.wait}>
-        <SignWait species={species} title={pouchiSign.title}>
+        <SignWait species={species} title={pouchiSign.title} gap={22}>
           <View style={styles.summary}>
             <Panel tone="surface">
               <View style={styles.lines}>
