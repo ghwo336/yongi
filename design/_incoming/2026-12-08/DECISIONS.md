@@ -31,6 +31,17 @@
 - **취소 시트 글 정본은 2026-11-30 Cancel 보드**: 용이 줄 "정말 취소할까용?", 제목 "예약을 취소할까요?", 줄 "돌려받는 돈", "돌아오는 곳", "언제", 버튼 "취소하기", "그대로 둘래". "취소하면 돈이 돌아와요", "받는 곳"은 쓰지 않는다 (서버 `cancel/prepare` 카드 글을 이 글로).
 - 늦은 취소(CancelLate) 보조 버튼 "안 할래요" → **"그대로 둘래"**. 확인 시트의 보조 버튼은 모두 "그대로 둘래"다 (Cancel, ServiceDisconnect, MemoryClear, CancelLate).
 
+## DR-83 넘김 반영에서 남은 것 (2026-12-08 오후, 보드: WriteRecipients, ConnectPartStates, NotePartStates 고침)
+- **받는 사람 줄**: 앱 모양을 정본으로 한다. 위 줄 = 이름(왼쪽, 14/600) + "내가 말하지 않은 주소"(오른쪽, 12/600 danger), 아래 줄 = 주소 전체 폭 (12/17 muted), 말줄임 없이 줄바꿈. 주소가 길어도 다 보여야 한다는 DR-81 뜻에 맞다. WriteRecipients 보드를 이 모양으로 다시 그렸다 (긴 주소 예시 포함).
+- **카드 폭**: 310 (대화 카드 공통 폭, 부품 값). 보드의 330은 잘못 그린 것. WriteRecipients 보드를 310으로 고쳤다.
+- **보내는 중 "고칠래" 비활성**: 공용 PillButton 비활성 그대로 (surface 바탕, 글 `chevron`, 테두리 1 `line`). 부품을 따로 두지 않는다. ConnectPartStates 보드를 테두리 있는 모양으로 고쳤다.
+- **저장 중 점**: PulseDots 4 원, tone `ink`. 보드의 3px 사각은 잘못 그린 것. NotePartStates 보드를 4로 고쳤다.
+- **시트 아래 34**: 시트 자기 바닥 기준으로 읽는다. 시뮬레이터 33은 맞는 값 (1 차이 허용). iOS가 시트를 화면 끝에서 약 5 띄우는 것은 OS 몫이라 맞추지 않는다.
+- **Grant "안 할래요"**: 그대로 둔다. "그대로 둘래"는 되돌릴 수 없는 일을 묻는 확인 시트(Cancel, CancelLate, ServiceDisconnect, MemoryClear)의 보조 버튼이다. Grant는 승인을 하지 않는 선택이라 "안 할래요"가 맞다 (MoreStates 보드, DR-40).
+- **부품 문서 복구 (Sheet, PulseDots)**: 디자인 쪽에도 사본이 없어 2026-12-07, 2026-12-07b, 2026-12-08 결정 기록과 지금 코드로 빠진 줄을 채웠다 (`docs/wiki/tech/app/ui/base/Sheet.md`, `PulseDots.md`). 문서가 없던 `base/SheetState`도 문서를 만들었다 (`SheetState.md`).
+- **하네스에 더할 스토리**: PulseDots "8×3 회색"(시트 안 불러오는 중), "6×3 회색"(사진 칸 올리는 중). SheetState "불러오는 중" (지금 `Fail`, `FailOffline`만). Sheet "안이 불러오는 중", "안이 실패".
+- 시트 안 점 색: MoreStates 보드의 #A3A9B0 7은 PulseDots 8 `muted`(#5D6660)로 맞춘다. 회색 기다림 점은 한 색.
+
 ## 기획으로 정한 것
 - **가지 이름 (Y-30 고침)**: 나, 취향, 사람, 장소, 반복 일정, 자주 시키는 것 (id `me`, `taste`, `people`, `places`, `routine`, `errands`). Y-30의 "일정 패턴, 심부름 기록"을 이 이름으로 고쳤다 (날짜, 이유, Claude 제안).
 - 노트 깊이 "4단" = 경로 조각 4개까지, 문서 포함 (`people/family/mom`은 3). 계약 GAPS 6.
