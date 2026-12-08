@@ -12,6 +12,7 @@ import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
 import { usePausePrepare } from "../../errands/hooks/use-errand-actions";
 import { ReadState } from "../../layout/ReadState";
+import { useTabPagerMomentum } from "../../layout/tab-pager/pager-context";
 import { useTabRepress } from "../../layout/tab-press";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
@@ -41,13 +42,14 @@ type FrameProps = { right?: ReactNode; children: ReactNode; refreshing: boolean;
 function Frame({ right, children, refreshing, onRefresh, empty = false }: FrameProps) {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   // 내 권한 탭을 다시 누르면 맨 위로 (perms.md "탭 다시 누름")
+  const momentum = useTabPagerMomentum();
   useTabRepress("perms", () => scroll.current?.scrollTo({ y: 0, animated: true }));
   return (
     <>
       <View style={styles.header}>
         <TabTitle title={copy.title} {...(right !== undefined ? { right } : {})} />
       </View>
-      <ScrollView ref={scroll} testID="perms-scroll" contentContainerStyle={empty ? styles.empty : styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
+      <ScrollView ref={scroll} testID="perms-scroll" {...momentum} contentContainerStyle={empty ? styles.empty : styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         {children}
       </ScrollView>
     </>

@@ -6,6 +6,7 @@ import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 import type { ReactNode } from "react";
 import { errands as copy } from "../../../copy/Errands";
 import { ReadState } from "../../layout/ReadState";
+import { useTabPagerMomentum } from "../../layout/tab-pager/pager-context";
 import { useTabRepress } from "../../layout/tab-press";
 import { useMe } from "../../me/hooks/use-me";
 import { useErrands, usePrefetchErrand } from "../hooks/use-errands";
@@ -49,6 +50,7 @@ export function ErrandListContainer() {
   const prefetch = usePrefetchErrand();
   const listRef = useRef<FlatList<Row>>(null);
   // 심부름 내역 탭을 다시 누르면 맨 위로 (errands.md "탭 다시 누름")
+  const momentum = useTabPagerMomentum();
   useTabRepress("errands", () => listRef.current?.scrollToOffset({ offset: 0, animated: true }));
   const species = me.data?.user.species;
   const errands = query.data?.pages.flatMap((page) => page.errands);
@@ -114,6 +116,7 @@ export function ErrandListContainer() {
             <FlatList<Row>
               ref={listRef}
               testID="errand-list"
+              {...momentum}
               data={errands ? toRows(errands) : []}
               keyExtractor={(row) => row.key}
               renderItem={({ item, index }) => <View style={item.kind === "label" ? [styles.label, index > 0 ? styles.labelGap : null] : item.errand.live !== undefined ? styles.live : null}>{render(item)}</View>}

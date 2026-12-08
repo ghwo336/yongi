@@ -1,6 +1,7 @@
 import { FloatingTabBar } from "@yongi/ui";
 import type { ComponentProps } from "react";
 import { StyleSheet, View } from "react-native";
+import { useTabPagerZone } from "../../layout/tab-pager/pager-context";
 import { home } from "../../../copy/Home";
 
 type Tab = ComponentProps<typeof FloatingTabBar>["active"];
@@ -16,8 +17,10 @@ export const AVAILABLE_TABS: readonly Tab[] = ["chat", "errands", "perms", "me"]
  * 화면이 없는 탭은 눌러도 아무 일 없다.
  */
 export function ChatTabBarContainer({ active = "chat", onSelect }: { active?: Tab; onSelect?: (tab: Tab) => void }) {
+  // 메뉴바 자리에서 시작한 손길은 탭 밀기가 아니다 (누르기 자리, DR-87)
+  const zone = useTabPagerZone();
   return (
-    <View pointerEvents="box-none" style={styles.dock}>
+    <View pointerEvents="box-none" style={styles.dock} {...zone}>
       <FloatingTabBar
         active={active}
         labels={home.tabLabels}
