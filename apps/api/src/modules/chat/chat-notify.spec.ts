@@ -74,4 +74,14 @@ describe("chat 다른 프로세스 사건 (LISTEN/NOTIFY, 실제 Postgres)", () 
     expect(mine.got).toHaveLength(0);
     mine.off();
   });
+
+  it("작업자가 잇달아 저장한 사건은 저장한 순서대로 닿는다 (진행 카드 끝, 다녀옴, 평가)", async () => {
+    const mine = listen(api, me);
+    const service = worker.app.get(ChatService);
+    const saved = [];
+    for (const text of ["하나", "둘", "셋", "넷", "다섯"]) saved.push(await service.publish(me, say(text)));
+    await waitFor(() => mine.got.length === saved.length);
+    expect(mine.got.map((item) => item.eventId)).toEqual(saved.map((item) => item.eventId));
+    mine.off();
+  });
 });

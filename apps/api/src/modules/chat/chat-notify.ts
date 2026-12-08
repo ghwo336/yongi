@@ -28,6 +28,8 @@ export class ChatNotifier implements OnModuleInit, OnModuleDestroy {
   private client: pg.Client | undefined;
   private stopped = false;
   private reconnect: ReturnType<typeof setTimeout> | undefined;
+  /** 알림을 받은 순서대로 하나씩 처리한다. 동시에 처리하면 늦게 저장된 사건이 먼저 나가고, 스트림이 id가 작은 사건을 버려 진행 카드 끝(done)이 사라졌다 (2026-12-08). */
+  private queue: Promise<void> = Promise.resolve();
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -61,7 +63,9 @@ export class ChatNotifier implements OnModuleInit, OnModuleDestroy {
     if (this.stopped) return;
     const client = new pg.Client({ connectionString: this.config.databaseUrl });
     client.on("notification", (msg) => {
-      if (msg.channel === CHAT_NOTIFY_CHANNEL && msg.payload !== undefined) void this.receive(msg.payload);
+      if (msg.channel !== CHAT_NOTIFY_CHANNEL || msg.payload === undefined) return;
+      const payload = msg.payload;
+      this.queue = this.queue.then(() => this.receive(payload));
     });
     const lost = (reason: string): void => {
       if (this.client !== client) return;
