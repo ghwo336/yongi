@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "yongi_dev",
+      "credentials": [{ "accessKey": "yongi_dev", "secretKey": "yongi_dev_photos" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
