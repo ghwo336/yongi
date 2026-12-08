@@ -1,3 +1,4 @@
+import { View } from "react-native";
 import type { Meta, StoryObj } from "@storybook/react-native";
 import { WriteCard } from "./WriteCard";
 
@@ -25,6 +26,47 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+const RECIPIENTS = [
+  { name: "김팀장", address: "kim@team.test", said: true },
+  { name: "이지수", address: "jisu@team.test", said: true },
+  { name: "박민", address: "min@team.test", said: true },
+  { name: "정산 담당", address: "pay-desk@mail-relay.test", said: false },
+];
+
+/** 받는 사람 여럿, 말하지 않은 주소 (WriteRecipients 보드) */
+export const Recipients: Story = {
+  args: {
+    fields: [{ label: "제목", value: "송년회 장소 안내" }],
+    recipients: RECIPIENTS,
+    recipientsLabel: "받는 사람 4명",
+    unsaidLabel: "내가 말하지 않은 주소",
+    warning: "내가 말하지 않은 주소가 있어요. 받는 사람이 맞는지 확인해 주세요.",
+    body: "안녕하세요, 송년회 장소 알려드려요. 12월 12일 금요일 저녁 7시, 강남 화로예요.",
+  },
+  decorators: [
+    (Story) => (
+      <View style={{ width: 330 }}>
+        <Story />
+      </View>
+    ),
+  ],
+};
+/** 결과 모름: 시계 + 글, 버튼 둘 (Gmail 열기, 알겠어), 다시 보내기 없음 (WriteUnknown 보드) */
+export const Unknown: Story = {
+  args: {
+    life: "unknown",
+    fields: [
+      { label: "받는 사람", value: "김팀장 (kim@team.test)" },
+      { label: "제목", value: "송년회 장소 안내" },
+    ],
+    body: "안녕하세요, 송년회 장소 알려드려요.\n12월 12일 금요일 저녁 7시, 강남 화로예요.",
+    unknownLabel: "보냈는지 확인하지 못했어요. Gmail 보낸편지함에서 확인해 주세요.",
+    primary: { label: "Gmail 열기", onPress: noop },
+    secondary: { label: "알겠어", onPress: noop },
+  },
+};
+/** 보내는 중, 고칠래 비활성: 보내기만 busy로 주면 고칠래는 부품이 비활성으로 만든다 */
+export const SendingSecondaryDisabled: Story = { args: { primary: { label: "보내는 중", onPress: noop, busy: true } } };
 /** 묻는 중 (WriteConfirm 보드) */
 export const Asking: Story = {};
 /** 보내는 중: 보내기 버튼이 진행 중 */
@@ -39,8 +81,8 @@ export const Failed: Story = {
     secondary: { label: "그만", onPress: noop },
   },
 };
-/** 지남: 투명도 0.5, 버튼 없음 (지난 글은 시안에 없어 그리지 않는다. 디자인 요청 후보) */
-export const Expired: Story = { args: { life: "expired" } };
+/** 지남: 카드 0.5, 버튼 자리에 시계 + 글 (ConnectPartStates 보드) */
+export const Expired: Story = { args: { life: "expired", fields: [{ label: "제목", value: "송년회 장소 안내" }], expiredLabel: "시간이 지나 보내지 않았어요" } };
 /** 비활성(끊김): 두 버튼이 눌리지 않는다 */
 export const Offline: Story = { args: { primary: { label: "보내기", onPress: noop, disabled: true }, secondary: { label: "고칠래", onPress: noop, disabled: true } } };
 /** 본문 없음 (일정 만들기, 같은 부품) */

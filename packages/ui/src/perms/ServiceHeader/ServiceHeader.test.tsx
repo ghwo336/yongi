@@ -26,10 +26,12 @@ describe("ServiceHeader", () => {
     expect(screen.getByLabelText("hojae@gmail.com, 연결됨")).toBeTruthy();
   });
 
-  test("만료: 빨강 글, 체크 없음", async () => {
+  test("만료: 체크 자리에 빨강 알림 아이콘 13과 600 글, 체크 없음", async () => {
     await render(<ServiceHeader {...props} state="expired" statusLabel="만료" />);
     expect(screen.getByText("만료")).toHaveStyle({ color: color.danger });
     expect(screen.queryByTestId("icon-check", HIDDEN)).toBeNull();
+    expect(screen.getByTestId("icon-alert", HIDDEN)).toHaveProp("width", 13);
+    expect(screen.getByText("만료")).toHaveStyle({ fontFamily: fontFamilyFor("600") });
   });
 
   test("계정 없음: 상태만", async () => {

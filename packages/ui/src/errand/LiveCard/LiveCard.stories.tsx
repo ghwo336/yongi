@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-native";
 import { Text } from "react-native";
 import { YongiAvatar } from "../../yongi/YongiAvatar";
 import { Panel } from "../../base/Panel";
+import { SiteRow } from "../../web/SiteRow";
 import { CheckRow } from "../CheckRow";
 import { LiveCard } from "./LiveCard";
 import { styles } from "./LiveCard.styles";
@@ -16,11 +17,11 @@ const checks = (
   </Panel>
 );
 
-/** 웹 찾기 사이트 줄 (WebSearching 보드). 부품 문서가 없어 스토리용 임시 줄이다 (디자인 요청 후보: SiteLine) */
+/** 웹 찾기 사이트 줄 (WebSearching 보드): SiteRow 본 것과 보는 중 */
 const sites = (
   <Panel tone="white">
-    <Text style={styles.inlineNoteText}>letskorail.com 봤어요</Text>
-    <Text style={styles.inlineNoteText}>srail.kr 보는 중</Text>
+    <SiteRow state="seen" label="letskorail.com 봤어요" />
+    <SiteRow state="reading" label="srail.kr 보는 중" />
   </Panel>
 );
 

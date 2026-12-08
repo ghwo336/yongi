@@ -4,6 +4,7 @@ import { HIDDEN } from "../../testing";
 import { color, radius } from "../../tokens";
 import { fontFamilyFor } from "../../Text";
 import { WebTopBar } from "./WebTopBar";
+import { HELPER_SIZE } from "./WebTopBar.styles";
 
 const props = {
   closeLabel: "끝내기",
@@ -46,6 +47,7 @@ describe("WebTopBar", () => {
   test("안내 판: surface, 모서리 14, 안쪽 8/12, 두 줄을 한 번에 읽는다", async () => {
     await render(<WebTopBar {...props} />);
     expect(screen.getByTestId("web-top-bar-notice")).toHaveStyle({ backgroundColor: color.surface, borderRadius: radius.field, paddingVertical: 8, paddingHorizontal: 12 });
+    expect(HELPER_SIZE).toBe(24);
     expect(screen.getByText("꽃용이가 돕는 중")).toHaveStyle({ fontSize: 13 });
     expect(screen.getByText("비밀번호는 용이에게 가지 않아요")).toHaveStyle({ fontSize: 12, color: color.muted });
     expect(screen.getByLabelText("꽃용이가 돕는 중, 비밀번호는 용이에게 가지 않아요")).toBeTruthy();

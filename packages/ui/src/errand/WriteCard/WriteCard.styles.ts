@@ -1,6 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, elevation, fontSize, lineHeight, radius, shadow } from "../../tokens";
-import { s6, s8, s10, s12, s14, s16 } from "../../scale";
+import { s4, s6, s8, s10, s12, s14, s16 } from "../../scale";
 import { weight } from "../../typography";
 
 /**
@@ -15,6 +15,9 @@ export const HEADER_ICON = 16;
 export const HEADER_ICON_STROKE = 1.8;
 export const RESULT_ICON = 14;
 export const RESULT_ICON_STROKE = 2;
+/** 경고 줄 알림 아이콘 15, 결과 모름 시계 15 (WriteRecipients, WriteUnknown 보드) */
+export const ALERT_ICON = 15;
+export const UNKNOWN_ICON = 15;
 export const ERROR_ICON_STROKE = 1.8;
 export const PLATE_RADIUS = 12;
 /** 지남은 카드 전체 투명도 0.5 (CardStates 보드와 같다) */
@@ -54,6 +57,19 @@ export const styles = StyleSheet.create({
   result: { flexDirection: "row", alignItems: "center", gap: s6 },
   resultLabel: { fontSize: fontSize.sub2, color: color.muted },
   errorLabel: { flexShrink: 1, fontSize: fontSize.sub2, color: color.danger },
+  recipients: { gap: s4 },
+  recipientsLabel: { fontSize: fontSize.sub, color: color.muted },
+  recipientsBox: { paddingVertical: 2, paddingHorizontal: s12, borderRadius: PLATE_RADIUS, borderWidth: 1, borderColor: color.line },
+  recipient: { gap: 1, paddingVertical: 7 },
+  recipientDivider: { borderBottomWidth: 1, borderBottomColor: color.line },
+  recipientTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: s8 },
+  recipientName: { flexShrink: 1, fontSize: fontSize.sub, fontWeight: weight.semibold, color: color.ink },
+  recipientAddress: { fontSize: fontSize.small, color: color.muted },
+  unsaid: { flexShrink: 0, fontSize: fontSize.small, fontWeight: weight.semibold, color: color.danger },
+  warning: { flexDirection: "row", alignItems: "flex-start", gap: s6 },
+  warningLabel: { flexShrink: 1, fontSize: fontSize.sub2, lineHeight: 19, color: color.danger },
+  unknown: { flexDirection: "row", alignItems: "flex-start", gap: s6 },
+  unknownLabel: { flexShrink: 1, fontSize: fontSize.sub2, lineHeight: 19, color: color.muted },
   buttons: { flexDirection: "row", gap: s8 },
   slot: { flexGrow: 1, flexBasis: 0 },
 });

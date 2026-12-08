@@ -6,7 +6,9 @@ import { view } from "./storybook.requires";
  * `http://localhost:8093/story`를 1초마다 읽는다. 내용(이야기 id, 예 `base-searchfield--resting`)이 바뀌면 그 이야기로 간다.
  * (시뮬레이터는 딥링크 열기마다 확인 창이 떠서 누를 수 없다.) 출시 번들에는 들어가지 않는다.
  */
-const STORY_URL = "http://localhost:8093/story";
+/** 레인마다 포트를 달리하려면 Metro를 띄울 때 `EXPO_PUBLIC_STORY_PORT`를 준다 (기본 8093, 개발 전용 값). */
+const STORY_PORT = process.env.EXPO_PUBLIC_STORY_PORT ?? "8093";
+const STORY_URL = `http://localhost:${STORY_PORT}/story`;
 
 export function DevStoryWatcher() {
   useEffect(() => {

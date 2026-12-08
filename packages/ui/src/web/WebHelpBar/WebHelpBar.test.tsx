@@ -59,9 +59,12 @@ describe("WebHelpBar", () => {
     expect(base.action.onPress).toHaveBeenCalledTimes(1);
   });
 
-  test("읽을 글 없음 줄은 회색 13", async () => {
+  test("읽을 글 없음 줄은 띠 맨 위 할 일 위에 회색 13, 버튼은 그대로", async () => {
     await render(<WebHelpBar {...base} note="이 화면에서 읽을 글이 없어요." />);
     expect(screen.getByText("이 화면에서 읽을 글이 없어요.")).toHaveStyle({ fontSize: 13, color: color.muted });
+    const bar = screen.toJSON() as { children: { type: string; children: unknown[] }[] };
+    expect(bar.children[0]).toMatchObject({ type: "Text", children: ["이 화면에서 읽을 글이 없어요."] });
+    expect(screen.getByRole("button", { name: "이 화면 보여 주기" })).toBeEnabled();
   });
 
   test("보낸 뒤: 체크, 제목 15/600, 설명 13 회색, 할 일 줄이 없다, live region", async () => {
