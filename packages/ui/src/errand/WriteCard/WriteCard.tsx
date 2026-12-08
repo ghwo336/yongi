@@ -96,13 +96,12 @@ export function WriteCard({
                 accessibilityLabel={[recipient.name, recipient.address, recipient.said ? null : unsaidLabel].filter(Boolean).join(", ")}
                 style={[styles.recipient, index < recipients.length - 1 ? styles.recipientDivider : null]}
               >
-                <View style={styles.recipientTexts}>
+                <View style={styles.recipientTop}>
                   <Text style={styles.recipientName}>{recipient.name}</Text>
-                  <Text numberOfLines={1} ellipsizeMode="tail" style={styles.recipientAddress}>
-                    {recipient.address}
-                  </Text>
+                  {recipient.said ? null : <Text style={styles.unsaid}>{unsaidLabel}</Text>}
                 </View>
-                {recipient.said ? null : <Text style={styles.unsaid}>{unsaidLabel}</Text>}
+                {/* 주소는 줄이지 않는다 (DR-81). 길면 줄이 바뀐다 */}
+                <Text style={styles.recipientAddress}>{recipient.address}</Text>
               </View>
             ))}
           </View>

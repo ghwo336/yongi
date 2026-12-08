@@ -130,6 +130,8 @@ describe("WriteCard", () => {
       expect(screen.getByText("김팀장")).toHaveStyle({ fontSize: 14 });
       expect(screen.getByText("kim@team.test")).toHaveStyle({ fontSize: 12, color: color.muted });
       expect(screen.getByText("pay-desk@mail-relay.test")).toBeTruthy();
+      expect(screen.getByText("pay-desk@mail-relay.test").props.numberOfLines).toBeUndefined();
+      expect(screen.getByText("kim@team.test").props.numberOfLines).toBeUndefined();
       expect(screen.queryByText(/외 \d+명/)).toBeNull();
       expect(screen.getAllByTestId("kv-row")).toHaveLength(1);
     });
