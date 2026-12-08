@@ -8,6 +8,7 @@ import { fill } from "../../../lib/fill";
 import { useServices } from "../../../lib/services";
 import { useDealAction } from "../../market/hooks/use-market";
 import { MAX_PHOTOS, usePhotoUploads } from "../../market/hooks/use-photo-uploads";
+import { useTabPagerZone } from "../../layout/tab-pager/pager-context";
 import { useOnline } from "../../net/use-online";
 
 const MINUTE = 60_000;
@@ -30,6 +31,12 @@ export function holdLeftText(endsAtMs: number, nowMs: number): string {
   return left < DAY ? fill(copy.holdHoursTemplate, { h: String(Math.max(1, Math.ceil(left / HOUR))) }) : fill(copy.holdDaysTemplate, { n: String(Math.ceil(left / DAY)) });
 }
 
+/** 가로로 넘기는 사진 줄 안에서 시작한 밀기는 줄 것이다. 끝에 닿아도 탭으로 넘기지 않는다 (DR-87) */
+function StripZone({ children }: { children: ReactNode }) {
+  const zone = useTabPagerZone();
+  return <View {...zone}>{children}</View>;
+}
+
 /** 사진 줄: 서버가 준 사진 + 이 카드에서 올리는 중인 것. 올리는 중에는 카드의 주 버튼이 기다린다. */
 export function usePhotoStrip(card: ConfirmCard): { node: ReactNode; uploading: boolean } {
   const { links } = useServices();
@@ -48,6 +55,7 @@ export function usePhotoStrip(card: ConfirmCard): { node: ReactNode; uploading: 
   return {
     uploading: uploads.uploading,
     node: (
+      <StripZone>
       <PhotoStrip
         photos={shown}
         {...(canAdd ? { canAdd: true, onAdd: () => void uploads.add(serverPhotos.length) } : {})}
@@ -61,6 +69,7 @@ export function usePhotoStrip(card: ConfirmCard): { node: ReactNode; uploading: 
         addLabel={copy.addPhoto}
         photoLabel={photoLabel}
       />
+      </StripZone>
     ),
   };
 }

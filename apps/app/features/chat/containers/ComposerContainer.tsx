@@ -8,6 +8,7 @@ import { home } from "../../../copy/Home";
 import { fill } from "../../../lib/fill";
 import { useKeyboardOpen } from "../../../lib/keyboard";
 import { useMe } from "../../me/hooks/use-me";
+import { useTabPagerZone } from "../../layout/tab-pager/pager-context";
 import { useOnline } from "../../net/use-online";
 import { useInterjectTarget, useSendInterject } from "../hooks/use-interject";
 import { useSendMessage } from "../hooks/use-send-message";
@@ -39,6 +40,8 @@ export function ComposerContainer() {
   const setDraft = useDraftStore((store) => store.setDraft);
   const keyboardOpen = useKeyboardOpen();
   const atBottom = useScrollStore((store) => store.atBottom);
+  // 입력창 위에서 시작한 가로 끌기는 탭 밀기가 아니다 (글자 커서, DR-87)
+  const zone = useTabPagerZone();
   const reduced = useReducedMotion();
   const fadeOpacity = useSharedValue(atBottom ? 0 : 1);
   useEffect(() => {
@@ -85,7 +88,7 @@ export function ComposerContainer() {
           </>
         )}
       </View>
-      <View testID={keyboardOpen ? "composer-dock-open" : "composer-dock"} style={keyboardOpen ? styles.openDock : styles.dock}>
+      <View testID={keyboardOpen ? "composer-dock-open" : "composer-dock"} style={keyboardOpen ? styles.openDock : styles.dock} {...zone}>
         {composer}
         {keyboardOpen ? (
           <Animated.View testID="composer-fade-open" pointerEvents="none" style={[styles.openFade, fadeStyle]}>
