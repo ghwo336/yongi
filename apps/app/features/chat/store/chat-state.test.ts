@@ -55,6 +55,20 @@ describe("대화 리듀서", () => {
     expect(titleOf(state)).toBe("refunded");
   });
 
+  it("실제 데이터 순서(UUID v7): 하는 중 카드가 있는 상태에서 끝 카드가 스트림이나 기록으로 와도 같은 자리에서 끝으로 바뀐다", () => {
+    const errandId = "01a24f11-1217-7000-abb7-89690a62295f";
+    const live = (state: string): StoredChatEvent => ({ type: "live_card", live: { errandId, state, title: state } } as unknown as StoredChatEvent);
+    const waiting = "01a24f7e-6365-7000-9d68-634796527cdf";
+    const done = "01a25380-4c6b-7000-953c-8a206d7f44ae";
+    const stateOf = (s: ChatState) => s.items.flatMap((i) => (i.kind === "event" && i.event.type === "live_card" ? [i.event.live.state] : []));
+    const first = chatReducer(emptyChatState, { type: "history", messages: [hist(waiting, live("waiting"))] });
+    expect(stateOf(chatReducer(first, { type: "event", eventId: done, event: live("done") }))).toEqual(["done"]);
+    expect(stateOf(chatReducer(first, { type: "history", messages: [hist(done, live("done"))] }))).toEqual(["done"]);
+    // 끝 카드가 먼저 보이고 옛 하는 중 카드가 나중에 위로 넘겨 와도 되살아나지 않는다
+    const older = chatReducer(chatReducer(emptyChatState, { type: "history", messages: [hist(done, live("done"))] }), { type: "olderPage", messages: [hist(waiting, live("waiting"))] });
+    expect(stateOf(older)).toEqual(["done"]);
+  });
+
   it("처음부터 다음 쪽이 없으면 끝", () => {
     const state = chatReducer(emptyChatState, { type: "olderInit" });
     expect(state.olderDone).toBe(true);
