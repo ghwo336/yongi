@@ -103,7 +103,7 @@ export const size = {
   blockSheetHeight: 54,
   iconBox: [36, 40, 44],
   yongi: [20, 24, 36, 56, 64, 72, 76, 80, 88, 120],
-  icon: [13, 14, 16, 18, 20, 21, 22, 26],
+  icon: [13, 14, 15, 16, 18, 20, 21, 22, 24, 26],
   switch: [52, 32],
   switchHandle: 26,
   menuRow: 50,
