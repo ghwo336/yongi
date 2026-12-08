@@ -1,13 +1,13 @@
 import { Pressable } from "react-native";
 import { Text } from "../../Text";
-import type { IconName } from "@yongi/shared";
+import type { UiIconName } from "../Icon/Icon.paths";
 import { size } from "../../tokens";
 import { Icon } from "../Icon";
 import { useYongiTheme } from "../theme";
 import { styles } from "./MenuRow.styles";
 
 export type MenuRowProps = {
-  icon: IconName;
+  icon: UiIconName;
   label: string;
   value?: string;
   valueTone?: "muted" | "accent";

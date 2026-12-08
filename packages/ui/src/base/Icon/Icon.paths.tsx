@@ -3,6 +3,13 @@ import { Circle, Path, Rect } from "react-native-svg";
 import type { IconName } from "@yongi/shared";
 
 /**
+ * 사진 보내기 (DR-86, 2026-12-08c)에서 더한 아이콘 이름. shared 목록(`ICON_NAMES`)에 아직 없어 ui 안에서 잇는다.
+ * shared에 이름이 들어가면 이 줄은 줄어든다 (합집합이라 겹쳐도 오류가 없다).
+ */
+export type PhotoIconName = "image" | "camera" | "cameraOff" | "refresh" | "close";
+export type UiIconName = IconName | PhotoIconName;
+
+/**
  * 선 아이콘 그림. 시안 보드의 SVG(viewBox 24)에서 뽑은 것만 둔다.
  * `Record<IconName, ...>` 이라 shared 목록에 이름이 늘면 여기서 타입 오류가 난다.
  * reserve는 시안에서 calendar와 같은 그림이다 (확인 필요: 디자인 세션).
@@ -14,7 +21,14 @@ const calendar = (): ReactElement => (
   </>
 );
 
-export const ICON_PATHS: Record<IconName, () => ReactElement> = {
+const cameraShape = (): ReactElement => (
+  <>
+    <Path d="M4 8h3l1.5-2.5h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+    <Circle cx="12" cy="13" r="3.5" />
+  </>
+);
+
+export const ICON_PATHS: Record<UiIconName, () => ReactElement> = {
   back: () => <Path d="M15 5 8 12l7 7" />,
   chevron: () => <Path d="M9 6l6 6-6 6" />,
   menu: () => <Path d="M5 9h14M5 15h14" />,
@@ -253,4 +267,25 @@ export const ICON_PATHS: Record<IconName, () => ReactElement> = {
       <Path d="M10.5 18.5h3" />
     </>
   ),
+  image: () => (
+    <>
+      <Rect x="3" y="4" width="18" height="16" rx="3" />
+      <Circle cx="9" cy="10" r="1.8" />
+      <Path d="M21 16l-5-5-8 9" />
+    </>
+  ),
+  camera: cameraShape,
+  cameraOff: () => (
+    <>
+      {cameraShape()}
+      <Path d="M3 3l18 18" />
+    </>
+  ),
+  refresh: () => (
+    <>
+      <Path d="M20 11a8 8 0 1 0-2.3 5.7" />
+      <Path d="M20 4v7h-7" />
+    </>
+  ),
+  close: () => <Path d="M7 7l10 10M17 7L7 17" />,
 };

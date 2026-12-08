@@ -25,13 +25,18 @@ export type MessageListProps<T> = {
    * 컨테이너가 입력창 위 흐림을 위로 올려 볼 때만 보이게 하려고 쓴다 (ChatBottomFade 보드, DR-84).
    */
   onAtBottomChange?: (atBottom: boolean) => void;
+  /**
+   * 이웃한 두 항목이 같은 메시지의 조각인지 (사진 말풍선과 그 글, DR-86). 참이면 둘 사이 간격이 16이 아니라 4다.
+   * 두 항목의 순서는 상관없다 (맞붙은 두 항목을 둘 다 본다). 없으면 모든 사이가 16.
+   */
+  sameMessage?: (a: T, b: T) => boolean;
 };
 
 /** 맨 아래로 보는 경계 (ChatBottomFade 보드, DR-84) */
 export const AT_BOTTOM_EDGE = 4;
 
 /** 대화 목록. FlatList inverted라 아래부터 쌓이고, 카드와 말풍선을 섞어 그린다. 제네릭 (ChatItem은 앱이 가진다). */
-export function MessageList<T>({ items, renderItem, keyOf, onEndReached, announceOf, footer, listRef, onAtBottomChange }: MessageListProps<T>) {
+export function MessageList<T>({ items, renderItem, keyOf, onEndReached, announceOf, footer, listRef, onAtBottomChange, sameMessage }: MessageListProps<T>) {
   const atBottom = useRef(true);
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
     const next = event.nativeEvent.contentOffset.y <= AT_BOTTOM_EDGE;
@@ -59,7 +64,13 @@ export function MessageList<T>({ items, renderItem, keyOf, onEndReached, announc
       data={items}
       keyExtractor={keyOf}
       renderItem={({ item }) => <>{renderItem(item)}</>}
-      ItemSeparatorComponent={() => <View style={styles.separator} />}
+      ItemSeparatorComponent={({ leadingItem }: { leadingItem?: T }) => {
+        // 리스트는 앞 항목(leadingItem)만 알려 준다. 다음 항목은 items에서 찾는다.
+        const at = leadingItem === undefined ? -1 : items.indexOf(leadingItem);
+        const next = at >= 0 ? items[at + 1] : undefined;
+        const same = sameMessage !== undefined && leadingItem !== undefined && next !== undefined && sameMessage(leadingItem, next);
+        return <View testID="message-list-separator" style={same ? styles.separatorSame : styles.separator} />;
+      }}
       contentContainerStyle={styles.content}
       onEndReached={onEndReached}
       onScroll={onScroll}

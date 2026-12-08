@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
 import { color, species } from "../../tokens";
+import { Text } from "react-native";
+import { HIDDEN } from "../../testing";
 import { Composer } from "./Composer";
 import { CROSSFADE_MS } from "./Composer.styles";
 
@@ -77,5 +79,78 @@ describe("Composer", () => {
     expect(mic).toBeTruthy();
     expect(screen.queryByRole("button", { name: "보내기" })).toBeNull();
     expect(CROSSFADE_MS).toBe(120);
+  });
+
+  describe("사진 버튼과 미리 보기 (DR-86)", () => {
+    const attach = { label: "사진 보내기", onPress: jest.fn() };
+
+    beforeEach(() => jest.clearAllMocks());
+
+    test("attach가 없으면 사진 버튼이 없다 (+ 버튼도 없다)", async () => {
+      await render(<Composer {...base} value="" />);
+      expect(screen.queryByTestId("composer-attach")).toBeNull();
+      expect(screen.queryByRole("button", { name: "사진 보내기" })).toBeNull();
+    });
+
+    test("사진 버튼: 왼쪽 40 원 (바탕 없음), image 22 muted, 왼쪽 여백 4, 사이 2", async () => {
+      await render(<Composer {...base} value="" attach={attach} />);
+      const button = screen.getByRole("button", { name: "사진 보내기" });
+      expect(button).toHaveStyle({ width: 40, height: 40, borderRadius: 20 });
+      expect(button).not.toHaveStyle({ backgroundColor: color.ink });
+      const icon = screen.getByTestId("icon-image", HIDDEN);
+      expect(icon.props.width).toBe(22);
+      expect(icon.props.stroke).toBe(color.muted);
+      expect(screen.getByTestId("composer-row")).toHaveStyle({ paddingLeft: 4, gap: 2 });
+      expect(button.props.hitSlop).toBe(2);
+    });
+
+    test("사진 버튼을 누르면 onPress", async () => {
+      await render(<Composer {...base} value="" attach={attach} />);
+      await userEvent.press(screen.getByRole("button", { name: "사진 보내기" }));
+      expect(attach.onPress).toHaveBeenCalledTimes(1);
+    });
+
+    test("비활성 (4장 꽉 참, 끊김): 아이콘 chevron, 눌러도 부르지 않는다", async () => {
+      await render(<Composer {...base} value="" attach={{ ...attach, disabled: true }} />);
+      expect(screen.getByTestId("icon-image", HIDDEN).props.stroke).toBe(color.chevron);
+      expect(screen.getByRole("button", { name: "사진 보내기" })).toBeDisabled();
+      await userEvent.press(screen.getByRole("button", { name: "사진 보내기" }));
+      expect(attach.onPress).not.toHaveBeenCalled();
+    });
+
+    test("키보드가 열려도 같은 자리 (글이 있어도 왼쪽 여백 4)", async () => {
+      await render(<Composer {...base} value="점심" attach={attach} />);
+      expect(screen.getByTestId("composer-row")).toHaveStyle({ paddingLeft: 4 });
+      expect(screen.getByRole("button", { name: "사진 보내기" })).toBeTruthy();
+    });
+
+    test("top이 있으면 위에 그리고 모서리 24 (없으면 26)", async () => {
+      const { rerender } = await render(<Composer {...base} value="" attach={attach} top={<Text>칸 줄</Text>} />);
+      expect(screen.getByText("칸 줄")).toBeTruthy();
+      expect(screen.getByTestId("composer")).toHaveStyle({ borderRadius: 24 });
+      await rerender(<Composer {...base} value="" attach={attach} />);
+      expect(screen.getByTestId("composer")).toHaveStyle({ borderRadius: 26 });
+    });
+
+    test("글이 없어도 사진이 있으면 꽃색 보내기 버튼, 누르면 onSubmit", async () => {
+      const onSubmit = jest.fn();
+      await render(<Composer {...base} value="" attach={attach} hasAttachments onSubmit={onSubmit} />);
+      expect(screen.getByRole("button", { name: "보내기" })).toHaveStyle({ backgroundColor: species.flower.accent });
+      expect(screen.queryByRole("button", { name: "말로 시키기" })).toBeNull();
+      await userEvent.press(screen.getByRole("button", { name: "보내기" }));
+      await fireEvent(screen.getByTestId("composer-input"), "submitEditing");
+      expect(onSubmit).toHaveBeenCalledTimes(2);
+    });
+
+    test("보내기 비활성 (올리는 중, 실패): surface 바탕 + chevron 화살표, 부르지 않는다", async () => {
+      const onSubmit = jest.fn();
+      await render(<Composer {...base} value="이거" attach={attach} hasAttachments sendDisabled onSubmit={onSubmit} />);
+      const send = screen.getByRole("button", { name: "보내기" });
+      expect(send).toHaveStyle({ backgroundColor: color.surface, width: 36 });
+      expect(screen.getByTestId("icon-send", HIDDEN).props.stroke).toBe(color.chevron);
+      await userEvent.press(send);
+      await fireEvent(screen.getByTestId("composer-input"), "submitEditing");
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
   });
 });

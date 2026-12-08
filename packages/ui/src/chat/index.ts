@@ -4,3 +4,7 @@ export * from "./ChatHeader";
 export * from "./MessageList";
 export * from "./Composer";
 export * from "./ChatMark";
+export * from "./PhotoThumb";
+export * from "./PhotoTray";
+export * from "./PhotoBubble";
+export * from "./PhotoViewer";

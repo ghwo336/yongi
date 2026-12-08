@@ -12,6 +12,7 @@ import {
   HEADER_ICON_STROKE,
   RESULT_ICON,
   RESULT_ICON_STROKE,
+  SOURCE_ICON,
   UNKNOWN_ICON,
   styles,
 } from "./WriteCard.styles";
@@ -44,6 +45,8 @@ export type WriteCardProps = {
   usedLabel?: string;
   /** 못 보냈어요. Gmail이 받지 않았어요. (버튼 위 빨강 한 줄) */
   error?: string;
+  /** "사진에서 읽었어요. 날짜와 시간이 맞는지 봐 주세요." 사진에서 읽은 값으로 만든 카드에만. foot 위 한 줄 (DR-86) */
+  sourceNote?: string;
   primary?: WriteCardButton;
   secondary?: WriteCardButton;
 };
@@ -68,6 +71,7 @@ export function WriteCard({
   unknownLabel,
   usedLabel,
   error,
+  sourceNote,
   primary,
   secondary,
 }: WriteCardProps) {
@@ -123,6 +127,12 @@ export function WriteCard({
         <View testID="write-card-warning" accessible accessibilityLabel={warning} style={styles.warning}>
           <Icon name="alert" size={ALERT_ICON} color="danger" strokeWidth={RESULT_ICON_STROKE} />
           <Text style={styles.warningLabel}>{warning}</Text>
+        </View>
+      ) : null}
+      {sourceNote ? (
+        <View testID="write-card-source" accessible accessibilityLabel={sourceNote} style={styles.source}>
+          <Icon name="image" size={SOURCE_ICON} color="muted" strokeWidth={HEADER_ICON_STROKE} />
+          <Text style={styles.sourceLabel}>{sourceNote}</Text>
         </View>
       ) : null}
       <Text style={styles.foot}>{foot}</Text>

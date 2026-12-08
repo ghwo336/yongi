@@ -1,13 +1,13 @@
 import Svg from "react-native-svg";
-import type { IconName } from "@yongi/shared";
 import type { ColorToken } from "../../tokens";
 import { resolveColor, useYongiTheme } from "../theme";
 import { ICON_PATHS } from "./Icon.paths";
+import type { UiIconName } from "./Icon.paths";
 import { DEFAULT_ICON_SIZE, DEFAULT_ICON_STROKE, ICON_VIEW_BOX } from "./Icon.styles";
 
 export type IconProps = {
-  name: IconName;
-  size?: 13 | 14 | 15 | 16 | 18 | 20 | 21 | 22 | 24 | 26 | 34;
+  name: UiIconName;
+  size?: 12 | 13 | 14 | 15 | 16 | 18 | 20 | 21 | 22 | 24 | 26 | 34;
   color?: ColorToken;
   strokeWidth?: number;
 };

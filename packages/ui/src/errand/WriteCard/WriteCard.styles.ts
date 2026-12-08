@@ -18,6 +18,8 @@ export const RESULT_ICON_STROKE = 2;
 /** 경고 줄 알림 아이콘 15, 결과 모름 시계 15 (WriteRecipients, WriteUnknown 보드) */
 export const ALERT_ICON = 15;
 export const UNKNOWN_ICON = 15;
+/** 사진 출처 줄 (PhotoToCalendar, PhotoStates 보드, DR-86): image 14 + 12 / 17 muted, 사이 6, foot 위 */
+export const SOURCE_ICON = 14;
 export const ERROR_ICON_STROKE = 1.8;
 export const PLATE_RADIUS = 12;
 /** 지남은 카드 전체 투명도 0.5 (CardStates 보드와 같다) */
@@ -68,6 +70,8 @@ export const styles = StyleSheet.create({
   unsaid: { flexShrink: 0, fontSize: fontSize.small, fontWeight: weight.semibold, color: color.danger },
   warning: { flexDirection: "row", alignItems: "flex-start", gap: s6 },
   warningLabel: { flexShrink: 1, fontSize: fontSize.sub2, lineHeight: 19, color: color.danger },
+  source: { flexDirection: "row", alignItems: "flex-start", gap: s6 },
+  sourceLabel: { flexShrink: 1, fontSize: fontSize.small, lineHeight: 17, color: color.muted },
   unknown: { flexDirection: "row", alignItems: "flex-start", gap: s6 },
   unknownLabel: { flexShrink: 1, fontSize: fontSize.sub2, lineHeight: 19, color: color.muted },
   buttons: { flexDirection: "row", gap: s8 },

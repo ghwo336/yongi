@@ -3,7 +3,7 @@ import { createRef } from "react";
 import { AccessibilityInfo, Text } from "react-native";
 import type { FlatList } from "react-native";
 import { MessageList } from "./MessageList";
-import { LIST_BOTTOM_PAD, LIST_TOP_PAD, styles as listStyles } from "./MessageList.styles";
+import { LIST_BOTTOM_PAD, LIST_TOP_PAD, SAME_MESSAGE_GAP, styles as listStyles } from "./MessageList.styles";
 import { space } from "../../tokens";
 
 const SEPARATOR_HEIGHT = (listStyles.separator as { height: number }).height;
@@ -121,5 +121,26 @@ describe("MessageList", () => {
       await fireEvent.scroll(screen.getByTestId("message-list"), scroll(100));
       expect(screen.getByTestId("message-list")).toBeTruthy();
     });
+  });
+
+  test("같은 메시지의 조각 사이는 4, 다른 항목 사이는 16 (DR-86)", async () => {
+    type Piece = { id: string; message: string };
+    const pieces: Piece[] = [
+      { id: "text", message: "m2" },
+      { id: "photo", message: "m2" },
+      { id: "earlier", message: "m1" },
+    ];
+    await render(
+      <MessageList items={pieces} keyOf={(item) => item.id} renderItem={(item) => <Text>{item.id}</Text>} sameMessage={(a, b) => a.message === b.message} />,
+    );
+    const gaps = screen.getAllByTestId("message-list-separator").map((node) => (node.props.style as { height: number }).height);
+    expect(gaps).toEqual([4, 16]);
+    expect(SAME_MESSAGE_GAP).toBe(4);
+  });
+
+  test("sameMessage가 없으면 모든 사이가 16", async () => {
+    await render(<MessageList items={items} keyOf={(item) => item.id} renderItem={(item) => <Text>{item.text}</Text>} />);
+    const gaps = screen.getAllByTestId("message-list-separator").map((node) => (node.props.style as { height: number }).height);
+    expect(gaps).toEqual([16, 16]);
   });
 });

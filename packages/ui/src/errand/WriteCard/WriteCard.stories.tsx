@@ -101,3 +101,21 @@ export const NoBody: Story = {
     secondary: { label: "고칠래", onPress: noop },
   },
 };
+
+/** 사진에서 읽은 일정: foot 위에 출처 줄 (PhotoToCalendar 보드, DR-86) */
+export const FromPhoto: Story = {
+  args: {
+    service: { icon: "calendar", label: "구글 캘린더에 만들기" },
+    say: "일정 만들까용?",
+    fields: [
+      { label: "제목", value: "팀 송년회" },
+      { label: "언제", value: "12월 12일 (금) 오후 7:00" },
+      { label: "어디서", value: "강남 화로" },
+    ],
+    body: undefined,
+    sourceNote: "사진에서 읽었어요. 날짜와 시간이 맞는지 봐 주세요.",
+    foot: "내 구글 캘린더에 들어가요",
+    primary: { label: "만들기", onPress: noop },
+    secondary: { label: "고칠래", onPress: noop },
+  },
+};

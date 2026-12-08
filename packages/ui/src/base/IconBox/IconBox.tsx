@@ -1,12 +1,12 @@
 import { View } from "react-native";
-import type { IconName } from "@yongi/shared";
+import type { UiIconName } from "../Icon/Icon.paths";
 import { color } from "../../tokens";
 import { Icon } from "../Icon";
 import { useYongiTheme } from "../theme";
 import { ICON_IN_BOX, styles } from "./IconBox.styles";
 
 export type IconBoxProps = {
-  icon: IconName;
+  icon: UiIconName;
   tone?: "white" | "gray" | "accent";
   size?: 36 | 40 | 44;
 };
