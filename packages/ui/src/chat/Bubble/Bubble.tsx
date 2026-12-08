@@ -18,6 +18,13 @@ export type BubbleProps = {
    * 켜면 같은 글을 MessageList announceOf로 또 읽히지 않는다. 기본 꺼짐 (내 말, 불러온 옛 기록).
    */
   reveal?: boolean;
+  /**
+   * 너비를 고정한다 (평가 말풍선: 시안 OrderDone 보드 width 280). 없으면 글 너비에 맞추고 최대 300 / 320.
+   * 안쪽 얼굴 칸이 flex: 1이라 글 너비로 줄면 칸이 찌그러진다.
+   */
+  width?: number;
+  /** 오른쪽, 아래 안쪽 여백을 기본(16, 11)과 다르게 (평가 말풍선: 오른쪽 12, 아래 12). */
+  inset?: { right: number; bottom: number };
 };
 
 /** 드러난 글자 수. reveal이 아니면 전부. 보이지 않는 나머지는 투명한 글로 그려 줄바꿈과 높이가 처음부터 정해진다. */
@@ -53,7 +60,7 @@ function useRevealed(text: string, enabled: boolean): number {
 }
 
 /** 말풍선. 나(오른쪽, accent 바탕 흰 글자), 용이(왼쪽, surface 바탕). 마크다운 없이 받은 글 그대로. 읽을 때 speakerLabel이 앞에 붙는다. */
-export function Bubble({ from, text, speakerLabel, footnote, children, reveal }: BubbleProps) {
+export function Bubble({ from, text, speakerLabel, footnote, children, reveal, width, inset }: BubbleProps) {
   const theme = useYongiTheme();
   const me = from === "me";
   const enabled = Boolean(reveal) && !me;
@@ -68,7 +75,12 @@ export function Bubble({ from, text, speakerLabel, footnote, children, reveal }:
     <View style={[styles.wrap, me ? styles.wrapMe : styles.wrapYongi]}>
       <View
         testID="bubble"
-        style={[styles.bubble, { maxWidth, backgroundColor: me ? theme.accent : color.surface }]}
+        style={[
+          styles.bubble,
+          width !== undefined ? { width } : { maxWidth },
+          inset !== undefined ? { paddingRight: inset.right, paddingBottom: inset.bottom } : null,
+          { backgroundColor: me ? theme.accent : color.surface },
+        ]}
       >
         <Text accessibilityLabel={`${speakerLabel}: ${text}`} style={[styles.text, me ? styles.textMe : styles.textYongi]}>
           {done ? text : text.slice(0, count)}

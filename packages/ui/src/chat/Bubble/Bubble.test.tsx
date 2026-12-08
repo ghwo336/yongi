@@ -15,6 +15,17 @@ describe("Bubble", () => {
     expect(screen.getByTestId("bubble")).toHaveStyle({ backgroundColor: color.surface });
   });
 
+  test("width를 주면 글이 짧아도 그 너비로 고정, 안 주면 최대 너비만 (평가 말풍선 280)", async () => {
+    await render(<Bubble from="yongi" text="어땠어용?" speakerLabel="꽃용이" width={280} inset={{ right: 12, bottom: 12 }} />);
+    expect(screen.getByTestId("bubble")).toHaveStyle({ width: 280, paddingRight: 12, paddingBottom: 12 });
+  });
+
+  test("width를 안 주면 너비 고정이 없다", async () => {
+    await render(<Bubble from="yongi" text="안녕하세용" speakerLabel="꽃용이" />);
+    expect(screen.getByTestId("bubble")).toHaveStyle({ maxWidth: 300 });
+    expect(screen.getByTestId("bubble")).not.toHaveStyle({ width: 280 });
+  });
+
   test("읽을 때 speakerLabel이 앞에 붙는다", async () => {
     await render(<Bubble from="yongi" text="안녕하세용" speakerLabel="꽃용이" />);
     expect(screen.getByLabelText("꽃용이: 안녕하세용")).toBeTruthy();

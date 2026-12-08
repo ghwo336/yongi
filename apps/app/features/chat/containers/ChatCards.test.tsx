@@ -660,6 +660,15 @@ describe("평가 (OrderDone)", () => {
     ],
   };
 
+  it("평가 말풍선은 글이 짧아도 너비 280, 안쪽 오른쪽 12 아래 12 (얼굴 칸이 찌그러지지 않는다), 누른 뒤에도 같다", async () => {
+    await renderChatHarness(<Screen />, { history: [item("e1", rating)], handlers: { "POST /api/errands/e1/rate": { status: 204 } } });
+    await waitFor(() => expect(screen.getByRole("radio", { name: "좋아" })).toBeTruthy());
+    expect(screen.getByTestId("bubble")).toHaveStyle({ width: 280, paddingRight: 12, paddingBottom: 12 });
+    await fireEvent.press(screen.getByRole("radio", { name: "좋아" }));
+    await waitFor(() => expect(screen.getByTestId("rating-used")).toBeTruthy());
+    expect(screen.getByTestId("bubble")).toHaveStyle({ width: 280 });
+  });
+
   it("얼굴 칸을 누르면 rate를 보내고 그 칸 줄은 사라진다 (진동 없음)", async () => {
     const { app } = await renderChatHarness(<Screen />, { history: [item("e1", rating)], handlers: { "POST /api/errands/e1/rate": { status: 204 } } });
     await waitFor(() => expect(screen.getByRole("radio", { name: "좋아" })).toBeTruthy());
