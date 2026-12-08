@@ -3,7 +3,7 @@ import { HIDDEN } from "../../testing";
 import { IconBox } from "./IconBox";
 
 describe("IconBox", () => {
-  test.each([36, 40, 44] as const)("크기 %i", async (size) => {
+  test.each([36, 40, 44, 48] as const)("크기 %i", async (size) => {
     await render(<IconBox icon="calendar" size={size} />);
     expect(screen.getByTestId("icon-box", HIDDEN)).toHaveStyle({ width: size, height: size });
   });

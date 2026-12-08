@@ -134,3 +134,29 @@ describe("대화 리듀서", () => {
     expect(chatReducer(state, { type: "draftClear" }).draft).toBe("");
   });
 });
+
+describe("사진이 붙은 내 말 (DR-86)", () => {
+  const photo = { id: "p1", w: 800, h: 600, url: "file:///local.jpg" };
+
+  it("보낼 때 기기 안 사본으로 그리고, 확정되어도 그 사본을 쓴다 (서버 주소로 바뀌며 깜박이지 않는다)", () => {
+    let state = chatReducer(emptyChatState, { type: "userSent", clientMessageId: "c1", text: "이거", atMs: 5, photos: [photo] });
+    expect(state.items[0]).toMatchObject({ pending: true, photos: [photo], atMs: 5 });
+    state = chatReducer(state, { type: "userConfirmed", eventId: "e1", clientMessageId: "c1", text: "이거", atMs: 9, photos: [{ ...photo, url: "https://signed/1" }] });
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]).toMatchObject({ eventId: "e1", pending: false, photos: [photo], atMs: 5 });
+  });
+
+  it("기록에서 온 사진 말은 서버 주소, null은 지남 그대로", () => {
+    const state = chatReducer(emptyChatState, {
+      type: "history",
+      messages: [{ eventId: "e1", atMs: 7, event: { type: "user", text: "", photos: [{ id: "p1", w: 1, h: 1, url: null }] } }],
+    });
+    expect(state.items[0]).toMatchObject({ kind: "user", text: "", atMs: 7, photos: [{ id: "p1", url: null }] });
+  });
+
+  it("photoUrl은 그 사진이 붙은 말의 주소만 바꾼다", () => {
+    let state = chatReducer(emptyChatState, { type: "userSent", clientMessageId: "c1", text: "a", photos: [photo, { ...photo, id: "p2" }] });
+    state = chatReducer(state, { type: "photoUrl", photoId: "p2", url: "https://new" });
+    expect(state.items[0]).toMatchObject({ photos: [{ id: "p1", url: "file:///local.jpg" }, { id: "p2", url: "https://new" }] });
+  });
+});

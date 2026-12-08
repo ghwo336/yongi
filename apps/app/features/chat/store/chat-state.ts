@@ -1,4 +1,7 @@
-import type { ChatHistoryItem, StoredChatEvent, SuggestionView } from "@yongi/shared";
+import type { ChatHistoryItem, ChatPhotoView, StoredChatEvent, SuggestionView } from "@yongi/shared";
+
+/** 내 말에 붙은 사진 하나. `url`은 기기 안 사본(방금 보낸 것)이거나 서명 주소, `null`은 보관 기간이 지남 (Y-35). */
+export type ChatItemPhoto = ChatPhotoView;
 
 /**
  * 대화 캐시 한 곳 (structure.md "카드 상태는 대화 캐시 하나에서"): 목록, 입력 중인 용이 말(draft), 카드 수명
@@ -7,7 +10,7 @@ import type { ChatHistoryItem, StoredChatEvent, SuggestionView } from "@yongi/sh
  * 보낼 때 마지막으로 받은 eventId(anchor) 바로 뒤에 둔다: 그 뒤에 온 용이 말이 내 말풍선 앞으로 끼어들지 않는다.
  */
 export type ChatItem =
-  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; anchor?: string; interjected?: true }
+  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; anchor?: string; interjected?: true; /** 보낸 때 (크게 보기의 "보낸 때") */ atMs?: number; photos?: ChatItemPhoto[] }
   /** `latestEventId`: 같은 자리에서 바뀐 진행 카드(live_card)가 마지막으로 받은 사건 (순서는 처음 eventId, 멱등은 둘 다) */
   | { kind: "event"; key: string; eventId: string; latestEventId?: string; event: StoredChatEvent }
   /** 버튼 응답(`blocked`, `new_card`)으로 앱이 대화에 넣은 카드. 같은 카드가 스트림이나 기록으로 오면 그것으로 바뀐다 */
@@ -56,7 +59,9 @@ export type ChatAction =
   /** 위로 넘겨 받은 더 오래된 쪽: 합치고 커서를 옮긴다 (`nextCursor`가 없으면 끝) */
   | { type: "olderPage"; messages: ChatHistoryItem[]; nextCursor?: string }
   | { type: "event"; eventId: string; event: StoredChatEvent }
-  | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string; interjected?: boolean }
+  | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string; interjected?: boolean; atMs?: number; photos?: ChatItemPhoto[] }
+  /** 사진 주소를 새로 받았다 (`GET /chat/photos/:id`, 서명 10분): 그 사진이 붙은 말 모두 */
+  | { type: "photoUrl"; photoId: string; url: string }
   /** 고르는 줄(`pick`)의 answer가 닿았다: 보내는 중 표시를 푼다 */
   | { type: "sentOk"; clientMessageId: string }
   /** 앱을 열 때 읽은 제안 목록: 기록에 없는 것만 마지막 자리에 넣는다 */
@@ -65,7 +70,7 @@ export type ChatAction =
   | { type: "removeSuggestion"; id: string }
   /** 통화 중인 용이에게 전했다 (204): 그 말풍선 아래 "전했어요" 줄 */
   | { type: "interjected"; clientMessageId: string }
-  | { type: "userSent"; clientMessageId: string; text: string }
+  | { type: "userSent"; clientMessageId: string; text: string; atMs?: number; photos?: ChatItemPhoto[] }
   | { type: "sendFailed"; clientMessageId: string }
   | { type: "draftToken"; text: string }
   | { type: "draftClear" }
@@ -108,7 +113,7 @@ function normalize(items: ChatItem[]): ChatItem[] {
 const seen = (state: ChatState, eventId: string): boolean =>
   state.items.some((item) => item.eventId === eventId || (item.kind === "event" && item.latestEventId === eventId)) || state.held.some((held) => held.eventId === eventId);
 
-function addConfirmed(state: ChatState, eventId: string, build: () => ChatItem, clientMessageId?: string, interjected?: boolean): ChatState {
+function addConfirmed(state: ChatState, eventId: string, build: () => ChatItem, clientMessageId?: string, interjected?: boolean, photos?: ChatItemPhoto[], atMs?: number): ChatState {
   if (seen(state, eventId)) return state;
   const lastEventId = bigger(state.lastEventId, eventId);
   // 내가 먼저 그린 말풍선은 clientMessageId로 맞춘다 (새로 쌓지 않고 그 자리를 확정한다)
@@ -117,7 +122,10 @@ function addConfirmed(state: ChatState, eventId: string, build: () => ChatItem, 
     const mine = state.items[index];
     if (mine && mine.kind === "user") {
       const items = [...state.items];
-      items[index] = { ...mine, key: eventId, eventId, pending: false, failed: false, ...(interjected === true || mine.interjected === true ? { interjected: true as const } : {}) };
+      // 방금 보낸 사진은 기기 안 사본을 그대로 쓴다 (그림이 바뀌며 깜박이지 않게). 없으면 서버가 준 것
+      const keptPhotos = mine.photos ?? photos;
+      const keptAt = mine.atMs ?? atMs;
+      items[index] = { ...mine, key: eventId, eventId, pending: false, failed: false, ...(interjected === true || mine.interjected === true ? { interjected: true as const } : {}), ...(keptPhotos !== undefined ? { photos: keptPhotos } : {}), ...(keptAt !== undefined ? { atMs: keptAt } : {}) };
       return { ...state, items: normalize(items), lastEventId };
     }
   }
@@ -152,10 +160,21 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           pending: false,
           failed: false,
           ...(action.interjected === true ? { interjected: true as const } : {}),
+          ...(action.photos !== undefined ? { photos: action.photos } : {}),
+          ...(action.atMs !== undefined ? { atMs: action.atMs } : {}),
         }),
         action.clientMessageId,
         action.interjected,
+        action.photos,
+        action.atMs,
       );
+    case "photoUrl":
+      return {
+        ...state,
+        items: state.items.map((item) =>
+          item.kind === "user" && item.photos?.some((photo) => photo.id === action.photoId) ? { ...item, photos: item.photos.map((photo) => (photo.id === action.photoId ? { ...photo, url: action.url } : photo)) } : item,
+        ),
+      };
     case "suggestions": {
       const known = new Set(state.items.flatMap((item) => (item.kind !== "user" && item.event.type === "suggestion" ? [item.event.suggestion.id] : [])));
       const fresh = action.suggestions.filter((suggestion) => !known.has(suggestion.id));
@@ -197,6 +216,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         text: action.text,
         pending: true,
         failed: false,
+        ...(action.atMs !== undefined ? { atMs: action.atMs } : {}),
+        ...(action.photos !== undefined ? { photos: action.photos } : {}),
         ...(state.lastEventId !== undefined ? { anchor: state.lastEventId } : {}),
       };
       return { ...state, items: normalize([...state.items, item]) };
@@ -356,7 +377,7 @@ export function cardLife(state: ChatState, key: string): CardLife {
 function historyToAction(message: ChatHistoryItem): ChatAction {
   const { event } = message;
   if (event.type === "user") {
-    return { type: "userConfirmed", eventId: message.eventId, text: event.text, ...(event.clientMessageId !== undefined ? { clientMessageId: event.clientMessageId } : {}), ...(event.via === "interject" ? { interjected: true } : {}) };
+    return { type: "userConfirmed", eventId: message.eventId, text: event.text, ...(event.clientMessageId !== undefined ? { clientMessageId: event.clientMessageId } : {}), ...(event.via === "interject" ? { interjected: true } : {}), atMs: message.atMs, ...(event.photos !== undefined ? { photos: event.photos } : {}) };
   }
   return { type: "event", eventId: message.eventId, event };
 }

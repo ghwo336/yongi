@@ -1,7 +1,9 @@
 // design: WriteConfirm.dc.html 2026-12-07b
+// design: PhotoToCalendar.dc.html 2026-12-08c
 import { WriteCard as WriteCardView } from "@yongi/ui";
 import type { WriteCard } from "@yongi/shared";
 import { formatKstTime } from "@yongi/shared";
+import { photos } from "../../../copy/Photos";
 import { write } from "../../../copy/Write";
 import { fill } from "../../../lib/fill";
 import { useOnline } from "../../net/use-online";
@@ -30,7 +32,7 @@ export function WriteCardContainer({ itemKey, card }: { itemKey: string; card: W
     const otherBusy = "otherBusy" in view ? view.otherBusy : false;
     return { label, busy: busyButton === kind, disabled: !online || otherBusy || (busyButton !== undefined && busyButton !== kind), onPress: press(kind, label, action, token) };
   };
-  const base = { service: { icon: card.service.icon, label: card.service.label }, say: card.say, fields: card.fields, foot: card.foot, ...(card.body !== undefined ? { body: card.body } : {}), ...(card.recipients !== undefined ? { recipients: card.recipients } : {}) };
+  const base = { service: { icon: card.service.icon, label: card.service.label }, say: card.say, fields: card.fields, foot: card.foot, ...(card.body !== undefined ? { body: card.body } : {}), ...(card.source === "photo" ? { sourceNote: photos.sourceNote } : {}), ...(card.recipients !== undefined ? { recipients: card.recipients } : {}) };
 
   switch (view.kind) {
     case "sent":

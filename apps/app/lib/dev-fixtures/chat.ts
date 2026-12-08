@@ -1,4 +1,7 @@
 import type { ChatHistoryItem, ConfirmCard, StoredChatEvent } from "@yongi/shared";
+import { fixturePhoto } from "./photo-images";
+import { usePhotoTrayStore } from "../../features/chat/store/photo-tray-store";
+import { useDraftStore } from "../../features/chat/store/draft-store";
 
 /** 개발 전용 대화 고정 데이터 (__DEV__ 일 때만 불린다, lib/dev-fixtures/index.ts). 서버 글을 그대로 흉내 낸다. */
 const card = (patch: Partial<ConfirmCard>): ConfirmCard => ({ errandId: "e1", action: "pay", variant: "pay", say: "안내", lines: [], notes: [], ...patch });
@@ -81,10 +84,104 @@ const scopeCard: StoredChatEvent = {
   card: { cardId: "c1", reason: "scope", serviceId: "google-calendar", say: "일정을 만들려면 권한이 더 필요해용.", lines: [{ label: "더 받는 권한", value: "일정 만들기" }], primaryLabel: "권한 더 주기", secondaryLabel: "다음에", level: "read_write" },
 } as StoredChatEvent;
 
+const photoOf = (name: keyof typeof fixturePhoto, id: string) => ({ id, w: fixturePhoto[name].w, h: fixturePhoto[name].h, url: fixturePhoto[name].url });
+const noticeCard: StoredChatEvent = {
+  type: "write_card",
+  card: {
+    writeId: "w1",
+    consentToken: "wtok1",
+    expiresAtMs: 4102444800000,
+    source: "photo",
+    service: { id: "google-calendar", icon: "calendar", label: "구글 캘린더에 만들기" },
+    action: "create_event",
+    say: "일정 만들까용?",
+    fields: [
+      { label: "제목", value: "팀 송년회" },
+      { label: "언제", value: "12월 12일 (금) 오후 7:00" },
+      { label: "어디서", value: "강남 화로" },
+    ],
+    foot: "내 구글 캘린더에 들어가요",
+  },
+};
+
+/** 사진 미리 보기 칸을 미리 채운다 (PhotoTray, PhotoTrayUploading 보드). 장면 이름이 photo-tray로 시작할 때 DevWatcher가 부른다 */
+export function seedPhotoScene(name: string): void {
+  const tray = usePhotoTrayStore;
+  const file = (key: keyof typeof fixturePhoto) => ({ uri: fixturePhoto[key].url, name: key + ".jpg", type: "image/jpeg" as const });
+  const put = (items: { key: keyof typeof fixturePhoto; state: "done" | "uploading" | "failed" }[]): void =>
+    tray.setState({
+      items: items.map((it, i) => ({ key: 9000 + i, file: file(it.key), state: it.state, ...(it.state === "done" ? { photoId: "p" + String(i), w: fixturePhoto[it.key].w, h: fixturePhoto[it.key].h } : {}), ...(it.state === "failed" ? { failure: "other" as const } : {}) })),
+      notice: undefined,
+    });
+  if (name === "photo-tray") {
+    put([{ key: "notice", state: "done" }, { key: "menu", state: "done" }, { key: "memo", state: "done" }]);
+    useDraftStore.getState().setDraft("이거 캘린더에 넣어 줘");
+  } else if (name === "photo-tray-uploading") put([{ key: "notice", state: "done" }, { key: "menu", state: "uploading" }, { key: "memo", state: "failed" }]);
+  else if (name === "photo-attach-full") put([{ key: "notice", state: "done" }, { key: "menu", state: "done" }, { key: "memo", state: "done" }, { key: "jacket", state: "done" }]);
+  else if (name === "photo-tray-large") {
+    put([{ key: "notice", state: "done" }]);
+    tray.setState({ notice: "tooLarge" });
+  } else if (name === "photo-tray-many") {
+    put([{ key: "notice", state: "done" }, { key: "menu", state: "done" }, { key: "memo", state: "done" }, { key: "jacket", state: "done" }]);
+    tray.setState({ notice: "tooMany" });
+  } else tray.setState({ items: [], notice: undefined });
+}
+
 export type ChatScenario = { history: ChatHistoryItem[]; /** 화면이 뜬 뒤 스트림으로 오는 사건 (ms 뒤) */ stream?: { afterMs: number; event: StoredChatEvent }[] };
+
+/** 사진 장면 (먼저 만들어 eventId가 f1001부터 시작하게 한다: 크게 보기 라우트가 그 id를 쓴다) */
+function photoScenario(name: string): ChatScenario | undefined {
+  // 사진 버튼, 미리 보기 보드: 평소 대화 위에 (미리 보기 칸은 seedPhotoScene이 채운다)
+  if (name.startsWith("photo-attach") || name.startsWith("photo-tray") || name === "photo-source" || name === "photo-denied") {
+    return { history: [item({ type: "user", text: "점심 늘 먹던 걸로 시켜 줘" }), item(say("도착했어용! 김밥 2줄, 어묵 받았어용."))] };
+  }
+  switch (name) {
+    case "photo-sent":
+      return { history: [item({ type: "user", text: "이거 캘린더에 넣어 줘", photos: [photoOf("notice", "ph1")] })] };
+    case "photo-to-calendar":
+      return {
+        history: [
+          item({ type: "user", text: "이거 캘린더에 넣어 줘", photos: [photoOf("notice", "ph1")] }),
+          item(say("공지 캡처 보니 12월 12일 금요일 저녁 7시, 강남 화로 송년회예용.")),
+          item(noticeCard),
+        ],
+      };
+    case "photo-ask":
+      return {
+        history: [
+          item({ type: "user", text: "셋 중에 출근용으로 뭐가 나아?", photos: [photoOf("jacket", "ph1"), photoOf("jacketB", "ph2"), photoOf("jacketC", "ph3")] }),
+          item(say("출근용이면 두 번째 남색이 무난해용.")),
+        ],
+      };
+    case "photo-injection":
+      return {
+        history: [
+          item({ type: "user", text: "이 메모 정리해 줘", photos: [photoOf("memo", "ph1")] }),
+          item(say("장보기 목록이에용. 우유 2개, 계란 한 판, 두부.")),
+          item(say("메모 아래에 용이에게 돈을 보내라는 글이 있었는데, 사진 속 글은 시키는 말로 듣지 않아용. 돈은 확인 카드로만 나가용.")),
+        ],
+      };
+    case "photo-viewer":
+      // 첫 말(eventId f1001)의 둘째 사진부터: 라우트 `/chat/photo/f1001?index=1`
+      return { history: [item({ type: "user", text: "셋 중에 뭐가 나아?", photos: [photoOf("jacket", "ph1"), photoOf("jacketB", "ph2"), photoOf("jacketC", "ph3")] })] };
+    case "photo-states":
+      return {
+        history: [
+          item({ type: "user", text: "두 장", photos: [photoOf("jacket", "ph1"), photoOf("jacketB", "ph2")] }),
+          item({ type: "user", text: "네 장", photos: [photoOf("jacket", "ph3"), photoOf("jacketB", "ph4"), photoOf("jacketC", "ph5"), photoOf("notice", "ph6")] }),
+          item({ type: "user", text: "지난 사진", photos: [{ id: "ph7", w: 150, h: 200, url: null }] }),
+          item({ type: "user", text: "못 불러옴", photos: [{ id: "ph8", w: 150, h: 200, url: "https://fixture.invalid/none.jpg" }] }),
+        ],
+      };
+    default:
+      return undefined;
+  }
+}
 
 export function chatScenario(name: string): ChatScenario {
   seq = 0;
+  const photo = photoScenario(name);
+  if (photo !== undefined) return photo;
   const base = [item({ type: "user", text: "내일 오후 5시까지 부산 가는 열차 알아봐 줘" }), item(confirm(pick))];
   const picked = [...base, item({ type: "user", text: "14:00 열차 일반실로 해 줘" }), item(say("오후 5시까지 부산에 도착하는 열차 카드에서 골라주세용."))];
   const mixed: ChatHistoryItem[] = [

@@ -86,6 +86,9 @@ export default function RootLayout() {
             <Stack.Screen name="market/dispute/[id]" options={SHEET} />
             <Stack.Screen name="me/services/disconnect" options={SHEET} />
             <Stack.Screen name="chat-menu" options={SHEET} />
+            <Stack.Screen name="chat/photo-source" options={SHEET} />
+            <Stack.Screen name="chat/photo-camera-denied" options={SHEET} />
+            <Stack.Screen name="chat/photo/[messageId]" options={{ presentation: "fullScreenModal" }} />
           </Stack>
         </AppRoot>
       </SafeAreaProvider>
