@@ -163,4 +163,28 @@ describe("쓸 돈 정하기 시트 (Grant)", () => {
     await waitFor(() => expect(screen.getByText("못 불러왔어요")).toBeTruthy());
     expect(screen.getByText("꽃용이가 물어봐용")).toBeTruthy();
   });
+
+  it("값을 기다리는 동안(300ms 넘게)은 시트 틀 그대로 불러오는 중 점과 글", async () => {
+    jest.useFakeTimers();
+    try {
+      await renderGrant({ "GET /api/perms/reservation-mock": () => new Promise(() => undefined) });
+      expect(screen.queryByTestId("sheet-loading")).toBeNull();
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+      });
+      expect(screen.getByTestId("sheet-loading")).toBeTruthy();
+      expect(screen.getByText("불러오는 중")).toBeTruthy();
+      expect(screen.getByText("꽃용이가 물어봐용")).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("값 읽기 실패의 다시 시도는 누를 때만 다시 읽는다 (자동 재시도 없음)", async () => {
+    const { app } = await renderGrant({ "GET /api/perms/reservation-mock": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
+    await waitFor(() => expect(screen.getByText("못 불러왔어요")).toBeTruthy());
+    const before = app.mockApi.count("GET /api/perms/reservation-mock");
+    fireEvent.press(screen.getByRole("button", { name: "다시 시도" }));
+    await waitFor(() => expect(app.mockApi.count("GET /api/perms/reservation-mock")).toBe(before + 1));
+  });
 });
