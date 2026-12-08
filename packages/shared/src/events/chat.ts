@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CardButtonSchema, ConfirmCardSchema } from "../api/card";
+import { CHAT_PHOTO_MAX_PER_MESSAGE, ChatPhotoViewSchema } from "../api/chat-photos";
 import { ErrandViewSchema, LiveCardViewSchema, SuggestionViewSchema } from "../api/views";
 import { AppErrorCode } from "../errors/codes";
 import { ConnectCardSchema, WriteCardSchema, WriteResultSchema } from "./write";
@@ -99,6 +100,8 @@ export const UserMessageSchema = z.object({
   text: z.string(),
   clientMessageId: z.string().min(1).optional(),
   via: z.literal("interject").optional(),
+  /** 이 말에 붙은 사진 (기록에서만 채워진다. 보낼 때는 `POST /chat/messages`의 photoIds). `url: null` = 보관 기간이 지남. */
+  photos: z.array(ChatPhotoViewSchema).min(1).max(CHAT_PHOTO_MAX_PER_MESSAGE).optional(),
 });
 export type UserMessage = z.infer<typeof UserMessageSchema>;
 

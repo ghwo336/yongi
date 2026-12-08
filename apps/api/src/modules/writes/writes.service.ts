@@ -44,7 +44,7 @@ export const WRITE_COPY = {
   },
 } as const;
 
-export type ProposeInput = { serviceId: string; action: string; params: unknown };
+export type ProposeInput = { serviceId: string; action: string; params: unknown; /** 사진에서 읽은 값으로 만든 카드 (출처 줄, Y-35). 서버가 정한다. 보낼 내용과 해시에는 들어가지 않는다. */ source?: "photo" };
 export type ProposeOutcome = { kind: "card"; writeId: string; card: WriteCard } | { kind: "connect"; card: ConnectCard };
 
 /**
@@ -83,7 +83,7 @@ export class WritesService {
     const payloadHash = payloadHashOf(ACTION, payload);
     await this.repo.insert({ id: writeId, userId, serviceId: SERVICE_ID, action: ACTION, payload, payloadHash, state: "proposed", createdAt: new Date(now) });
     const { token, expiresAtMs } = await this.consent.issue({ userId, writeId, action: "write", payloadHash });
-    return { kind: "card", writeId, card: this.cardOf(writeId, payload, token, expiresAtMs) };
+    return { kind: "card", writeId, card: this.cardOf(writeId, payload, token, expiresAtMs, input.source) };
   }
 
   /**
@@ -226,7 +226,7 @@ export class WritesService {
     return row;
   }
 
-  private cardOf(writeId: string, payload: CalendarPayload, token: string, expiresAtMs: number): WriteCard {
+  private cardOf(writeId: string, payload: CalendarPayload, token: string, expiresAtMs: number, source?: "photo"): WriteCard {
     return {
       writeId,
       consentToken: token,
@@ -241,6 +241,7 @@ export class WritesService {
       ],
       foot: WRITE_COPY.foot,
       primaryLabel: WRITE_COPY.primaryLabel,
+      ...(source === undefined ? {} : { source }),
     };
   }
 

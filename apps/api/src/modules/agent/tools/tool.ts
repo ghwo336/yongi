@@ -19,6 +19,8 @@ export type ToolContext = {
   nowMs: number;
   /** 이 차례까지 사용자가 직접 쓴 말들 (대화 기록의 사용자 말과 이번 말). 모델이 넘긴 값이 사용자 말에 있는지 보는 데 쓴다. */
   userTexts: readonly string[];
+  /** 이 차례의 모델 입력에 사용자 사진이 들어 있다 (Y-35). 서버가 정한다: 모델이 넘긴 값이 아니다. 쓰기 카드의 출처 줄에 쓴다. 사진에서 읽은 글은 userTexts에 들어가지 않는다. */
+  hasPhotos?: boolean;
   /** 용이끼리 차례일 때만: 그 이야기와 거래 (peer_answer가 이 이야기에만 쓰인다). */
   peer?: { threadId: string; dealId: string };
 };

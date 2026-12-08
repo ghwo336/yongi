@@ -1,8 +1,11 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 import type { AskOption, ChatEvent, ChatHistoryItem, UserMessage } from "@yongi/shared";
-import type { LlmMessage } from "../agent/llm/llm-provider";
+import { CHAT_PHOTO_MAX_PER_MESSAGE, formatKstDate } from "@yongi/shared";
+import type { LlmImage, LlmMessage } from "../agent/llm/llm-provider";
 import { AppError, ChatEventSchema, ChatHistoryItemSchema, UserMessageSchema } from "@yongi/shared";
+import { CLOCK } from "../../common/clock";
+import type { Clock } from "../../common/clock";
 import { EVENTS } from "../../common/events";
 import type { AccountDeletedEvent, ChatPublishEvent, ChatUserMessageEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
@@ -13,6 +16,8 @@ import { CardsService } from "../cards/cards.service";
 import { ChatNotifier } from "./chat-notify";
 import { ChatStreamHub } from "./chat-stream.hub";
 import type { StreamItem } from "./chat-stream.hub";
+import { ChatPhotosRepository } from "./chat-photos.repository";
+import { CHAT_PHOTO_SENT_TTL_MS, ChatPhotosService } from "./chat-photos.service";
 import { ChatRepository } from "./chat.repository";
 import type { ChatRow } from "./chat.repository";
 
@@ -37,6 +42,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function mustBeEventId(value: string, field: string): string {
   if (!UUID.test(value)) throw new AppError("VALIDATION", field + "는 eventId여야 한다", { field });
   return value.toLowerCase();
+}
+
+/** 모델에 그림 대신 가는 자리 글 (Y-35): "[사진 2장, 12월 8일]". */
+export function photoPlaceholder(count: number, atMs: number): string {
+  return "[사진 " + String(count) + "장, " + formatKstDate(atMs) + "]";
 }
 
 function toItem(row: ChatRow): ChatHistoryItem {
@@ -67,6 +77,9 @@ export class ChatService {
     // 아직 쓰지 않는 의존 (모듈 표: cards)
     @Inject(CardsService) protected readonly cards: CardsService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(ChatPhotosService) private readonly photos: ChatPhotosService,
+    @Inject(ChatPhotosRepository) private readonly photoRepo: ChatPhotosRepository,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   /**
@@ -77,13 +90,23 @@ export class ChatService {
     if (query.cursor !== undefined && query.since !== undefined) throw new AppError("VALIDATION", "cursor와 since는 같이 쓸 수 없다", { field: "since" });
     if (query.since !== undefined) {
       const rows = await this.repo.after(userId, mustBeEventId(query.since, "since"), HISTORY_SINCE_LIMIT);
-      return { messages: rows.map(toItem) };
+      return { messages: await this.withPhotoUrls(userId, rows.map(toItem)) };
     }
     const cursor = query.cursor === undefined ? undefined : mustBeEventId(query.cursor, "cursor");
     const rows = await this.repo.latest(userId, cursor, HISTORY_PAGE_SIZE + 1);
     const page = rows.slice(0, HISTORY_PAGE_SIZE);
     const oldest = page.at(-1);
-    return { messages: page.map(toItem).reverse(), ...(rows.length > HISTORY_PAGE_SIZE && oldest !== undefined ? { nextCursor: oldest.id } : {}) };
+    return { messages: await this.withPhotoUrls(userId, page.map(toItem).reverse()), ...(rows.length > HISTORY_PAGE_SIZE && oldest !== undefined ? { nextCursor: oldest.id } : {}) };
+  }
+
+  /** 사용자 말에 붙은 사진의 주소를 채운다 (저장된 말에는 id, w, h만 있다). 보관 기간이 지난 사진은 `url: null`. */
+  private async withPhotoUrls(userId: string, items: ChatHistoryItem[]): Promise<ChatHistoryItem[]> {
+    const out: ChatHistoryItem[] = [];
+    for (const item of items) {
+      if (item.event.type === "user" && item.event.photos !== undefined) out.push({ ...item, event: { ...item.event, photos: await this.photos.viewsOf(userId, item.event.photos) } });
+      else out.push(item);
+    }
+    return out;
   }
 
   /** eventId(UUID) 모양이 아니면 VALIDATION. */
@@ -91,17 +114,21 @@ export class ChatService {
     mustBeEventId(value, field);
   }
 
-  /** 사용자 말을 저장한다. 같은 clientMessageId는 같은 행 (멱등). */
-  async saveUserMessage(userId: string, message: UserMessage): Promise<{ eventId: string; created: boolean }> {
+  /**
+   * 사용자 말을 저장한다. 같은 clientMessageId는 같은 행 (멱등).
+   * `photoIds`가 있으면 말과 사진 붙이기를 한 트랜잭션에서 한다: 내 사진이고 아직 안 붙은 것만 (아니면 CHAT_PHOTO_INVALID, 말도 저장되지 않는다). 붙으면 보낸 뒤 30일로 보관 기간이 바뀐다.
+   */
+  async saveUserMessage(userId: string, message: UserMessage, photoIds: readonly string[] = []): Promise<{ eventId: string; created: boolean }> {
     const parsed = UserMessageSchema.parse(message);
-    const row = await this.repo.insert({
-      id: uuidv7(),
-      userId,
-      role: "user",
-      contentJson: parsed,
-      clientMessageId: parsed.clientMessageId ?? null,
-    });
-    if (row !== undefined) return { eventId: row.id, created: true };
+    if (photoIds.length > 0 && parsed.clientMessageId !== undefined && (await this.repo.findByClientId(userId, parsed.clientMessageId)) === undefined) {
+      const { photos: _ignored, ...plain } = parsed;
+      const row = await this.photoRepo.insertUserMessageWithPhotos({ id: uuidv7(), userId, clientMessageId: parsed.clientMessageId, message: plain }, photoIds, this.clock.nowMs(), CHAT_PHOTO_SENT_TTL_MS);
+      if (row !== undefined) return { eventId: row.id, created: true };
+    } else if (photoIds.length === 0) {
+      const { photos: _ignored, ...plain } = parsed;
+      const row = await this.repo.insert({ id: uuidv7(), userId, role: "user", contentJson: plain, clientMessageId: parsed.clientMessageId ?? null });
+      if (row !== undefined) return { eventId: row.id, created: true };
+    }
     const existing = parsed.clientMessageId === undefined ? undefined : await this.repo.findByClientId(userId, parsed.clientMessageId);
     if (existing === undefined) throw new AppError("INTERNAL", "대화 메시지를 저장하지 못했다");
     return { eventId: existing.id, created: false };
@@ -137,7 +164,10 @@ export class ChatService {
    * 저장한 say는 연결된 /chat/stream에도 나간다. 첫 프레임을 내기 전의 오류는 보통 HTTP 오류로 간다 (컨트롤러가 첫 프레임을 기다린다).
    * 받는 쪽이 끊겨도 이 함수는 끝까지 돌아 답을 저장한다 (기록과 이어받기로 만난다). 실패한 말은 답이 없어서, 같은 키로 다시 오면 다시 묻는다.
    */
-  async *reply(userId: string, body: { text: string; clientMessageId: string }): AsyncGenerator<ReplyFrame> {
+  async *reply(userId: string, body: { text: string; clientMessageId: string; photoIds?: readonly string[] }): AsyncGenerator<ReplyFrame> {
+    const photoIds = body.photoIds ?? [];
+    if (photoIds.length > CHAT_PHOTO_MAX_PER_MESSAGE || new Set(photoIds).size !== photoIds.length) throw new AppError("VALIDATION", "사진은 서로 다른 " + CHAT_PHOTO_MAX_PER_MESSAGE + "장까지다", { field: "photoIds" });
+    if (body.text === "" && photoIds.length === 0) throw new AppError("VALIDATION", "글이나 사진이 있어야 한다", { field: "text" });
     if (body.text.length > MAX_USER_TEXT) throw new AppError("VALIDATION", "말이 너무 길다 (" + MAX_USER_TEXT + "자까지)", { field: "text" });
     // 용이 답을 저장하는 키와 겹치지 못하게 한다
     if (body.clientMessageId.startsWith(REPLY_KEY_PREFIX) || body.clientMessageId.startsWith(CARD_KEY_PREFIX) || body.clientMessageId.startsWith(ASK_KEY_PREFIX)) throw new AppError("VALIDATION", "clientMessageId를 이렇게 시작할 수 없다", { field: "clientMessageId" });
@@ -155,11 +185,13 @@ export class ChatService {
     let release!: () => void;
     this.inFlight.set(userId, { clientMessageId: body.clientMessageId, done: new Promise<void>((resolve) => (release = resolve)) });
     try {
-      const saved = await this.saveUserMessage(userId, { type: "user", text: body.text, clientMessageId: body.clientMessageId });
+      const saved = await this.saveUserMessage(userId, { type: "user", text: body.text, clientMessageId: body.clientMessageId }, photoIds);
       if (!saved.created) {
-        // 같은 키로 다른 글이 왔다 (api.md 멱등: 첫 결과가 기준이다). 첫 말과 다르면 거절한다
+        // 같은 키로 다른 글이나 다른 사진이 왔다 (api.md 멱등: 첫 결과가 기준이다). 첫 말과 다르면 거절한다
         const first = await this.repo.findByClientId(userId, body.clientMessageId);
-        if ((first?.contentJson as { text?: unknown } | undefined)?.text !== body.text) throw new AppError("VALIDATION", "같은 clientMessageId에 다른 글을 보낼 수 없다", { field: "clientMessageId" });
+        const firstContent = first?.contentJson as { text?: unknown; photos?: { id: string }[] } | undefined;
+        const firstIds = (firstContent?.photos ?? []).map((p) => p.id);
+        if (firstContent?.text !== body.text || firstIds.length !== photoIds.length || firstIds.some((id, i) => id !== photoIds[i])) throw new AppError("VALIDATION", "같은 clientMessageId에 다른 글을 보낼 수 없다", { field: "clientMessageId" });
       }
       // 슬롯을 잡은 뒤에 다시 본다 (앞서 끝난 요청이 방금 저장했을 수 있다)
       const stored = await this.repo.findByClientId(userId, replyKey);
@@ -177,11 +209,14 @@ export class ChatService {
         return;
       }
 
-      const history = await this.historyForModel(userId, saved.eventId);
+      // 이 말의 사진 (서버 사본만, 모델에 그림으로). 못 읽었으면 글 자리로 대신한다
+      const images = await this.photos.imagesFor(userId, photoIds);
+      const modelText = photoIds.length > 0 && images.length === 0 ? (body.text === "" ? "" : body.text + "\n") + photoPlaceholder(photoIds.length, this.clock.nowMs()) : body.text;
+      const history = await this.historyForModel(userId, saved.eventId, photoIds.length > 0);
       let cardCount = 0;
       let text = "";
       let ask: AskOption[] | undefined;
-      for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: body.text }, history)) {
+      for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: modelText, ...(images.length === 0 ? {} : { images }) }, history)) {
         if (turnEvent.type === "ask") {
           ask = turnEvent.options; // 질문 말풍선(say)을 저장한 뒤에 그 아래 줄로 저장한다
           continue;
@@ -235,24 +270,43 @@ export class ChatService {
   /**
    * 이 말 앞의 최근 대화: 사용자 말과 용이 say를 LLM_HISTORY_TURNS개까지 (카드와 심부름 사건 행은 세지 않고 건너뛴다), 오래된 순서.
    * 카드와 심부름 사건은 아직 모델에 주지 않는다.
+   * 사진 (Y-35): 이 말에 사진이 있으면 그것만 그림이다. 없으면 이 창 안에서 가장 최근에 사진을 보낸 말의 사진(최대 4장)만 그림으로 가고,
+   * 그보다 오래된 사진은 "[사진 n장, 날짜]" 자리 글만 간다 (그림은 비용이 크고, 오래된 사진 속 글이 지금 차례를 움직이지 못하게).
    */
-  private async historyForModel(userId: string, beforeEventId: string): Promise<LlmMessage[]> {
-    const turns: LlmMessage[] = [];
+  private async historyForModel(userId: string, beforeEventId: string, currentHasPhotos: boolean): Promise<LlmMessage[]> {
+    type Entry = { message: LlmMessage; photos: { ids: string[]; atMs: number } | undefined };
+    const entries: Entry[] = []; // 최신이 앞
     let cursor = beforeEventId;
-    for (let page = 0; page < HISTORY_MAX_PAGES && turns.length < this.config.llm.historyTurns; page += 1) {
+    for (let page = 0; page < HISTORY_MAX_PAGES && entries.length < this.config.llm.historyTurns; page += 1) {
       const rows = await this.repo.latest(userId, cursor, HISTORY_PAGE);
       for (const row of rows) {
-        const content = row.contentJson as { type?: string; text?: unknown };
+        const content = row.contentJson as { type?: string; text?: unknown; photos?: { id: string }[] };
         if (typeof content.text !== "string") continue;
-        if (row.role === "user" && content.type === "user") turns.push({ role: "user", content: content.text });
-        else if (row.role === "yongi" && content.type === "say") turns.push({ role: "assistant", content: content.text });
-        if (turns.length >= this.config.llm.historyTurns) break;
+        if (row.role === "user" && content.type === "user") {
+          const ids = (content.photos ?? []).map((p) => p.id);
+          entries.push({ message: { role: "user", content: content.text }, photos: ids.length === 0 ? undefined : { ids, atMs: row.createdAt.getTime() } });
+        } else if (row.role === "yongi" && content.type === "say") entries.push({ message: { role: "assistant", content: content.text }, photos: undefined });
+        if (entries.length >= this.config.llm.historyTurns) break;
       }
       const last = rows.at(-1);
       if (rows.length < HISTORY_PAGE || last === undefined) break;
       cursor = last.id;
     }
-    return turns.reverse();
+    let pictureLeft = !currentHasPhotos;
+    for (const entry of entries) {
+      if (entry.photos === undefined) continue;
+      let images: LlmImage[] = [];
+      if (pictureLeft) {
+        pictureLeft = false; // 가장 최근 묶음 하나만 (읽지 못해도 그 앞의 오래된 묶음에 그림을 넘기지 않는다)
+        images = await this.photos.imagesFor(userId, entry.photos.ids);
+      }
+      if (images.length > 0) entry.message = { ...entry.message, images };
+      else {
+        const note = photoPlaceholder(entry.photos.ids.length, entry.photos.atMs);
+        entry.message = { ...entry.message, content: entry.message.content === "" ? note : entry.message.content + "\n" + note };
+      }
+    }
+    return entries.map((e) => e.message).reverse();
   }
 
   /** 끊긴 연결이 `Last-Event-ID`로 이어받을 때 그 뒤의 저장된 사건 (사용자 말은 제외, 용이 쪽 사건만). */

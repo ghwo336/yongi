@@ -1,4 +1,4 @@
-import { jsonb, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { index, integer, jsonb, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { users } from "./users";
 
 /** chat 모듈만 쓴다. 대화 사건 하나 = 행 하나. `token`, `done`은 저장하지 않는다 (shared ChatHistoryItem). */
@@ -17,4 +17,26 @@ export const chatMessages = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [unique("chat_messages_user_client_uniq").on(t.userId, t.clientMessageId)],
+);
+
+/**
+ * 대화 사진 (Y-35, product/photos.md). chat 모듈만 쓴다. 사용자, 메시지 id는 외래 키로 걸지 않는다 (market_photos와 같은 이유: 계정 삭제 때 각 모듈이 자기 행을 지운다).
+ * 서버 사본 하나만 둔다 (긴 변 1600, 메타데이터 없음). 원본은 두지 않는다.
+ */
+export const chatPhotos = pgTable(
+  "chat_photos",
+  {
+    id: uuid("id").primaryKey(),
+    userId: uuid("user_id").notNull(),
+    /** 사진 저장소 오브젝트 키만: `chat/{userId}/{id}.jpg` (주소는 읽을 때 서명해서 만든다). */
+    objectKey: text("object_key").notNull(),
+    w: integer("w").notNull(),
+    h: integer("h").notNull(),
+    /** 이 사진을 보낸 사용자 말 (chat_messages.id). null = 올리기만 하고 아직 안 보낸 것. */
+    messageId: uuid("message_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** 이 시각이 지나면 지운다: 안 보낸 것은 올린 뒤 24시간, 보낸 것은 보낸 뒤 30일 (chat.photoCleanup). */
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("chat_photos_user_created_idx").on(t.userId, t.createdAt), index("chat_photos_expires_idx").on(t.expiresAt), index("chat_photos_message_idx").on(t.messageId)],
 );

@@ -36,6 +36,8 @@ export const WriteCardSchema = z.object({
   warning: z.literal("unsaid_recipient").optional(),
   /** 앱이 보일 글: 일정이면 "만들기"처럼 서버가 쓴 버튼 이름. 없으면 앱 글 */
   primaryLabel: z.string().optional(),
+  /** `photo`: 사진에서 읽은 값으로 만든 카드 (앱이 출처 줄 "사진에서 읽었어요. 날짜와 시간이 맞는지 봐 주세요."를 그린다, Y-35). 서버가 정한다. */
+  source: z.literal("photo").optional(),
 });
 export type WriteCard = z.infer<typeof WriteCardSchema>;
 

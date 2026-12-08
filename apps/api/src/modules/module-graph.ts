@@ -20,7 +20,7 @@ export const MODULE_GRAPH = {
   wallet: ["chain", "errands", "users", "jobs"],
   indexer: ["chain", "errands", "jobs"],
   mocks: ["chain", "jobs"],
-  chat: ["agent", "cards"],
+  chat: ["agent", "cards", "jobs"],
   agent: ["connectors", "errands", "errand-actions", "perms", "users", "calls", "market", "peer", "cards", "subscriptions", "writes"],
   errands: ["cards"],
   cards: ["consent", "users"],

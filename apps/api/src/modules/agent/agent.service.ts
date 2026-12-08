@@ -20,14 +20,15 @@ import { MarketService } from "../market/market.service";
 import { PeerService } from "../peer/peer.service";
 import { MAX_CARD_TOOLS } from "./limits";
 import { LLM_PROVIDER } from "./llm/llm-provider";
-import type { LlmMessage, LlmProvider, LlmToolCall } from "./llm/llm-provider";
+import type { LlmImage, LlmMessage, LlmProvider, LlmToolCall } from "./llm/llm-provider";
 import { DashFilter } from "./output-filter";
 import { buildPeerBuyerPrompt, buildPeerSellerPrompt } from "./prompts/peer.ko";
 import { buildSystemPrompt } from "./prompts/system.ko";
 import { AgentToolRegistry } from "./tools/registry";
 
 /** 에이전트 차례를 여는 이유 (agent-runtime.md "확장 지점"). 지금은 사용자 말 하나. 사건 trigger는 뒤 단계가 더한다. */
-export type AgentTrigger = { kind: "user_message"; text: string } | { kind: "peer_turn"; side: "seller" | "buyer"; threadId: string; dealId: string };
+/** `images`: 이 말에 붙은 사용자 사진 (Y-35, 서버 사본만). 사용자 말의 차례에만 간다. */
+export type AgentTrigger = { kind: "user_message"; text: string; images?: readonly LlmImage[] } | { kind: "peer_turn"; side: "seller" | "buyer"; threadId: string; dealId: string };
 /** 차례가 내보내는 것: 글 조각, 서버가 만든 확인 카드 (chat이 confirm_card 사건으로 저장하고 보낸다). */
 export type AgentTurnEvent = { type: "token"; text: string } | { type: "card"; card: ConfirmCard } | { type: "write_card"; card: WriteCard } | { type: "connect_card"; card: ConnectCard } | { type: "ask"; options: AskOption[] };
 
@@ -105,10 +106,16 @@ export class AgentService {
       }
     } else {
       system = buildSystemPrompt({ yongiName: user.yongiName, species: user.species as "forest" | "water" | "flower" | "star" | null });
-      messages = [...history, { role: "user", content: trigger.text }];
+      messages = [...history, { role: "user", content: trigger.text, ...(trigger.images === undefined || trigger.images.length === 0 ? {} : { images: trigger.images }) }];
       // 용이끼리 차례에서만 쓰는 도구는 사용자 말의 차례에 주지 않는다
       allowed = new Set(this.registry.names().filter((n) => n !== "peer_answer"));
     }
+    // 사진은 사용자 말의 차례에서만 모델에 간다. 용이끼리 차례(위 두 갈래)의 입력은 거래 글뿐이라 사진이 들어올 길이 없고, 여기서 한 번 더 확인한다 (Y-35)
+    if (trigger.kind !== "user_message" && messages.some((m) => m.images !== undefined)) throw new AppError("INTERNAL", "사진은 사용자 말의 차례에만 간다");
+    const photoIds = messages.flatMap((m) => (m.images ?? []).map((i) => i.photoId));
+    const hasPhotos = photoIds.length > 0;
+    // 로그에는 사진 id만 남긴다 (사진 내용, 주소, 글 없음)
+    if (hasPhotos) this.logger.log("사진 입력 user=" + userId + " photoIds=" + photoIds.join(","));
     const filter = new DashFilter();
     const counters: Counters = { toolCalls: 0, cardTools: 0 };
     const cards: ConfirmCard[] = [];
@@ -158,7 +165,7 @@ export class AgentService {
         }
         messages.push({ role: "assistant", content: roundText, toolCalls: calls });
         for (const call of calls) {
-          const run = await this.runTool(userId, call, counters, maxCalls, trigger.kind === "peer_turn" ? [] : messages.filter((m) => m.role === "user").map((m) => m.content), allowed, peer);
+          const run = await this.runTool(userId, call, counters, maxCalls, trigger.kind === "peer_turn" ? [] : messages.filter((m) => m.role === "user").map((m) => m.content), allowed, peer, hasPhotos);
           messages.push({ role: "tool", content: run.content, toolCallId: call.id });
           if (run.card !== undefined) {
             cards.push(run.card);
@@ -214,7 +221,7 @@ export class AgentService {
   }
 
   /** 도구 호출 하나: 허용 목록과 등록부, 상한, 입력 검사 순서로 거르고 실행한다. 어떤 실패도 모델에게 오류 결과로 돌려주고 차례는 계속된다. */
-  private async runTool(userId: string, call: LlmToolCall, counters: Counters, maxCalls: number, userTexts: readonly string[], allowed: ReadonlySet<string>, peer?: { threadId: string; dealId: string }): Promise<ToolRun> {
+  private async runTool(userId: string, call: LlmToolCall, counters: Counters, maxCalls: number, userTexts: readonly string[], allowed: ReadonlySet<string>, peer?: { threadId: string; dealId: string }, hasPhotos = false): Promise<ToolRun> {
     counters.toolCalls += 1;
     if (counters.toolCalls > maxCalls) return { content: json({ error: "TOOL_LIMIT", message: "도구는 한 메시지에 " + maxCalls + "번까지다. 지금까지 알아낸 것으로 말로 답한다" }) };
     const tool = allowed.has(call.name) ? this.registry.get(call.name) : undefined;
@@ -232,7 +239,7 @@ export class AgentService {
       return { content: json({ error: "BAD_ARGUMENTS", fields, message: "입력이 맞지 않는다. 다시 확인한다" }) };
     }
     try {
-      const out = await tool.run(parsed.data, { userId, nowMs: this.clock.nowMs(), userTexts, ...(peer === undefined ? {} : { peer }) });
+      const out = await tool.run(parsed.data, { userId, nowMs: this.clock.nowMs(), userTexts, hasPhotos, ...(peer === undefined ? {} : { peer }) });
       if (out.card !== undefined && !tool.emitsCard) {
         // 카드를 낼 수도 있는 도구: 낸 카드가 카드 상한을 넘으면 버리고 모델에 알린다
         if (counters.cardTools >= MAX_CARD_TOOLS) {

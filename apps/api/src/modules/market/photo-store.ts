@@ -11,6 +11,8 @@ export interface PhotoStore {
   /** 서명된 짧은 읽기 주소. */
   signedUrl(key: string, ttlSec: number, nowMs?: number): string;
   delete(key: string): Promise<void>;
+  /** 저장된 바이트 (대화 사진을 모델에 줄 때). 없으면 null. */
+  get(key: string): Promise<Buffer | null>;
 }
 
 const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex");
@@ -92,6 +94,14 @@ export class S3PhotoStore implements PhotoStore {
 
   async delete(key: string): Promise<void> {
     await this.request("DELETE", key, new Uint8Array(0), undefined);
+  }
+
+  async get(key: string): Promise<Buffer | null> {
+    const response = await fetch(this.signedUrl(key, 60));
+    if (response.status === 404) return null;
+    // 주소에 서명이 들어 있어 상태만 말한다
+    if (!response.ok) throw new Error("사진 저장소 GET 실패: 상태 " + String(response.status));
+    return Buffer.from(await response.arrayBuffer());
   }
 
   signedUrl(key: string, ttlSec: number, nowMs: number = this.now()): string {

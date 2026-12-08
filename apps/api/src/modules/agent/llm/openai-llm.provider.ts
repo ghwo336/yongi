@@ -1,4 +1,5 @@
 import { AppError } from "@yongi/shared";
+import { PHOTO_DATA_CLOSE, PHOTO_DATA_OPEN } from "./llm-provider";
 import type { LlmChunk, LlmProvider, LlmRequest } from "./llm-provider";
 
 /** OpenAI Chat Completions (스트리밍)로 대화하는 LlmProvider (Y-20). 이 파일만 OpenAI를 안다. 모델 이름은 설정(LLM_MODEL)에서만 온다 (Y-14). */
@@ -51,6 +52,17 @@ export class OpenAiLlmProvider implements LlmProvider {
           role: "assistant",
           content: m.content === "" ? null : m.content,
           tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } })),
+        });
+      } else if (m.role === "user" && m.images !== undefined && m.images.length > 0) {
+        // 사진은 데이터 칸으로 감싼 그림 조각으로 (사용자 글은 칸 밖, 그대로). 그림은 data URL로 싣는다 (저장소 주소를 공급자에 내주지 않는다)
+        messages.push({
+          role: "user",
+          content: [
+            ...(m.content === "" ? [] : [{ type: "text", text: m.content }]),
+            { type: "text", text: PHOTO_DATA_OPEN(m.images.length) },
+            ...m.images.map((img) => ({ type: "image_url", image_url: { url: "data:" + img.mime + ";base64," + img.base64 } })),
+            { type: "text", text: PHOTO_DATA_CLOSE },
+          ],
         });
       } else {
         messages.push({ role: m.role, content: m.content });

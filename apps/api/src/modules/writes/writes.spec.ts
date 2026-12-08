@@ -110,6 +110,20 @@ describe("WritesService (실제 Postgres, 구글은 가짜)", () => {
       expect(JSON.stringify(row)).not.toContain(card.consentToken);
     });
 
+    it("사진에서 읽은 값이면 카드에 source: photo가 붙고, 보낼 내용과 해시는 그대로다 (Y-35)", async () => {
+      const plain = await svc.propose(userA, { serviceId: "google-calendar", action: "create_event", params: EVENT }, 30_000);
+      if (plain.kind !== "card") throw new Error("카드가 아니다");
+      expect(plain.card.source).toBeUndefined();
+      await t.pool.query("delete from writes");
+      clock.now += 60_000;
+      const photo = await svc.propose(userA, { serviceId: "google-calendar", action: "create_event", params: EVENT, source: "photo" }, 30_000);
+      if (photo.kind !== "card") throw new Error("카드가 아니다");
+      expect(photo.card.source).toBe("photo");
+      expect(ChatEventSchema.safeParse({ type: "write_card", card: photo.card }).success).toBe(true);
+      // 출처는 저장된 내용(해시)에 들어가지 않는다: 확인 토큰이 묶는 값은 일정 내용뿐이다
+      expect(await rowOf(photo.writeId)).toMatchObject({ payload: { allDay: true, title: "웃기", startDate: "2026-12-12", endDate: "2026-12-12" } });
+    });
+
     it("장소가 있으면 어디서 줄이 생긴다", async () => {
       const { card } = await propose(userA, { title: "송년회", allDay: false, start: "2026-12-12T19:00", end: "2026-12-12T21:00", location: "강남 화로" });
       expect(card.fields.map((f) => f.label)).toEqual(["제목", "언제", "어디서"]);

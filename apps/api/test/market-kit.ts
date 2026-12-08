@@ -179,6 +179,9 @@ export class FakePhotoStore implements PhotoStore {
   async delete(key: string): Promise<void> {
     this.objects.delete(key);
   }
+  async get(key: string): Promise<Buffer | null> {
+    return this.objects.get(key)?.bytes ?? null;
+  }
 }
 
 const basePayCard = (errand: ErrandRecord): ConfirmCard => ({
