@@ -1,4 +1,5 @@
 import { CHAT_PHOTO_APP_LONG_EDGE, CHAT_PHOTO_APP_QUALITY, CHAT_PHOTO_PICK_MAX_BYTES } from "@yongi/shared";
+import { File } from "expo-file-system";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 
@@ -62,3 +63,12 @@ export const photos: PhotosAdapter = {
     return { status: "ok", photo: await asJpeg(asset.uri, asset.width, asset.height) };
   },
 };
+
+/**
+ * 올릴 사진을 FormData 칸으로 만든다 (사진 올리기 둘: 대화, 중고).
+ * 앱의 전역 fetch는 Expo 것(expo/fetch)이라 React Native 모양 `{ uri, name, type }` 칸을 읽지 못한다 ("Unsupported FormDataPart implementation").
+ * expo-file-system의 File은 Blob 모양(bytes, type, name)이라 그대로 읽힌다.
+ */
+export function uploadPart(photo: PickedPhoto): Blob {
+  return new File(photo.uri) as unknown as Blob;
+}

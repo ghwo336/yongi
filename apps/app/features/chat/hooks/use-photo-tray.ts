@@ -1,5 +1,6 @@
 import { API_ROUTES, AppError } from "@yongi/shared";
 import { useEffect, useRef } from "react";
+import { uploadPart } from "../../../lib/photos";
 import { useServices } from "../../../lib/services";
 import { useOnline } from "../../net/use-online";
 import { usePhotoTrayStore } from "../store/photo-tray-store";
@@ -70,8 +71,8 @@ export function usePhotoUploader(): void {
     const { patch } = usePhotoTrayStore.getState();
     try {
       const form = new FormData();
-      // React Native의 파일 칸 모양 ({ uri, name, type })
-      form.append("file", { uri: item.file.uri, name: item.file.name, type: item.file.type } as unknown as Blob);
+      // Expo fetch가 읽는 파일 칸 (lib/photos uploadPart)
+      form.append("file", uploadPart(item.file));
       const reply = await api.call(API_ROUTES.chatPhotos, { formData: form, signal: controller.signal });
       if (running.current.get(item.key) === controller) patch(item.key, { state: "done", photoId: reply.photoId, w: reply.w, h: reply.h });
     } catch (error) {

@@ -3,6 +3,7 @@ import { API_ROUTES } from "@yongi/shared";
 import type { DisputeReason, PhotoRef } from "@yongi/shared";
 import { useCallback } from "react";
 import { forgetIdempotencyKey, idempotencyKeyFor } from "../../../lib/idempotency";
+import { uploadPart } from "../../../lib/photos";
 import type { PickedPhoto } from "../../../lib/photos";
 import { useServices } from "../../../lib/services";
 
@@ -69,8 +70,8 @@ export function useUploadPhoto() {
   return useMutation({
     mutationFn: async (photo: PickedPhoto): Promise<PhotoRef> => {
       const form = new FormData();
-      // React Native의 파일 칸 모양 ({ uri, name, type })
-      form.append("file", { uri: photo.uri, name: photo.name, type: photo.type } as unknown as Blob);
+      // Expo fetch가 읽는 파일 칸 (lib/photos uploadPart)
+      form.append("file", uploadPart(photo));
       return api.call(API_ROUTES.marketPhotos, { formData: form });
     },
   });
