@@ -83,7 +83,7 @@ export function WaitView(props: Back & { seconds: number; resending: boolean; di
         )
       }
     >
-      <IconCircle icon="phone" tone="accent" />
+      <IconCircle icon="smartphone" tone="accent" />
       <ScreenTitle size="title3" center title={verifyWait.title} description={verifyWait.desc} />
       <View accessible accessibilityLabel={common.waiting}>
         <PulseDots size={8} count={3} tone="accent" />

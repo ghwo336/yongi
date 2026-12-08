@@ -247,4 +247,10 @@ export const ICON_PATHS: Record<IconName, () => ReactElement> = {
       <Path d="M12 7.5v5.5M12 16.2v.3" />
     </>
   ),
+  smartphone: () => (
+    <>
+      <Rect x="6.5" y="2.5" width="11" height="19" rx="3" />
+      <Path d="M10.5 18.5h3" />
+    </>
+  ),
 };
