@@ -129,25 +129,8 @@ export function seedPhotoScene(name: string): void {
 
 export type ChatScenario = { history: ChatHistoryItem[]; /** 화면이 뜬 뒤 스트림으로 오는 사건 (ms 뒤) */ stream?: { afterMs: number; event: StoredChatEvent }[] };
 
-export function chatScenario(name: string): ChatScenario {
-  seq = 0;
-  const base = [item({ type: "user", text: "내일 오후 5시까지 부산 가는 열차 알아봐 줘" }), item(confirm(pick))];
-  const picked = [...base, item({ type: "user", text: "14:00 열차 일반실로 해 줘" }), item(say("오후 5시까지 부산에 도착하는 열차 카드에서 골라주세용."))];
-  const mixed: ChatHistoryItem[] = [
-    item({ type: "user", text: "금요일 저녁에 팀 송년회 식당 잡아 줘" }),
-    item(say("어떤 분위기가 좋을까용?")),
-    item({ type: "ask_card", options: [{ id: "a1", title: "조용한 곳", sub: "대화하기 좋아요", button: { label: "조용한 곳", action: { do: "send", text: "조용한 곳으로" } } }, { id: "a2", title: "북적이는 곳", button: { label: "북적이는 곳", action: { do: "send", text: "북적이는 곳으로" } } }] }),
-    item({ type: "user", text: "조용한 곳으로" }),
-    item(confirm(reserve)),
-    item({ type: "user", text: "다른 곳은 없어?" }),
-    item(confirm(blockedCard)),
-    item({ type: "live_card", live: { errandId: "e1", state: "waiting", icon: "order", title: "점심 들고 오는 중", sub: "주문 서비스, 9,500원", startedAtMs: Date.now() - 95000, checks: [{ state: "pass", text: "가게가 받음" }, { state: "wait", text: "만드는 중" }, { state: "todo", text: "도착" }] } }),
-    item({ type: "result", errandId: "e1", text: "도착했어용! 김밥 2줄, 어묵 받았어용.", receipt: true }),
-    item(confirm(trainConfirm)),
-  ];
-  // `mixed:3-7`: 섞인 대화의 3번째부터 7번째 앞까지 (위로 쓸어 올린 자리를 찍는다)
-  const range = /^mixed:(\d+)-(\d+)$/.exec(name);
-  if (range) return { history: mixed.slice(Number(range[1]), Number(range[2])) };
+/** 사진 장면 (먼저 만들어 eventId가 f1001부터 시작하게 한다: 크게 보기 라우트가 그 id를 쓴다) */
+function photoScenario(name: string): ChatScenario | undefined {
   // 사진 버튼, 미리 보기 보드: 평소 대화 위에 (미리 보기 칸은 seedPhotoScene이 채운다)
   if (name.startsWith("photo-attach") || name.startsWith("photo-tray") || name === "photo-source" || name === "photo-denied") {
     return { history: [item({ type: "user", text: "점심 늘 먹던 걸로 시켜 줘" }), item(say("도착했어용! 김밥 2줄, 어묵 받았어용."))] };
@@ -190,6 +173,33 @@ export function chatScenario(name: string): ChatScenario {
           item({ type: "user", text: "못 불러옴", photos: [{ id: "ph8", w: 150, h: 200, url: "https://fixture.invalid/none.jpg" }] }),
         ],
       };
+    default:
+      return undefined;
+  }
+}
+
+export function chatScenario(name: string): ChatScenario {
+  seq = 0;
+  const photo = photoScenario(name);
+  if (photo !== undefined) return photo;
+  const base = [item({ type: "user", text: "내일 오후 5시까지 부산 가는 열차 알아봐 줘" }), item(confirm(pick))];
+  const picked = [...base, item({ type: "user", text: "14:00 열차 일반실로 해 줘" }), item(say("오후 5시까지 부산에 도착하는 열차 카드에서 골라주세용."))];
+  const mixed: ChatHistoryItem[] = [
+    item({ type: "user", text: "금요일 저녁에 팀 송년회 식당 잡아 줘" }),
+    item(say("어떤 분위기가 좋을까용?")),
+    item({ type: "ask_card", options: [{ id: "a1", title: "조용한 곳", sub: "대화하기 좋아요", button: { label: "조용한 곳", action: { do: "send", text: "조용한 곳으로" } } }, { id: "a2", title: "북적이는 곳", button: { label: "북적이는 곳", action: { do: "send", text: "북적이는 곳으로" } } }] }),
+    item({ type: "user", text: "조용한 곳으로" }),
+    item(confirm(reserve)),
+    item({ type: "user", text: "다른 곳은 없어?" }),
+    item(confirm(blockedCard)),
+    item({ type: "live_card", live: { errandId: "e1", state: "waiting", icon: "order", title: "점심 들고 오는 중", sub: "주문 서비스, 9,500원", startedAtMs: Date.now() - 95000, checks: [{ state: "pass", text: "가게가 받음" }, { state: "wait", text: "만드는 중" }, { state: "todo", text: "도착" }] } }),
+    item({ type: "result", errandId: "e1", text: "도착했어용! 김밥 2줄, 어묵 받았어용.", receipt: true }),
+    item(confirm(trainConfirm)),
+  ];
+  // `mixed:3-7`: 섞인 대화의 3번째부터 7번째 앞까지 (위로 쓸어 올린 자리를 찍는다)
+  const range = /^mixed:(\d+)-(\d+)$/.exec(name);
+  if (range) return { history: mixed.slice(Number(range[1]), Number(range[2])) };
+  switch (name) {
     case "mixed":
       return { history: mixed };
     case "write-asking":
