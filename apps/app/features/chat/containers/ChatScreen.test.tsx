@@ -9,6 +9,7 @@ import { resetSendMessageState } from "../hooks/use-send-message";
 import { useOnlineStore } from "../../net/use-online";
 import { OfflineBannerContainer } from "./OfflineBannerContainer";
 import { useDraftStore } from "../store/draft-store";
+import { useScrollStore } from "../store/scroll-store";
 import { ChatHeaderContainer } from "./ChatHeaderContainer";
 import { ChatThreadContainer } from "./ChatThreadContainer";
 import { ComposerContainer } from "./ComposerContainer";
@@ -53,6 +54,7 @@ async function renderChat(options: { history?: (since: string | undefined) => Ch
 beforeEach(() => {
   useOnlineStore.setState({ online: true });
   useDraftStore.setState({ draft: "" });
+  useScrollStore.setState({ atBottom: true });
 });
 
 describe("Home (대화 화면)", () => {
@@ -342,5 +344,49 @@ describe("키보드가 열린 대화 (ChatKeyboard, ChatKeyboardEmpty)", () => {
     await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "내일 점심도 늘 먹던 걸로");
     expect(screen.getByDisplayValue("내일 점심도 늘 먹던 걸로")).toBeTruthy();
     expect(screen.getByRole("button", { name: "보내기" })).toBeTruthy();
+  });
+});
+
+describe("대화 아래 흐림 (ChatBottomFade, DR-84): 맨 아래에서는 없고 위로 올려 볼 때만", () => {
+  const scrollTo = (y: number) =>
+    fireEvent.scroll(screen.getByTestId("message-list"), { nativeEvent: { contentOffset: { x: 0, y }, contentSize: { width: 300, height: 3000 }, layoutMeasurement: { width: 300, height: 800 } } });
+  const history = () => [{ eventId: "e1", atMs: 1, event: say("m1", "도착했어용!") }];
+  afterEach(() => jest.restoreAllMocks());
+
+  it("키보드 닫힘: 흰 바탕 150은 늘 있고, 흐림 56은 맨 아래에서 투명, 4보다 위로 올리면 보이고, 돌아오면 다시 투명", async () => {
+    await renderChat({ history });
+    await waitFor(() => expect(screen.getByText("도착했어용!")).toBeTruthy());
+    expect(screen.getByTestId("composer-fade")).toHaveStyle({ opacity: 0, height: 56 });
+    await scrollTo(4);
+    expect(screen.getByTestId("composer-fade")).toHaveStyle({ opacity: 0 });
+    await scrollTo(120);
+    await waitFor(() => expect(screen.getByTestId("composer-fade")).toHaveStyle({ opacity: 1 }));
+    await scrollTo(0);
+    await waitFor(() => expect(screen.getByTestId("composer-fade")).toHaveStyle({ opacity: 0 }));
+  });
+
+  it("키보드 열림: 입력창 위 흐림 24도 같은 규칙", async () => {
+    const handlers: Record<string, (() => void)[]> = {};
+    jest.spyOn(Keyboard, "addListener").mockImplementation((name, listener) => {
+      (handlers[name] ??= []).push(listener as () => void);
+      return { remove: () => undefined } as ReturnType<typeof Keyboard.addListener>;
+    });
+    await renderChat({ history });
+    await waitFor(() => expect(screen.getByText("도착했어용!")).toBeTruthy());
+    await act(async () => handlers.keyboardWillShow?.forEach((handler) => handler()));
+    expect(screen.getByTestId("composer-fade-open")).toHaveStyle({ opacity: 0, height: 24 });
+    await scrollTo(200);
+    await waitFor(() => expect(screen.getByTestId("composer-fade-open")).toHaveStyle({ opacity: 1 }));
+    await scrollTo(0);
+    await waitFor(() => expect(screen.getByTestId("composer-fade-open")).toHaveStyle({ opacity: 0 }));
+  });
+
+  it("목록이 올라가 있다가 맨 아래로 돌아오면(새 글이 와서 내려간 경우 포함) 흐림이 사라진다", async () => {
+    await renderChat({ history });
+    await waitFor(() => expect(screen.getByText("도착했어용!")).toBeTruthy());
+    await scrollTo(300);
+    expect(useScrollStore.getState().atBottom).toBe(false);
+    await scrollTo(0);
+    expect(useScrollStore.getState().atBottom).toBe(true);
   });
 });

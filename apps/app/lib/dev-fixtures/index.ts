@@ -34,7 +34,7 @@ function fixtureFetch(): typeof fetch {
     const scene = await scenarioNameOf();
     if (url.pathname === "/api/chat/history") return json({ messages: chatScenario(scene).history });
     // 시트 안 읽기 상태 (MoreStates 보드): `~slow`는 응답이 오지 않고, `~fail`은 서버 오류
-    if (/\/(cancel\/prepare|options\/)/.test(url.pathname)) {
+    if (/\/(cancel\/prepare|options\/|perms\/[^/]+$)/.test(url.pathname)) {
       if (scene.endsWith("~slow")) return new Promise<Response>(() => undefined);
       if (scene.endsWith("~fail")) return json({ error: { code: "INTERNAL", message: "고정 데이터 실패" } }, 500);
     }
