@@ -142,6 +142,8 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
         secondary: { label: "그대로 둘래", action: { do: "dismiss" } },
         expiresAtMs: clock.now + 300_000,
       });
+      // 2026-11-30 Cancel 보드가 정본이다 (DR-82): 옛 글을 쓰지 않는다
+      expect(JSON.stringify(card)).not.toMatch(/취소하면 돈이 돌아와요|받는 곳|안 할래요/);
       const order = await svc.confirm(await errand(), "cancel");
       expect(order.title).toBe("주문을 취소할까요?");
     });

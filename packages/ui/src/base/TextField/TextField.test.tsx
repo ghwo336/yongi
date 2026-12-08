@@ -97,4 +97,13 @@ describe("TextField", () => {
     expect(screen.getByText("여기 적힌 대로 기억해요.")).toBeTruthy();
     expect(screen.getByTestId("text-field-text")).toHaveStyle({ flexGrow: 1, borderRadius: 16, fontSize: 15, lineHeight: 24 });
   });
+
+  test("grow 초점 아님: 테두리 1 line, 흰 바탕, 그림자 없음. 초점은 1.5 ink + 그림자", async () => {
+    await render(<TextField label="엄마" value="글" onChangeText={() => undefined} multiline grow />);
+    const input = screen.getByTestId("text-field-text");
+    expect(input).toHaveStyle({ borderWidth: 1, borderColor: color.line, backgroundColor: color.bg });
+    expect(input).not.toHaveStyle({ shadowOpacity: 1 });
+    await fireEvent(input, "focus");
+    expect(screen.getByTestId("text-field-text")).toHaveStyle({ borderWidth: 1.5, borderColor: color.ink, shadowOpacity: 1 });
+  });
 });

@@ -4,6 +4,7 @@ import { Pressable, View } from "react-native";
 import { Text } from "../../Text";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { Icon } from "../Icon";
+import { PulseDots } from "../PulseDots";
 import { BACK_ICON_SIZE, styles } from "./TopBar.styles";
 
 export type TopBarProps = {
@@ -15,7 +16,7 @@ export type TopBarProps = {
   backDisabled?: boolean;
   /** 뒤로 아이콘 대신 회색 15 글자 버튼 (NoteEdit "그만"). onBack과 같이 오면 leftAction이 이긴다. */
   leftAction?: { label: string; onPress: () => void };
-  /** 오른쪽 15 / 600 ink 글자 버튼 (NoteEdit "저장"). busy는 글 0.7, disabled는 글 switchOff색, 둘 다 눌러도 부르지 않는다. */
+  /** 오른쪽 15 / 600 ink 글자 버튼 (NoteEdit "저장"). busy는 글 0.7 + 옆에 PulseDots(ink, 점 3), disabled는 글 chevron색 (DR-79), 둘 다 눌러도 부르지 않는다. */
   rightAction?: { label: string; onPress: () => void; busy?: boolean; disabled?: boolean };
 };
 
@@ -63,15 +64,18 @@ export function TopBar({ title, onBack, backLabel, right, backDisabled, leftActi
           onPress={rightInactive ? undefined : rightAction.onPress}
           style={styles.action}
         >
-          <Text
-            style={[
-              styles.rightActionText,
-              rightAction.busy ? styles.rightActionBusy : null,
-              rightAction.disabled && !rightAction.busy ? styles.rightActionDisabled : null,
-            ]}
-          >
-            {rightAction.label}
-          </Text>
+          <View style={styles.actionRow}>
+            <Text
+              style={[
+                styles.rightActionText,
+                rightAction.busy ? styles.rightActionBusy : null,
+                rightAction.disabled && !rightAction.busy ? styles.rightActionDisabled : null,
+              ]}
+            >
+              {rightAction.label}
+            </Text>
+            {rightAction.busy ? <PulseDots size={4} count={3} tone="ink" /> : null}
+          </View>
         </Pressable>
       ) : (
         (right ?? null)

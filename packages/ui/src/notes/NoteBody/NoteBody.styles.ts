@@ -19,5 +19,6 @@ export const styles = StyleSheet.create({
   itemText: { flexShrink: 1 },
   bold: { fontWeight: weight.semibold },
   link: { fontWeight: weight.semibold, textDecorationLine: "underline" },
-  linkGone: { color: color.muted },
+  /** 없어진 문서 (DR-79): chevron 회색 600, 밑줄 없음, 누름 없음 */
+  linkGone: { color: color.chevron, fontWeight: weight.semibold, textDecorationLine: "none" },
 });

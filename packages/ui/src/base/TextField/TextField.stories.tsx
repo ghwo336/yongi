@@ -23,6 +23,15 @@ export const WithHelp: Story = { args: { label: "합쳐서 쓸 돈", value: "150
 export const Multiline: Story = {
   args: { label: "자세히 적어 주세요", value: "", multiline: true, placeholder: "자세히 적어 주세요 (안 적어도 돼요)" },
 };
+/** 여러 줄 늘림, 초점 아님 (DR-79): 테두리 1 line, 흰 바탕, 그림자 없음. 초점은 눌러서 본다 */
+export const MultilineGrowRest: Story = {
+  args: { label: "사람 › 가족 › 엄마", value: "- 생신: 3월 2일", multiline: true, grow: true, help: "여기 적힌 대로 꽃용이가 기억해요." },
+  render: (args) => (
+    <View style={{ height: 320, padding: 20 }}>
+      <TextField {...args} />
+    </View>
+  ),
+};
 /** 여러 줄 늘림 (NoteEdit): 남은 높이를 채운다. 라벨 위, 도움말 아래 */
 export const MultilineGrow: Story = {
   args: {

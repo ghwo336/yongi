@@ -1,5 +1,6 @@
 import { render, screen, userEvent } from "@testing-library/react-native";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+import { HIDDEN } from "../../testing";
 import { size } from "../../tokens";
 import { TopBar } from "./TopBar";
 
@@ -71,8 +72,11 @@ describe("TopBar", () => {
     const { rerender } = await render(<TopBar rightAction={{ label: "저장", onPress, busy: true }} />);
     expect(screen.getByRole("button", { name: "저장" })).toBeDisabled();
     expect(screen.getByText("저장")).toHaveStyle({ opacity: 0.7 });
+    expect(screen.getAllByTestId("pulse-dot", HIDDEN)).toHaveLength(3);
     await userEvent.press(screen.getByRole("button", { name: "저장" }));
     await rerender(<TopBar rightAction={{ label: "저장", onPress, disabled: true }} />);
+    expect(screen.getByText("저장")).toHaveStyle({ color: "#A3A9B0" });
+    expect(screen.queryByTestId("pulse-dots", HIDDEN)).toBeNull();
     expect(screen.getByRole("button", { name: "저장" })).toBeDisabled();
     await userEvent.press(screen.getByRole("button", { name: "저장" }));
     expect(onPress).not.toHaveBeenCalled();

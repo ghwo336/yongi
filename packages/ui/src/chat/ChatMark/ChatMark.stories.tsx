@@ -38,3 +38,13 @@ export const WebSource: Story = {
 };
 /** 링크 없어짐 (문서가 지워져 회색 글, 누를 수 없음) */
 export const LinkGone: Story = { args: { lead: "노트에서 봤어요: ", links: [{ label: "음식" }] } };
+/** 누르는 동안 (0.6): 시안에 눌린 모양이 없어 투명도만. 링크가 둘이면 누른 쪽만. 하네스에서 눌러 본다 */
+export const Pressed: Story = {
+  args: {
+    lead: "노트에서 봤어요: ",
+    links: [
+      { label: "음식", onPress: () => undefined },
+      { label: "회사", onPress: () => undefined },
+    ],
+  },
+};

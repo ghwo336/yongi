@@ -1,4 +1,5 @@
 import { render, screen, userEvent } from "@testing-library/react-native";
+import { color } from "../../tokens";
 import { SheetFail, SheetLoading } from "./SheetState";
 
 describe("SheetState", () => {
@@ -14,6 +15,11 @@ describe("SheetState", () => {
     expect(screen.getByText("못 불러왔어요")).toBeTruthy();
     await userEvent.press(screen.getByRole("button", { name: "다시 시도" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  test("다시 시도는 굵은 글 14 ink, 밑줄 없음", async () => {
+    await render(<SheetFail label="못 불러왔어요" retryLabel="다시 시도" onRetry={() => undefined} />);
+    expect(screen.getByText("다시 시도")).toHaveStyle({ fontSize: 14, color: color.ink, textDecorationLine: "none" });
   });
 
   test("끊김이면 다시 시도가 비활성", async () => {

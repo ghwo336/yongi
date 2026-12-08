@@ -1,5 +1,5 @@
 import { fontFamilyFor } from "../../Text";
-import { render, screen, userEvent } from "@testing-library/react-native";
+import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
 import { HIDDEN } from "../../testing";
 import { color } from "../../tokens";
 import { ChatMark } from "./ChatMark";
@@ -36,6 +36,24 @@ describe("ChatMark", () => {
     await userEvent.press(screen.getByRole("link", { name: "회사" }));
     expect(a).toHaveBeenCalledTimes(1);
     expect(b).toHaveBeenCalledTimes(1);
+  });
+
+  test("링크가 둘이면 누르는 동안 누른 쪽만 0.6", async () => {
+    await render(
+      <ChatMark
+        icon="book"
+        links={[
+          { label: "음식", onPress: () => undefined },
+          { label: "회사", onPress: () => undefined },
+        ]}
+        align="start"
+      />,
+    );
+    await fireEvent(screen.getByText("음식"), "pressIn");
+    expect(screen.getByText("음식")).toHaveStyle({ opacity: 0.6 });
+    expect(screen.getByText("회사")).not.toHaveStyle({ opacity: 0.6 });
+    await fireEvent(screen.getByText("음식"), "pressOut");
+    expect(screen.getByText("음식")).not.toHaveStyle({ opacity: 0.6 });
   });
 
   test("링크 없어짐: onPress가 없으면 회색 글이고 링크가 아니다", async () => {

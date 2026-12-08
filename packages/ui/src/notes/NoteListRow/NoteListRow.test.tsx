@@ -1,5 +1,5 @@
 import { fontFamilyFor } from "../../Text";
-import { render, screen, userEvent } from "@testing-library/react-native";
+import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
 import { HIDDEN } from "../../testing";
 import { color } from "../../tokens";
 import { NoteListRow } from "./NoteListRow";
@@ -43,5 +43,11 @@ describe("NoteListRow", () => {
     await userEvent.press(screen.getByText("엄마"));
     expect(onPress).not.toHaveBeenCalled();
     expect(screen.getByRole("button")).toBeDisabled();
+  });
+
+  test("누르는 동안 줄 전체 투명도 0.6", async () => {
+    await render(<NoteListRow title="나" sub="글" onPress={() => undefined} />);
+    await fireEvent(screen.getByTestId("note-list-row"), "responderGrant", { nativeEvent: { touches: [], pageX: 0, pageY: 0, locationX: 0, locationY: 0, timestamp: 0 }, persist: () => undefined });
+    expect(screen.getByTestId("note-list-row")).toHaveStyle({ opacity: 0.6 });
   });
 });

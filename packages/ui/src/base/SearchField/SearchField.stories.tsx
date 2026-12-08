@@ -24,3 +24,5 @@ export const Resting: Story = {};
 export const Focused: Story = { args: { value: "엄마", autoFocus: true } };
 /** 누르기만 (NotesHome: 입력 없이 누르면 찾기 화면으로) */
 export const PressOnly: Story = { args: { onPress: () => undefined } };
+/** 누르는 동안 (0.6): 시안에 눌린 모양이 없어 투명도만. 하네스에서 눌러 본다 */
+export const Pressed: Story = { args: { onPress: () => undefined } };

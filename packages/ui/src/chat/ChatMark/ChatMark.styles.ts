@@ -5,6 +5,8 @@ import { weight } from "../../typography";
 
 /** 아이콘 14 (시안 NoteInChat, WebResult) */
 export const MARK_ICON_SIZE = 14;
+/** 누르는 동안 투명도 (DR-79, DR-30 규칙) */
+export const PRESSED_OPACITY = 0.6;
 /** 최소 높이 28이라 위아래 8씩 넓혀 터치 영역 44를 채운다 */
 export const MARK_HIT_SLOP = { top: 8, bottom: 8 } as const;
 

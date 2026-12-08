@@ -4,7 +4,7 @@ import { Text, TextInput } from "../../Text";
 import { color } from "../../tokens";
 import { Icon } from "../Icon";
 import { useYongiTheme } from "../theme";
-import { SEARCH_ICON_SIZE, styles } from "./SearchField.styles";
+import { PRESSED_OPACITY, SEARCH_ICON_SIZE, styles } from "./SearchField.styles";
 
 export type SearchFieldProps = {
   value: string;
@@ -27,7 +27,7 @@ export function SearchField({ value, placeholder, onChangeText, onPress, autoFoc
         accessibilityRole="search"
         accessibilityLabel={placeholder}
         onPress={onPress}
-        style={({ pressed }) => [styles.field, pressed ? { opacity: 0.6 } : null]}
+        style={({ pressed }) => [styles.field, pressed ? { opacity: PRESSED_OPACITY } : null]}
       >
         {icon}
         <Text numberOfLines={1} style={value ? styles.valueText : styles.placeholderText}>

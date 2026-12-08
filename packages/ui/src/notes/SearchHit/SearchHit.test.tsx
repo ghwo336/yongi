@@ -1,5 +1,5 @@
 import { fontFamilyFor } from "../../Text";
-import { render, screen, userEvent } from "@testing-library/react-native";
+import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
 import { color } from "../../tokens";
 import { SearchHit } from "./SearchHit";
 
@@ -41,5 +41,11 @@ describe("SearchHit", () => {
   test("last면 아래 선이 없다", async () => {
     await render(<SearchHit branch="a" title="b" snippet="c" last onPress={() => undefined} />);
     expect(screen.getByTestId("search-hit")).toHaveStyle({ borderBottomWidth: 0 });
+  });
+
+  test("누르는 동안 줄 전체 투명도 0.6", async () => {
+    await render(<SearchHit branch="사람" title="엄마" snippet="생신" onPress={() => undefined} />);
+    await fireEvent(screen.getByTestId("search-hit"), "responderGrant", { nativeEvent: { touches: [], pageX: 0, pageY: 0, locationX: 0, locationY: 0, timestamp: 0 }, persist: () => undefined });
+    expect(screen.getByTestId("search-hit")).toHaveStyle({ opacity: 0.6 });
   });
 });

@@ -327,7 +327,7 @@ describe("예약 끝까지 (실제 예약 연결과 목 모듈, 가짜 체인, �
     const d = await paidAndPlaced(FUTURE);
     clock.now = d.startAtMs - 23 * 3_600_000; // 방문 24시간 전 기한이 지났다 (방문은 아직)
     const prep = await svc.cancelPrepare(userId, d.errand.id);
-    expect(prep.card).toMatchObject({ noRefund: true, title: "지금 취소하면", say: "취소 기한이 지나서 보증금 20,000원은 돌려받지 못해요.", primary: { label: "그래도 취소" }, secondary: { label: "안 할래요" }, lines: [{ label: "못 돌려받는 돈", value: "20,000원" }], notes: [] });
+    expect(prep.card).toMatchObject({ noRefund: true, title: "지금 취소하면", say: "취소 기한이 지나서 보증금 20,000원은 돌려받지 못해요.", primary: { label: "그래도 취소" }, secondary: { label: "그대로 둘래" }, lines: [{ label: "못 돌려받는 돈", value: "20,000원" }], notes: [] });
     const res = await svc.cancel(userId, d.errand.id, { consentToken: tokenOf(prep.card) });
     expect(res.errand.status).toBe("cancelled");
     expect(refunds).toHaveLength(0);
