@@ -3,6 +3,7 @@ import { CallStatus, ServiceId } from "../domain/status";
 import { AppErrorCode } from "../errors/codes";
 import { ChatEventSchema, ChatHistoryItemSchema, StoredChatEventSchema } from "../events/chat";
 import { AokrwStringSchema } from "../money";
+import { CHAT_PHOTO_MAX_PER_MESSAGE, ChatPhotoUploadSchema, ChatPhotoUrlSchema } from "./chat-photos";
 import { ConfirmCardSchema, OptionDetailSchema, ReceiptSchema, SignResultBodySchema, SignStepSchema } from "./card";
 import { IdParamsSchema, json, noContent, sse } from "./route";
 import type { RouteDef } from "./route";
@@ -17,11 +18,17 @@ import {
 } from "./views";
 
 /** 사용자 API: 대화, 심부름, 확인, 권한, 통화, 제안 (api.md 사용자 API 표 가운데). */
-export const ChatMessageBodySchema = z.object({
-  text: z.string().min(1),
-  clientMessageId: z.string().min(1),
-  contextErrandId: z.string().min(1).optional(),
-});
+export const ChatMessageBodySchema = z
+  .object({
+    /** 글은 사진이 있으면 비어도 된다 (사진만 보내기). 사진이 없으면 한 글자 이상. */
+    text: z.string(),
+    clientMessageId: z.string().min(1),
+    contextErrandId: z.string().min(1).optional(),
+    /** 먼저 올린 사진 (`POST /chat/photos`의 photoId). 내 사진이고 아직 어떤 말에도 안 붙은 것만 (1~4장). 같은 clientMessageId로 다시 보내면 첫 결과 그대로 (멱등). */
+    photoIds: z.array(z.string().uuid()).min(1).max(CHAT_PHOTO_MAX_PER_MESSAGE).optional(),
+  })
+  .refine((b) => b.text.length > 0 || b.photoIds !== undefined, { message: "글이나 사진이 있어야 한다", path: ["text"] })
+  .refine((b) => b.photoIds === undefined || new Set(b.photoIds).size === b.photoIds.length, { message: "같은 사진이 두 번 있다", path: ["photoIds"] });
 
 export const ChatHistoryQuerySchema = z.object({
   /** 위로 넘길 때 더 오래된 것. */
@@ -98,6 +105,10 @@ export const ERRAND_ROUTES = {
   },
   /** 앱이 켜져 있는 동안 한 줄. 프레임의 id: 줄 = eventId. Last-Event-ID 헤더로 이어 받는다. */
   chatStream: { server: "api", method: "GET", path: "/chat/stream", auth: "session", response: sse(StoredChatEventSchema) },
+  /** multipart `file` (jpeg만, 5MB 이하). 서버가 긴 변 1600으로 다시 인코딩하고 위치 정보를 포함한 메타데이터를 모두 지운다. CHAT_PHOTO_INVALID, CHAT_PHOTO_TOO_LARGE, CHAT_PHOTO_LIMIT (시간당 30장, 하루 100장). */
+  chatPhotos: { server: "api", method: "POST", path: "/chat/photos", auth: "session", multipart: true, response: json(ChatPhotoUploadSchema) },
+  /** 새 서명 주소 (10분). 내 사진이 아니거나 보관 기간이 지났으면 NOT_FOUND. */
+  chatPhotoGet: { server: "api", method: "GET", path: "/chat/photos/:id", auth: "session", params: IdParamsSchema, response: json(ChatPhotoUrlSchema) },
   chatHistory: {
     server: "api", method: "GET", path: "/chat/history", auth: "session",
     query: ChatHistoryQuerySchema,

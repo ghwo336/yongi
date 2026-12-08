@@ -774,5 +774,53 @@ class C12Test(unittest.TestCase):
         self.assertEqual(verify.rule_c12(repo), [])
 
 
+# ---------------------------------------------------------------- 대화 사진 규칙 (P1, Y-35)
+class P1Test(unittest.TestCase):
+    def test_image_use_outside_allowed_files_fails(self) -> None:
+        root = make_repo(
+            {
+                "apps/api/src/modules/calls/a.ts": "const m = { role: 'user', images: imgs };\n",
+                "apps/api/src/modules/peer/b.ts": "import type { LlmImage } from '../agent/llm/llm-provider';\n",
+                "apps/api/src/modules/agent/prompts/peer.ko.ts": "const x = await photos.imagesFor(u, ids);\n",
+                "apps/api/src/modules/agent/c.ts": "const url = m.images;\n",
+            }
+        )
+        self.assertEqual(sorted(v[1] for v in verify.rule_p1(root)), ["apps/api/src/modules/agent/c.ts", "apps/api/src/modules/agent/prompts/peer.ko.ts", "apps/api/src/modules/calls/a.ts", "apps/api/src/modules/peer/b.ts"])
+
+    def test_allowed_files_tests_and_comments_pass(self) -> None:
+        root = make_repo(
+            {
+                "apps/api/src/modules/agent/agent.service.ts": "const m = { images: trigger.images };\n",
+                "apps/api/src/modules/chat/chat.service.ts": "const images = await this.photos.imagesFor(u, ids);\n",
+                "apps/api/src/modules/calls/a.spec.ts": "const m = { images: [] };\n",
+                "apps/api/src/modules/calls/b.ts": "// 사진 images: 는 여기서 다루지 않는다\n",
+            }
+        )
+        self.assertEqual(verify.rule_p1(root), [])
+
+    def test_note_edit_input_with_photos_fails(self) -> None:
+        root = make_repo(
+            {
+                "apps/api/src/modules/notes/note-edit.job.ts": "const input = history.map((m) => m.content + photoNote);\n",
+                "apps/api/src/modules/memory/memory-editor.ts": "const rows = await repo.chatPhotos(userId);\n",
+                "apps/api/src/modules/agent/note-update-job.ts": "const x = 1; // 사진\nconst y = '사진';\n",
+            }
+        )
+        found = verify.rule_p1(root)
+        self.assertEqual(sorted((v[1], v[2]) for v in found), [("apps/api/src/modules/agent/note-update-job.ts", 2), ("apps/api/src/modules/memory/memory-editor.ts", 1), ("apps/api/src/modules/notes/note-edit.job.ts", 1)])
+
+    def test_note_edit_input_without_photos_passes(self) -> None:
+        root = make_repo({"apps/api/src/modules/notes/note-edit.job.ts": "const input = history.filter((m) => m.role === 'user').map((m) => m.content);\n"})
+        self.assertEqual(verify.rule_p1(root), [])
+
+    def test_allow_marker_needs_reason(self) -> None:
+        root = make_repo({"apps/api/src/modules/calls/a.ts": "// verify-allow: P1 사유\nconst m = { images: x };\nconst n = { images: y };\n"})
+        self.assertEqual([v[2] for v in verify.rule_p1(root)], [3])
+
+    def test_repo_passes(self) -> None:
+        repo = Path(verify.__file__).resolve().parent.parent
+        self.assertEqual(verify.rule_p1(repo), [])
+
+
 if __name__ == "__main__":
     unittest.main()

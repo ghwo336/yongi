@@ -31,6 +31,7 @@
     "@yongi/connectors": "workspace:*",
     "@yongi/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
+    "jimp-compact": "0.16.1",
     "pg": "^8.23.1",
     "pg-boss": "^12.40.0",
     "reflect-metadata": "^0.2.2",

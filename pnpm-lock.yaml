@@ -214,6 +214,9 @@ importers:
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(pg@8.23.1)
+      jimp-compact:
+        specifier: 0.16.1
+        version: 0.16.1
       pg:
         specifier: ^8.23.1
         version: 8.23.1

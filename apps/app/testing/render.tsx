@@ -60,7 +60,7 @@ export function createTestApp(overrides: { handlers?: Record<string, MockHandler
   const haptics: jest.Mocked<HapticsAdapter> = { impactLight: jest.fn(), success: jest.fn(), warning: jest.fn(), selection: jest.fn() };
   const clipboard: jest.Mocked<ClipboardAdapter> = { copy: jest.fn(async (_text: string) => undefined) };
   const links: jest.Mocked<LinksAdapter> = { openExternal: jest.fn(async (_url: string) => undefined), openTel: jest.fn(async (_number: string) => undefined) };
-  const photos: jest.Mocked<PhotosAdapter> = { pick: jest.fn(async (_limit: number) => []) };
+  const photos: jest.Mocked<PhotosAdapter> = { pick: jest.fn(async (_limit: number) => []), capture: jest.fn(async () => ({ status: "canceled" as const })) };
   const services: AppServices = {
     api: mockApi.client,
     session,

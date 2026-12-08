@@ -148,6 +148,13 @@
       "when": 1796698960044,
       "tag": "0020_fresh_doctor_octopus",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796703446742,
+      "tag": "0021_curious_forge",
+      "breakpoints": true
     }
   ]
 }

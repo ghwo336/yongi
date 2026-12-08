@@ -856,6 +856,48 @@ def rule_c12(root: Path) -> List[Violation]:
 RULES.update({"C12": rule_c12})
 
 
+# ---------------------------------------------------------------- 대화 사진 규칙 (P1, Y-35)
+# 사진은 사용자 말의 차례 모델 입력에만 간다 (product/photos.md "모델에 보내는 것"). 용이끼리 이야기, 통화, 웹 샌드박스, 노트 편집 작업에는 넘기지 않는다.
+# 정적 검사 둘: (1) 모델 입력의 그림(LlmImage, 사진 읽기, `images:` 칸)은 허용된 소스 파일에만 있다. (2) 노트 편집 작업의 입력 만들기에는 사진이 없다.
+P1_IMAGE_ALLOWED = frozenset(
+    {
+        "apps/api/src/modules/agent/llm/llm-provider.ts",
+        "apps/api/src/modules/agent/llm/openai-llm.provider.ts",
+        "apps/api/src/modules/agent/agent.service.ts",
+        "apps/api/src/modules/chat/chat.service.ts",
+        "apps/api/src/modules/chat/chat-photos.service.ts",
+    }
+)
+P1_IMAGE_USE = re.compile(r"\bLlmImage\b|\bimagesFor\b|\bimages\s*[:?]|\.images\b|\bimage_url\b")
+# 노트(기억) 편집 작업의 소스: 경로나 파일 이름에 note, memory가 든 서버 소스 (도구 폴더의 읽기 도구는 해당 없음)
+P1_NOTE_SOURCE = re.compile(r"(?:^|/)(?:notes?|memory|memories)(?:/|[-.])|(?:note|memory)[-_]?(?:edit|editor|update|writer|job)", re.IGNORECASE)
+P1_PHOTO_WORD = re.compile(r"photo|image|LlmImage|chat_photos|ChatPhoto|사진", re.IGNORECASE)
+
+
+def rule_p1(root: Path) -> List[Violation]:
+    """사진이 모델 입력에 들어가는 길을 허용 파일 다섯으로 가두고, 노트 편집 작업 입력에는 사진이 없다 (Y-35, Y-30).
+    예외는 그 줄에 `verify-allow: P1 사유`."""
+    found: List[Violation] = []
+    for rel in api_source_files(root):
+        text = read_text(root, rel)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        note_source = bool(P1_NOTE_SOURCE.search(rel))
+        for i, line in enumerate(lines):
+            code = strip_line_comment(line)
+            if allowed(lines, i, "P1"):
+                continue
+            if rel not in P1_IMAGE_ALLOWED and P1_IMAGE_USE.search(code):
+                found.append(("P1", rel, i + 1, "모델 입력의 그림은 허용된 파일에서만 다룬다 (용이끼리, 통화, 웹 샌드박스, 노트 편집에는 사진을 넘기지 않는다, Y-35)"))
+            elif note_source and P1_PHOTO_WORD.search(code):
+                found.append(("P1", rel, i + 1, "노트 편집 작업의 입력에 사진이 있다 (사진과 사진에서 읽은 글은 노트에 남기지 않는다, Y-35, Y-30)"))
+    return found
+
+
+RULES.update({"P1": rule_p1})
+
+
 # ---------------------------------------------------------------- 게이트 (L0, T0)
 def package_scripts(root: Path) -> Dict[str, str]:
     pkg = root / "package.json"

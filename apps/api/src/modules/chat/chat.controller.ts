@@ -1,10 +1,15 @@
-import { Controller, Inject, Logger, Req, Res } from "@nestjs/common";
-import { API_ROUTES } from "@yongi/shared";
-import type { ChatHistoryItem } from "@yongi/shared";
+import type { CallHandler, ExecutionContext, NestInterceptor } from "@nestjs/common";
+import { Controller, HttpException, Inject, Injectable, Logger, Req, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { API_ROUTES, AppError, CHAT_PHOTO_UPLOAD_MAX_BYTES } from "@yongi/shared";
+import type { ChatHistoryItem, ChatPhotoUpload } from "@yongi/shared";
+import { catchError, throwError } from "rxjs";
+import type { Observable } from "rxjs";
 import type { Request, Response } from "express";
-import { Api, RouteBody, RouteQuery } from "../../common/api.decorator";
+import { Api, RouteBody, RouteParams, RouteQuery } from "../../common/api.decorator";
 import { CurrentUser } from "../../common/guards/auth-user";
 import type { AuthUser } from "../../common/guards/auth-user";
+import { ChatPhotosService } from "./chat-photos.service";
 import { ChatStreamHub } from "./chat-stream.hub";
 import type { StreamItem } from "./chat-stream.hub";
 import { ChatService } from "./chat.service";
@@ -12,16 +17,38 @@ import type { ReplyFrame } from "./chat.service";
 
 export const HEARTBEAT_MS = 15_000;
 
+/** 올리는 중 크기 제한(multer)에 걸린 413을 CHAT_PHOTO_TOO_LARGE로 바꾼다 (파일 하나, 5MB). */
+@Injectable()
+export class ChatPhotoSizeInterceptor implements NestInterceptor {
+  intercept(_context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    return next.handle().pipe(catchError((e: unknown) => throwError(() => (e instanceof HttpException && e.getStatus() === 413 ? new AppError("CHAT_PHOTO_TOO_LARGE", "5MB를 넘는다") : e))));
+  }
+}
+
 @Controller()
 export class ChatController {
   constructor(
     @Inject(ChatService) private readonly chat: ChatService,
     @Inject(ChatStreamHub) private readonly hub: ChatStreamHub,
+    @Inject(ChatPhotosService) private readonly photos: ChatPhotosService,
   ) {}
 
   @Api(API_ROUTES.chatHistory)
   history(@CurrentUser() user: AuthUser, @RouteQuery(API_ROUTES.chatHistory) query: { cursor?: string; since?: string }): Promise<{ messages: ChatHistoryItem[]; nextCursor?: string }> {
     return this.chat.history(user.userId, query);
+  }
+
+  /** multipart `file`. 크기 제한은 여기서(5MB), JPEG 검사와 다시 인코딩, 메타데이터 지우기, 속도 제한은 서비스에서. */
+  @Api(API_ROUTES.chatPhotos)
+  @UseInterceptors(ChatPhotoSizeInterceptor, FileInterceptor("file", { limits: { fileSize: CHAT_PHOTO_UPLOAD_MAX_BYTES, files: 1 } }))
+  async uploadPhoto(@CurrentUser() user: AuthUser, @UploadedFile() file: { buffer: Buffer } | undefined): Promise<ChatPhotoUpload> {
+    if (file === undefined) throw new AppError("CHAT_PHOTO_INVALID", "파일이 없다");
+    return await this.photos.upload(user.userId, file.buffer);
+  }
+
+  @Api(API_ROUTES.chatPhotoGet)
+  photoUrl(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.chatPhotoGet) params: { id: string }): Promise<{ url: string }> {
+    return this.photos.urlOf(user.userId, params.id);
   }
 
   /**
@@ -30,7 +57,7 @@ export class ChatController {
    * 받는 쪽이 먼저 끊어도 답은 끝까지 만들어 저장한다.
    */
   @Api(API_ROUTES.chatMessages)
-  async send(@CurrentUser() user: AuthUser, @RouteBody(API_ROUTES.chatMessages) body: { text: string; clientMessageId: string; contextErrandId?: string }, @Res() res: Response): Promise<void> {
+  async send(@CurrentUser() user: AuthUser, @RouteBody(API_ROUTES.chatMessages) body: { text: string; clientMessageId: string; contextErrandId?: string; photoIds?: string[] }, @Res() res: Response): Promise<void> {
     const frames = this.chat.reply(user.userId, body);
     const first = await frames.next(); // 여기서 던지면 SSE를 열기 전이라 필터가 JSON 오류로 답한다
     res.status(200).set({
