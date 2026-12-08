@@ -2,6 +2,7 @@ import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { DevSettings, StyleSheet, View } from "react-native";
 import { VerifyGallery } from "./VerifyGallery";
+import { seedPhotoScene } from "./chat";
 import { applied, readScenarioText } from "./index";
 
 /**
@@ -22,6 +23,7 @@ export function DevWatcher() {
         return;
       }
       applied.text = text;
+      seedPhotoScene(text.split("|")[0] ?? "");
       const all = (text.split("|")[1] ?? "/").split(",");
       // `@verify:form` 같은 칸은 라우트가 아니라 화면 위에 덮어 그리는 보기 (눌러야 닿는 상태를 찍으려고)
       setOverlay(all.find((path) => path.startsWith("@"))?.slice(1));

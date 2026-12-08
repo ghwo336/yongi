@@ -1,20 +1,27 @@
-import { Bubble, MessageList, PromptChip, PulseDots, SectionLabel } from "@yongi/ui";
+// design: PhotoSent.dc.html 2026-12-08c
+// design: PhotoAsk.dc.html 2026-12-08c
+// design: PhotoInjection.dc.html 2026-12-08c
+import { API_ROUTES } from "@yongi/shared";
+import { Bubble, MessageList, PhotoBubble, PromptChip, PulseDots, SectionLabel } from "@yongi/ui";
+import { useRouter } from "expo-router";
 import type { StoredChatEvent } from "@yongi/shared";
 import { useRef } from "react";
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
+import { photos as photosCopy } from "../../../copy/Photos";
 import type { FlatList } from "react-native";
 import { callInterject } from "../../../copy/CallInterject";
 import { home } from "../../../copy/Home";
 import { fill } from "../../../lib/fill";
 import { useKeyboardOpen } from "../../../lib/keyboard";
+import { useServices } from "../../../lib/services";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
 import { useTabRepress } from "../../layout/tab-press";
 import { DOCK_HEIGHT, LIST_PART_BOTTOM_PAD, OPEN_LIST_GAP } from "../keyboard-layout";
-import { useChatItems, useLoadOlderChat } from "../hooks/use-chat-state";
+import { useChatDispatch, useChatItems, useLoadOlderChat } from "../hooks/use-chat-state";
 import { useSendMessage } from "../hooks/use-send-message";
-import type { ChatState } from "../store/chat-state";
+import type { ChatItem, ChatState } from "../store/chat-state";
 import { useScrollStore } from "../store/scroll-store";
 import { AskCardContainer } from "./AskCardContainer";
 import { ConnectCardContainer } from "./ConnectCardContainer";
@@ -26,7 +33,8 @@ import { LiveCardContainer, PausedLiveCardContainer, pausedErrandOf } from "./Li
 import { RatingContainer, ResultBubbleContainer } from "./ResultBubbleContainer";
 import { WriteCardContainer } from "./WriteCardContainer";
 
-type Row = { key: string; node: ReactNode };
+/** `message`: 같은 말의 사진과 글은 사이를 4로 좁힌다 (PhotoSent, 다른 항목은 16) */
+type Row = { key: string; node: ReactNode; message?: string };
 
 /**
  * 대화 목록 (home.md). 기록과 스트림을 합친 항목을 아래가 가장 새로 그린다. 항목이 비었으면 인사와 예시 세 줄 (Home 보드).
@@ -64,6 +72,7 @@ export function ChatThreadContainer() {
       items={rows}
       keyOf={(row) => row.key}
       renderItem={(row) => row.node}
+      sameMessage={(a, b) => a.message !== undefined && a.message === b.message}
       listRef={listRef}
       onEndReached={older.loadOlder}
       onAtBottomChange={setAtBottom}
@@ -113,7 +122,11 @@ function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand, 
   const rows: Row[] = [];
   let pausedPlaced = false;
   for (const [index, item] of state.items.entries()) {
-    if (item.kind === "user") rows.push({ key: item.key, node: <MyBubble text={item.text} {...(item.interjected === true ? { footnote: fill(callInterject.interjectedTemplate, { name: yongiName }) } : {})} /> });
+    if (item.kind === "user") {
+      // 사진은 글 위 말풍선, 글은 그 아래 (사진만 보냈으면 글 말풍선은 없다)
+      if (item.photos !== undefined) rows.push({ key: item.key, message: item.key, node: <MyPhotosContainer item={item} /> });
+      if (item.photos === undefined || item.text !== "") rows.push({ key: item.photos === undefined ? item.key : item.key + ":text", message: item.key, node: <MyBubble text={item.text} {...(item.interjected === true ? { footnote: fill(callInterject.interjectedTemplate, { name: yongiName }) } : {})} /> });
+    }
     else if (paused !== undefined && item.event.type === "live_card" && item.event.live.errandId === paused.errandId) {
       pausedPlaced = true; // 같은 심부름은 진행 카드 하나만 보인다 (두 장이 되지 않게 붙이지 않는다)
       // 버튼, 넘기기 띠, 중고 거래, 끼어들기가 있는 진행 카드는 그대로 둔다 (끊기면 그 버튼이 비활성으로 보이고, 이어질 때 이어 쓴다)
@@ -186,4 +199,37 @@ function useFreshSayKey(state: ChatState | undefined): string | undefined {
 /** 내 말풍선 ("전했어요" 줄은 전해진 순간 한 번 읽어 준다: `useSendInterject`). */
 function MyBubble({ text, footnote }: { text: string; footnote?: string }) {
   return <Bubble from="me" text={text} speakerLabel={home.speakerMe} {...(footnote !== undefined ? { footnote } : {})} />;
+}
+
+type MyItem = Extract<ChatItem, { kind: "user" }>;
+
+/**
+ * 내 사진 말풍선 (PhotoBubble): 누르면 그 칸부터 크게 보기. 주소를 못 불러오면 "다시 불러오기"를 눌렀을 때만
+ * `GET /chat/photos/:id`로 새 서명 주소를 받는다 (자동으로 다시 하지 않는다). 방금 보낸 사진은 기기 안 사본이라 끊기지 않는다.
+ */
+function MyPhotosContainer({ item }: { item: MyItem }) {
+  const router = useRouter();
+  const { api } = useServices();
+  const dispatch = useChatDispatch();
+  const photos = item.photos ?? [];
+  const refresh = (): void => {
+    for (const photo of photos) {
+      if (photo.url === null) continue;
+      void api
+        .call(API_ROUTES.chatPhotoGet, { params: { id: photo.id } })
+        .then(({ url }) => dispatch({ type: "photoUrl", photoId: photo.id, url }))
+        .catch(() => undefined);
+    }
+  };
+  return (
+    <PhotoBubble
+      photos={photos.map((photo) => ({ id: photo.id, uri: photo.url, w: photo.w, h: photo.h }))}
+      label={fill(photosCopy.bubbleLabelTemplate, { n: String(photos.length) })}
+      expiredLabel={photosCopy.expiredLabel}
+      failLabel={photosCopy.failLabel}
+      retryLabel={photosCopy.retryLoadLabel}
+      onOpen={(index) => router.push({ pathname: "/chat/photo/[messageId]", params: { messageId: item.clientMessageId ?? item.key, index: String(index) } })}
+      onRetry={refresh}
+    />
+  );
 }

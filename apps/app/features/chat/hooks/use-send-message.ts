@@ -4,7 +4,10 @@ import { newClientMessageId } from "../../../lib/ids";
 import { useServices } from "../../../lib/services";
 import { SseHttpError } from "../../../lib/sse";
 import type { SseFrame } from "../../../lib/sse";
+import type { ChatItemPhoto } from "../store/chat-state";
 import { useDraftStore } from "../store/draft-store";
+import { usePhotoTrayStore } from "../store/photo-tray-store";
+import type { TrayItem } from "../store/photo-tray-store";
 import { createTokenBatcher } from "../token-batcher";
 import { useChatDispatch } from "./use-chat-state";
 
@@ -12,7 +15,10 @@ import { useChatDispatch } from "./use-chat-state";
  * 네트워크 오류로 응답을 못 받은 보내기. 같은 글을 다시 보내면 같은 clientMessageId를 쓴다 (서버가 첫 결과를 돌려주고
  * 새 말이 아니다, CLAUDE.md 9의 예외: 응답을 네트워크 오류로 못 받았을 때 같은 키로 다시 묻기). 사람이 다시 눌러야 한다.
  */
-let lastNetworkFailure: { text: string; clientMessageId: string } | undefined;
+let lastNetworkFailure: { text: string; photoKey: string; clientMessageId: string } | undefined;
+
+/** 말에 붙여 보내는 사진 (DR-86): 서버에 이미 올린 사진 id, 내 말풍선에 바로 그릴 것, 실패하면 미리 보기에 되돌릴 칸 */
+export type SendPhotos = { ids: string[]; view: ChatItemPhoto[]; restore: TrayItem[] };
 
 /** 로그아웃, 세션 거절 때 (다음 사람의 같은 글이 이전 id를 물려받지 않게). */
 export function resetSendMessageState(): void {
@@ -39,10 +45,11 @@ export function useSendMessage() {
   }, []);
 
   return useCallback(
-    async (text: string): Promise<boolean> => {
-      const clientMessageId = lastNetworkFailure?.text === text ? lastNetworkFailure.clientMessageId : newClientMessageId();
+    async (text: string, photos?: SendPhotos): Promise<boolean> => {
+      const photoKey = photos?.ids.join(",") ?? "";
+      const clientMessageId = lastNetworkFailure?.text === text && lastNetworkFailure.photoKey === photoKey ? lastNetworkFailure.clientMessageId : newClientMessageId();
       lastNetworkFailure = undefined;
-      dispatch({ type: "userSent", clientMessageId, text });
+      dispatch({ type: "userSent", clientMessageId, text, atMs: Date.now(), ...(photos !== undefined ? { photos: photos.view } : {}) });
       const batcher = createTokenBatcher((chunk) => dispatch({ type: "draftToken", text: chunk }));
       const onFrame = (frame: SseFrame): void => {
         let json: unknown;
@@ -75,7 +82,7 @@ export function useSendMessage() {
         // 보내기가 서버에 닿을 때까지는 지우지 않는다 (실패하면 다시 보낼 때도 붙는다)
         contextErrandId = useDraftStore.getState().contextErrandId;
         const request = api.streamRequest(API_ROUTES.chatMessages, {
-          body: { text, clientMessageId, ...(contextErrandId !== undefined ? { contextErrandId } : {}) },
+          body: { text, clientMessageId, ...(photos !== undefined ? { photoIds: photos.ids } : {}), ...(contextErrandId !== undefined ? { contextErrandId } : {}) },
           idempotencyKey: clientMessageId,
         });
         await sse({ ...request, signal: controller.signal }, onFrame);
@@ -95,9 +102,11 @@ export function useSendMessage() {
           return false;
         }
         const serverAnswered = error instanceof SseHttpError || error instanceof AppError;
-        if (!serverAnswered) lastNetworkFailure = { text, clientMessageId };
+        if (!serverAnswered) lastNetworkFailure = { text, photoKey, clientMessageId };
         const { draft, setDraft } = useDraftStore.getState();
         if (draft === "") setDraft(text);
+        // 사진도 글처럼 미리 보기에 되돌린다 (이미 서버에 올라가 있어 다시 올리지 않는다)
+        if (photos !== undefined && usePhotoTrayStore.getState().items.length === 0) usePhotoTrayStore.getState().restore(photos.restore);
         return false;
       } finally {
         controllers.current.delete(controller);
