@@ -60,3 +60,5 @@ export const googleCalendar = createGoogleCalendar();
 /** 실제 구글 호출을 쓰는 인스턴스 (서버가 등록한다). 토큰은 `ctx.connection`으로만 받는다. */
 export const googleCalendarLive = createGoogleCalendar({ fetchItems: createGoogleCalendarFetcher() });
 export { createGoogleCalendarFetcher } from "./google-api";
+export { CALENDAR_WRITE_SCOPE, CALENDAR_WRITE_TIMEOUT_MS, createGoogleCalendarWriter, eventIdForWrite, googleCalendarWriter } from "./google-write";
+export type { CalendarEventDraft, InsertOutcome, WriteFetchLike } from "./google-write";

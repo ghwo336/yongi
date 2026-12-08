@@ -10,16 +10,17 @@ import { getContextTool } from "./get-context.tool";
 import { getLimitsTool } from "./get-limits.tool";
 import { getOfferTool } from "./get-offer.tool";
 import { listErrandsTool } from "./list-errands.tool";
+import { proposeWriteTool } from "./propose-write.tool";
 import { readCalendarTool } from "./read-calendar.tool";
 import { searchServicesTool } from "./search-services.tool";
 import type { AgentTool, ToolDeps } from "./tool";
 
 /**
- * 지금 등록하는 도구 열네 개 (agent-runtime.md "도구 허용 목록" 열여섯 개 중).
+ * 지금 등록하는 도구 열다섯 개 (agent-runtime.md "도구 허용 목록" 열일곱 개 중, propose_write는 Y-33).
  * 등록하지 않은 둘:
  * - propose_limit_change, propose_cancel: 카드(한도 바꾸기, 취소 시트)를 cards가 아직 만들지 않는다 (시안과 함께 나중).
  *   카드가 생기기 전에는 도구도 없다 (카드 문구를 도구나 LLM이 쓰지 않는다).
  */
 export function buildAgentTools(deps: ToolDeps): AgentTool[] {
-  return [getContextTool(deps), getLimitsTool(deps), listErrandsTool(deps), searchServicesTool(deps), getOfferTool(deps), readCalendarTool(deps), askUserTool(), draftErrandTool(deps), draftCallTool(deps), draftSubscriptionTool(deps), cancelSubscriptionCardTool(deps), draftListingTool(deps), draftWantTool(deps), peerAnswerTool(deps)];
+  return [getContextTool(deps), getLimitsTool(deps), listErrandsTool(deps), searchServicesTool(deps), getOfferTool(deps), readCalendarTool(deps), askUserTool(), draftErrandTool(deps), draftCallTool(deps), draftSubscriptionTool(deps), cancelSubscriptionCardTool(deps), draftListingTool(deps), draftWantTool(deps), peerAnswerTool(deps), proposeWriteTool(deps)];
 }

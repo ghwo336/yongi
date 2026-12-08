@@ -63,6 +63,14 @@ export class ConnectionsService {
     return (await this.repo.listOfUser(userId)).map(toView);
   }
 
+  /** 구글 연결의 지금 상태와 받은 수준 (일정 만들기 카드를 띄울지 정한다). 토큰은 풀지 않는다. */
+  async access(userId: string): Promise<"not_connected" | "expired" | "read" | "read_write"> {
+    const row = (await this.repo.listOfUser(userId)).find((r) => r.provider === PROVIDER);
+    if (row === undefined) return "not_connected";
+    if (row.status !== "connected") return "expired";
+    return levelOfScopes(row.scopes);
+  }
+
   /** `GET /services`: 보드의 행 순서대로. 연결이 필요한 서비스는 사용자의 연결 상태를, 나머지는 항상 연결됨. */
   async services(userId: string): Promise<ServiceView[]> {
     const rows = await this.repo.listOfUser(userId);

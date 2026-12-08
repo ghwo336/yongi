@@ -21,6 +21,8 @@ export const AGENT_TOOL_NAMES = [
   "draft_listing",
   "draft_want",
   "peer_answer",
+  // Y-33 (2026-12-08): 쓰기 확인 카드만 띄운다. 쓰기 직접 실행은 허용 목록에 없다
+  "propose_write",
 ] as const;
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number];
 

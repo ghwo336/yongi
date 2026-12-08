@@ -171,7 +171,7 @@ export class ChatService {
         for (const row of earlier) yield { event: ChatEventSchema.parse(row.contentJson), eventId: row.id };
         const lastCard = ChatEventSchema.parse(earlier[earlier.length - 1]?.contentJson);
         const messageId = uuidv7();
-        const say = await this.publishWithId(userId, messageId, { type: "say", messageId, text: lastCard.type === "confirm_card" ? lastCard.card.say : "카드를 보냈어용" }, replyKey);
+        const say = await this.publishWithId(userId, messageId, { type: "say", messageId, text: lastCard.type === "confirm_card" || lastCard.type === "write_card" || lastCard.type === "connect_card" ? lastCard.card.say : "카드를 보냈어용" }, replyKey);
         yield { event: say.event, eventId: say.eventId };
         yield { event: { type: "done", messageId: say.eventId } };
         return;
@@ -184,6 +184,12 @@ export class ChatService {
       for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: body.text }, history)) {
         if (turnEvent.type === "ask") {
           ask = turnEvent.options; // 질문 말풍선(say)을 저장한 뒤에 그 아래 줄로 저장한다
+          continue;
+        }
+        if (turnEvent.type === "write_card" || turnEvent.type === "connect_card") {
+          // 쓰기 확인 카드와 연결 카드: 확인 카드와 같은 길로 저장하고 보낸다 (기록과 이어받기)
+          const saved = await this.publishWithId(userId, uuidv7(), turnEvent.type === "write_card" ? { type: "write_card", card: turnEvent.card } : { type: "connect_card", card: turnEvent.card }, CARD_KEY_PREFIX + body.clientMessageId + ":" + cardCount++);
+          yield { event: saved.event, eventId: saved.eventId };
           continue;
         }
         if (turnEvent.type === "card") {

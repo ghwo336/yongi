@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { AppError, formatWon } from "@yongi/shared";
-import type { AskOption, ConfirmCard } from "@yongi/shared";
+import type { AskOption, ConfirmCard, ConnectCard, WriteCard } from "@yongi/shared";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import { EventEmitter2 } from "@nestjs/event-emitter";
@@ -29,10 +29,10 @@ import { AgentToolRegistry } from "./tools/registry";
 /** 에이전트 차례를 여는 이유 (agent-runtime.md "확장 지점"). 지금은 사용자 말 하나. 사건 trigger는 뒤 단계가 더한다. */
 export type AgentTrigger = { kind: "user_message"; text: string } | { kind: "peer_turn"; side: "seller" | "buyer"; threadId: string; dealId: string };
 /** 차례가 내보내는 것: 글 조각, 서버가 만든 확인 카드 (chat이 confirm_card 사건으로 저장하고 보낸다). */
-export type AgentTurnEvent = { type: "token"; text: string } | { type: "card"; card: ConfirmCard } | { type: "ask"; options: AskOption[] };
+export type AgentTurnEvent = { type: "token"; text: string } | { type: "card"; card: ConfirmCard } | { type: "write_card"; card: WriteCard } | { type: "connect_card"; card: ConnectCard } | { type: "ask"; options: AskOption[] };
 
 type Counters = { toolCalls: number; cardTools: number };
-type ToolRun = { content: string; card?: ConfirmCard; ask?: { question: string; options: AskOption[] } };
+type ToolRun = { content: string; card?: ConfirmCard; writeCard?: WriteCard; connectCard?: ConnectCard; ask?: { question: string; options: AskOption[] } };
 
 const json = (value: unknown): string => JSON.stringify(value, (_k, v: unknown) => (typeof v === "bigint" ? v.toString(10) : v));
 
@@ -115,6 +115,8 @@ export class AgentService {
     /** ask_user의 선택지 (한 차례에 하나, 마지막 것). 말이 끝난 뒤 맨 끝에 내보낸다: 줄이 질문 말풍선 아래에 붙게 (DR-38) */
     let asked: { question: string; options: AskOption[] } | undefined;
     let spoke = false;
+    /** 쓰기 카드나 연결 카드의 용이 말 (모델이 말을 안 했을 때 서버 글을 쓴다) */
+    let writeSay: string | undefined;
     const usage = { prompt: 0, completion: 0, rounds: 0 };
     const maxCalls = this.config.agent.maxToolCalls;
     try {
@@ -162,6 +164,14 @@ export class AgentService {
             cards.push(run.card);
             yield { type: "card", card: run.card };
           }
+          if (run.writeCard !== undefined) {
+            writeSay ??= run.writeCard.say;
+            yield { type: "write_card", card: run.writeCard };
+          }
+          if (run.connectCard !== undefined) {
+            writeSay ??= run.connectCard.say;
+            yield { type: "connect_card", card: run.connectCard };
+          }
           if (run.ask !== undefined) asked = run.ask;
         }
       }
@@ -175,6 +185,7 @@ export class AgentService {
     // 카드는 떴는데 모델이 말을 안 했으면 카드의 용이 말(서버가 쓴 글)을 쓴다. 새 문구를 만들지 않는다
     const first = cards[0];
     if (!spoke && first !== undefined) yield { type: "token", text: first.say };
+    else if (!spoke && writeSay !== undefined) yield { type: "token", text: writeSay };
     else if (!spoke && asked !== undefined) yield { type: "token", text: asked.question };
     if (asked !== undefined) yield { type: "ask", options: asked.options };
   }
@@ -190,6 +201,8 @@ export class AgentService {
       for await (const e of this.runTurn(userId, trigger, history)) {
         if (e.type === "token") text += e.text;
         else if (e.type === "ask") ask = e.options;
+        else if (e.type === "write_card") await this.events.emitAsync(EVENTS.chatPublish, { userId, event: { type: "write_card", card: e.card } } satisfies ChatPublishEvent);
+        else if (e.type === "connect_card") await this.events.emitAsync(EVENTS.chatPublish, { userId, event: { type: "connect_card", card: e.card } } satisfies ChatPublishEvent);
         else await this.events.emitAsync(EVENTS.chatPublish, { userId, event: { type: "confirm_card", card: e.card } } satisfies ChatPublishEvent);
       }
     } catch (e) {
@@ -230,7 +243,7 @@ export class AgentService {
         }
         counters.cardTools += 1;
       }
-      return { content: json(out.result), ...(out.card === undefined ? {} : { card: out.card }), ...(out.ask === undefined ? {} : { ask: out.ask }) };
+      return { content: json(out.result), ...(out.card === undefined ? {} : { card: out.card }), ...(out.writeCard === undefined ? {} : { writeCard: out.writeCard }), ...(out.connectCard === undefined ? {} : { connectCard: out.connectCard }), ...(out.ask === undefined ? {} : { ask: out.ask }) };
     } catch (error) {
       if (error instanceof AppError) return { content: json({ error: error.code, message: error.message }) };
       this.logger.error("도구 오류 name=" + tool.name + " " + (error instanceof Error ? error.name : "unknown"));

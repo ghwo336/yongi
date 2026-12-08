@@ -31,7 +31,11 @@ describe("ConsentService 쓰기 확인 (action write, 실제 Postgres)", () => {
     await t.drop();
   });
 
-  const issueWrite = (writeId: string, payloadHash = "p1") => svc.issue({ userId: userA, writeId, action: "write", payloadHash });
+  /** 쓰기 행이 있어야 토큰이 붙는다 (외래 키). 없으면 만든다. */
+  const issueWrite = async (writeId: string, payloadHash = "p1") => {
+    await t.pool.query("insert into writes (id, user_id, service_id, action, payload, payload_hash, state) values ($1, $2, 'google-calendar', 'create_event', '{}', 'h', 'proposed') on conflict do nothing", [writeId, userA]);
+    return svc.issue({ userId: userA, writeId, action: "write", payloadHash });
+  };
 
   it("만료는 10분이고 원문은 저장하지 않는다", async () => {
     const writeId = randomUUID();
@@ -116,11 +120,13 @@ describe("ConsentService 쓰기 확인 (action write, 실제 Postgres)", () => {
   });
 
   it("DB도 막는다: 대상이 둘이거나 없거나 행동과 대상 종류가 어긋난 행은 못 넣는다", async () => {
+    const writeRow = randomUUID();
+    await t.pool.query("insert into writes (id, user_id, service_id, action, payload, payload_hash, state) values ($1, $2, 'google-calendar', 'create_event', '{}', 'h', 'proposed')", [writeRow, userA]);
     const base = "insert into consents (id, user_id, errand_id, write_id, action, token_hash, payload_hash, expires_at) values ($1,$2,$3,$4,$5,$6,'h', now())";
     const bad: Array<[string | null, string | null, string]> = [
-      [errand, randomUUID(), "pay"],
+      [errand, writeRow, "pay"],
       [null, null, "pay"],
-      [null, randomUUID(), "pay"],
+      [null, writeRow, "pay"],
       [errand, null, "write"],
     ];
     for (const [i, [e, w, a]] of bad.entries()) {
