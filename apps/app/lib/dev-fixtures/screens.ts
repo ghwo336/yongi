@@ -149,7 +149,7 @@ export function screenReply(method: string, pathname: string, query: URLSearchPa
   const permOne = /^\/perms\/([^/]+)$/.exec(p);
   if (method === "GET" && permOne) return permsView(undefined).services.find((s) => s.serviceId === permOne[1]) ?? permsView(undefined).services[0];
   if (method === "GET" && p === "/services") return { services: services(area === "services" ? variant : undefined) };
-  if (method === "GET" && p === "/connections") return { connections: variant === "off" ? [] : [{ id: "c1", serviceId: "google-calendar", status: variant === "expired" ? "expired" : "connected" }] };
+  if (method === "GET" && p === "/connections") return { connections: variant === "off" ? [] : [{ id: "c1", serviceId: "google-calendar", status: variant === "expired" ? "expired" : "connected", level: "read" }] };
   if (method === "GET" && p === "/errands/stats") return { doneCount: 14 };
   if (method === "GET" && p === "/errands") {
     if (area === "errands" && variant === "empty") return { errands: [] };

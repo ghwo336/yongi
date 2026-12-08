@@ -233,5 +233,7 @@ export const ConnectionViewSchema = z.object({
   id: z.string().min(1),
   serviceId: z.literal("google-calendar"),
   status: z.enum(["connected", "expired"]),
+  /** 받은 범위의 수준 (Y-31): read = 일정 읽기만, read_write = 일정 만들기도 (calendar.events). 서버가 받은 범위로 정한다. */
+  level: z.enum(["read", "read_write"]),
 });
 export type ConnectionView = z.infer<typeof ConnectionViewSchema>;

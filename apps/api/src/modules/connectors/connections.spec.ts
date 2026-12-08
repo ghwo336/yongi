@@ -89,7 +89,7 @@ describe("연결 (실제 Postgres, 구글은 가짜 포트)", () => {
 
   it("교환하면 토큰은 암호화해 저장하고 응답에는 id, 서비스, 상태만 있다", async () => {
     const { connection } = await make(true).exchangeGoogle(userId, body);
-    expect(ConnectionViewSchema.parse(connection)).toEqual({ id: connection.id, serviceId: "google-calendar", status: "connected" });
+    expect(ConnectionViewSchema.parse(connection)).toEqual({ id: connection.id, serviceId: "google-calendar", status: "connected", level: "read" });
     expect(oauth.exchanges[0]).toMatchObject({ code: "c", codeVerifier: "v", redirectUri: "yongi://cb", clientId: "cid", clientSecret: "csecret" });
     const [row] = await t.db.select().from(connections);
     expect(row?.tokenEnc).not.toContain("acc-1");

@@ -57,7 +57,7 @@ describe("연결된 서비스 (Services)", () => {
     const disconnected = { services: [row("google-calendar", "구글 캘린더", "일정과 메일", { connectable: true, connected: false }), row("gmail", "Gmail", "일정과 메일", { connectable: true, connected: false })] };
     const { app } = await renderIt(<ServiceListContainer />, {
       "GET /api/services": { body: disconnected },
-      "POST /api/connections/google/exchange": { body: { connection: { id: "c1", serviceId: "google-calendar", status: "connected" } } },
+      "POST /api/connections/google/exchange": { body: { connection: { id: "c1", serviceId: "google-calendar", status: "connected", level: "read" } } },
     });
     await waitFor(() => expect(screen.getByRole("button", { name: "구글 캘린더, 연결" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "Gmail, 연결" }));

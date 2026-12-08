@@ -43,6 +43,7 @@ export const AppErrorCode = z.enum([
   "CALL_HOLD_TIMEOUT",
   "CALL_DECLINED_AI",
   "CONNECTION_EXPIRED",
+  "TOO_MANY_RECIPIENTS",
   "INTERNAL",
 ]);
 export type AppErrorCode = z.infer<typeof AppErrorCode>;
