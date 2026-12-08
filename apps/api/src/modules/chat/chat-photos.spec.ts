@@ -99,7 +99,7 @@ describe("대화 사진 (실제 Postgres, 가짜 사진 저장소, 가짜 모델
     });
 
     it("위치 정보(GPS EXIF)와 XMP, IPTC, 주석이 든 사진: 저장본에는 흔적이 없고, 원본은 어디에도 없고, 키는 chat/{userId}/ 아래다", async () => {
-      const original = withMetadata(await realJpeg(3000, 2000), { gps: true });
+      const original = withMetadata(await realJpeg(2400, 1600), { gps: true });
       expect(hasMetadataTraces(original)).toBe(true);
       const before = store.objects.size;
       const res = await upload(app, "tok", original);
@@ -204,7 +204,7 @@ describe("대화 사진 (실제 Postgres, 가짜 사진 저장소, 가짜 모델
 
     it("글도 사진도 없으면 VALIDATION, 사진 5장이나 같은 사진 둘도 VALIDATION", async () => {
       const ids = [await up(), await up()];
-      for (const body of [{ text: "", clientMessageId: cid() }, { text: "x", clientMessageId: cid(), photoIds: ["a", "b", "c", "d", "e"] }, { text: "x", clientMessageId: cid(), photoIds: [ids[0], ids[0]] }]) {
+      for (const body of [{ text: "", clientMessageId: cid() }, { text: "x", clientMessageId: cid(), photoIds: ["abc"] }, { text: "x", clientMessageId: cid(), photoIds: ["a", "b", "c", "d", "e"] }, { text: "x", clientMessageId: cid(), photoIds: [ids[0], ids[0]] }]) {
         const res = await send(app, "tok", body);
         expect([res.status, errorCode(res.json)]).toEqual([400, "VALIDATION"]);
       }
@@ -258,6 +258,8 @@ describe("대화 사진 (실제 Postgres, 가짜 사진 저장소, 가짜 모델
       expect((await app.call("GET", "/chat/photos/" + a, { token: "tok2" })).status).toBe(404);
       expect((await app.call("GET", "/chat/photos/0190a2b2-0000-7000-8000-000000000000", { token: "tok" })).status).toBe(404);
       expect((await app.call("GET", "/chat/photos/not-an-id", { token: "tok" })).status).toBe(404);
+      expect((await app.call("GET", "/chat/photos/abc", { token: "tok" })).status).toBe(404);
+      expect((await app.call("GET", "/chat/photos/" + "-".repeat(36), { token: "tok" })).status).toBe(404);
       expect((await app.call("GET", "/chat/photos/" + a)).status).toBe(401);
     });
   });
@@ -357,6 +359,21 @@ describe("대화 사진 (실제 Postgres, 가짜 사진 저장소, 가짜 모델
       await fj.run("chat.photoCleanup", {});
       expect(local.objects.size).toBe(0);
       expect((await t.pool.query("select 1 from chat_photos where id = $1", [id])).rowCount).toBe(0);
+    });
+
+    it("행을 못 넣고 던지면 저장소에 올린 사본을 지운다 (지우기도 실패하면 원래 오류 그대로)", async () => {
+      const local = new MemoryChatStore();
+      const repo = new ChatPhotosRepository(t.db);
+      repo.insertWithinLimit = async () => {
+        throw new Error("DB 오류");
+      };
+      const service = new ChatPhotosService(repo, local, { nowMs: () => Date.now() }, fakeJobs().jobs);
+      await expect(service.upload(me, await realJpeg(60, 60))).rejects.toThrow("DB 오류");
+      expect(local.objects.size).toBe(0);
+      local.delete = async () => {
+        throw new Error("저장소 오류");
+      };
+      await expect(service.upload(me, await realJpeg(60, 60))).rejects.toThrow("DB 오류");
     });
 
     it("저장소 삭제가 실패한 사진은 행이 남아 다음 작업이 다시 지운다", async () => {

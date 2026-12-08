@@ -12,6 +12,8 @@ import {
 import { API_ROUTES } from "./routes";
 import { ChatMessageBodySchema } from "./routes-errands";
 
+const ID = "0190a2b2-0000-7000-8000-000000000001";
+
 describe("대화 사진 계약 (Y-35)", () => {
   it("경로: 올리기는 multipart, 주소 다시 받기는 id 칸", () => {
     expect(API_ROUTES.chatPhotos).toMatchObject({ method: "POST", path: "/chat/photos", auth: "session", multipart: true });
@@ -30,15 +32,17 @@ describe("대화 사진 계약 (Y-35)", () => {
   });
 
   it("메시지 본문: 사진이 있으면 글이 비어도 되고, 없으면 글이 있어야 한다", () => {
-    expect(ChatMessageBodySchema.safeParse({ text: "", clientMessageId: "c", photoIds: ["a"] }).success).toBe(true);
+    expect(ChatMessageBodySchema.safeParse({ text: "", clientMessageId: "c", photoIds: [ID] }).success).toBe(true);
     expect(ChatMessageBodySchema.safeParse({ text: "", clientMessageId: "c" }).success).toBe(false);
     expect(ChatMessageBodySchema.safeParse({ text: "이거 뭐야", clientMessageId: "c" }).success).toBe(true);
     expect(ChatMessageBodySchema.safeParse({ text: "", clientMessageId: "c", photoIds: [] }).success).toBe(false);
-    const five = ["a", "b", "c", "d", "e"];
+    expect(ChatMessageBodySchema.safeParse({ text: "x", clientMessageId: "c", photoIds: ["abc"] }).success).toBe(false);
+    expect(ChatMessageBodySchema.safeParse({ text: "x", clientMessageId: "c", photoIds: ["------------------------------------"] }).success).toBe(false);
+    const five = [1, 2, 3, 4, 5].map((i) => "0190a2b2-0000-7000-8000-00000000000" + String(i));
     expect(CHAT_PHOTO_MAX_PER_MESSAGE).toBe(4);
     expect(ChatMessageBodySchema.safeParse({ text: "x", clientMessageId: "c", photoIds: five }).success).toBe(false);
     expect(ChatMessageBodySchema.safeParse({ text: "x", clientMessageId: "c", photoIds: five.slice(0, 4) }).success).toBe(true);
-    expect(ChatMessageBodySchema.safeParse({ text: "x", clientMessageId: "c", photoIds: ["a", "a"] }).success).toBe(false);
+    expect(ChatMessageBodySchema.safeParse({ text: "x", clientMessageId: "c", photoIds: [ID, ID] }).success).toBe(false);
   });
 
   it("기록의 사용자 말: photos[]에 url null(지남)이 올 수 있다", () => {

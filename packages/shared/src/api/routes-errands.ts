@@ -25,7 +25,7 @@ export const ChatMessageBodySchema = z
     clientMessageId: z.string().min(1),
     contextErrandId: z.string().min(1).optional(),
     /** 먼저 올린 사진 (`POST /chat/photos`의 photoId). 내 사진이고 아직 어떤 말에도 안 붙은 것만 (1~4장). 같은 clientMessageId로 다시 보내면 첫 결과 그대로 (멱등). */
-    photoIds: z.array(z.string().min(1)).min(1).max(CHAT_PHOTO_MAX_PER_MESSAGE).optional(),
+    photoIds: z.array(z.string().uuid()).min(1).max(CHAT_PHOTO_MAX_PER_MESSAGE).optional(),
   })
   .refine((b) => b.text.length > 0 || b.photoIds !== undefined, { message: "글이나 사진이 있어야 한다", path: ["text"] })
   .refine((b) => b.photoIds === undefined || new Set(b.photoIds).size === b.photoIds.length, { message: "같은 사진이 두 번 있다", path: ["photoIds"] });

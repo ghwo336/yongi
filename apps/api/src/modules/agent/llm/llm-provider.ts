@@ -32,3 +32,8 @@ export type LlmChunk = { type: "text"; text: string } | ({ type: "tool_call" } &
 export interface LlmProvider {
   stream(request: LlmRequest): AsyncIterable<LlmChunk>;
 }
+
+/** 모델에 그림 대신 가는 자리 글 (Y-35): "[사진 2장, 12월 8일]". `date`는 이미 한국 날짜 글이다. */
+export const photoPlaceholder = (count: number, date: string): string => "[사진 " + String(count) + "장, " + date + "]";
+/** 자리 글을 찾는 식. 이것은 사용자가 말한 글이 아니다: 사용자 말(userTexts)을 만들 때 걷어 낸다. */
+export const PHOTO_PLACEHOLDER_RE = /\n?\[사진 \d+장, [^\]\n]{1,20}\]/g;

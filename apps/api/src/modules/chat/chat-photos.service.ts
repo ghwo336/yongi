@@ -14,6 +14,7 @@ import { reencodeChatPhoto } from "./chat-photo-image";
 import { ChatPhotosRepository } from "./chat-photos.repository";
 import type { ChatPhotoRow } from "./chat-photos.repository";
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const CHAT_PHOTO_STORE = "CHAT_PHOTO_STORE";
 export const JOB_CHAT_PHOTO_CLEANUP = "chat.photoCleanup";
 
@@ -68,7 +69,14 @@ export class ChatPhotosService {
     const id = uuidv7(now);
     const objectKey = chatPhotoKey(userId, id);
     await store.put(objectKey, image.bytes, image.contentType);
-    const inserted = await this.repo.insertWithinLimit({ id, userId, objectKey, w: image.w, h: image.h, messageId: null, createdAt: new Date(now), expiresAt: new Date(now + CHAT_PHOTO_UNATTACHED_TTL_MS) }, now, CHAT_PHOTOS_PER_HOUR, CHAT_PHOTOS_PER_DAY);
+    let inserted: boolean;
+    try {
+      inserted = await this.repo.insertWithinLimit({ id, userId, objectKey, w: image.w, h: image.h, messageId: null, createdAt: new Date(now), expiresAt: new Date(now + CHAT_PHOTO_UNATTACHED_TTL_MS) }, now, CHAT_PHOTOS_PER_HOUR, CHAT_PHOTOS_PER_DAY);
+    } catch (error) {
+      // 행을 못 넣었다: 저장소에 올린 사본이 주인 없이 남지 않게 지운다 (지우기도 실패하면 id만 남긴다)
+      await store.delete(objectKey).catch(() => this.logger.warn("올린 사진을 되돌려 지우지 못했다 photoId=" + id));
+      throw error;
+    }
     if (!inserted) {
       await store.delete(objectKey);
       throw new AppError("CHAT_PHOTO_LIMIT", "올릴 수 있는 사진 수를 넘었다");
@@ -79,7 +87,7 @@ export class ChatPhotosService {
   /** `GET /chat/photos/:id`: 새 서명 주소. 내 사진이 아니거나 보관 기간이 지났으면 NOT_FOUND (있는지 알리지 않는다). */
   async urlOf(userId: string, photoId: string): Promise<{ url: string }> {
     const store = this.mustStore();
-    const row = /^[0-9a-f-]{36}$/i.test(photoId) ? await this.repo.find(photoId) : undefined;
+    const row = UUID.test(photoId) ? await this.repo.find(photoId) : undefined;
     const now = this.clock.nowMs();
     if (row === undefined || row.userId !== userId || row.expiresAt.getTime() <= now) throw new AppError("NOT_FOUND", "사진이 없다");
     return { url: store.signedUrl(row.objectKey, CHAT_PHOTO_URL_TTL_SEC, now) };

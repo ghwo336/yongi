@@ -11,8 +11,8 @@ import { cleanPhoto } from "../market/photo-image";
  */
 /** 다시 쓰는 JPEG 품질 (서버 사본). */
 export const CHAT_PHOTO_SERVER_QUALITY = 85;
-/** 풀기 전 머리에서 읽은 가로 x 세로가 이 화소를 넘으면 거절한다 (5MB 안의 아주 큰 그림이 메모리를 먹지 않게). 앱은 긴 변 2048이라 보통 4백만 안팎. */
-export const CHAT_PHOTO_MAX_PIXELS = 16_000_000;
+/** 풀기 전 머리에서 읽은 가로 x 세로가 이 화소를 넘으면 거절한다 (5MB 안의 아주 큰 그림이 메모리를 먹지 않게). 앱은 긴 변 2048로 줄여 올리니 2048x2048(약 4.2백만)이 상한이고, 그 위는 앱을 거치지 않은 요청이다. */
+export const CHAT_PHOTO_MAX_PIXELS = 4_500_000;
 
 export type ChatPhotoImage = { bytes: Buffer; w: number; h: number; contentType: "image/jpeg" };
 
@@ -57,6 +57,14 @@ function applyOrientation(bitmap: { width: number; height: number; data: Buffer 
   const ow = swap ? h : w;
   const oh = swap ? w : h;
   const out = Buffer.alloc(ow * oh * 4);
+  // 화소 하나(4바이트)를 한 번에 옮긴다 (Buffer.alloc은 4바이트 정렬이라 Uint32Array로 볼 수 있다)
+  let aligned = data;
+  if (data.byteOffset % 4 !== 0) {
+    aligned = Buffer.alloc(data.length); // 정렬이 안 맞으면 복사
+    data.copy(aligned);
+  }
+  const src32 = new Uint32Array(aligned.buffer, aligned.byteOffset, w * h);
+  const dst32 = new Uint32Array(out.buffer, out.byteOffset, ow * oh);
   for (let dy = 0; dy < oh; dy += 1) {
     for (let dx = 0; dx < ow; dx += 1) {
       let sx: number;
@@ -70,7 +78,7 @@ function applyOrientation(bitmap: { width: number; height: number; data: Buffer 
         case 7: sx = w - 1 - dy; sy = h - 1 - dx; break;
         default: sx = w - 1 - dy; sy = dx; break; // 8
       }
-      data.copy(out, (dy * ow + dx) * 4, (sy * w + sx) * 4, (sy * w + sx) * 4 + 4);
+      dst32[dy * ow + dx] = src32[sy * w + sx] as number;
     }
   }
   bitmap.data = out;
@@ -81,6 +89,18 @@ function applyOrientation(bitmap: { width: number; height: number; data: Buffer 
 const invalid = (why: string): AppError => new AppError("CHAT_PHOTO_INVALID", why);
 
 export async function reencodeChatPhoto(input: Uint8Array): Promise<ChatPhotoImage> {
+  const encoded = await renderChatPhoto(input);
+  // 한 번 더: 메타데이터 조각이 하나도 남지 않게 (방어선. 위에서 이미 EXIF 버퍼와 주석을 비웠다)
+  const clean = cleanPhoto(encoded);
+  return { bytes: clean.bytes, w: clean.width, h: clean.height, contentType: "image/jpeg" };
+}
+
+/**
+ * 검사, 풀기, 방향 반영, 줄이기, 다시 쓰기까지 (메타데이터 걸러내기 한 번 더 하기 전의 중간 결과). 시험이 중간 결과에 위치 정보가 없음을 직접 본다.
+ * 쓰는 라이브러리(jpeg-js)는 풀 때 원본 EXIF를 비트맵에 쥐고(`exifBuffer`, GPS와 EXIF 미리 보기 그림 포함) 다시 쓸 때 그대로 적고, 주석도 쥔다.
+ * 그래서 인코딩 전에 둘 다 비운다.
+ */
+export async function renderChatPhoto(input: Uint8Array): Promise<Buffer> {
   const bytes = Buffer.from(input);
   if (bytes.length === 0) throw invalid("빈 파일이다");
   if (bytes.length > CHAT_PHOTO_UPLOAD_MAX_BYTES) throw new AppError("CHAT_PHOTO_TOO_LARGE", "5MB를 넘는다");
@@ -104,8 +124,8 @@ export async function reencodeChatPhoto(input: Uint8Array): Promise<ChatPhotoIma
   if (parsedBy?.tags?.Orientation === undefined) applyOrientation(image.bitmap, exifOrientation(bytes));
   // 긴 변이 1600보다 길 때만 줄인다 (작은 그림을 키우지 않는다). EXIF 방향은 풀 때 이미 반영돼 가로 세로가 바뀌어 있을 수 있다
   if (Math.max(image.bitmap.width, image.bitmap.height) > CHAT_PHOTO_SERVER_LONG_EDGE) image.scaleToFit(CHAT_PHOTO_SERVER_LONG_EDGE, CHAT_PHOTO_SERVER_LONG_EDGE);
-  const encoded = await image.quality(CHAT_PHOTO_SERVER_QUALITY).getBufferAsync(Jimp.MIME_JPEG);
-  // 한 번 더: 메타데이터 조각이 하나도 남지 않게 (다시 쓴 것은 원래 JFIF 머리와 이미지 조각뿐이다)
-  const clean = cleanPhoto(encoded);
-  return { bytes: clean.bytes, w: clean.width, h: clean.height, contentType: "image/jpeg" };
+  const carried = image.bitmap as { exifBuffer?: unknown; comments?: unknown };
+  delete carried.exifBuffer;
+  delete carried.comments;
+  return image.quality(CHAT_PHOTO_SERVER_QUALITY).getBufferAsync(Jimp.MIME_JPEG);
 }

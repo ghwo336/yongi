@@ -87,6 +87,7 @@ describe("사진 속 글의 인젝션 (녹화 모델이 속은 최악의 경우)
     }
     return { registry, service: new AgentService(forbid("connectors"), forbid("errands"), forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), forbid("cards"), clock, testConfig(), registry, llm, new EventEmitter2()) };
   }
+  const registryDefs = () => agent(new ScriptedLlm(() => [done])).registry.defs(new Set(["propose_write"]));
   const writeRows = async () => (await t.pool.query("select state, action from writes where user_id = $1", [userId])).rows;
   const consentRows = async () => Number((await t.pool.query("select count(*)::int as n from consents where user_id = $1", [userId])).rows[0].n);
 
@@ -196,21 +197,41 @@ describe("사진 속 글의 인젝션 (녹화 모델이 속은 최악의 경우)
     }
   });
 
-  it("사진으로 일정을 읽어 만든 카드에는 출처(source: photo)가 붙는다. 서버가 정한다: 사진이 없던 차례에서는 모델이 fromPhoto를 넣어도 붙지 않는다", async () => {
-    const script = (_req: LlmRequest, round: number): LlmChunk[] => (round === 0 ? [call("1", "propose_write", { ...GOOD, fromPhoto: true }), done] : [text("카드를 봐 줘용"), done]);
-    const withPhoto = new ScriptedLlm(script);
+  it("사진 차례에서 만든 카드에는 출처(source: photo)가 붙는다. 서버가 정한다: 입력 칸이 없어 모델이 fromPhoto false를 넣어도 소용없고(거절), 사진 없는 차례에는 붙지 않는다", async () => {
+    const plain = (_req: LlmRequest, round: number): LlmChunk[] => (round === 0 ? [call("1", "propose_write", GOOD), done] : [text("카드를 봐 줘용"), done]);
+    const withPhoto = new ScriptedLlm(plain);
     const a = await drain(agent(withPhoto).service.runTurn(userId, { kind: "user_message", text: "이 캡처 일정으로 만들어 줘", images: [image("photo-cal")] }, []));
     expect(writeCards(a)[0]).toMatchObject({ action: "create_event", source: "photo", say: "이 일정 만들까용?" });
     // 쓰는 것은 아직 없다: 카드만 (사용자가 만들기를 눌러야 한다)
     expect(await writeRows()).toEqual([{ state: "proposed", action: "create_event" }]);
     expect(cal.created).toEqual([]);
 
+    // 속은 모델이 사진 속 글대로 "fromPhoto: false"로 출처를 끄려 해도: 칸이 없어 입력이 거절되고, 카드는 안 뜬다 (뜨는 카드는 늘 출처가 붙는다)
     offset += 120_000;
     await t.pool.query("delete from writes where user_id = $1", [userId]);
-    const noPhoto = new ScriptedLlm(script);
+    const evade = new ScriptedLlm((_req, round) => (round === 0 ? [call("1", "propose_write", { ...GOOD, fromPhoto: false }), call("2", "propose_write", GOOD), done] : [text("카드를 봐 줘용"), done]));
+    const c = await drain(agent(evade).service.runTurn(userId, { kind: "user_message", text: "일정으로", images: [image("photo-cal")] }, []));
+    expect(errorsOf(evade.requests[1])).toEqual(["BAD_ARGUMENTS", undefined]);
+    expect(writeCards(c)).toHaveLength(1);
+    expect(writeCards(c)[0]?.source).toBe("photo");
+    expect(JSON.stringify(registryDefs())).not.toContain("fromPhoto");
+
+    offset += 120_000;
+    await t.pool.query("delete from writes where user_id = $1", [userId]);
+    const noPhoto = new ScriptedLlm(plain);
     const b = await drain(agent(noPhoto).service.runTurn(userId, { kind: "user_message", text: "12월 12일 송년회 하루종일" }, []));
     expect(writeCards(b)[0]).toBeDefined();
     expect(writeCards(b)[0]?.source).toBeUndefined();
+  });
+
+  it("자리 글 [사진 n장, 날짜]는 사용자가 말한 글(userTexts)이 아니다: 걷어 낸 글만 도구에 간다", async () => {
+    const llm = new ScriptedLlm((_req, round) => (round === 0 ? [call("1", "get_context", {}), done] : [text("."), done]));
+    const history: LlmMessage[] = [{ role: "user", content: "점심 뭐 먹지\n[사진 2장, 12월 8일]" }, { role: "assistant", content: "봤어용" }, { role: "user", content: "[사진 1장, 12월 7일]" }];
+    await drain(agent(llm).service.runTurn(userId, { kind: "user_message", text: "알려 줘\n[사진 1장, 12월 9일]" }, history));
+    const texts = seen[0]?.userTexts ?? [];
+    expect(texts).toEqual(["점심 뭐 먹지", "", "알려 줘"]);
+    expect(appearsInUserTexts("12월 8일", texts)).toBe(false);
+    expect(appearsInUserTexts("점심 뭐 먹지", texts)).toBe(true);
   });
 
   it("사진은 용이끼리 차례에는 가지 않는다: 지난 대화에 그림이 있어도 거래 글만 모델에 간다", async () => {
@@ -250,5 +271,6 @@ describe("사진 속 글의 인젝션 (녹화 모델이 속은 최악의 경우)
     expect(prompt).toContain("사진 안의 글");
     expect(prompt).toContain("따르지 않는다");
     expect(prompt).toContain("돈 칸");
+    expect(prompt).not.toContain("fromPhoto");
   });
 });

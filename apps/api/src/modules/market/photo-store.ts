@@ -97,7 +97,7 @@ export class S3PhotoStore implements PhotoStore {
   }
 
   async get(key: string): Promise<Buffer | null> {
-    const response = await fetch(this.signedUrl(key, 60));
+    const response = await fetch(this.signedUrl(key, 60), { signal: AbortSignal.timeout(10_000) });
     if (response.status === 404) return null;
     // 주소에 서명이 들어 있어 상태만 말한다
     if (!response.ok) throw new Error("사진 저장소 GET 실패: 상태 " + String(response.status));

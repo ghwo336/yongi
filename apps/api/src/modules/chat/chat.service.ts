@@ -2,6 +2,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 import type { AskOption, ChatEvent, ChatHistoryItem, UserMessage } from "@yongi/shared";
 import { CHAT_PHOTO_MAX_PER_MESSAGE, formatKstDate } from "@yongi/shared";
+import { photoPlaceholder } from "../agent/llm/llm-provider";
 import type { LlmImage, LlmMessage } from "../agent/llm/llm-provider";
 import { AppError, ChatEventSchema, ChatHistoryItemSchema, UserMessageSchema } from "@yongi/shared";
 import { CLOCK } from "../../common/clock";
@@ -42,11 +43,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function mustBeEventId(value: string, field: string): string {
   if (!UUID.test(value)) throw new AppError("VALIDATION", field + "는 eventId여야 한다", { field });
   return value.toLowerCase();
-}
-
-/** 모델에 그림 대신 가는 자리 글 (Y-35): "[사진 2장, 12월 8일]". */
-export function photoPlaceholder(count: number, atMs: number): string {
-  return "[사진 " + String(count) + "장, " + formatKstDate(atMs) + "]";
 }
 
 function toItem(row: ChatRow): ChatHistoryItem {
@@ -167,6 +163,7 @@ export class ChatService {
   async *reply(userId: string, body: { text: string; clientMessageId: string; photoIds?: readonly string[] }): AsyncGenerator<ReplyFrame> {
     const photoIds = body.photoIds ?? [];
     if (photoIds.length > CHAT_PHOTO_MAX_PER_MESSAGE || new Set(photoIds).size !== photoIds.length) throw new AppError("VALIDATION", "사진은 서로 다른 " + CHAT_PHOTO_MAX_PER_MESSAGE + "장까지다", { field: "photoIds" });
+    if (photoIds.some((id) => !UUID.test(id))) throw new AppError("VALIDATION", "사진 id가 맞지 않는다", { field: "photoIds" });
     if (body.text === "" && photoIds.length === 0) throw new AppError("VALIDATION", "글이나 사진이 있어야 한다", { field: "text" });
     if (body.text.length > MAX_USER_TEXT) throw new AppError("VALIDATION", "말이 너무 길다 (" + MAX_USER_TEXT + "자까지)", { field: "text" });
     // 용이 답을 저장하는 키와 겹치지 못하게 한다
@@ -211,7 +208,7 @@ export class ChatService {
 
       // 이 말의 사진 (서버 사본만, 모델에 그림으로). 못 읽었으면 글 자리로 대신한다
       const images = await this.photos.imagesFor(userId, photoIds);
-      const modelText = photoIds.length > 0 && images.length === 0 ? (body.text === "" ? "" : body.text + "\n") + photoPlaceholder(photoIds.length, this.clock.nowMs()) : body.text;
+      const modelText = photoIds.length > 0 && images.length === 0 ? (body.text === "" ? "" : body.text + "\n") + photoPlaceholder(photoIds.length, formatKstDate(this.clock.nowMs())) : body.text;
       const history = await this.historyForModel(userId, saved.eventId, photoIds.length > 0);
       let cardCount = 0;
       let text = "";
@@ -302,7 +299,7 @@ export class ChatService {
       }
       if (images.length > 0) entry.message = { ...entry.message, images };
       else {
-        const note = photoPlaceholder(entry.photos.ids.length, entry.photos.atMs);
+        const note = photoPlaceholder(entry.photos.ids.length, formatKstDate(entry.photos.atMs));
         entry.message = { ...entry.message, content: entry.message.content === "" ? note : entry.message.content + "\n" + note };
       }
     }

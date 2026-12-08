@@ -2,7 +2,7 @@ import { AppError, CHAT_PHOTO_UPLOAD_MAX_BYTES } from "@yongi/shared";
 import Jimp from "jimp-compact";
 import { describe, expect, it } from "vitest";
 import { hasMetadataTraces, jpegMarkers, realJpeg, withMetadata } from "../../../test/chat-photo-kit";
-import { CHAT_PHOTO_MAX_PIXELS, reencodeChatPhoto } from "./chat-photo-image";
+import { CHAT_PHOTO_MAX_PIXELS, reencodeChatPhoto, renderChatPhoto } from "./chat-photo-image";
 
 const codeOf = async (p: Promise<unknown>): Promise<string> => {
   try {
@@ -33,8 +33,18 @@ describe("대화 사진 다시 인코딩 (위치 정보 포함 메타데이터�
     expect({ w: out.w, h: out.h }).toEqual({ w: 800, h: 600 });
   });
 
+  it("두 번째 걸러내기 전의 중간 결과에도 위치 정보와 EXIF 미리 보기, 주석이 없다 (jpeg-js가 쥔 원본 EXIF를 인코딩 전에 비운다)", async () => {
+    const original = withMetadata(await realJpeg(800, 600), { gps: true, orientation: 1 });
+    expect(hasMetadataTraces(original)).toBe(true);
+    const intermediate = await renderChatPhoto(original);
+    expect(hasMetadataTraces(intermediate)).toBe(false);
+    expect(jpegMarkers(intermediate)).not.toContain(0xe1);
+    expect(jpegMarkers(intermediate)).not.toContain(0xfe);
+    expect(intermediate.includes(Buffer.from("Exif"))).toBe(false);
+  });
+
   it("긴 변이 1600보다 길면 1600으로 줄이고 비율을 지킨다, 작은 그림은 키우지 않는다", async () => {
-    const big = await reencodeChatPhoto(await realJpeg(3000, 2000));
+    const big = await reencodeChatPhoto(await realJpeg(2400, 1600));
     expect({ w: big.w, h: big.h }).toEqual({ w: 1600, h: 1067 });
     const tall = await reencodeChatPhoto(await realJpeg(1000, 4000));
     expect({ w: tall.w, h: tall.h }).toEqual({ w: 400, h: 1600 });
@@ -101,6 +111,8 @@ describe("대화 사진 다시 인코딩 (위치 정보 포함 메타데이터�
     patched.writeUInt16BE(8000, pos + 5);
     patched.writeUInt16BE(8000, pos + 7);
     expect(8000 * 8000).toBeGreaterThan(CHAT_PHOTO_MAX_PIXELS);
+    expect(CHAT_PHOTO_MAX_PIXELS).toBeGreaterThanOrEqual(2048 * 2048);
+    expect(CHAT_PHOTO_MAX_PIXELS).toBeLessThan(5_000_000);
     expect(await codeOf(reencodeChatPhoto(patched))).toBe("CHAT_PHOTO_INVALID");
   });
 });

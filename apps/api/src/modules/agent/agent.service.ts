@@ -20,6 +20,7 @@ import { MarketService } from "../market/market.service";
 import { PeerService } from "../peer/peer.service";
 import { MAX_CARD_TOOLS } from "./limits";
 import { LLM_PROVIDER } from "./llm/llm-provider";
+import { PHOTO_PLACEHOLDER_RE } from "./llm/llm-provider";
 import type { LlmImage, LlmMessage, LlmProvider, LlmToolCall } from "./llm/llm-provider";
 import { DashFilter } from "./output-filter";
 import { buildPeerBuyerPrompt, buildPeerSellerPrompt } from "./prompts/peer.ko";
@@ -165,7 +166,7 @@ export class AgentService {
         }
         messages.push({ role: "assistant", content: roundText, toolCalls: calls });
         for (const call of calls) {
-          const run = await this.runTool(userId, call, counters, maxCalls, trigger.kind === "peer_turn" ? [] : messages.filter((m) => m.role === "user").map((m) => m.content), allowed, peer, hasPhotos);
+          const run = await this.runTool(userId, call, counters, maxCalls, trigger.kind === "peer_turn" ? [] : messages.filter((m) => m.role === "user").map((m) => m.content.replace(PHOTO_PLACEHOLDER_RE, "")), allowed, peer, hasPhotos);
           messages.push({ role: "tool", content: run.content, toolCallId: call.id });
           if (run.card !== undefined) {
             cards.push(run.card);
