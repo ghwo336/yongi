@@ -32,4 +32,10 @@ describe("SearchField", () => {
     expect(onPress).toHaveBeenCalledTimes(1);
     expect(screen.getByText("노트에서 찾기")).toHaveStyle({ color: color.chevron });
   });
+
+  test("누르는 동안 줄 전체 투명도 0.6", async () => {
+    await render(<SearchField value="" placeholder="노트에서 찾기" onPress={() => undefined} />);
+    await fireEvent(screen.getByTestId("search-field"), "responderGrant", { nativeEvent: { touches: [], pageX: 0, pageY: 0, locationX: 0, locationY: 0, timestamp: 0 }, persist: () => undefined });
+    expect(screen.getByTestId("search-field")).toHaveStyle({ opacity: 0.6 });
+  });
 });

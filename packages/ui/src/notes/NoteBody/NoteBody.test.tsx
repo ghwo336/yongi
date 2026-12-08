@@ -62,7 +62,7 @@ describe("NoteBody", () => {
 
   test("없어진 문서 링크는 회색 글이고 누를 수 없다", async () => {
     await render(<NoteBody md="[[장소/옛 회사]]" links={[{ path: "장소/옛 회사", label: "장소 › 옛 회사", exists: false }]} onLink={() => undefined} />);
-    expect(screen.getByText("장소 › 옛 회사")).toHaveStyle({ color: color.muted });
+    expect(screen.getByText("장소 › 옛 회사")).toHaveStyle({ color: color.chevron, fontFamily: fontFamilyFor("600"), textDecorationLine: "none" });
     expect(screen.queryByRole("link")).toBeNull();
   });
 

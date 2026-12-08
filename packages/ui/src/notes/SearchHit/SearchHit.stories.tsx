@@ -25,3 +25,5 @@ export const Default: Story = { args: { branch: "반복 일정", title: "주말"
 /** 굵게 둘 */
 export const TwoBold: Story = { args: { branch: "자주 시키는 것", title: "꽃 배달", snippet: "엄마 집으로 프리지어, 엄마 생신 선물", ranges: [[0, 2], [15, 17]] } };
 export const Last: Story = { args: { last: true } };
+/** 누르는 동안 (0.6): 시안에 눌린 모양이 없어 투명도만. 하네스에서 눌러 본다 */
+export const Pressed: Story = {};

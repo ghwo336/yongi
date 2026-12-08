@@ -27,3 +27,5 @@ export const Last: Story = { args: { last: true, title: "열차 조회", host: "
 export const LongTitle: Story = {
   args: { title: "SRT 승차권 예매와 열차 조회 그리고 좌석 선택과 결제 안내 페이지 전체 보기", host: "srail.kr/very/long/address/for/the/source", last: true },
 };
+/** 누르는 동안 (0.6): 시안에 눌린 모양이 없어 투명도만. 하네스에서 눌러 본다 */
+export const Pressed: Story = {};

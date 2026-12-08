@@ -2,6 +2,9 @@ import { StyleSheet } from "react-native";
 import { color, fontSize, radius, size } from "../../tokens";
 import { s8, s14 } from "../../scale";
 
+/** 누르는 동안 투명도 (DR-79, DR-30 규칙) */
+export const PRESSED_OPACITY = 0.6;
+
 /** 돋보기 아이콘 18 (시안 NotesHome, NotesSearch) */
 export const SEARCH_ICON_SIZE = 18;
 

@@ -18,8 +18,9 @@ export const styles = StyleSheet.create({
   action: { minWidth: ACTION_MIN_WIDTH, height: size.touchMin, alignItems: "center", justifyContent: "center" },
   leftActionText: { fontSize: fontSize.body, color: color.muted },
   rightActionText: { fontSize: fontSize.body, fontWeight: weight.semibold, color: color.ink },
+  actionRow: { flexDirection: "row", alignItems: "center", gap: s4 },
   rightActionBusy: { opacity: BUSY_TEXT_OPACITY },
-  rightActionDisabled: { color: color.switchOff },
+  rightActionDisabled: { color: color.chevron },
   titleCenter: { textAlign: "center" },
   spacer: { flexGrow: 1 },
 });

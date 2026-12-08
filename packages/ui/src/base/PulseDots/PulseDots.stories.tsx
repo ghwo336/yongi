@@ -16,5 +16,7 @@ export const Size8x3Accent: Story = {};
 export const Size6x1Accent: Story = { args: { size: 6, count: 1 } };
 /** 4 x 3 회색 (기다리는 줄) */
 export const Size4x3Muted: Story = { args: { size: 4, count: 3, tone: "muted" } };
+/** 4 x 3 ink (저장 중, TopBar rightAction) */
+export const Size4x3Ink: Story = { args: { size: 4, count: 3, tone: "ink" } };
 /** 정지 */
 export const Still: Story = { args: { animate: false } };

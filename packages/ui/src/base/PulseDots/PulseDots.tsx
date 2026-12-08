@@ -18,7 +18,7 @@ import { DOT_GAP, styles } from "./PulseDots.styles";
 export type PulseDotsProps = {
   size: 4 | 6 | 8;
   count: 1 | 3;
-  tone: "accent" | "muted";
+  tone: "accent" | "muted" | "ink";
   animate?: boolean;
 };
 
@@ -59,7 +59,7 @@ function Dot({ size, background, index, moving }: DotProps) {
 export function PulseDots({ size, count, tone, animate = true }: PulseDotsProps) {
   const theme = useYongiTheme();
   const reduced = useReducedMotion();
-  const background = tone === "accent" ? theme.accent : color.muted;
+  const background = tone === "accent" ? theme.accent : tone === "ink" ? color.ink : color.muted;
   const moving = animate && !reduced;
   return (
     <View

@@ -1,5 +1,5 @@
 import { fontFamilyFor } from "../../Text";
-import { render, screen, userEvent } from "@testing-library/react-native";
+import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
 import { HIDDEN } from "../../testing";
 import { color } from "../../tokens";
 import { SourceRow } from "./SourceRow";
@@ -30,5 +30,11 @@ describe("SourceRow", () => {
   test("마지막 줄은 선이 없다", async () => {
     await render(<SourceRow title="가" host="a.kr" seen="x" last onPress={() => undefined} />);
     expect(screen.getByTestId("source-row")).toHaveStyle({ borderBottomWidth: 0 });
+  });
+
+  test("누르는 동안 줄 전체 투명도 0.6", async () => {
+    await render(<SourceRow title="열차" host="a.kr" seen="오후 5:19에 봄" onPress={() => undefined} />);
+    await fireEvent(screen.getByTestId("source-row"), "responderGrant", { nativeEvent: { touches: [], pageX: 0, pageY: 0, locationX: 0, locationY: 0, timestamp: 0 }, persist: () => undefined });
+    expect(screen.getByTestId("source-row")).toHaveStyle({ opacity: 0.6 });
   });
 });
