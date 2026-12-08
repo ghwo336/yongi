@@ -64,3 +64,21 @@ export const WriteConfirmResponseSchema = z.union([
   z.object({ writeId: z.string().min(1), state: z.literal("executing") }),
 ]);
 export type WriteConfirmResponse = z.infer<typeof WriteConfirmResponseSchema>;
+
+/**
+ * 연결 카드 (ConnectNeeded, ConnectCardStates 보드). 하려는 일에 연결이나 권한이 모자랄 때 서버가 띄운다. 모델은 글을 정하지 않는다.
+ * reason: need (연결 없음) | expired (만료) | scope (권한 더 필요: 읽기만 받았는데 쓰기가 필요) | down (장애).
+ * `level`이 read_write이면 "권한 더 주기": 구글 동의 창에 `calendar.events`만 더 요청한다 (증분 동의). 돈 칸이 없다.
+ */
+export const ConnectCardSchema = z.object({
+  cardId: z.string().min(1),
+  reason: z.enum(["need", "expired", "scope", "down"]),
+  serviceId: z.string().min(1),
+  say: z.string(),
+  /** 흰 판 줄 (예: 더 받는 권한 / 일정 만들기 (쓸 때마다 물어봐요)) */
+  lines: z.array(z.object({ label: z.string(), value: z.string() })),
+  primaryLabel: z.string(),
+  secondaryLabel: z.string(),
+  level: z.enum(["read", "read_write"]).optional(),
+});
+export type ConnectCard = z.infer<typeof ConnectCardSchema>;

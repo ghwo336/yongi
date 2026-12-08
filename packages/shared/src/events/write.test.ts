@@ -3,7 +3,7 @@ import { API_ROUTES } from "../api/routes";
 import { CardActionSchema } from "../api/card";
 import { AppErrorCode } from "../errors/codes";
 import { ChatEventSchema, ChatHistoryItemSchema, StoredChatEventSchema } from "./chat";
-import { WriteCardSchema, WriteConfirmResponseSchema, WriteResultSchema } from "./write";
+import { ConnectCardSchema, WriteCardSchema, WriteConfirmResponseSchema, WriteResultSchema } from "./write";
 
 const card = {
   writeId: "w1",
@@ -46,5 +46,18 @@ describe("쓰기 카드 사건 (write_card, write_result)", () => {
     expect(CardActionSchema.safeParse({ do: "write_decline", reason: "edit" }).success).toBe(true);
     expect(CardActionSchema.safeParse({ do: "connect", serviceId: "google-calendar", level: "read_write" }).success).toBe(true);
     expect(AppErrorCode.safeParse("TOO_MANY_RECIPIENTS").success).toBe(true);
+  });
+});
+
+describe("연결 카드 사건 (connect_card, 권한 더 주기)", () => {
+  const connect = {
+    cardId: "c1", reason: "scope" as const, serviceId: "google-calendar", say: "일정을 만들려면 구글 캘린더에 권한이 더 필요해용.",
+    lines: [{ label: "더 받는 권한", value: "일정 만들기 (쓸 때마다 물어봐요)" }], primaryLabel: "권한 더 주기", secondaryLabel: "다음에", level: "read_write" as const,
+  };
+  it("저장되는 사건이고 기록에도 실린다. 이유는 네 가지만", () => {
+    const e = { type: "connect_card" as const, card: connect };
+    expect(rt(StoredChatEventSchema, e)).toEqual(e);
+    expect(rt(ChatHistoryItemSchema, { eventId: "e1", atMs: 1, event: e }).event).toEqual(e);
+    expect(ConnectCardSchema.safeParse({ ...connect, reason: "other" }).success).toBe(false);
   });
 });

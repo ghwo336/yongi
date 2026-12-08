@@ -2,7 +2,7 @@ import { z } from "zod";
 import { CardButtonSchema, ConfirmCardSchema } from "../api/card";
 import { ErrandViewSchema, LiveCardViewSchema, SuggestionViewSchema } from "../api/views";
 import { AppErrorCode } from "../errors/codes";
-import { WriteCardSchema, WriteResultSchema } from "./write";
+import { ConnectCardSchema, WriteCardSchema, WriteResultSchema } from "./write";
 
 /**
  * SSE로 앱에 가는 대화 사건. 저장하는 사건(token, done 빼고 전부)에는 eventId가 있다:
@@ -52,6 +52,8 @@ export type AskOption = z.infer<typeof AskOptionSchema>;
 const askCardEvent = z.object({ type: z.literal("ask_card"), options: z.array(AskOptionSchema).min(1) });
 /** 쓰기 확인 카드와 그 결과 (일정 만들기, tool-grades.md). 돈 확인 카드와 다른 사건이다. */
 const writeCardEvent = z.object({ type: z.literal("write_card"), card: WriteCardSchema });
+/** 연결이나 권한이 모자라 하려던 일을 못 한다 ("권한 더 주기"). */
+const connectCardEvent = z.object({ type: z.literal("connect_card"), card: ConnectCardSchema });
 const writeResultEvent = z.object({ type: z.literal("write_result"), result: WriteResultSchema });
 /** 이 답을 저장한 say의 eventId. */
 const doneEvent = z.object({ type: z.literal("done"), messageId: z.string().min(1) });
@@ -69,6 +71,7 @@ export const ChatEventSchema = z.discriminatedUnion("type", [
   askCardEvent,
   writeCardEvent,
   writeResultEvent,
+  connectCardEvent,
   doneEvent,
 ]);
 export type ChatEvent = z.infer<typeof ChatEventSchema>;
@@ -86,6 +89,7 @@ export const StoredChatEventSchema = z.discriminatedUnion("type", [
   askCardEvent,
   writeCardEvent,
   writeResultEvent,
+  connectCardEvent,
 ]);
 export type StoredChatEvent = z.infer<typeof StoredChatEventSchema>;
 
@@ -114,6 +118,7 @@ export const ChatHistoryItemSchema = z.object({
     askCardEvent,
     writeCardEvent,
     writeResultEvent,
+    connectCardEvent,
     UserMessageSchema,
   ]),
 });
