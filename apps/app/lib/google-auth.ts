@@ -2,7 +2,7 @@ import { AuthRequest, CodeChallengeMethod, Prompt, ResponseType } from "expo-aut
 import type { AuthSessionResult } from "expo-auth-session";
 import { Platform } from "react-native";
 import { maybeCompleteAuthSession } from "expo-web-browser";
-import { GOOGLE_CALENDAR_SCOPES, googleRedirectUri } from "./google-client";
+import { GOOGLE_CALENDAR_SCOPES, GOOGLE_CALENDAR_WRITE_SCOPES, googleRedirectUri } from "./google-client";
 
 /** 구글 인가 창이 돌려준 것: 서버가 토큰으로 바꾼다 (`POST /connections/google/exchange`의 몸). */
 export type GoogleAuthCode = { code: string; codeVerifier: string; redirectUri: string };
@@ -12,7 +12,8 @@ export type GoogleAuthCode = { code: string; codeVerifier: string; redirectUri: 
  * 토큰은 앱이 받지 않는다: 코드와 검증값만 서버로 간다.
  */
 export type GoogleAuthAdapter = {
-  authorize(): Promise<GoogleAuthCode | null>;
+  /** level `read_write`: "권한 더 주기" (calendar.events만 더 요청, 이미 받은 범위는 그대로). 없으면 읽기 연결 */
+  authorize(level?: "read" | "read_write"): Promise<GoogleAuthCode | null>;
 };
 
 export class GoogleAuthUnavailableError extends Error {
@@ -35,7 +36,7 @@ const defaultPrompt: GoogleAuthPrompt = (request) => request.promptAsync(DISCOVE
 
 export function createGoogleAuth(clientId: string | undefined, prompt: GoogleAuthPrompt = defaultPrompt): GoogleAuthAdapter {
   return {
-    async authorize() {
+    async authorize(level = "read") {
       // iOS 설치형 클라이언트만 있다. 안드로이드는 따로 클라이언트가 필요해 열지 않는다 (리디렉트가 앱 라우터로 들어가는 것을 막는다)
       if (Platform.OS !== "ios") throw new GoogleAuthUnavailableError("구글 연결은 아직 iOS만 된다");
       const redirectUri = googleRedirectUri(clientId);
@@ -43,12 +44,12 @@ export function createGoogleAuth(clientId: string | undefined, prompt: GoogleAut
       const request = new AuthRequest({
         clientId,
         redirectUri,
-        scopes: [...GOOGLE_CALENDAR_SCOPES],
+        scopes: [...(level === "read_write" ? GOOGLE_CALENDAR_WRITE_SCOPES : GOOGLE_CALENDAR_SCOPES)],
         responseType: ResponseType.Code,
         usePKCE: true,
         codeChallengeMethod: CodeChallengeMethod.S256,
         // 갱신 토큰은 오프라인 접근과 동의 화면이 있어야 매번 온다 (다시 연결할 때도, 테스트 모드 갱신 토큰은 7일쯤, google-calendar.md)
-        extraParams: { access_type: "offline" },
+        extraParams: level === "read_write" ? { access_type: "offline", include_granted_scopes: "true" } : { access_type: "offline" },
         prompt: Prompt.Consent,
       });
       const result = await prompt(request);

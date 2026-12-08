@@ -1,7 +1,7 @@
 import type { WithMods } from "../app.config";
 import { IOSConfig } from "expo/config-plugins";
 import appConfig, { reversedClientId } from "../app.config";
-import { GOOGLE_CALENDAR_SCOPES, googleRedirectUri, googleReversedClientId } from "./google-client";
+import { GOOGLE_CALENDAR_SCOPES, GOOGLE_CALENDAR_WRITE_SCOPES, googleRedirectUri, googleReversedClientId } from "./google-client";
 
 const ID = "1234567890-abcdef.apps.googleusercontent.com";
 
@@ -18,8 +18,9 @@ describe("구글 설치형 클라이언트 값", () => {
     }
   });
 
-  it("범위는 일정 읽기 전용 하나뿐 (쓰기 범위 없음)", () => {
+  it("처음 연결 범위는 일정 읽기 전용 하나뿐, 더 받는 범위는 calendar.events 하나뿐", () => {
     expect(GOOGLE_CALENDAR_SCOPES).toEqual(["https://www.googleapis.com/auth/calendar.events.readonly"]);
+    expect(GOOGLE_CALENDAR_WRITE_SCOPES).toEqual(["https://www.googleapis.com/auth/calendar.events"]);
   });
 
   it("app.config.ts의 규칙이 이 파일과 같다", () => {

@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { AppError } from "@yongi/shared";
 import type { AppRoute, CardAction, ConfirmCard } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useCallback } from "react";
@@ -13,6 +14,7 @@ import { emptyChatState } from "../store/chat-state";
 import type { ChatState } from "../store/chat-state";
 import { chatKey, useChatDispatch } from "./use-chat-state";
 import { useSendMessage } from "./use-send-message";
+import { useWriteConfirm, useWriteDecline } from "./use-write-actions";
 
 /** 누른 버튼: 어느 카드의 어느 버튼인가, 카드에 남길 글, 카드가 가진 확인 토큰 */
 export type CardPress = {
@@ -29,7 +31,7 @@ export type CardPress = {
 };
 
 /** 서버나 파우치를 부르는 종류 (끊김이면 못 누른다). `focus`, `open`, `dial`은 서버를 부르지 않는다 (conversation.md "보내기"). */
-const CALLS_SERVER: ReadonlySet<CardAction["do"]> = new Set(["confirm", "decline", "send", "resume", "rate", "cancel", "unpause", "answer", "pick", "hangup", "handoff", "accept", "dismiss", "market", "connect"]);
+const CALLS_SERVER: ReadonlySet<CardAction["do"]> = new Set(["confirm", "decline", "send", "resume", "rate", "cancel", "unpause", "answer", "pick", "hangup", "handoff", "accept", "dismiss", "market", "connect", "write_confirm", "write_decline"]);
 
 export const callsServer = (action: CardAction): boolean => CALLS_SERVER.has(action.do);
 
@@ -71,6 +73,8 @@ export function useCardAction(errandId: string) {
   const dismissSuggestion = useDismissSuggestion();
   const send = useSendMessage();
   const googleConnect = useConnectGoogle();
+  const writeConfirm = useWriteConfirm();
+  const writeDecline = useWriteDecline();
 
   return useCallback(
     async (action: CardAction, press: CardPress): Promise<void> => {
@@ -287,16 +291,45 @@ export function useCardAction(errandId: string) {
           return;
         }
         case "connect": {
-          // 만료된 구글 연결 "다시 연결" (calendar-expired.md): 구글 창이 떠 있는 동안 busy, 창을 닫거나 실패하면 카드 그대로 busy만 푼다. 1차는 구글 캘린더만
+          // 만료된 구글 연결 "다시 연결" (calendar-expired.md), "권한 더 주기"(level read_write, 증분 동의): 구글 창이 떠 있는 동안 busy, 창을 닫거나 실패하면 카드 그대로 busy만 푼다. 1차는 구글 캘린더만
           if (action.serviceId !== "google-calendar") return;
           dispatch({ type: "pressed", ...base, busy: true });
-          end((await googleConnect.connect()) ? "used" : "live");
+          end((await googleConnect.connect(action.level)) ? "used" : "live");
+          return;
+        }
+        case "write_confirm": {
+          // 쓰기 확인 카드 "만들기"(와 실패, 결과 모름 뒤의 "다시 만들기"): 서버가 토큰을 검사하고 저장된 내용으로만 쓴다. 보낼 내용은 보내지 않는다.
+          // 서버가 오류로 답했거나 응답을 두 번 못 받았으면 카드는 그대로, 자동으로 다시 하지 않는다 (사람이 다시 누르면 같은 키로 같은 쓰기)
+          const consentToken = press.card?.consentToken;
+          if (consentToken === undefined) return;
+          haptics.impactLight();
+          dispatch({ type: "pressed", ...base, busy: true });
+          try {
+            const result = await writeConfirm({ writeId: errandId, consentToken });
+            // 결과는 응답으로 먼저 그린다 (같은 사건이 스트림으로 오면 가장 나중 것이 이긴다). 실행 중이면 다른 누름이 끝내고 스트림이 알린다
+            if (result.state !== "executing") dispatch({ type: "localCard", event: { type: "write_result", result } });
+            end("live");
+          } catch (error) {
+            // 서버가 만료, 이미 쓴 확인, 거절된 카드로 답했다: 이 카드로는 쓸 수 없다 (지남). 그 밖에는 카드 그대로
+            end(error instanceof AppError && (error.code === "CONSENT_EXPIRED" || error.code === "CONSENT_USED" || error.code === "CONSENT_INVALID" || error.code === "NOT_FOUND") ? "expired" : "live");
+          }
+          return;
+        }
+        case "write_decline": {
+          // "고칠래"(edit), "그만", "알겠어": 카드는 씀 모양. edit이면 서버가 "어떻게 고칠까용?"을 말한다
+          dispatch({ type: "pressed", ...base, busy: true });
+          try {
+            await writeDecline({ writeId: errandId, ...(action.reason !== undefined ? { reason: action.reason } : {}) });
+            end("used");
+          } catch {
+            end("live");
+          }
           return;
         }
         default:
           return;
       }
     },
-    [queryClient, dispatch, router, haptics, links, confirm, decline, resume, rate, cancel, cancelSubscription, pausePrepare, answer, hangup, handoff, acceptSuggestion, dismissSuggestion, deal, send, googleConnect.connect, errandId],
+    [queryClient, dispatch, router, haptics, links, confirm, decline, resume, rate, cancel, cancelSubscription, pausePrepare, answer, hangup, handoff, acceptSuggestion, dismissSuggestion, deal, send, googleConnect.connect, writeConfirm, writeDecline, errandId],
   );
 }

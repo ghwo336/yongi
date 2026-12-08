@@ -58,6 +58,29 @@ const reserve = card({
   ],
 });
 
+const writeCard: StoredChatEvent = {
+  type: "write_card",
+  card: {
+    writeId: "w1",
+    consentToken: "wtok1",
+    expiresAtMs: 1,
+    service: { id: "google-calendar", icon: "calendar", label: "구글 캘린더" },
+    action: "create_event",
+    say: "이 일정 만들까용?",
+    fields: [
+      { label: "제목", value: "웃기" },
+      { label: "날짜", value: "12월 12일 (토) 하루종일" },
+    ],
+    foot: "구글 캘린더에 만들어요",
+  },
+};
+const writeResult = (patch: Record<string, unknown>): StoredChatEvent => ({ type: "write_result", result: { writeId: "w1", state: "sent", atMs: Date.now(), ...patch } }) as StoredChatEvent;
+const writeAsk = () => [item({ type: "user", text: "12월 12일에 하루종일 웃기 추가해줘" }), item(writeCard)];
+const scopeCard: StoredChatEvent = {
+  type: "connect_card",
+  card: { cardId: "c1", reason: "scope", serviceId: "google-calendar", say: "일정을 만들려면 권한이 더 필요해용.", lines: [{ label: "더 받는 권한", value: "일정 만들기" }], primaryLabel: "권한 더 주기", secondaryLabel: "다음에", level: "read_write" },
+} as StoredChatEvent;
+
 export type ChatScenario = { history: ChatHistoryItem[]; /** 화면이 뜬 뒤 스트림으로 오는 사건 (ms 뒤) */ stream?: { afterMs: number; event: StoredChatEvent }[] };
 
 export function chatScenario(name: string): ChatScenario {
@@ -82,6 +105,16 @@ export function chatScenario(name: string): ChatScenario {
   switch (name) {
     case "mixed":
       return { history: mixed };
+    case "write-asking":
+      return { history: writeAsk() };
+    case "write-sent":
+      return { history: [...writeAsk(), item(writeResult({ state: "sent" }))] };
+    case "write-failed":
+      return { history: [...writeAsk(), item(writeResult({ state: "failed", errorText: "못 만들었어요. 구글 캘린더가 받지 않았어요.", consentToken: "wtok2" }))] };
+    case "write-unknown":
+      return { history: [...writeAsk(), item(writeResult({ state: "unknown", consentToken: "wtok3" }))] };
+    case "write-scope":
+      return { history: [item({ type: "user", text: "12월 12일에 하루종일 웃기 추가해줘" }), item(scopeCard)] };
     case "order-done":
       // 끝난 주문 (OrderDone 보드): 끝 진행 카드, 다녀옴 말풍선, 평가 말풍선
       return {

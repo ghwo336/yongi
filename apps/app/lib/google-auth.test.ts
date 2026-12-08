@@ -35,6 +35,19 @@ describe("기기 구글 로그인 (PKCE 인가 코드)", () => {
     expect(request?.clientSecret).toBeUndefined();
   });
 
+  it("권한 더 주기(read_write)는 calendar.events 하나만 더 요청하고 이미 받은 범위는 그대로 둔다 (증분 동의)", async () => {
+    const seen: AuthRequest[] = [];
+    const out = await createGoogleAuth(ID, fakePrompt({ type: "success", params: { code: "more" } }, seen)).authorize("read_write");
+    expect(out).toEqual({ code: "more", codeVerifier: "verifier-1", redirectUri: REDIRECT });
+    expect(seen[0]?.scopes).toEqual(["https://www.googleapis.com/auth/calendar.events"]);
+    expect(seen[0]?.extraParams).toMatchObject({ include_granted_scopes: "true", access_type: "offline" });
+    // 읽기 연결은 쓰기 범위를 요청하지 않는다
+    const readSeen: AuthRequest[] = [];
+    await createGoogleAuth(ID, fakePrompt({ type: "success", params: { code: "c" } }, readSeen)).authorize();
+    expect(readSeen[0]?.scopes).not.toContain("https://www.googleapis.com/auth/calendar.events");
+    expect(readSeen[0]?.extraParams).not.toHaveProperty("include_granted_scopes");
+  });
+
   it("창을 닫으면 null", async () => {
     for (const type of ["cancel", "dismiss"]) expect(await createGoogleAuth(ID, fakePrompt({ type })).authorize()).toBeNull();
   });
