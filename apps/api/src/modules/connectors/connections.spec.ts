@@ -124,7 +124,7 @@ describe("연결 (실제 Postgres, 구글은 가짜 포트)", () => {
   });
 
   it("목록 밖 범위(쓰기, 메일, 낯선 범위)가 하나라도 섞이면 거절하고 폐기한다. 일정 읽기 범위가 없어도 거절", async () => {
-    for (const scopes of [[READ_SCOPE, "https://www.googleapis.com/auth/gmail.readonly"], [READ_SCOPE, "https://www.googleapis.com/auth/calendar.events"], ["openid", "email"], [READ_SCOPE, "https://www.googleapis.com/auth/calendar.readonlyX"]]) {
+    for (const scopes of [[READ_SCOPE, "https://www.googleapis.com/auth/gmail.readonly"], [READ_SCOPE, "https://www.googleapis.com/auth/calendar"], [READ_SCOPE, "https://www.googleapis.com/auth/calendar.events.owned"], ["openid", "email"], [READ_SCOPE, "https://www.googleapis.com/auth/calendar.readonlyX"]]) {
       oauth.revoked.length = 0;
       oauth.next = { accessToken: "a", refreshToken: "r-x", expiresInSec: 60, scopes };
       await expect(make(true).exchangeGoogle(userId, body), scopes.join(" ")).rejects.toMatchObject({ code: "VALIDATION" });
@@ -134,6 +134,21 @@ describe("연결 (실제 Postgres, 구글은 가짜 포트)", () => {
     oauth.next = { accessToken: "a", refreshToken: "r", expiresInSec: 60, scopes: ["openid", "email", "profile", READ_SCOPE] };
     await make(true).exchangeGoogle(userId, body);
     expect(await t.db.select().from(connections)).toHaveLength(1);
+  });
+
+  it("쓰기 범위 calendar.events는 증분 동의로 받는다: level이 read_write가 되고, 읽기만 받으면 read (Y-31)", async () => {
+    const WRITE = "https://www.googleapis.com/auth/calendar.events";
+    oauth.next = { accessToken: "a", refreshToken: "r", expiresInSec: 60, scopes: ["openid", "email", READ_SCOPE] };
+    const read = await make(true).exchangeGoogle(userId, body);
+    expect(read.connection.level).toBe("read");
+    oauth.next = { accessToken: "a2", refreshToken: "r2", expiresInSec: 60, scopes: ["openid", "email", READ_SCOPE, WRITE] };
+    const more = await make(true).exchangeGoogle(userId, body);
+    expect(more.connection.level).toBe("read_write");
+    expect(await t.db.select().from(connections)).toHaveLength(1);
+    expect((await make(true).list(userId))[0]?.level).toBe("read_write");
+    // calendar.events만 와도 일정 범위가 있는 것으로 본다 (읽기도 포함하는 범위)
+    oauth.next = { accessToken: "a3", refreshToken: "r3", expiresInSec: 60, scopes: ["openid", WRITE] };
+    expect((await make(true).exchangeGoogle(userId, body)).connection.level).toBe("read_write");
   });
 
   it("서비스 목록: 연결 전에는 구글만 연결 가능, 연결 뒤에는 connectionId와 끊기 글", async () => {
@@ -180,7 +195,7 @@ describe("연결 경로 (가짜 서비스)", () => {
     const fake = {
       services: async (...a: unknown[]) => (seen.push(["services", a]), [{ id: "google-calendar", name: "구글 캘린더", desc: "d", icon: "reserve", group: "schedule", groupLabel: "일정과 메일", connectable: true, connected: false }]),
       list: async (...a: unknown[]) => (seen.push(["list", a]), []),
-      exchangeGoogle: async (...a: unknown[]) => (seen.push(["exchange", a]), { connection: { id: "c1", serviceId: "google-calendar", status: "connected" } }),
+      exchangeGoogle: async (...a: unknown[]) => (seen.push(["exchange", a]), { connection: { id: "c1", serviceId: "google-calendar", status: "connected", level: "read" } }),
       disconnect: async (...a: unknown[]) => void seen.push(["disconnect", a]),
     };
     @Module({ controllers: [ConnectorsController], providers: [{ provide: ConnectionsService, useValue: fake }, { provide: GOOGLE_OAUTH, useValue: {} }] })
