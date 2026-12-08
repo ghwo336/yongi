@@ -10,6 +10,8 @@ import { createTestDb } from "../../../test/db";
 import type { TestDb } from "../../../test/db";
 import { insertErrand, insertUser } from "../../../test/fixtures";
 import { authUser, fakeSessionModule } from "../../../test/session";
+import { IdempotencyStore } from "../../common/idempotency";
+import { CLOCK } from "../../common/clock";
 import { EVENTS } from "../../common/events";
 import type { ChatPublishEvent } from "../../common/events";
 import type { CalendarCreating, CalendarService } from "../connectors/calendar.service";
@@ -133,6 +135,8 @@ describe("WritesService (실제 Postgres, 구글은 가짜)", () => {
         if (out.kind !== "connect") continue;
         expect(out.card).toMatchObject({ reason, serviceId: "google-calendar", primaryLabel: primary, secondaryLabel: "다음에" });
         expect(ChatEventSchema.safeParse({ type: "connect_card", card: out.card }).success).toBe(true);
+        // 연결이 없거나 만료여도 한 번의 동의에 쓰기 권한까지 받는다
+        expect(out.card).toMatchObject({ level: "read_write" });
         if (reason === "scope") expect(out.card).toMatchObject({ level: "read_write", lines: [{ label: "더 받는 권한", value: "일정 만들기 (쓸 때마다 물어봐요)" }] });
       }
       expect((await t.pool.query("select count(*)::int as n from writes")).rows[0].n).toBe(0);
@@ -295,6 +299,36 @@ describe("WritesService (실제 Postgres, 구글은 가짜)", () => {
       release();
       await running;
     });
+    it("토큰을 쓰는 중에 행 갱신이 실패하면 토큰 사용도 되돌려진다 (proposed인데 토큰만 쓴 상태가 남지 않는다)", async () => {
+      const { writeId, card } = await propose();
+      const original = repo.markExecuting.bind(repo);
+      repo.markExecuting = async () => {
+        throw new Error("db 끊김");
+      };
+      await expect(svc.confirm(userA, writeId, card.consentToken)).rejects.toThrow("db 끊김");
+      repo.markExecuting = original;
+      expect((await rowOf(writeId)).state).toBe("proposed");
+      expect(cal.created).toEqual([]);
+      // 같은 토큰으로 사람이 다시 누르면 그대로 된다
+      await expect(svc.confirm(userA, writeId, card.consentToken)).resolves.toMatchObject({ writeId, state: "sent" });
+      expect(cal.created).toHaveLength(1);
+    });
+
+    it("끝을 적으려는데 행이 이미 옮겨졌으면(finish가 false) 새 결과도 새 토큰도 올리지 않고 지금 상태를 돌려준다", async () => {
+      const { writeId, card } = await propose();
+      const original = repo.finish.bind(repo);
+      repo.finish = async (id, ...rest) => {
+        // 구글이 답하는 사이 다른 쪽이 먼저 끝냈다
+        await original(id, "unknown", new Date(clock.now));
+        return original(id, ...rest);
+      };
+      const res = await svc.confirm(userA, writeId, card.consentToken);
+      repo.finish = original;
+      expect(res).toMatchObject({ writeId, state: "unknown" });
+      expect(res).not.toHaveProperty("consentToken");
+      expect(results()).toEqual([]);
+      expect((await rowOf(writeId)).state).toBe("unknown");
+    });
   });
 
   describe("decline (고칠래, 그만)", () => {
@@ -335,7 +369,7 @@ describe("WritesService (실제 Postgres, 구글은 가짜)", () => {
   describe("HTTP 경로 (실제 컨트롤러와 가드)", () => {
     let app: TestApp;
     beforeAll(async () => {
-      @Module({ controllers: [WritesController], providers: [{ provide: WritesService, useValue: svc }] })
+      @Module({ controllers: [WritesController], providers: [{ provide: WritesService, useValue: svc }, { provide: CLOCK, useValue: clock }, IdempotencyStore] })
       class TestModule {}
       app = await startApp({ imports: [TestModule, fakeSessionModule({ tokA: authUser(userA, W) , tokB: authUser(userB, W) })] });
     });
@@ -356,6 +390,20 @@ describe("WritesService (실제 Postgres, 구글은 가짜)", () => {
       expect(res.status).toBe(200);
       expect(res.data).toMatchObject({ state: "sent" });
       expect(cal.created.map((c) => c.title)).toEqual(["웃기"]);
+    });
+
+    it("응답을 못 받아 같은 Idempotency-Key로 다시 물으면 새 토큰이 든 첫 응답을 그대로 받는다 (구글은 한 번)", async () => {
+      const { writeId, card } = await propose();
+      cal.next = "rejected";
+      const headers = { "Idempotency-Key": "press-w-0000001" };
+      const call = () => app.call("POST", "/writes/" + writeId + "/confirm", { token: "tokA", body: { consentToken: card.consentToken }, headers });
+      const first = await call();
+      expect(first.json).toMatchObject({ state: "failed" });
+      expect((first.json as { consentToken?: string }).consentToken).toBeTruthy();
+      const again = await call();
+      expect(again.status).toBe(200);
+      expect(again.json).toEqual(first.json);
+      expect(cal.created).toHaveLength(1);
     });
 
     it("남의 쓰기는 404, 토큰이 틀리면 409 CONSENT_INVALID, decline은 204", async () => {

@@ -78,6 +78,15 @@ export class ConsentService implements OnModuleInit {
    * 같은 토큰 두 번째는 CONSENT_USED를 던진다 (첫 결과를 돌려주는 멱등은 errand-actions가 맡는다).
    */
   async consume(token: string, input: ConsumeInput): Promise<{ consentId: string; action: ConsentAction }> {
+    const { consentId, action } = await this.consumeThen(token, input, async () => undefined);
+    return { consentId, action };
+  }
+
+  /**
+   * `consume`과 같고, 토큰을 쓴 것으로 적은 같은 트랜잭션(토큰 행 잠금) 안에서 `then`을 한 번 돌린다.
+   * `then`이 던지면 토큰 사용도 되돌려진다. 같은 토큰의 다른 누름은 잠금이 풀린 뒤에야 읽으므로 `then`의 결과를 반드시 본다.
+   */
+  async consumeThen<T>(token: string, input: ConsumeInput, then: () => Promise<T>): Promise<{ consentId: string; action: ConsentAction; value: T }> {
     const tokenHash = keyedHash(this.config.sessionSecret, "consent", token);
     return this.repo.withLockedToken(tokenHash, async (row, markUsed) => {
       const sameTarget =
@@ -98,7 +107,7 @@ export class ConsentService implements OnModuleInit {
       const now = this.clock.nowMs();
       if (row.expiresAt.getTime() <= now) throw new AppError("CONSENT_EXPIRED", "확인 시간이 지났다");
       await markUsed(new Date(now));
-      return { consentId: row.id, action: row.action as ConsentAction };
+      return { consentId: row.id, action: row.action as ConsentAction, value: await then() };
     });
   }
 

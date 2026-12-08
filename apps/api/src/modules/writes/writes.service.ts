@@ -96,14 +96,18 @@ export class WritesService {
     const payloadHash = payloadHashOf(row.action, payload);
     // 저장된 해시와 다시 계산한 해시가 다르면 저장된 내용이 바뀐 것이다: 아무것도 쓰지 않는다
     if (payloadHash !== row.payloadHash) throw new AppError("CONSENT_INVALID", "확인이 맞지 않는다");
+    // 토큰 사용과 "실행 중으로"를 한 트랜잭션에서 한다 (사이에 낀 같은 토큰의 누름이 아직 proposed인 행을 보지 못한다)
+    let started: boolean;
     try {
-      await this.consent.consume(consentToken, { userId, writeId, payloadHash, action: "write" });
+      const done = await this.consent.consumeThen(consentToken, { userId, writeId, payloadHash, action: "write" }, () =>
+        this.repo.markExecuting(writeId, new Date(this.clock.nowMs())),
+      );
+      started = done.value;
     } catch (error) {
       if (error instanceof AppError && error.code === "CONSENT_USED") return this.replay(userId, writeId, consentToken);
       throw error;
     }
-    const now = this.clock.nowMs();
-    if (!(await this.repo.markExecuting(writeId, new Date(now)))) {
+    if (!started) {
       // 앞선 누름이 이미 끝냈거나 실행 중이다 (새 토큰으로 다른 누름이 먼저 갔다): 첫 결과를 돌려준다
       return this.currentResult(row.id);
     }
@@ -146,7 +150,10 @@ export class WritesService {
     }
     const atMs = this.clock.nowMs();
     const errorText = state === "failed" ? WRITE_COPY.failed : undefined;
-    await this.repo.finish(writeId, state, new Date(atMs), errorText);
+    if (!(await this.repo.finish(writeId, state, new Date(atMs), errorText))) {
+      // 그 사이 행이 옮겨졌다 (오래 실행 중이라 결과 모름으로 돌려졌다 등): 새 결과도 새 토큰도 만들지 않고 지금 상태를 돌려준다
+      return this.currentResult(writeId);
+    }
     // 실패나 결과 모름이면 같은 `writeId`로 사람이 다시 누를 수 있게 새 토큰 (일정 id가 같아 두 번 들어가지 않는다)
     const retry = state === "sent" ? undefined : await this.consent.issue({ userId, writeId, action: "write", payloadHash });
     const result: WriteResult = {
@@ -247,7 +254,7 @@ export class WritesService {
       lines: reason === "scope" ? [{ label: c.moreLabel, value: c.moreValue }] : [],
       primaryLabel: c[reason].primary,
       secondaryLabel: c.secondary,
-      ...(reason === "scope" ? { level: "read_write" as const } : {}),
+      level: "read_write" as const,
     };
   }
 

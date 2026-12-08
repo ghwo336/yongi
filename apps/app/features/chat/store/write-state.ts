@@ -22,6 +22,8 @@ export function latestResult(state: ChatState, itemKey: string, writeId: string)
   let found: WriteResult | undefined;
   for (const later of state.items.slice(index + 1)) {
     if (later.kind === "user" || later.event.type !== "write_result" || later.event.result.writeId !== writeId) continue;
+    // 새 토큰이 없는 실패, 결과 모름 응답(같은 토큰을 다시 물은 응답 등)이 이미 가진 새 토큰을 덮어 "다시 만들기"를 없애지 않게 한다. 보냄은 늘 이긴다
+    if (found?.consentToken !== undefined && later.event.result.consentToken === undefined && later.event.result.state !== "sent") continue;
     found = later.event.result;
   }
   return found;

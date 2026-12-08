@@ -49,7 +49,8 @@ export function createGoogleAuth(clientId: string | undefined, prompt: GoogleAut
         usePKCE: true,
         codeChallengeMethod: CodeChallengeMethod.S256,
         // 갱신 토큰은 오프라인 접근과 동의 화면이 있어야 매번 온다 (다시 연결할 때도, 테스트 모드 갱신 토큰은 7일쯤, google-calendar.md)
-        extraParams: level === "read_write" ? { access_type: "offline", include_granted_scopes: "true" } : { access_type: "offline" },
+        // 이미 받은 범위는 그대로 둔다 (읽기로 다시 연결해도 쓰기 범위가 조용히 빠지지 않게)
+        extraParams: { access_type: "offline", include_granted_scopes: "true" },
         prompt: Prompt.Consent,
       });
       const result = await prompt(request);

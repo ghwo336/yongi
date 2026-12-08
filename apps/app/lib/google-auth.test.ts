@@ -41,11 +41,11 @@ describe("기기 구글 로그인 (PKCE 인가 코드)", () => {
     expect(out).toEqual({ code: "more", codeVerifier: "verifier-1", redirectUri: REDIRECT });
     expect(seen[0]?.scopes).toEqual(["https://www.googleapis.com/auth/calendar.events"]);
     expect(seen[0]?.extraParams).toMatchObject({ include_granted_scopes: "true", access_type: "offline" });
-    // 읽기 연결은 쓰기 범위를 요청하지 않는다
+    // 읽기 연결은 쓰기 범위를 요청하지 않는다. 다만 이미 받은 범위는 그대로 둔다 (쓰기 범위가 조용히 빠지지 않게)
     const readSeen: AuthRequest[] = [];
     await createGoogleAuth(ID, fakePrompt({ type: "success", params: { code: "c" } }, readSeen)).authorize();
     expect(readSeen[0]?.scopes).not.toContain("https://www.googleapis.com/auth/calendar.events");
-    expect(readSeen[0]?.extraParams).not.toHaveProperty("include_granted_scopes");
+    expect(readSeen[0]?.extraParams).toMatchObject({ include_granted_scopes: "true", access_type: "offline" });
   });
 
   it("창을 닫으면 null", async () => {

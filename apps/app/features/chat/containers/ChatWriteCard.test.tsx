@@ -85,6 +85,20 @@ describe("쓰기 확인 카드 (WriteConfirm)", () => {
     expect(app.mockApi.requests.find((r) => r.key === CONFIRM)?.body).toEqual({ consentToken: "wtok2" });
   });
 
+  it("새 토큰 없는 실패 응답이 와도 이미 받은 새 토큰은 지워지지 않는다 (다시 만들기가 남는다)", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, {
+      history: history(result({ state: "failed", errorText: "못 만들었어요.", consentToken: "wtok2" })),
+      handlers: { [CONFIRM]: { body: { writeId: "w1", state: "failed", atMs: Date.now(), errorText: "못 만들었어요." } } },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 만들기" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "다시 만들기" }));
+    await waitFor(() => expect(app.mockApi.count(CONFIRM)).toBe(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 만들기" }).props.accessibilityState?.busy).toBeFalsy());
+    expect(screen.getByRole("button", { name: "다시 만들기" })).toBeTruthy();
+    // 눌렀을 때 쓴 토큰은 새 토큰 그것
+    expect(app.mockApi.requests.find((r) => r.key === CONFIRM)?.body).toEqual({ consentToken: "wtok2" });
+  });
+
   it("결과 모름: 실패로 단정하지 않고 확인 안내와 두 버튼", async () => {
     await renderChatHarness(<ChatThreadContainer />, { history: history(result({ state: "unknown", consentToken: "wtok3" })) });
     await waitFor(() => expect(screen.getByText(/확인하지 못했어요/)).toBeTruthy());
