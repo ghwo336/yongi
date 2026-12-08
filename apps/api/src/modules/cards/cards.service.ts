@@ -360,7 +360,7 @@ export class CardsService {
   }
 
   /**
-   * 환불 기한이 지난 취소 시트 카드 (CancelLate 보드, DR-41): 제목 "지금 취소하면", 설명 글, 못 돌려받는 돈 줄, "그래도 취소", "안 할래요".
+   * 환불 기한이 지난 취소 시트 카드 (CancelLate 보드, DR-41): 제목 "지금 취소하면", 설명 글, 못 돌려받는 돈 줄, "그래도 취소", "그대로 둘래".
    * 못 돌려받는 돈은 견적의 금액(bigint 10진 문자열)에서 서버가 쓴다. 환불 방패 글과 용이 칩은 없다 (돌려받지 않고, 체인이 막는 일도 아니다).
    * 취소는 환불 있는 시트와 같은 길(확인 토큰, `cancel`)이고 토큰은 "환불 없음" 모양에 묶인다 (payloadHash의 `no-refund`).
    */
@@ -376,7 +376,7 @@ export class CardsService {
       lines: [{ label: "못 돌려받는 돈", value: amount }],
       notes: [],
       primary: { label: "그래도 취소", action: { do: "cancel" } },
-      secondary: { label: "안 할래요", action: { do: "dismiss" } },
+      secondary: { label: "그대로 둘래", action: { do: "dismiss" } },
       consentToken: token,
       expiresAtMs,
     };

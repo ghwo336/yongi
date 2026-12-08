@@ -101,8 +101,8 @@ const receipt = { kind: "pay" as const, amount: "9,500원", title: "점심 주�
 
 const cancelCard = (variant: Variant): ConfirmCard =>
   variant === "late"
-    ? { errandId: "e4", action: "cancel", variant: "pay", title: "지금 취소하면", say: "취소 기한이 지나서 보증금 20,000원은 돌려받지 못해요.", lines: [{ label: "못 돌려받는 돈", value: "20,000원" }], notes: [], noRefund: true, primary: { label: "그래도 취소", action: { do: "confirm" } }, secondary: { label: "안 할래요", action: { do: "dismiss" } }, consentToken: "ct", expiresAtMs: 4102444800000 }
-    : { errandId: "e4", action: "cancel", variant: "pay", title: "예약을 취소할까요?", say: "취소하면 돈이 돌아와요", lines: [{ label: "돌려받는 돈", value: "20,000원", tone: "strong" }, { label: "받는 곳", value: "내 지갑" }], notes: [], primary: { label: "취소하기", action: { do: "confirm" } }, secondary: { label: "안 할래요", action: { do: "dismiss" } }, consentToken: "ct", expiresAtMs: 4102444800000 };
+    ? { errandId: "e4", action: "cancel", variant: "pay", title: "지금 취소하면", say: "취소 기한이 지나서 보증금 20,000원은 돌려받지 못해요.", lines: [{ label: "못 돌려받는 돈", value: "20,000원" }], notes: [], noRefund: true, primary: { label: "그래도 취소", action: { do: "confirm" } }, secondary: { label: "그대로 둘래", action: { do: "dismiss" } }, consentToken: "ct", expiresAtMs: 4102444800000 }
+    : { errandId: "e4", action: "cancel", variant: "pay", title: "예약을 취소할까요?", say: "정말 취소할까용?", lines: [{ label: "돌려받는 돈", value: "20,000원", tone: "strong" }, { label: "돌아오는 곳", value: "내 지갑" }, { label: "언제", value: "취소하면 바로" }], notes: [{ icon: "shield", text: "환불은 내 지갑으로만 와요. 마루 체인이 확인해요.", chain: true }], primary: { label: "취소하기", action: { do: "confirm" } }, secondary: { label: "그대로 둘래", action: { do: "dismiss" } }, consentToken: "ct", expiresAtMs: 4102444800000 };
 
 const peer = { yongiName: "달용이", species: "water" as const, reputation: { deals: 12, stars: 4.8, noShows: 0, verified: true } };
 const listing = { id: "l1", errandId: "e9", title: "에어팟 프로 2", body: "한 달 썼어요", photos: [], priceShown: "150,000원", area: "성수동", slots: ["토 오후"], status: "matched" as const, floorSet: true };

@@ -85,7 +85,7 @@ describe("심부름 카드 (DR-33, 38, 39, 41, 43, 49)", () => {
   });
 
   describe("CancelLate (DR-41): 환불 기한이 지난 취소 카드", () => {
-    it("제목, 설명, 못 돌려받는 돈 줄(견적 금액), 그래도 취소, 안 할래요. 용이 칩 글과 환불 방패 글, 돌려받는 돈 줄은 없다", async () => {
+    it("제목, 설명, 못 돌려받는 돈 줄(견적 금액), 그래도 취소, 그대로 둘래. 용이 칩 글과 환불 방패 글, 돌려받는 돈 줄은 없다", async () => {
       const e = await errand();
       const card = await svc.confirm(e, "cancel", { noRefund: true });
       expect(ConfirmCardSchema.safeParse(card).success).toBe(true);
@@ -97,7 +97,7 @@ describe("심부름 카드 (DR-33, 38, 39, 41, 43, 49)", () => {
         lines: [{ label: "못 돌려받는 돈", value: "20,000원" }],
         notes: [],
         primary: { label: "그래도 취소", action: { do: "cancel" } },
-        secondary: { label: "안 할래요", action: { do: "dismiss" } },
+        secondary: { label: "그대로 둘래", action: { do: "dismiss" } },
       });
       expect(card.lines.some((l) => l.label === "돌려받는 돈")).toBe(false);
       expect(card.consentToken?.length).toBeGreaterThan(30);

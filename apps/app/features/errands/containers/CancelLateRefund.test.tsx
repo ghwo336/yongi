@@ -32,7 +32,7 @@ describe("늦은 취소 시트 (CancelLate, DR-41)", () => {
     lines: [{ label: "못 돌려받는 돈", value: "20,000원" }],
     notes: [],
     primary: { label: "그래도 취소", action: { do: "cancel" } },
-    secondary: { label: "안 할래요", action: { do: "dismiss" } },
+    secondary: { label: "그대로 둘래", action: { do: "dismiss" } },
     consentToken: "late-tok",
     expiresAtMs: 1,
   };
@@ -43,7 +43,7 @@ describe("늦은 취소 시트 (CancelLate, DR-41)", () => {
     await waitFor(() => expect(screen.getByText("지금 취소하면")).toBeTruthy());
     for (const text of ["취소 기한이 지나서 보증금 20,000원은 돌려받지 못해요.", "못 돌려받는 돈", "20,000원"]) expect(screen.getByText(text)).toBeTruthy();
     expect(screen.getByRole("button", { name: "그래도 취소" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "안 할래요" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "그대로 둘래" })).toBeTruthy();
     expect(screen.queryByText("환불은 내 지갑으로만 와요. 마루 체인이 확인해요.")).toBeNull();
     expect(screen.queryByText("정말 취소할까용?")).toBeNull();
     expect(screen.queryByText("돌려받는 돈")).toBeNull();
@@ -59,10 +59,10 @@ describe("늦은 취소 시트 (CancelLate, DR-41)", () => {
     expect(sent[0]?.body).toEqual({ consentToken: "late-tok" });
   });
 
-  it("안 할래요는 서버 호출 없이 닫는다", async () => {
+  it("그대로 둘래는 서버 호출 없이 닫는다", async () => {
     const { app } = await renderIt(<CancelSheetContainer id="e1" />, { "POST /api/errands/e1/cancel/prepare": { body: { card: late } } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "안 할래요" })).toBeTruthy());
-    await fireEvent.press(screen.getByRole("button", { name: "안 할래요" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "그대로 둘래" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "그대로 둘래" }));
     expect(mockRouter.back).toHaveBeenCalled();
     expect(app.mockApi.count("POST /api/errands/e1/cancel")).toBe(0);
   });

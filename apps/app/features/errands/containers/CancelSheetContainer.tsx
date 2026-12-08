@@ -79,7 +79,7 @@ export function CancelSheetContainer({ id }: { id: string }) {
   };
 
   if (!species) return null;
-  // 환불 기한이 지난 취소 (CancelLate 보드, DR-41): 용이 칩과 환불 방패 글 없이 제목, 설명, 못 돌려받는 돈 줄, "그래도 취소", "안 할래요".
+  // 환불 기한이 지난 취소 (CancelLate 보드, DR-41): 용이 칩과 환불 방패 글 없이 제목, 설명, 못 돌려받는 돈 줄, "그래도 취소", "그대로 둘래".
   // 글과 금액은 서버 카드 그대로고, 같은 취소 길(확인 토큰)로 간다. 그냥 취소가 아니라 "환불 없음" 토큰이 필요하다 (서버가 모양을 묶는다)
   if (card?.noRefund === true) {
     return (
