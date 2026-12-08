@@ -2,7 +2,7 @@ import { View } from "react-native";
 import type { IconName } from "@yongi/shared";
 import { Text } from "../../Text";
 import { Icon } from "../../base/Icon";
-import { CHECK_ICON, CHECK_STROKE, ICON, styles } from "./ServiceHeader.styles";
+import { ALERT_STROKE, CHECK_ICON, CHECK_STROKE, ICON, styles } from "./ServiceHeader.styles";
 
 export type ServiceHeaderProps = {
   icon: IconName;
@@ -28,7 +28,11 @@ export function ServiceHeader({ icon, name, account, state, statusLabel }: Servi
         <View testID="service-header-sub" accessible accessibilityLabel={[account, statusLabel].filter(Boolean).join(", ")} style={styles.sub}>
           {account ? <Text style={styles.account}>{`${account} ·`}</Text> : null}
           <View style={styles.status}>
-            {on ? <Icon name="check" size={CHECK_ICON} color="good" strokeWidth={CHECK_STROKE} /> : null}
+            {on ? (
+              <Icon name="check" size={CHECK_ICON} color="good" strokeWidth={CHECK_STROKE} />
+            ) : (
+              <Icon name="alert" size={CHECK_ICON} color="danger" strokeWidth={ALERT_STROKE} />
+            )}
             <Text style={on ? styles.statusOn : styles.statusExpired}>{statusLabel}</Text>
           </View>
         </View>

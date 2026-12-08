@@ -40,7 +40,7 @@ export const Shared: Story = {
     action: { label: "대화로 돌아가기", onPress: noop },
   },
 };
-/** 읽을 글 없음: 띠 안 위에 회색 13 한 줄 (보드 없음, 화면 문서 글) */
+/** 읽을 글 없음: 띠 안 위에 회색 13 한 줄 (ConnectPartStates 보드) */
 export const NoText: Story = { args: { note: "이 화면에서 읽을 글이 없어요." } };
 /** 비활성(끊김): 보여 주기 버튼이 눌리지 않는다 */
 export const Offline: Story = { args: { action: { label: "이 화면 보여 주기", onPress: noop, disabled: true } } };

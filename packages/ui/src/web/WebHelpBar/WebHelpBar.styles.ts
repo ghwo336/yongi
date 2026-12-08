@@ -7,7 +7,7 @@ import { weight } from "../../typography";
  * 시안 WebLogin, WebLoginShared 보드 (2026-12-07b, DECISIONS 3절 WebHelpBar).
  * 흰 바탕, 위 모서리 24 (radius.helpBar), 위로 그림자 (shadow.helpBar), 안쪽 16 / 20 / 아래 안전 영역 (보드 34), 사이 14.
  * 할 일 하나: 이름 12 / 600 회색 + 글 15 / 22, 사이 2. 보낸 뒤: 꽃색 체크 원 16 + 제목 15 / 600 + 설명 13 회색, 사이 10 (설명 위 2).
- * 읽을 글 없음 줄은 같은 띠 안 회색 13 (화면 문서, 보드 없음).
+ * 읽을 글 없음 줄은 띠 맨 위, 할 일 위 회색 13 (ConnectPartStates 보드).
  */
 export const BOTTOM_FALLBACK = s34;
 export const CHECK = 16;

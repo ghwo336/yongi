@@ -11,6 +11,8 @@ export const BOX = size.iconBoxLg;
 export const ICON = 24;
 export const CHECK_ICON = 13;
 export const CHECK_STROKE = 2.2;
+/** 만료는 체크 자리에 알림 아이콘 13 (빨강, 선 2) + "만료" 600 (ConnectPartStates 보드) */
+export const ALERT_STROKE = 2;
 
 export const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: s12 },
