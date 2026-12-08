@@ -184,7 +184,7 @@ describe("쓸 돈 정하기 시트 (Grant)", () => {
     const { app } = await renderGrant({ "GET /api/perms/reservation-mock": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
     await waitFor(() => expect(screen.getByText("못 불러왔어요")).toBeTruthy());
     const before = app.mockApi.count("GET /api/perms/reservation-mock");
-    fireEvent.press(screen.getByRole("button", { name: "다시 시도" }));
+    await fireEvent.press(screen.getByRole("button", { name: "다시 시도" }));
     await waitFor(() => expect(app.mockApi.count("GET /api/perms/reservation-mock")).toBe(before + 1));
   });
 });
