@@ -1,5 +1,7 @@
 import { Composer, color } from "@yongi/ui";
+import { useEffect } from "react";
 import { StyleSheet, View } from "react-native";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { callInterject } from "../../../copy/CallInterject";
 import { home } from "../../../copy/Home";
@@ -11,6 +13,7 @@ import { useInterjectTarget, useSendInterject } from "../hooks/use-interject";
 import { useSendMessage } from "../hooks/use-send-message";
 import { DOCK_PAD_BOTTOM, DOCK_PAD_TOP, OPEN_FADE } from "../keyboard-layout";
 import { useDraftStore } from "../store/draft-store";
+import { useScrollStore } from "../store/scroll-store";
 
 /** 시안 Home 보드: 입력창은 옆 16, 바닥에서 90 위에 떠 있다 (메뉴바 위). */
 const SIDE = 16;
@@ -19,6 +22,8 @@ const BOTTOM = 90;
 const SOLID = 150;
 const FADE = 56;
 const FADE_HEIGHT = SOLID + FADE;
+/** ChatBottomFade 보드 (DR-84): 흐림은 위로 올려 볼 때만 나타난다. 투명도 0에서 1, 120ms (동작 줄이기면 바로) */
+const FADE_MS = 120;
 
 /**
  * 입력창 (home.md, composer-typing.md). 입력 중 글은 화면 안 상태(zustand). 보내면 내 말풍선을 바로 그리고 입력칸을 비운다.
@@ -33,6 +38,13 @@ export function ComposerContainer() {
   const draft = useDraftStore((store) => store.draft);
   const setDraft = useDraftStore((store) => store.setDraft);
   const keyboardOpen = useKeyboardOpen();
+  const atBottom = useScrollStore((store) => store.atBottom);
+  const reduced = useReducedMotion();
+  const fadeOpacity = useSharedValue(atBottom ? 0 : 1);
+  useEffect(() => {
+    fadeOpacity.value = withTiming(atBottom ? 0 : 1, { duration: reduced ? 0 : FADE_MS });
+  }, [atBottom, reduced, fadeOpacity]);
+  const fadeStyle = useAnimatedStyle(() => ({ opacity: fadeOpacity.value }));
   const yongiName = me.data?.user.yongiName;
   if (!yongiName) return null;
 
@@ -62,15 +74,23 @@ export function ComposerContainer() {
   return (
     <>
       {/* 대화를 올려 볼 때 말풍선이 입력창과 메뉴바 밑으로 비쳐 보이지 않게 바닥을 흰색으로 덮는다 (ChatBottomFade 보드, DR-62) */}
+      {/* 흰 바탕 150은 늘 있고, 그 위 흐림 56은 맨 아래가 아닐 때만 보인다 */}
       <View pointerEvents="none" style={keyboardOpen ? styles.hidden : styles.fade}>
-        {keyboardOpen ? null : <Fade id="composerFade" stop={FADE / FADE_HEIGHT} />}
+        {keyboardOpen ? null : (
+          <>
+            <Animated.View testID="composer-fade" style={[styles.fadeTop, fadeStyle]}>
+              <Fade id="composerFade" stop={1} />
+            </Animated.View>
+            <View style={styles.solid} />
+          </>
+        )}
       </View>
       <View testID={keyboardOpen ? "composer-dock-open" : "composer-dock"} style={keyboardOpen ? styles.openDock : styles.dock}>
         {composer}
         {keyboardOpen ? (
-          <View pointerEvents="none" style={styles.openFade}>
+          <Animated.View testID="composer-fade-open" pointerEvents="none" style={[styles.openFade, fadeStyle]}>
             <Fade id="composerFadeOpen" stop={1} />
-          </View>
+          </Animated.View>
         ) : null}
       </View>
     </>
@@ -99,5 +119,7 @@ const styles = StyleSheet.create({
   openDock: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: SIDE, paddingTop: DOCK_PAD_TOP, paddingBottom: DOCK_PAD_BOTTOM, backgroundColor: color.bg },
   openFade: { position: "absolute", left: 0, right: 0, top: -OPEN_FADE, height: OPEN_FADE },
   fade: { position: "absolute", left: 0, right: 0, bottom: 0, height: FADE_HEIGHT },
+  fadeTop: { position: "absolute", left: 0, right: 0, top: 0, height: FADE },
+  solid: { position: "absolute", left: 0, right: 0, bottom: 0, height: SOLID, backgroundColor: color.bg },
   hidden: { display: "none" },
 });
