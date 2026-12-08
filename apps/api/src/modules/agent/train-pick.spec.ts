@@ -72,7 +72,7 @@ describe("열차 흐름: 후보 카드(TrainPick), 고르기, 좌석 등급과 �
     const cards = new CardsService(consent, users as never, clock);
     calls = makeCalls({ t, clock, errands, cards, consent, users, jobs, events, bridge: new FakeBridge(clock.nowMs) });
     errandActions = new ErrandActionsService(errands, cards, consent, {} as never, calls, connectors, users as never, {} as never, jobs as never, {} as never, events, clock);
-    deps = { connectors, calendar: {} as never, errands, errandActions, calls, market: {} as never, subscriptions: {} as never, cards, users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 };
+    deps = { connectors, calendar: {} as never, errands, errandActions, calls, market: {} as never, subscriptions: {} as never, writes: {} as never, cards, users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 };
     registry = new AgentToolRegistry();
     for (const tool of buildAgentTools(deps)) registry.register(tool);
   });

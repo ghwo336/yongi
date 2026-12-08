@@ -134,6 +134,20 @@
       "when": 1796274258079,
       "tag": "0018_purple_rocket_racer",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796698693706,
+      "tag": "0019_large_night_thrasher",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796698960044,
+      "tag": "0020_fresh_doctor_octopus",
+      "breakpoints": true
     }
   ]
 }

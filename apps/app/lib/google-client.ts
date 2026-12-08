@@ -4,8 +4,14 @@
  */
 export const GOOGLE_CLIENT_ID_SUFFIX = ".apps.googleusercontent.com";
 
-/** 1차는 일정 읽기 전용 하나만 (쓰기 범위 금지). 서버 허용 목록과 같다 (connections.service.ts). */
+/** 처음 연결은 일정 읽기 전용 하나만 요청한다. 서버 허용 목록의 부분이다 (connections.service.ts). */
 export const GOOGLE_CALENDAR_SCOPES: readonly string[] = ["https://www.googleapis.com/auth/calendar.events.readonly"];
+
+/**
+ * "권한 더 주기" (증분 동의, Y-31, Q-87): 일정 만들기를 고른 사용자에게만 `calendar.events`를 더 요청한다. 이 범위 하나만 더하고 (`include_granted_scopes`로 읽기는 그대로),
+ * 이 밖의 쓰기 범위는 요청하지 않는다. 일정을 만들 때마다 카드로 묻는다 (쓰기 확인 카드).
+ */
+export const GOOGLE_CALENDAR_WRITE_SCOPES: readonly string[] = ["https://www.googleapis.com/auth/calendar.events"];
 
 /** `<id>.apps.googleusercontent.com` → `com.googleusercontent.apps.<id>`. 모양이 다르면 undefined. */
 export function googleReversedClientId(clientId: string | undefined): string | undefined {

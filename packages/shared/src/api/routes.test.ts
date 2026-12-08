@@ -6,9 +6,9 @@ import type { RouteDef } from "./route";
 describe("api.md 표의 경로마다 스키마가 있다", () => {
   const defs: RouteDef[] = Object.values(API_ROUTES);
 
-  it("사용자 67(로그인 한 개는 인증 없음) + 운영과 헬스 8 + 내부 5 = 80", () => {
-    expect(defs).toHaveLength(80);
-    expect(defs.filter((d) => d.server === "api" && d.auth === "session")).toHaveLength(66);
+  it("사용자 69(로그인 한 개는 인증 없음, 쓰기 확인 2 포함) + 운영과 헬스 8 + 내부 5 = 82", () => {
+    expect(defs).toHaveLength(82);
+    expect(defs.filter((d) => d.server === "api" && d.auth === "session")).toHaveLength(68);
   });
 
   it("(서버, 메서드, 경로)가 겹치지 않는다", () => {

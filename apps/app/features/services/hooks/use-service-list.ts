@@ -31,12 +31,12 @@ export function useConnectGoogle() {
   const queryClient = useQueryClient();
   const running = useRef(false);
   const [connecting, setConnecting] = useState(false);
-  const connect = useCallback(async (): Promise<boolean> => {
+  const connect = useCallback(async (level?: "read" | "read_write"): Promise<boolean> => {
     if (running.current) return false; // 창이 떠 있는 동안 두 번 눌러도 한 번
     running.current = true;
     setConnecting(true);
     try {
-      const auth = await google.authorize();
+      const auth = await google.authorize(level);
       if (auth === null) return false;
       await api.call(API_ROUTES.connectionsGoogleExchange, { body: auth });
       await queryClient.invalidateQueries({ queryKey: serviceListKey });

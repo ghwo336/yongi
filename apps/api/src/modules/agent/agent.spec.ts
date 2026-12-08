@@ -35,6 +35,7 @@ describe("도구 허용 목록 (agent-runtime.md 표의 사본과 자동 비교)
     "draft_listing",
     "draft_want",
     "peer_answer",
+    "propose_write",
   ];
 
   it("코드의 목록이 표와 정확히 같다 (순서와 개수 포함)", () => {

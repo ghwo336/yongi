@@ -1,5 +1,5 @@
 /**
- * 서버 모듈 28개와 의존 (주입받는 모듈). 원본은 위키 `tech/server/structure.md` 모듈 표의 "의존" 칸이고, 이 상수는 그 사본이다.
+ * 서버 모듈 29개와 의존 (주입받는 모듈). 원본은 위키 `tech/server/structure.md` 모듈 표의 "의존" 칸이고, 이 상수는 그 사본이다.
  * 위키는 새 클론에 없으므로 시험은 위키를 읽지 않고 이 상수와 실제 Nest 주입을 비교한다 (module-graph.spec.ts).
  * 표가 바뀌면 이 상수를 같은 작업에서 고친다. 순서는 표의 순서다.
  * 의존은 한 방향이다: 순환이 없고 순환 참조 우회(Nest의 forward reference)를 쓰지 않는다. 거꾸로 알려야 하면 사건(@nestjs/event-emitter)을 쓴다.
@@ -21,12 +21,13 @@ export const MODULE_GRAPH = {
   indexer: ["chain", "errands", "jobs"],
   mocks: ["chain", "jobs"],
   chat: ["agent", "cards"],
-  agent: ["connectors", "errands", "errand-actions", "perms", "users", "calls", "market", "peer", "cards", "subscriptions"],
+  agent: ["connectors", "errands", "errand-actions", "perms", "users", "calls", "market", "peer", "cards", "subscriptions", "writes"],
   errands: ["cards"],
   cards: ["consent", "users"],
   "errand-actions": ["errands", "cards", "consent", "payment", "calls", "connectors", "users", "notifications", "jobs", "market", "agents"],
   consent: ["jobs"],
   connectors: ["mocks", "notifications", "jobs"],
+  writes: ["connectors", "consent"],
   suggestions: ["connectors", "errand-actions", "notifications", "jobs"],
   subscriptions: ["errand-actions", "notifications", "jobs", "users", "cards", "consent"],
   calls: ["users", "jobs", "errands", "cards", "consent", "chain", "notifications"],

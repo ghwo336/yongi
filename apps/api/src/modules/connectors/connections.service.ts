@@ -20,7 +20,10 @@ import { GOOGLE_DISCONNECT, SERVICE_CATALOG } from "./service-catalog";
 const PROVIDER = "google-calendar" as const;
 const KEY_VERSION = "v1";
 /** 받아도 되는 범위는 이 목록뿐이다 (1차는 읽기 전용, 쓰기 범위 금지, google-calendar.md). 목록 밖 범위가 하나라도 오면 거절한다. */
-const CALENDAR_SCOPES: readonly string[] = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events.readonly"];
+const CALENDAR_READ_SCOPES: readonly string[] = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events.readonly"];
+/** 일정 만들기 범위 (Y-31, Q-87): 쓰기를 고른 사용자에게만 증분 동의로 더 받는다. 이 밖의 쓰기 범위는 받지 않는다. */
+export const CALENDAR_WRITE_SCOPE = "https://www.googleapis.com/auth/calendar.events";
+const CALENDAR_SCOPES: readonly string[] = [...CALENDAR_READ_SCOPES, CALENDAR_WRITE_SCOPE];
 const ALLOWED_SCOPES: ReadonlySet<string> = new Set([
   "openid",
   "email",
@@ -58,6 +61,14 @@ export class ConnectionsService {
 
   async list(userId: string): Promise<ConnectionView[]> {
     return (await this.repo.listOfUser(userId)).map(toView);
+  }
+
+  /** 구글 연결의 지금 상태와 받은 수준 (일정 만들기 카드를 띄울지 정한다). 토큰은 풀지 않는다. */
+  async access(userId: string): Promise<"not_connected" | "expired" | "read" | "read_write"> {
+    const row = (await this.repo.listOfUser(userId)).find((r) => r.provider === PROVIDER);
+    if (row === undefined) return "not_connected";
+    if (row.status !== "connected") return "expired";
+    return levelOfScopes(row.scopes);
   }
 
   /** `GET /services`: 보드의 행 순서대로. 연결이 필요한 서비스는 사용자의 연결 상태를, 나머지는 항상 연결됨. */
@@ -228,6 +239,11 @@ function isExpiredError(error: unknown): boolean {
   return error instanceof AppError && error.code === "CONNECTION_EXPIRED";
 }
 
+/** 받은 범위로 수준을 정한다: `calendar.events`가 있으면 일정 만들기까지(read_write), 아니면 읽기만 (Y-31). */
+export function levelOfScopes(scopes: unknown): "read" | "read_write" {
+  return Array.isArray(scopes) && scopes.includes(CALENDAR_WRITE_SCOPE) ? "read_write" : "read";
+}
+
 function toView(row: ConnectionRow): ConnectionView {
-  return { id: row.id, serviceId: PROVIDER, status: row.status === "connected" ? "connected" : "expired" };
+  return { id: row.id, serviceId: PROVIDER, status: row.status === "connected" ? "connected" : "expired", level: levelOfScopes(row.scopes) };
 }

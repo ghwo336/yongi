@@ -189,7 +189,7 @@ describe("먼저 제안 (Calendar, CalendarConnected, CalendarExpired)", () => {
   it("연결 끊김 카드: 다시 연결은 구글 창 뒤 교환(POST)을 한 번 부르고 목록을 다시 읽고 씀으로 둔다. 진동 없음", async () => {
     const { app } = await renderChatHarness(<ChatThreadContainer />, {
       history: [item("e01", expiredCard())],
-      handlers: { "POST /api/connections/google/exchange": { body: { connection: { id: "c1", serviceId: "google-calendar", status: "connected" } } }, "GET /api/services": { body: { services: [] } } },
+      handlers: { "POST /api/connections/google/exchange": { body: { connection: { id: "c1", serviceId: "google-calendar", status: "connected", level: "read" } } }, "GET /api/services": { body: { services: [] } } },
     });
     await waitFor(() => expect(screen.getByText("일정 보고 미리 챙기기")).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "다시 연결" }));

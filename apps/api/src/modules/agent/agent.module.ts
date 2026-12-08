@@ -12,6 +12,7 @@ import { PermsModule } from "../perms/perms.module";
 import { PermsService } from "../perms/perms.service";
 import { SubscriptionsModule } from "../subscriptions/subscriptions.module";
 import { UsersModule } from "../users/users.module";
+import { WritesModule } from "../writes/writes.module";
 import { AgentFollowUps } from "./follow-ups";
 import { AgentService } from "./agent.service";
 import { LLM_PROVIDER } from "./llm/llm-provider";
@@ -23,11 +24,11 @@ import { permsLimitsSource } from "./tools/perms-limits";
 import { AgentToolsRegistrar, LIMITS_SOURCE } from "./tools/register";
 
 /**
- * LLM 계획 루프와 도구. 의존: connectors, errands, errand-actions, perms, users, calls, market, peer, cards, subscriptions.
+ * LLM 계획 루프와 도구. 의존: connectors, errands, errand-actions, perms, users, calls, market, peer, cards, subscriptions, writes.
  * LlmProvider는 LLM_PROVIDER 설정이 고른다 (recorded, openai. 허용 값 밖이면 config가 이미 뜨지 않는다).
  */
 @Module({
-  imports: [ConnectorsModule, ErrandsModule, ErrandActionsModule, PermsModule, UsersModule, CallsModule, MarketModule, PeerModule, CardsModule, SubscriptionsModule],
+  imports: [ConnectorsModule, ErrandsModule, ErrandActionsModule, PermsModule, UsersModule, CallsModule, MarketModule, PeerModule, CardsModule, SubscriptionsModule, WritesModule],
   providers: [
     AgentService,
     AgentToolRegistry,

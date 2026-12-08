@@ -1,4 +1,4 @@
-import type { AskOption, ConfirmCard } from "@yongi/shared";
+import type { AskOption, ConfirmCard, ConnectCard, WriteCard } from "@yongi/shared";
 import { z } from "zod";
 import type { Clock } from "../../../common/clock";
 import type { MarketService } from "../../market/market.service";
@@ -10,6 +10,7 @@ import type { ConnectorsService } from "../../connectors/connectors.service";
 import type { ErrandsService } from "../../errands/errands.service";
 import type { SubscriptionsService } from "../../subscriptions/subscriptions.service";
 import type { UsersService } from "../../users/users.service";
+import type { WritesService } from "../../writes/writes.service";
 import type { AgentToolName } from "./tool-names";
 
 /** 도구가 도는 자리: 누구의 차례인가와 지금 시각. LLM은 사용자 id를 정하지 못한다 (서버가 넣는다). */
@@ -26,7 +27,7 @@ export type ToolContext = {
  * 도구 하나가 돌려주는 것. `result`는 모델에 가는 JSON이다 (외부 글은 `wrapData`로 감싼 채). `card`는 서버가 만든 확인 카드로,
  * 모델에는 가지 않고 대화 사건(confirm_card)으로 나간다 (확인 토큰은 카드 안에만 있다, LLM은 보지 못한다).
  */
-export type ToolOutput = { result: unknown; card?: ConfirmCard; /** ask_user의 선택지 줄 (심부름 없는 질문 카드, 대화 사건 ask_card). 누르면 내 말로 보내는 글뿐이다 (DR-38). */ ask?: { question: string; options: AskOption[] }; /** 카드가 카드 상한에 걸려 버려질 때 부른다 (카드에 딸린 심부름을 닫는다). 결과(후보 등)는 모델에 그대로 간다. */ onDropped?: () => Promise<void> };
+export type ToolOutput = { result: unknown; card?: ConfirmCard; /** propose_write의 쓰기 확인 카드 (대화 사건 write_card, 확인 토큰은 카드 안에만) */ writeCard?: WriteCard; /** 연결이나 권한이 모자라 띄우는 연결 카드 (대화 사건 connect_card) */ connectCard?: ConnectCard; /** ask_user의 선택지 줄 (심부름 없는 질문 카드, 대화 사건 ask_card). 누르면 내 말로 보내는 글뿐이다 (DR-38). */ ask?: { question: string; options: AskOption[] }; /** 카드가 카드 상한에 걸려 버려질 때 부른다 (카드에 딸린 심부름을 닫는다). 결과(후보 등)는 모델에 그대로 간다. */ onDropped?: () => Promise<void> };
 
 /**
  * 도구 정의 (agent-runtime.md "도구 허용 목록"). 이 인터페이스에는 돈을 옮기거나 전화를 거는 자리가 없다:
@@ -57,6 +58,8 @@ export type ToolDeps = {
   calls: CallsService;
   market: MarketService;
   subscriptions: SubscriptionsService;
+  /** propose_write: 쓰기 확인 카드 만들기만 (서비스에 쓰는 길은 이 자리에 없다) */
+  writes: Pick<WritesService, "propose">;
   cards: CardsService;
   users: UsersService;
   clock: Clock;

@@ -17,12 +17,14 @@ import { useSendMessage } from "../hooks/use-send-message";
 import type { ChatState } from "../store/chat-state";
 import { useScrollStore } from "../store/scroll-store";
 import { AskCardContainer } from "./AskCardContainer";
+import { ConnectCardContainer } from "./ConnectCardContainer";
 import { ConsentCardContainer } from "./ConsentCardContainer";
 import { SuggestionCardContainer } from "./SuggestionCardContainer";
 import { InfoCardContainer } from "./InfoCardContainer";
 import type { PausedErrand } from "./LiveCardContainer";
 import { LiveCardContainer, PausedLiveCardContainer, pausedErrandOf } from "./LiveCardContainer";
 import { RatingContainer, ResultBubbleContainer } from "./ResultBubbleContainer";
+import { WriteCardContainer } from "./WriteCardContainer";
 
 type Row = { key: string; node: ReactNode };
 
@@ -150,6 +152,12 @@ function eventNode(key: string, event: StoredChatEvent, yongiName: string, revea
       return <RatingContainer itemKey={key} rating={event} />;
     case "ask_card":
       return <AskCardContainer options={event.options} answered={answered} />;
+    case "write_card":
+      return <WriteCardContainer itemKey={key} card={event.card} />;
+    case "connect_card":
+      return <ConnectCardContainer itemKey={key} card={event.card} />;
+    case "write_result":
+      return null; // 결과는 그 쓰기 카드가 바뀌는 것으로 보인다 (WriteCardContainer)
     default:
       return null; // errand(상태 사건)는 대화에 그리지 않는다. 먼저 제안은 단계 후반
   }

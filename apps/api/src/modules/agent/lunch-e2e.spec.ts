@@ -107,7 +107,7 @@ describe("점심 시켜 줘 끝까지 (실제 Postgres, 녹화 모델, 목 파�
     const actions = new ErrandActionsService(errands, cards, consent, new PaymentService(chain, pouchi), {} as never, connectors, users as never, {} as never, jobs, {} as never, events, clock);
 
     const registry = new AgentToolRegistry();
-    for (const tool of buildAgentTools({ connectors, calendar: {} as never, errands, errandActions: actions, calls: {} as never, market: {} as never, subscriptions: {} as never, cards, users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 })) registry.register(tool);
+    for (const tool of buildAgentTools({ connectors, calendar: {} as never, errands, errandActions: actions, calls: {} as never, market: {} as never, subscriptions: {} as never, writes: {} as never, cards, users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 })) registry.register(tool);
     const llm = new RecordedLlmProvider([
       {
         when: "점심 시켜 줘",

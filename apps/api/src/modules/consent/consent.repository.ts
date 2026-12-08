@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, eq, gt, isNull, lt } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { consents, errands } from "../../db/schema";
@@ -17,6 +17,17 @@ export class ConsentRepository {
    */
   async insertSupersedingOlder(row: typeof consents.$inferInsert, now: Date): Promise<void> {
     await this.db.transaction(async (tx) => {
+      if (row.writeId !== undefined && row.writeId !== null) {
+        // 쓰기 토큰: 같은 `writeId`의 발급을 줄 세운다 (조언 잠금, 이 트랜잭션이 끝나면 풀린다). 같은 쓰기의 앞선 안 쓴 토큰은 만료
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"consent-write:" + row.writeId}, 0))`);
+        await tx
+          .update(consents)
+          .set({ expiresAt: now })
+          .where(and(eq(consents.writeId, row.writeId), isNull(consents.usedAt), gt(consents.expiresAt, now)));
+        await tx.insert(consents).values(row);
+        return;
+      }
+      if (row.errandId === undefined || row.errandId === null) throw new Error("consents: 심부름도 쓰기도 아닌 토큰");
       // 같은 심부름의 발급을 줄 세운다: 심부름 행을 잠가서 동시에 낸 카드 둘이 서로의 토큰을 못 보고 둘 다 살아 있는 일이 없게 한다
       await tx.select({ id: errands.id }).from(errands).where(eq(errands.id, row.errandId)).for("update");
       await tx
@@ -25,6 +36,22 @@ export class ConsentRepository {
         .where(and(eq(consents.errandId, row.errandId), isNull(consents.usedAt), gt(consents.expiresAt, now)));
       await tx.insert(consents).values(row);
     });
+  }
+
+  async hasLiveWrite(writeId: string, now: Date): Promise<boolean> {
+    const rows = await this.db
+      .select({ id: consents.id })
+      .from(consents)
+      .where(and(eq(consents.writeId, writeId), isNull(consents.usedAt), gt(consents.expiresAt, now)))
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  async expireWrite(writeId: string, now: Date): Promise<void> {
+    await this.db
+      .update(consents)
+      .set({ expiresAt: now })
+      .where(and(eq(consents.writeId, writeId), isNull(consents.usedAt), gt(consents.expiresAt, now)));
   }
 
   /** 아직 안 쓰고 안 지난 토큰이 있나 (카드가 아직 살아 있나). */

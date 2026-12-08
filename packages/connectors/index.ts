@@ -6,5 +6,5 @@ export { subscriptionMock } from "./subscription-mock";
 export { createTransportTimetable, fixtureTimetableSource, transportTimetable, unconfiguredTimetableSource } from "./transport-timetable";
 export type { TimetableSource, TrainRow } from "./transport-timetable";
 export { transportMock } from "./transport-mock";
-export { createGoogleCalendar, createGoogleCalendarFetcher, googleCalendar, googleCalendarLive } from "./google-calendar";
-export type { GoogleCalendarConfig } from "./google-calendar";
+export { CALENDAR_WRITE_SCOPE, createGoogleCalendar, createGoogleCalendarFetcher, createGoogleCalendarWriter, eventIdForWrite, googleCalendar, googleCalendarLive, googleCalendarWriter } from "./google-calendar";
+export type { CalendarEventDraft, GoogleCalendarConfig, InsertOutcome } from "./google-calendar";

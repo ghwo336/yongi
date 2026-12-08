@@ -8,4 +8,5 @@ export * from "./routes-account";
 export * from "./routes-errands";
 export * from "./routes-internal";
 export * from "./routes-market";
+export * from "./routes-writes";
 export * from "./views";

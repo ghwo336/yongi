@@ -107,8 +107,10 @@ describe("화면 모양 왕복", () => {
       connectable: true, connected: true, connectionId: "c1", disconnect: { title: "끊을까요?", lines: [{ label: "지워지는 것", value: "연결 토큰" }] },
     };
     expect(roundTrip(ServiceViewSchema, service)).toEqual(service);
-    const conn = { id: "c1", serviceId: "google-calendar" as const, status: "expired" as const };
+    const conn = { id: "c1", serviceId: "google-calendar" as const, status: "expired" as const, level: "read_write" as const };
     expect(roundTrip(ConnectionViewSchema, conn)).toEqual(conn);
+    expect(ConnectionViewSchema.safeParse({ id: "c1", serviceId: "google-calendar", status: "connected" }).success).toBe(false);
+    expect(ConnectionViewSchema.safeParse({ ...conn, level: "write" }).success).toBe(false);
     const agent = { awake: false, wakeSteps: [{ id: "register" as const, label: "등록", state: "now" as const }, { id: "enroll" as const, label: "연결", state: "todo" as const }] };
     expect(roundTrip(AgentViewSchema, agent)).toEqual(agent);
   });

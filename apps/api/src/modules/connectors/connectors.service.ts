@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { ConnectorError, googleCalendarLive, orderMock, reservationMock, subscriptionMock, transportMock, transportTimetable } from "@yongi/connectors";
+import { ConnectorError, googleCalendarLive, googleCalendarWriter, orderMock, reservationMock, subscriptionMock, transportMock, transportTimetable } from "@yongi/connectors";
 import type {
-  BaseConnector, CalendarItem, CancelResult, Candidate, ConnectionHandle, ConnectorCtx, DataSourceConnector, ExternalStatus, Hold, Offer, PaidProof, PayableConnector, Placement, Quote, QuoteParams,
+  BaseConnector, CalendarEventDraft, CalendarItem, InsertOutcome, CancelResult, Candidate, ConnectionHandle, ConnectorCtx, DataSourceConnector, ExternalStatus, Hold, Offer, PaidProof, PayableConnector, Placement, Quote, QuoteParams,
   SearchableConnector, SearchInput,
 } from "@yongi/connectors";
 import { AppError, MockServiceId, codeForConnectorError } from "@yongi/shared";
@@ -160,6 +160,19 @@ export class ConnectorsService {
   async readCalendar(userId: string, range: { fromMs: number; toMs: number }, connection: ConnectionHandle): Promise<CalendarItem[]> {
     const connector = this.get("google-calendar") as DataSourceConnector<CalendarItem>;
     return this.call(userId, (ctx) => connector.read(range, ctx), connection);
+  }
+
+  /**
+   * 일정 만들기 (구글 캘린더 events.insert). 사용자가 확인 카드를 누른 뒤 writes 모듈만 부른다 (모델 도구는 이 길이 없다).
+   * 한 번만 부르고 다시 부르지 않는다. 8초 안에 못 받으면 보냈는지 모르므로 던지지 않고 `unknown`으로 돌려준다 (구글 응답 쪽 시간 제한은 이보다 짧다).
+   */
+  async createCalendarEvent(userId: string, draft: CalendarEventDraft, connection: ConnectionHandle): Promise<InsertOutcome> {
+    try {
+      return await this.call(userId, (ctx) => googleCalendarWriter({ connection, draft, signal: ctx.signal }), connection);
+    } catch (error) {
+      if (error instanceof AppError && error.code === "SERVICE_UNAVAILABLE") return { kind: "unknown" };
+      throw error;
+    }
   }
 
   private searchable(id: string): SearchableConnector {

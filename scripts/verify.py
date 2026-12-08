@@ -645,6 +645,8 @@ R3_ALLOWED_TOOLS = {
     "draft_listing",
     "draft_want",
     "peer_answer",
+    # Y-33 (2026-12-08): 쓰기 확인 카드만 띄운다 (쓰기 실행 도구는 목록에 없다)
+    "propose_write",
 }
 R3_FORBIDDEN_WORDS = re.compile(r"(?:^|_)(?:transfer|send|pay|payment|withdraw|dial|call_phone|hangup|unpause|enable|shell|fetch|file|exec)(?:_|$)")
 R3_TOOLS_DIR = "apps/api/src/modules/agent/tools/"
