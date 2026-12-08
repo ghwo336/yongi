@@ -9,6 +9,10 @@ import { useCardAction } from "../hooks/use-card-action";
 import { useChatState } from "../hooks/use-chat-state";
 import { cardLife, emptyChatState } from "../store/chat-state";
 
+/** OrderDone 보드: 평가 말풍선은 width 280, 안쪽 11 12 12 16 (오른쪽 12, 아래 12) */
+const RATING_WIDTH = 280;
+const RATING_INSET = { right: 12, bottom: 12 } as const;
+
 type ResultEvent = Extract<StoredChatEvent, { type: "result" }>;
 type RatingEvent = Extract<StoredChatEvent, { type: "rating" }>;
 
@@ -56,7 +60,7 @@ export function RatingContainer({ itemKey, rating }: { itemKey: string; rating: 
   const faces = rating.options.flatMap((option) => (option.action.do === "rate" ? [{ face: option.action.face, label: option.label }] : []));
   const busyFace = life.busyButton?.startsWith("face:") ? (Number(life.busyButton.slice(5)) as 1 | 2 | 3) : undefined;
   return (
-    <Bubble from="yongi" text={rating.say} speakerLabel={user.yongiName}>
+    <Bubble from="yongi" text={rating.say} speakerLabel={user.yongiName} width={RATING_WIDTH} inset={RATING_INSET}>
       {life.life === "used" ? (
         life.pressedLabel !== undefined ? (
           <View testID="rating-used" accessible accessibilityLabel={life.pressedLabel} style={styles.used}>

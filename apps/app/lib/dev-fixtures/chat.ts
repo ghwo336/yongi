@@ -7,6 +7,11 @@ const item = (event: ChatHistoryItem["event"]): ChatHistoryItem => {
   seq += 1;
   return { eventId: "f" + String(1000 + seq), atMs: seq, event };
 };
+const RATING_OPTIONS = [
+  { label: "좋아", action: { do: "rate" as const, face: 3 as const } },
+  { label: "그저 그래", action: { do: "rate" as const, face: 2 as const } },
+  { label: "별로", action: { do: "rate" as const, face: 1 as const } },
+];
 const say = (text: string): StoredChatEvent => ({ type: "say", messageId: "m" + text, text });
 
 const train = (time: string, arr: string) => ({ dep: { time, station: "서울" }, arr: { time: arr, station: "부산" }, trainType: "KTX" });
@@ -77,6 +82,16 @@ export function chatScenario(name: string): ChatScenario {
   switch (name) {
     case "mixed":
       return { history: mixed };
+    case "order-done":
+      // 끝난 주문 (OrderDone 보드): 끝 진행 카드, 다녀옴 말풍선, 평가 말풍선
+      return {
+        history: [
+          item({ type: "user", text: "점심 늘 먹던 걸로 시켜 줘" }),
+          item({ type: "live_card", live: { errandId: "e1", state: "done", icon: "order", title: "점심 도착", sub: "주문 서비스, 9,500원", doneText: "다녀옴" } }),
+          item({ type: "result", errandId: "e1", text: "도착했어용! 김밥 2줄, 어묵 받았어용.", receipt: true }),
+          item({ type: "rating", errandId: "e1", say: "어땠어용?", options: RATING_OPTIONS }),
+        ],
+      };
     case "train-live":
       return { history: base, stream: [{ afterMs: 2000, event: say("오후 5시까지 부산에 도착하는 열차 카드에서 골라주세용.") }, { afterMs: 2600, event: confirm(trainConfirm) }] };
     case "train-static":
