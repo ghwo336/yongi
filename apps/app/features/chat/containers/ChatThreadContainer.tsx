@@ -15,6 +15,7 @@ import { DOCK_HEIGHT, LIST_PART_BOTTOM_PAD, OPEN_LIST_GAP } from "../keyboard-la
 import { useChatItems, useLoadOlderChat } from "../hooks/use-chat-state";
 import { useSendMessage } from "../hooks/use-send-message";
 import type { ChatState } from "../store/chat-state";
+import { useScrollStore } from "../store/scroll-store";
 import { AskCardContainer } from "./AskCardContainer";
 import { ConsentCardContainer } from "./ConsentCardContainer";
 import { SuggestionCardContainer } from "./SuggestionCardContainer";
@@ -41,6 +42,7 @@ export function ChatThreadContainer() {
   // 대화 탭을 다시 누르면 맨 아래(마지막 메시지)로 (navigation.md "탭 다시 누름", 뒤집힌 목록이라 offset 0)
   useTabRepress("chat", () => listRef.current?.scrollToOffset({ offset: 0, animated: true }));
   const keyboardOpen = useKeyboardOpen();
+  const setAtBottom = useScrollStore((store) => store.setAtBottom);
   const reveal = useFreshSayKey(chat.state);
   const user = me.data?.user;
   const state = chat.state;
@@ -62,6 +64,7 @@ export function ChatThreadContainer() {
       renderItem={(row) => row.node}
       listRef={listRef}
       onEndReached={older.loadOlder}
+      onAtBottomChange={setAtBottom}
       footer={
         older.loading ? (
           <View style={styles.olderFooter}>

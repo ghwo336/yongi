@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { ReactNode, Ref } from "react";
 import { AccessibilityInfo, FlatList, View } from "react-native";
+import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import { styles } from "./MessageList.styles";
 
 export type MessageListProps<T> = {
@@ -19,10 +20,25 @@ export type MessageListProps<T> = {
   footer?: ReactNode;
   /** 스크롤 제어용 (탭 다시 누르면 맨 아래로: `scrollToOffset({ offset: 0 })`, 뒤집힌 목록이라 0이 맨 아래). */
   listRef?: Ref<FlatList<T>>;
+  /**
+   * 맨 아래인지가 바뀔 때만 한 번 부른다 (뒤집힌 목록이라 `contentOffset.y <= 4`가 맨 아래). 처음 그릴 때는 맨 아래로 본다.
+   * 컨테이너가 입력창 위 흐림을 위로 올려 볼 때만 보이게 하려고 쓴다 (ChatBottomFade 보드, DR-84).
+   */
+  onAtBottomChange?: (atBottom: boolean) => void;
 };
 
+/** 맨 아래로 보는 경계 (ChatBottomFade 보드, DR-84) */
+export const AT_BOTTOM_EDGE = 4;
+
 /** 대화 목록. FlatList inverted라 아래부터 쌓이고, 카드와 말풍선을 섞어 그린다. 제네릭 (ChatItem은 앱이 가진다). */
-export function MessageList<T>({ items, renderItem, keyOf, onEndReached, announceOf, footer, listRef }: MessageListProps<T>) {
+export function MessageList<T>({ items, renderItem, keyOf, onEndReached, announceOf, footer, listRef, onAtBottomChange }: MessageListProps<T>) {
+  const atBottom = useRef(true);
+  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
+    const next = event.nativeEvent.contentOffset.y <= AT_BOTTOM_EDGE;
+    if (next === atBottom.current) return;
+    atBottom.current = next;
+    onAtBottomChange?.(next);
+  };
   const seen = useRef<Set<string> | null>(null);
   useEffect(() => {
     const known = seen.current;
@@ -46,6 +62,8 @@ export function MessageList<T>({ items, renderItem, keyOf, onEndReached, announc
       ItemSeparatorComponent={() => <View style={styles.separator} />}
       contentContainerStyle={styles.content}
       onEndReached={onEndReached}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       {...(footer !== undefined ? { ListFooterComponent: <>{footer}</> } : {})}
     />
   );

@@ -88,4 +88,38 @@ describe("MessageList", () => {
     expect(SEPARATOR_HEIGHT).toBe(space.chatUnit);
     expect(space.chatUnit).toBe(16);
   });
+
+  describe("맨 아래인지 알림 (onAtBottomChange, DR-84)", () => {
+    const scroll = (y: number) => ({ nativeEvent: { contentOffset: { x: 0, y }, contentSize: { width: 300, height: 2000 }, layoutMeasurement: { width: 300, height: 800 } } });
+    const renderList = (onAtBottomChange: (atBottom: boolean) => void) =>
+      render(<MessageList items={items} keyOf={(item) => item.id} renderItem={(item) => <Text>{item.text}</Text>} onAtBottomChange={onAtBottomChange} />);
+
+    test("scrollEventThrottle 16", async () => {
+      await renderList(jest.fn());
+      expect(screen.getByTestId("message-list").props.scrollEventThrottle).toBe(16);
+    });
+
+    test("맨 아래에서 4보다 멀어지면 false, 돌아오면 true. 값이 바뀔 때만 부른다", async () => {
+      const onChange = jest.fn();
+      await renderList(onChange);
+      const list = screen.getByTestId("message-list");
+      await fireEvent.scroll(list, scroll(0));
+      await fireEvent.scroll(list, scroll(4));
+      expect(onChange).not.toHaveBeenCalled();
+      await fireEvent.scroll(list, scroll(5));
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith(false);
+      await fireEvent.scroll(list, scroll(300));
+      expect(onChange).toHaveBeenCalledTimes(1);
+      await fireEvent.scroll(list, scroll(4));
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(onChange).toHaveBeenLastCalledWith(true);
+    });
+
+    test("prop이 없어도 스크롤은 탈 없다", async () => {
+      await render(<MessageList items={items} keyOf={(item) => item.id} renderItem={(item) => <Text>{item.text}</Text>} />);
+      await fireEvent.scroll(screen.getByTestId("message-list"), scroll(100));
+      expect(screen.getByTestId("message-list")).toBeTruthy();
+    });
+  });
 });
