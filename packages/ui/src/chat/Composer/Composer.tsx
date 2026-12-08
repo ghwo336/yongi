@@ -1,12 +1,21 @@
 import { useEffect, useRef } from "react";
-import type { ComponentRef } from "react";
+import type { ComponentRef, ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { TextInput } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { useYongiTheme } from "../../base/theme";
 import { color } from "../../tokens";
-import { CROSSFADE_MS, ICON, MIC_HIT_SLOP, SEND_HIT_SLOP, SEND_STROKE, styles } from "./Composer.styles";
+import {
+  ATTACH_HIT_SLOP,
+  ATTACH_ICON,
+  CROSSFADE_MS,
+  ICON,
+  MIC_HIT_SLOP,
+  SEND_HIT_SLOP,
+  SEND_STROKE,
+  styles,
+} from "./Composer.styles";
 
 export type ComposerProps = {
   value: string;
@@ -16,6 +25,14 @@ export type ComposerProps = {
   micLabel: string;
   sendLabel: string;
   submitBlocked?: boolean;
+  /** 왼쪽 사진 버튼 (DR-86, 이 버튼 하나만 둔다: + 메뉴는 없다). disabled는 4장이 찼거나 끊김일 때 (아이콘 chevron) */
+  attach?: { label: string; onPress: () => void; disabled?: boolean };
+  /** 입력칸 위 자리 (PhotoTray). 있으면 모서리 24 (없으면 26), 높이는 내용대로 */
+  top?: ReactNode;
+  /** 글이 없어도 사진이 있으면 보내기 버튼 */
+  hasAttachments?: boolean;
+  /** 올리는 중이거나 실패한 사진이 있어 보낼 수 없다: 보내기 버튼이 surface 바탕 + chevron 화살표 (DR-30 비활성) */
+  sendDisabled?: boolean;
 };
 
 /** 보이지 않는 쪽 버튼은 읽기와 눌림에서 빠진다 */
@@ -27,10 +44,10 @@ function hiddenWhen(hidden: boolean) {
  * 입력창. 글이 없으면 검정 마이크 버튼, 있으면 꽃색 보내기 버튼이 그 자리에 선다. 키보드 return도 보내기.
  * 마이크는 Q-13 전까지 입력칸에 초점만 준다 (기기 받아쓰기). 보내기 막힘(submitBlocked)은 모양 그대로 두고 보내지 않는다.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sendLabel, submitBlocked }: ComposerProps) {
+export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sendLabel, submitBlocked, attach, top, hasAttachments, sendDisabled }: ComposerProps) {
   const theme = useYongiTheme();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
-  const typing = value.trim().length > 0;
+  const typing = value.trim().length > 0 || Boolean(hasAttachments);
   const reduced = useReducedMotion();
   /** 마이크와 보내기는 같은 자리에서 투명도만 바뀐다 (120ms 크로스페이드, 동작 줄이기면 즉시). 자리와 크기는 그대로. */
   const sendOpacity = useSharedValue(typing ? 1 : 0);
@@ -40,41 +57,61 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
   const sendFade = useAnimatedStyle(() => ({ opacity: sendOpacity.value }));
   const micFade = useAnimatedStyle(() => ({ opacity: 1 - sendOpacity.value }));
   const submit = () => {
-    if (!typing || submitBlocked) return;
+    if (!typing || submitBlocked || sendDisabled) return;
     onSubmit();
   };
+  const extras = Boolean(attach) || Boolean(top);
   return (
-    <View testID="composer" style={[styles.bar, typing ? styles.barTyping : styles.barEmpty]}>
-      {typing ? null : <View style={styles.spacer} />}
-      <TextInput
-        ref={input}
-        testID="composer-input"
-        accessibilityLabel={placeholder}
-        value={value}
-        onChangeText={onChange}
-        onSubmitEditing={submit}
-        placeholder={placeholder}
-        placeholderTextColor={color.muted}
-        returnKeyType="send"
-        style={styles.input}
-      />
-      <View style={styles.slot}>
-        <Animated.View pointerEvents={typing ? "none" : "auto"} style={[styles.layer, micFade]} {...hiddenWhen(typing)}>
-          <Pressable accessibilityRole="button" accessibilityLabel={micLabel} onPress={() => input.current?.focus()} hitSlop={MIC_HIT_SLOP} style={styles.mic}>
-            <Icon name="mic" size={ICON} color="bg" />
-          </Pressable>
-        </Animated.View>
-        <Animated.View pointerEvents={typing ? "auto" : "none"} style={[styles.layer, sendFade]} {...hiddenWhen(!typing)}>
+    <View testID="composer" style={[styles.shell, top ? styles.shellTop : null]}>
+      {top}
+      <View testID="composer-row" style={[styles.row, extras ? styles.rowExtras : null, attach ? styles.rowAttach : typing ? styles.rowTyping : styles.rowEmpty]}>
+        {attach ? (
           <Pressable
+            testID="composer-attach"
             accessibilityRole="button"
-            accessibilityLabel={sendLabel}
-            onPress={submit}
-            hitSlop={SEND_HIT_SLOP}
-            style={[styles.send, { backgroundColor: theme.accent }]}
+            accessibilityLabel={attach.label}
+            accessibilityState={{ disabled: Boolean(attach.disabled) }}
+            disabled={attach.disabled}
+            onPress={attach.onPress}
+            hitSlop={ATTACH_HIT_SLOP}
+            style={({ pressed }) => [styles.attach, pressed ? styles.attachPressed : null]}
           >
-            <Icon name="send" size={ICON} color="bg" strokeWidth={SEND_STROKE} />
+            <Icon name="image" size={ATTACH_ICON} color={attach.disabled ? "chevron" : "muted"} />
           </Pressable>
-        </Animated.View>
+        ) : typing ? null : (
+          <View style={styles.spacer} />
+        )}
+        <TextInput
+          ref={input}
+          testID="composer-input"
+          accessibilityLabel={placeholder}
+          value={value}
+          onChangeText={onChange}
+          onSubmitEditing={submit}
+          placeholder={placeholder}
+          placeholderTextColor={color.muted}
+          returnKeyType="send"
+          style={styles.input}
+        />
+        <View style={styles.slot}>
+          <Animated.View pointerEvents={typing ? "none" : "auto"} style={[styles.layer, micFade]} {...hiddenWhen(typing)}>
+            <Pressable accessibilityRole="button" accessibilityLabel={micLabel} onPress={() => input.current?.focus()} hitSlop={MIC_HIT_SLOP} style={styles.mic}>
+              <Icon name="mic" size={ICON} color="bg" />
+            </Pressable>
+          </Animated.View>
+          <Animated.View pointerEvents={typing ? "auto" : "none"} style={[styles.layer, sendFade]} {...hiddenWhen(!typing)}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={sendLabel}
+              onPress={submit}
+              hitSlop={SEND_HIT_SLOP}
+              accessibilityState={{ disabled: Boolean(sendDisabled) }}
+              style={[styles.send, { backgroundColor: sendDisabled ? color.surface : theme.accent }]}
+            >
+              <Icon name="send" size={ICON} color={sendDisabled ? "chevron" : "bg"} strokeWidth={SEND_STROKE} />
+            </Pressable>
+          </Animated.View>
+        </View>
       </View>
     </View>
   );

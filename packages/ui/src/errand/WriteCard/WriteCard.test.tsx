@@ -181,4 +181,19 @@ describe("WriteCard", () => {
       expect(unknownProps.secondary.onPress).toHaveBeenCalledTimes(1);
     });
   });
+
+  test("사진에서 읽음: foot 위에 image 14 + 12 / 17 muted 한 줄, 없으면 줄이 없다 (DR-86)", async () => {
+    const note = "사진에서 읽었어요. 날짜와 시간이 맞는지 봐 주세요.";
+    const { rerender } = await render(<WriteCard {...base} sourceNote={note} />);
+    const source = screen.getByTestId("write-card-source");
+    expect(screen.getByText(note)).toHaveStyle({ fontSize: 12, lineHeight: 17, color: color.muted });
+    expect(screen.getByTestId("icon-image", HIDDEN).props.width).toBe(14);
+    expect(source.props.accessibilityLabel).toBe(note);
+    const card = screen.getByTestId("write-card");
+    const order = card.children.map((child) => (typeof child === "object" && "props" in child ? child.props.testID : undefined));
+    expect(order.indexOf("write-card-source")).toBeGreaterThan(-1);
+    expect(order.indexOf("write-card-source")).toBeLessThan(order.length - 1);
+    await rerender(<WriteCard {...base} />);
+    expect(screen.queryByTestId("write-card-source")).toBeNull();
+  });
 });

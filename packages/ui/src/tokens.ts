@@ -14,6 +14,7 @@ export const color = {
   chevron: "#A3A9B0",
   scrim: "rgba(30,35,32,0.42)",
   usageTrack: "#DCDFE3",
+  black: "#000000",
 } as const;
 
 export const species = {

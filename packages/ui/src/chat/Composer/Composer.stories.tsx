@@ -1,5 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/react-native";
+import { PHOTO_MENU, PHOTO_NAVY, PHOTO_NOTICE } from "../../testing/photos";
+import { PhotoThumb } from "../PhotoThumb";
+import { PhotoTray } from "../PhotoTray";
 import { Composer } from "./Composer";
+
+const noop = () => undefined;
+const attach = { label: "사진 보내기", onPress: noop };
+const thumb = (uri: string, n: number, state: "done" | "uploading" | "failed") => (
+  <PhotoThumb key={n} uri={uri} state={state} label={`사진 ${n}`} removeLabel="빼기" retryLabel="다시 올리기" onRemove={noop} onRetry={noop} />
+);
 
 const meta = {
   title: "chat/Composer",
@@ -23,3 +32,45 @@ export const EmptyWithMic: Story = {};
 export const TypingWithSend: Story = { args: { value: "내일 점심도 늘 먹던 걸로" } };
 /** 보내기 막힘 (모양 그대로) */
 export const SubmitBlocked: Story = { args: { value: "내일 점심도 늘 먹던 걸로", submitBlocked: true } };
+
+/** 사진 버튼 보통 (DR-86, PhotoAttach 보드) */
+export const WithAttach: Story = { args: { attach } };
+/** 사진 버튼 비활성 (4장 꽉 참, 끊김: 아이콘 chevron) */
+export const AttachDisabled: Story = { args: { attach: { ...attach, disabled: true } } };
+/** 키보드 열림 (PhotoAttachKeyboard 보드: 글을 쓰는 중에도 같은 자리) */
+export const AttachTyping: Story = { args: { attach, value: "이거 캘린더에 넣어 줘" } };
+/** 미리 보기 있음: 세 장 다 올림, 글 있음, 보내기 (PhotoTray 보드) */
+export const WithTray: Story = {
+  args: {
+    attach,
+    value: "이거 캘린더에 넣어 줘",
+    hasAttachments: true,
+    top: (
+      <PhotoTray>
+        {thumb(PHOTO_NOTICE.uri, 1, "done")}
+        {thumb(PHOTO_NAVY.uri, 2, "done")}
+        {thumb(PHOTO_MENU.uri, 3, "done")}
+      </PhotoTray>
+    ),
+  },
+};
+/** 사진만 있어도 보내기 버튼 (글 없음) */
+export const PhotoOnly: Story = {
+  args: { attach, hasAttachments: true, top: <PhotoTray>{thumb(PHOTO_NOTICE.uri, 1, "done")}</PhotoTray> },
+};
+/** 보내기 비활성: 올리는 중, 실패 칸, 알림 한 줄 (PhotoTrayUploading 보드) */
+export const SendDisabled: Story = {
+  args: {
+    attach,
+    value: "이거 캘린더에 넣어 줘",
+    hasAttachments: true,
+    sendDisabled: true,
+    top: (
+      <PhotoTray note="1장을 못 올렸어요. 사진을 눌러 다시 올리거나 빼 주세요.">
+        {thumb(PHOTO_NOTICE.uri, 1, "done")}
+        {thumb(PHOTO_NAVY.uri, 2, "uploading")}
+        {thumb(PHOTO_MENU.uri, 3, "failed")}
+      </PhotoTray>
+    ),
+  },
+};

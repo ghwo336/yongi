@@ -9,6 +9,9 @@ import { space } from "../../tokens";
 export const LIST_TOP_PAD = 14;
 export const LIST_BOTTOM_PAD = 170;
 
+/** 같은 메시지의 사진과 글 사이 (PhotoSent, PhotoAsk 보드, DR-86). 다른 항목 사이는 space.chatUnit 16 */
+export const SAME_MESSAGE_GAP = 4;
+
 export const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
@@ -18,4 +21,5 @@ export const styles = StyleSheet.create({
     paddingBottom: LIST_TOP_PAD,
   },
   separator: { height: space.chatUnit },
+  separatorSame: { height: SAME_MESSAGE_GAP },
 });

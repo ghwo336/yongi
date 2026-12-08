@@ -5,12 +5,18 @@ import { Icon } from "./Icon";
 
 describe("Icon", () => {
   test("이름마다 그림이 있다", () => {
-    expect(Object.keys(ICON_PATHS)).toHaveLength(52);
+    expect(Object.keys(ICON_PATHS)).toHaveLength(57);
   });
 
   test("접근성에서 숨긴다 (장식)", async () => {
     await render(<Icon name="check" />);
     const node = screen.getByTestId("icon-check", HIDDEN);
     expect(node.props.accessible).toBe(false);
+  });
+
+  test.each(["image", "camera", "cameraOff", "refresh", "close"] as const)("사진 보내기 아이콘 %s (DR-86)", async (name) => {
+    await render(<Icon name={name} size={22} />);
+    expect(screen.getByTestId(`icon-${name}`, HIDDEN)).toBeTruthy();
+    expect(ICON_PATHS[name]).toBeDefined();
   });
 });
