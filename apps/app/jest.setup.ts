@@ -16,7 +16,23 @@ jest.mock("react-native-reanimated", () => {
     withDelay: (_delay: number, animation: unknown) => animation,
     withRepeat: (animation: unknown) => animation,
     withSequence: (...animations: unknown[]) => animations[animations.length - 1],
+    withSpring: (toValue: unknown) => toValue,
     withTiming: (toValue: unknown) => toValue,
+  };
+});
+
+// 제스처 핸들러도 네이티브 모듈이 없어 뜨지 못한다 (packages/ui/jest.setup.ts와 같은 대체). 손짓은 실기기에서 본다.
+jest.mock("react-native-gesture-handler", () => {
+  const { View } = jest.requireActual<typeof RN>("react-native");
+  const gesture = () => ({});
+  return {
+    __esModule: true,
+    GestureHandlerRootView: View,
+    GestureDetector: ({ children }: { children: unknown }) => children,
+    usePanGesture: gesture,
+    usePinchGesture: gesture,
+    useTapGesture: gesture,
+    useSimultaneousGestures: gesture,
   };
 });
 
