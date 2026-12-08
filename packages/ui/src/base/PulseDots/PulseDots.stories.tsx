@@ -12,8 +12,12 @@ type Story = StoryObj<typeof meta>;
 
 /** 8 x 3 꽃색 (파우치 대기) */
 export const Size8x3Accent: Story = {};
+/** 8 x 3 회색 (시트 안 불러오는 중) */
+export const Size8x3Muted: Story = { args: { tone: "muted" } };
 /** 6 x 1 꽃색 (진행 카드 시간 옆) */
 export const Size6x1Accent: Story = { args: { size: 6, count: 1 } };
+/** 6 x 3 회색 (사진 칸 올리는 중) */
+export const Size6x3Muted: Story = { args: { size: 6, count: 3, tone: "muted" } };
 /** 4 x 3 회색 (기다리는 줄) */
 export const Size4x3Muted: Story = { args: { size: 4, count: 3, tone: "muted" } };
 /** 4 x 3 ink (저장 중, TopBar rightAction) */

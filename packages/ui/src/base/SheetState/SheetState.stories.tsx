@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-native";
-import { SheetFail } from "./SheetState";
+import { SheetFail, SheetLoading } from "./SheetState";
 
 const meta = {
   title: "base/SheetState",
@@ -10,5 +10,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/** 불러오는 중 */
+export const Loading: Story = { render: () => <SheetLoading label="불러오는 중" /> };
 export const Fail: Story = {};
 export const FailOffline: Story = { args: { disabled: true } };
