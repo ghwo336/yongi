@@ -1,12 +1,12 @@
 import { useEffect, useRef } from "react";
 import type { ComponentRef, ReactNode } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { TextInput } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { useYongiTheme } from "../../base/theme";
 import { PressableScale } from "../../press";
-import { color } from "../../tokens";
+import { color, opacity } from "../../tokens";
 import {
   ATTACH_HIT_SLOP,
   ATTACH_ICON,
@@ -113,9 +113,10 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
           </Animated.View>
           {stop !== undefined ? (
             <Animated.View pointerEvents={stopShown ? "auto" : "none"} style={[styles.layer, stopFade]} {...hiddenWhen(!stopShown)}>
-              <PressableScale testID="composer-stop" accessibilityRole="button" accessibilityLabel={stop.label} onPress={stop.onPress} hitSlop={MIC_HIT_SLOP} style={styles.mic}>
+              {/* 누르는 동안 투명도 0.6 (ChatWaitStates 보드 "누르는 동안": 크기 변화 없이 투명도만) */}
+              <Pressable testID="composer-stop" accessibilityRole="button" accessibilityLabel={stop.label} onPress={stop.onPress} hitSlop={MIC_HIT_SLOP} style={({ pressed }) => [styles.mic, pressed ? { opacity: opacity.pressed } : null]}>
                 <View style={styles.stopSquare} />
-              </PressableScale>
+              </Pressable>
             </Animated.View>
           ) : null}
           <Animated.View pointerEvents={typing ? "auto" : "none"} style={[styles.layer, sendFade]} {...hiddenWhen(!typing)}>
