@@ -314,6 +314,12 @@ export class MarketRepository {
     return same.length > 0 ? { created: false, at: null } : undefined;
   }
 
+  /** 이 거래에서 그 사용자가 준 별점 (없으면 undefined). */
+  async ratingFrom(dealId: string, fromUserId: string): Promise<number | undefined> {
+    const [row] = await this.db.select({ stars: ratings.stars }).from(ratings).where(and(eq(ratings.dealId, dealId), eq(ratings.fromUserId, fromUserId)));
+    return row?.stars;
+  }
+
   async insertRating(row: typeof ratings.$inferInsert): Promise<boolean> {
     const rows = await this.db.insert(ratings).values(row).onConflictDoNothing().returning({ d: ratings.dealId });
     return rows.length > 0;

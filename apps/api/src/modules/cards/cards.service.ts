@@ -17,8 +17,8 @@ import { subscriptionCancelCard, subscriptionRoundCard, subscriptionStartCard } 
 import type { LiveExtras, LiveMode } from "./live-card";
 import type { BlockedContext } from "./blocked-card";
 import { callConfirmCard, callOutsideHoursCard } from "./call-cards";
-import { buildMarketFoldLive, buildDealDoneCard, buildDealSellerCard, buildPeerEndedLive, buildPeerTalkLive, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "./market-cards";
-import type { DealBuyerData, DealDoneData, DealSellerData, MarketFoldLiveData, PeerEndedData, PeerTalkData, SellDraftData, WantDraftData } from "./market-cards";
+import { buildDealDayLive, buildMarketFoldLive, buildDealDoneCard, buildDealSellerCard, buildPeerEndedLive, buildPeerTalkLive, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "./market-cards";
+import type { DealBuyerData, DealDayData, DealDoneData, DealSellerData, MarketFoldLiveData, PeerEndedData, PeerTalkData, SellDraftData, WantDraftData } from "./market-cards";
 import { KIND_ICON, StoredCallSchema, StoredQuoteSchema } from "./errand-record";
 import type { StoredCall } from "./errand-record";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
@@ -234,6 +234,11 @@ export class CardsService {
 
   peerTalkLive(errand: ErrandRecord, data: PeerTalkData): LiveCardView {
     return buildPeerTalkLive(errand, data);
+  }
+
+  /** 거래 날 큰 카드 (DR-103): 판매자 건넸어, 사는 쪽 받았어. 돈을 옮기지 않는다 (버튼은 서버의 거래 동작을 부를 뿐). */
+  dealDayLive(errand: ErrandRecord, data: DealDayData): LiveCardView {
+    return buildDealDayLive(errand, data);
   }
 
   /** 접힌 줄만 싣는 중고 진행 카드 (DR-98): 물건 상태가 바뀌는 순간에 보낸다. */
