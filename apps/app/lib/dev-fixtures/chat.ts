@@ -282,6 +282,23 @@ export function chatScenario(name: string): ChatScenario {
   switch (name) {
     case "mixed":
       return { history: mixed };
+    case "ask-states": {
+      // AskCard 상태 (DR-72 씀 모양): 고른 답, 답하지 않았어요, 아직 안 답함
+      const opts = (a: string, b: string) => [{ id: "a1", title: a, sub: "대화하기 좋아요", button: { label: a, action: { do: "send" as const, text: a + "으로" } } }, { id: "a2", title: b, button: { label: b, action: { do: "send" as const, text: b + "으로" } } }];
+      return {
+        history: [
+          item({ type: "user", text: "금요일 저녁에 팀 송년회 식당 잡아 줘" }),
+          item(say("어떤 분위기가 좋을까용?")),
+          item({ type: "ask_card", options: opts("조용한 곳", "북적이는 곳") }),
+          item({ type: "user", text: "조용한 곳으로" }),
+          item(say("몇 명이 가용?")),
+          item({ type: "ask_card", options: opts("4명", "6명") }),
+          item({ type: "user", text: "그냥 아무 데나" }),
+          item(say("자리는 어디가 좋아용?")),
+          item({ type: "ask_card", options: opts("창가", "안쪽") }),
+        ],
+      };
+    }
     case "write-asking":
       return { history: writeAsk() };
     case "write-sent":
