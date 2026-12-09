@@ -1,11 +1,14 @@
 import { StyleSheet } from "react-native";
-import { color, fontSize, radius, shadow, size } from "../../tokens";
+import { color, fontSize, shadow, size } from "../../tokens";
 import { s4, s10 } from "../../scale";
 import { weight } from "../../typography";
 
-export const HEIGHT = { md: size.blockHeight, sheet: size.blockSheetHeight } as const;
-/** 시트 안 버튼은 높이 54, 모서리는 높이의 절반 (시안 Cancel, Grant: 27) */
-export const RADIUS = { md: radius.block, sheet: size.blockSheetHeight / 2 } as const;
+/**
+ * 높이 54 모두, 모서리는 높이의 절반 27 (DR-66: 보드가 모두 54, DisputeSheet 52는 틀림).
+ * size.blockHeight 52와 radius.block 26은 토큰이 아직 옛 값이라 쓰지 않는다 (토큰은 다른 레인 몫, 리드가 고친다).
+ */
+export const HEIGHT = { md: size.blockSheetHeight, sheet: size.blockSheetHeight } as const;
+export const RADIUS = { md: size.blockSheetHeight / 2, sheet: size.blockSheetHeight / 2 } as const;
 
 export const DOT_OPACITY = [0.9, 0.6, 0.3] as const;
 

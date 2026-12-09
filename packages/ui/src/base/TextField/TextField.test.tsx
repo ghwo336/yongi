@@ -98,12 +98,25 @@ describe("TextField", () => {
     expect(screen.getByTestId("text-field-text")).toHaveStyle({ flexGrow: 1, borderRadius: 16, fontSize: 15, lineHeight: 24 });
   });
 
-  test("grow 초점 아님: 테두리 1 line, 흰 바탕, 그림자 없음. 초점은 1.5 ink + 그림자", async () => {
+  test("grow 초점 아님: 테두리 1 line, 흰 바탕, 그림자 없음. 초점은 1.5 ink (그림자 없음)", async () => {
     await render(<TextField label="엄마" value="글" onChangeText={() => undefined} multiline grow />);
     const input = screen.getByTestId("text-field-text");
     expect(input).toHaveStyle({ borderWidth: 1, borderColor: color.line, backgroundColor: color.bg });
     expect(input).not.toHaveStyle({ shadowOpacity: 1 });
     await fireEvent(input, "focus");
-    expect(screen.getByTestId("text-field-text")).toHaveStyle({ borderWidth: 1.5, borderColor: color.ink, shadowOpacity: 1 });
+    const focused = screen.getByTestId("text-field-text");
+    expect(focused).toHaveStyle({ borderWidth: 1.5, borderColor: color.ink });
+    expect(focused).not.toHaveStyle({ shadowOpacity: 1 });
+  });
+
+  test("한 줄 칸: 글 16, 초점은 테두리 1.5 ink + 흰 바탕, 그림자 없음 (DR-66)", async () => {
+    await render(<TextField label="이름" value="가" onChangeText={() => undefined} />);
+    const input = screen.getByTestId("text-field-text");
+    expect(input).toHaveStyle({ fontSize: 16 });
+    await fireEvent(input, "focus");
+    const focused = screen.getByTestId("text-field-text");
+    expect(focused).toHaveStyle({ borderWidth: 1.5, borderColor: color.ink, backgroundColor: color.bg });
+    expect(focused).not.toHaveStyle({ shadowOpacity: 1 });
+    expect(focused).not.toHaveStyle({ elevation: 2 });
   });
 });

@@ -21,11 +21,11 @@ describe("BlockButton", () => {
     expect(onPress).not.toHaveBeenCalled();
   });
 
-  test("md 52, sheet 54", async () => {
+  test("md와 sheet 모두 높이 54, 모서리 27 (DR-66)", async () => {
     await render(<BlockButton label="가" onPress={() => undefined} />);
-    expect(button()).toHaveStyle({ height: size.blockHeight, borderRadius: 26 });
+    expect(button()).toHaveStyle({ height: 54, borderRadius: 27 });
     await render(<BlockButton label="나" size="sheet" onPress={() => undefined} />);
-    expect(screen.getByRole("button", { name: "나" })).toHaveStyle({ height: size.blockSheetHeight });
+    expect(screen.getByRole("button", { name: "나" })).toHaveStyle({ height: size.blockSheetHeight, borderRadius: 27 });
   });
 
   test("주는 검정, 위험은 빨강", async () => {

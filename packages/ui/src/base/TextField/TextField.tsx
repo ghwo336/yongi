@@ -21,13 +21,15 @@ export type TextFieldProps = {
   disabled?: boolean;
   /** 여러 줄 칸이 남은 높이를 채운다 (NoteEdit, 키보드 위까지). multiline과 함께 쓴다. 부모가 높이를 가진 열이어야 한다. */
   grow?: boolean;
+  /** 처음부터 초점 (하네스 Focused 장면에서 초점 모양을 보려고 둔다). 화면은 키보드가 불쑥 올라오지 않게 쓰지 않는다. */
+  autoFocus?: boolean;
 };
 
 /**
  * 라벨 있는 입력칸. 여러 줄은 라벨 없이 placeholder만 그리고 접근성 라벨은 label.
  * 초점은 테두리 1.5 ink + 흰 바탕 (시안 ComponentStates). kind="date"의 글자는 17 / 600 (PermEdit, InputError 보드)이고, 고르는 모양은 보드에 없다 (디자인 요청 대상).
  */
-export function TextField({ label, value, onChangeText, help, error, invalid, kind = "text", multiline, placeholder, keyboard, disabled, grow }: TextFieldProps) {
+export function TextField({ label, value, onChangeText, help, error, invalid, kind = "text", multiline, placeholder, keyboard, disabled, grow, autoFocus }: TextFieldProps) {
   const [focused, setFocused] = useState(false);
   return (
     <FieldShell label={label} hideLabel={multiline && !grow} help={help} error={error} grow={grow}>
@@ -39,6 +41,7 @@ export function TextField({ label, value, onChangeText, help, error, invalid, ki
         placeholder={placeholder}
         placeholderTextColor={color.muted}
         multiline={multiline}
+        autoFocus={autoFocus}
         editable={!disabled}
         accessibilityState={{ disabled: Boolean(disabled) }}
         onFocus={() => setFocused(true)}

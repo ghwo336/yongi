@@ -1,11 +1,11 @@
 import { StyleSheet } from "react-native";
-import { color, elevation, fontSize, radius, shadow, size } from "../../tokens";
+import { color, fontSize, radius, size } from "../../tokens";
 import { s6, s8, s12, s14, s16 } from "../../scale";
 import { weight } from "../../typography";
 
 /**
  * 시안 Pick, InputError, DisputeSheet 보드.
- * 한 줄 칸: 높이 52, 모서리 16, 바탕 surface, 테두리 1 line, 글 16.
+ * 한 줄 칸: 높이 52, 모서리 16, 바탕 surface, 테두리 1 line, 글 16 (DR-66). 초점은 그림자 없음.
  * 오류: 테두리 1.5 danger, 아래 12 danger 한 줄.
  * 여러 줄: 최소 높이 72, 모서리 14, 라벨 안 보임, 글 14 (문서는 96, 시안은 72: 시안을 따른다).
  */
@@ -35,7 +35,7 @@ export const styles = StyleSheet.create({
   },
   /**
    * 시안 NoteEdit (grow): 칸이 남은 높이를 채운다. 라벨 13 muted(굵기 없음), 사이 8, 칸 모서리 16, 안쪽 14 / 16, 글 15 / 24, 도움말 13.
-   * 초점 모양(테두리 1.5 ink, 그림자)은 inputFocus 그대로. 초점 아닌 때는 DR-79 보드: 테두리 1 line, 흰 바탕, 그림자 없음.
+   * 초점 모양(테두리 1.5 ink, 그림자 없음)은 inputFocus 그대로. 초점 아닌 때는 DR-79 보드: 테두리 1 line, 흰 바탕, 그림자 없음.
    */
   fieldGrow: { flexGrow: 1, flexShrink: 1, gap: s8 },
   multilineGrow: {
@@ -53,16 +53,11 @@ export const styles = StyleSheet.create({
   },
   labelGrow: { fontWeight: weight.regular },
   helpGrow: { fontSize: fontSize.sub2 },
-  /** 시안 ComponentStates 초점: 테두리 1.5 ink, 바탕 흰색 */
+  /** 초점 (DR-66): 테두리 1.5 ink, 바탕 흰색, 그림자 없음 (보드가 정본, 옛 INDEX의 "그림자"는 틀렸다) */
   inputFocus: {
     borderWidth: 1.5,
     borderColor: color.ink,
     backgroundColor: color.bg,
-    shadowColor: shadow.input.color,
-    shadowOffset: { width: shadow.input.offsetX, height: shadow.input.offsetY },
-    shadowRadius: shadow.input.blur / 2,
-    shadowOpacity: 1,
-    elevation: elevation.input,
   },
   /** 시안 ComponentStates 비활성: 바탕, 테두리 그대로, 글 #A3A9B0 */
   inputDisabled: { color: color.chevron },

@@ -28,6 +28,14 @@ describe("FactNote", () => {
     expect(screen.getByTestId("icon-shield", HIDDEN).props.width ?? 14).toBe(14);
   });
 
+  test("두 꼴 (DR-66): 한 줄은 아이콘 13, 여러 줄은 줄 높이 18, 아이콘 14", async () => {
+    await render(<FactNote text="한 줄" icon="shield" />);
+    expect(screen.getByTestId("icon-shield", HIDDEN).props.width).toBe(13);
+    await render(<FactNote text="여러 줄" icon="shield" multiline />);
+    expect(screen.getByTestId("icon-shield", HIDDEN).props.width).toBe(14);
+    expect(screen.getByText("여러 줄")).toHaveStyle({ lineHeight: 18 });
+  });
+
   test("align center: 글이 가운데 맞춤 (DR-31)", async () => {
     await render(<FactNote text="가운데" align="center" />);
     expect(screen.getByText("가운데")).toHaveStyle({ textAlign: "center" });

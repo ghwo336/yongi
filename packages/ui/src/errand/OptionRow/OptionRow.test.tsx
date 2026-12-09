@@ -13,6 +13,12 @@ describe("OptionRow", () => {
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
+  test("덮개는 네모다: 혼자 둥근 줄이 아니라 카드나 시트 안 줄 (DR-96)", async () => {
+    await render(<OptionRow {...base} title="강남 화로" />);
+    expect(screen.getByTestId("press-overlay")).toHaveStyle({ borderTopLeftRadius: 0, borderTopRightRadius: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0 });
+    expect(screen.getByRole("button")).not.toHaveStyle({ borderRadius: 14 });
+  });
+
   test("이름, 부가 설명, 굵은 줄을 그린다", async () => {
     await render(<OptionRow {...base} icon="reserve" title="강남 화로" sub="자리 있음" strong="보증금 20,000원" />);
     expect(screen.getByText("강남 화로")).toBeTruthy();
