@@ -88,6 +88,10 @@ export const DealViewSchema = z.object({
   place: z.string().optional(),
   holdEndsAt: z.number().int().nonnegative().optional(),
   lines: z.array(PeerLineSchema),
+  /** 정산이 끝난 거래의 별점 물음 글 ("별용이와 거래는 어땠어요?", 조사까지 서버가 맞춘다). 정산 전에는 없다 (내 중고 거래 상세의 별점 줄, DR-103). */
+  rateFor: z.string().optional(),
+  /** 이 거래에서 내가 준 별점 (서버가 기억한다, DR-103). 아직 안 줬으면 없다. */
+  myRating: z.number().int().min(1).max(5).optional(),
 });
 export type DealView = z.infer<typeof DealViewSchema>;
 
@@ -132,6 +136,8 @@ export const MarketCardPartSchema = z.object({
   rateFor: z.string().optional(),
   /** 끝 카드: 별점을 보낼 거래 (구매자 쪽에서도 거래를 찾게, Y-25). */
   dealId: z.string().min(1).optional(),
+  /** 끝 카드: 내가 이미 준 별점 (서버가 기억한다, DR-103). 있으면 카드는 크게 남지 않고 바로 접힌다. */
+  myRating: z.number().int().min(1).max(5).optional(),
 });
 export type MarketCardPart = z.infer<typeof MarketCardPartSchema>;
 

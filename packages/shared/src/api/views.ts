@@ -4,7 +4,7 @@ import { ErrandKind, ErrandStatus, Species, WakeStepId } from "../domain/status"
 import { AddressSchema, Hex32Schema } from "../hex";
 import { AokrwStringSchema } from "../money";
 import { CardButtonSchema, ConfirmCardSchema, IconNameSchema, SignStepSchema, TrainSchema } from "./card";
-import { MarketFoldSchema, MarketItemKeySchema, PeerLineSchema } from "./market";
+import { MarketFoldSchema, MarketItemKeySchema, PeerLineSchema, PhotoRefSchema } from "./market";
 
 /**
  * 화면이 그대로 그리는 모양 (docs/wiki/tech/shared.md). 금액, 날짜, 기간, 짧은 주소처럼 화면에 찍히는 글은
@@ -66,6 +66,15 @@ export const LiveCardViewSchema = z.object({
    */
   itemKey: MarketItemKeySchema.optional(),
   fold: MarketFoldSchema.optional(),
+  /** 같은 물건은 같은 그림 (DR-103): 접힌 줄과 큰 카드의 사진은 그 매물의 한 장. 없으면(구함 등) tag 아이콘 상자. 서명된 주소라 시간이 지나면 못 쓴다. */
+  thumb: PhotoRefSchema.optional(),
+  /**
+   * 거래 날 큰 카드 (DR-103): 있으면 이 사건은 그 물건의 지금 눌러야 할 카드라 줄로 접지 않고 크게 그린다 (`fold`는 눌린 뒤, 시간이 지난 뒤의 줄 글).
+   * 같은 물건의 새 사건(건넸어, 받았어, 환불 ...)이 오면 앱이 줄로 접는다.
+   */
+  big: z.literal(true).optional(),
+  /** 큰 카드 맨 아래 방패 줄 ("건네고 3일이 지나면 돈이 들어와요", 서버 글). */
+  foot: z.string().optional(),
 });
 export type LiveCardView = z.infer<typeof LiveCardViewSchema>;
 
