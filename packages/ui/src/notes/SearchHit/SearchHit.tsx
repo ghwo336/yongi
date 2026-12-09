@@ -1,6 +1,7 @@
-import { Pressable } from "react-native";
+
 import { Text } from "../../Text";
-import { PRESSED_OPACITY, styles } from "./SearchHit.styles";
+import { PressableRow } from "../../press";
+import { styles } from "./SearchHit.styles";
 
 export type SearchHitProps = {
   branch: string;
@@ -34,12 +35,12 @@ function split(snippet: string, ranges: [number, number][]): { text: string; hit
 /** 찾기 결과 한 줄: 회색 12 가지, 15 / 600 제목, 회색 13 한 줄에서 찾은 말은 ink 600. 읽을 때는 "가지, 제목, 한 줄" (굵게는 따로 읽지 않는다). */
 export function SearchHit({ branch, title, snippet, ranges = [], last, onPress }: SearchHitProps) {
   return (
-    <Pressable
+    <PressableRow
       testID="search-hit"
       accessibilityRole="button"
       accessibilityLabel={`${branch}, ${title}, ${snippet}`}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, last ? styles.last : null, pressed ? { opacity: PRESSED_OPACITY } : null]}
+      style={[styles.row, last ? styles.last : null]}
     >
       <Text style={styles.branch}>{branch}</Text>
       <Text style={styles.title}>{title}</Text>
@@ -50,6 +51,6 @@ export function SearchHit({ branch, title, snippet, ranges = [], last, onPress }
           </Text>
         ))}
       </Text>
-    </Pressable>
+    </PressableRow>
   );
 }

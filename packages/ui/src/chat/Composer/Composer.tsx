@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
 import type { ComponentRef, ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { TextInput } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { useYongiTheme } from "../../base/theme";
+import { PressableScale } from "../../press";
 import { color } from "../../tokens";
 import {
   ATTACH_HIT_SLOP,
@@ -49,7 +50,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const typing = value.trim().length > 0 || Boolean(hasAttachments);
   const reduced = useReducedMotion();
-  /** 마이크와 보내기는 같은 자리에서 투명도만 바뀐다 (120ms 크로스페이드, 동작 줄이기면 즉시). 자리와 크기는 그대로. */
+  /** 마이크와 보내기는 같은 자리에서 투명도만 바뀐다 (100ms 크로스페이드, 동작 줄이기면 즉시). 자리와 크기는 그대로. */
   const sendOpacity = useSharedValue(typing ? 1 : 0);
   useEffect(() => {
     sendOpacity.value = withTiming(typing ? 1 : 0, { duration: reduced ? 0 : CROSSFADE_MS });
@@ -66,7 +67,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
       {top}
       <View testID="composer-row" style={[styles.row, extras ? styles.rowExtras : null, attach ? styles.rowAttach : typing ? styles.rowTyping : styles.rowEmpty]}>
         {attach ? (
-          <Pressable
+          <PressableScale
             testID="composer-attach"
             accessibilityRole="button"
             accessibilityLabel={attach.label}
@@ -74,10 +75,10 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
             disabled={attach.disabled}
             onPress={attach.onPress}
             hitSlop={ATTACH_HIT_SLOP}
-            style={({ pressed }) => [styles.attach, pressed ? styles.attachPressed : null]}
+            style={styles.attach}
           >
             <Icon name="image" size={ATTACH_ICON} color={attach.disabled ? "chevron" : "muted"} />
-          </Pressable>
+          </PressableScale>
         ) : typing ? null : (
           <View style={styles.spacer} />
         )}
@@ -95,21 +96,22 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
         />
         <View style={styles.slot}>
           <Animated.View pointerEvents={typing ? "none" : "auto"} style={[styles.layer, micFade]} {...hiddenWhen(typing)}>
-            <Pressable accessibilityRole="button" accessibilityLabel={micLabel} onPress={() => input.current?.focus()} hitSlop={MIC_HIT_SLOP} style={styles.mic}>
+            <PressableScale accessibilityRole="button" accessibilityLabel={micLabel} onPress={() => input.current?.focus()} hitSlop={MIC_HIT_SLOP} style={styles.mic}>
               <Icon name="mic" size={ICON} color="bg" />
-            </Pressable>
+            </PressableScale>
           </Animated.View>
           <Animated.View pointerEvents={typing ? "auto" : "none"} style={[styles.layer, sendFade]} {...hiddenWhen(!typing)}>
-            <Pressable
+            <PressableScale
               accessibilityRole="button"
               accessibilityLabel={sendLabel}
               onPress={submit}
               hitSlop={SEND_HIT_SLOP}
               accessibilityState={{ disabled: Boolean(sendDisabled) }}
+              disabled={sendDisabled}
               style={[styles.send, { backgroundColor: sendDisabled ? color.surface : theme.accent }]}
             >
               <Icon name="send" size={ICON} color={sendDisabled ? "chevron" : "bg"} strokeWidth={SEND_STROKE} />
-            </Pressable>
+            </PressableScale>
           </Animated.View>
         </View>
       </View>

@@ -43,7 +43,8 @@ export const myMarket = {
     { key: "wanting", label: "구하는 중" },
     { key: "done", label: "끝난 거래" },
   ],
-  priceTemplate: "보여 줄 가격 {price}",
+  /** 만날 곳을 앞에 (RefFixes, DR-91): "합정역 · 180,000원". 곳이나 뒤 글이 없으면 있는 쪽만 */
+  subTemplate: "{area} · {rest}",
   reputation: "내 평판",
   deals: "거래",
   stars: "별점",

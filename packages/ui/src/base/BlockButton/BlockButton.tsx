@@ -1,5 +1,6 @@
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { Text } from "../../Text";
+import { PressableScale } from "../../press";
 import { DOT_OPACITY, HEIGHT, RADIUS, styles } from "./BlockButton.styles";
 
 export type BlockButtonProps = {
@@ -13,22 +14,21 @@ export type BlockButtonProps = {
 
 /**
  * 넓은 버튼. 글자 16, 600. 진행 중, 비활성에서는 콜백을 부르지 않는다.
- * 시안 ComponentStates: 비활성은 회색 바탕에 흐린 글, 진행 중은 바탕 그대로에 글 0.7과 점 3개, 누름은 투명도 0.6.
+ * 시안 ComponentStates: 비활성은 회색 바탕에 흐린 글, 진행 중은 바탕 그대로에 글 0.7과 점 3개, 누름은 크기 0.97 (DR-91).
  */
 export function BlockButton({ label, kind = "primary", size = "md", onPress, disabled, busy }: BlockButtonProps) {
   const inactive = Boolean(disabled || busy);
   return (
-    <Pressable
+    <PressableScale
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: inactive, busy: Boolean(busy) }}
       disabled={inactive}
       onPress={inactive ? undefined : onPress}
-      style={({ pressed }) => [
+      style={[
         styles.base,
         styles[kind],
         disabled && !busy ? styles.disabled : null,
-        pressed && !inactive ? styles.pressed : null,
         { height: HEIGHT[size], borderRadius: RADIUS[size] },
       ]}
     >
@@ -40,6 +40,6 @@ export function BlockButton({ label, kind = "primary", size = "md", onPress, dis
           ))}
         </View>
       ) : null}
-    </Pressable>
+    </PressableScale>
   );
 }

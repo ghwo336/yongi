@@ -1,3 +1,4 @@
+import { color } from "../../tokens";
 import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
 import { Text } from "react-native";
 import { OptionRow } from "./OptionRow";
@@ -38,10 +39,10 @@ describe("OptionRow", () => {
     expect(onPress).not.toHaveBeenCalled();
   });
 
-  test("누르는 동안 투명도 0.6", async () => {
+  test("누르는 동안 줄 전체에 ink 6% 덮개, 크기 그대로 (DR-91)", async () => {
     await render(<OptionRow {...base} title="가" />);
     await fireEvent(screen.getByRole("button"), "responderGrant", { nativeEvent: { touches: [], pageX: 0, pageY: 0, locationX: 0, locationY: 0, timestamp: 0 }, persist: () => undefined });
-    expect(screen.getByRole("button")).toHaveStyle({ opacity: 0.6 });
+    expect(screen.getByTestId("press-overlay")).toHaveStyle({ opacity: 1, backgroundColor: color.pressOverlay });
   });
 
   test("안의 부품은 따로 읽히지 않는다", async () => {

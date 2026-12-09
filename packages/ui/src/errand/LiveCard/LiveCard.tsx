@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
+import Animated from "react-native-reanimated";
+import { usePressScale } from "../../press";
 import type { IconName } from "@yongi/shared";
 import { Text } from "../../Text";
 import { Icon } from "../../base/Icon";
@@ -64,6 +66,7 @@ export function LiveCard({
   action,
 }: LiveCardProps) {
   const theme = useYongiTheme();
+  const press = usePressScale();
   const key = compact ? "compact" : "normal";
   const counting = state === "paying" || state === "calling" || state === "waiting" || state === "searching";
   const elapsed = useElapsed(startedAtMs, counting && !statusLabel && !tag);
@@ -123,9 +126,9 @@ export function LiveCard({
   const label = [title, sub, state === "done" ? doneLabel : (tag ?? statusLabel)].filter(Boolean).join(", ");
   const shell = [styles.shell, state === "done" ? styles.shellDone : null];
   return (
-    <View testID="live-card" style={shell}>
+    <Animated.View testID="live-card" style={[shell, onPress ? press.style : null]}>
       {onPress ? (
-        <Pressable testID="live-card-head" accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.head}>
+        <Pressable testID="live-card-head" accessibilityRole="button" accessibilityLabel={label} onPress={onPress} onPressIn={press.onPressIn} onPressOut={press.onPressOut} style={styles.head}>
           {headContent}
         </Pressable>
       ) : (
@@ -149,6 +152,6 @@ export function LiveCard({
           <Text style={styles.actionLabel}>{action.label}</Text>
         </Pressable>
       ) : null}
-    </View>
+    </Animated.View>
   );
 }

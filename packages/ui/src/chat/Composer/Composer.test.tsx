@@ -78,7 +78,7 @@ describe("Composer", () => {
     const mic = screen.getByRole("button", { name: "말로 시키기" });
     expect(mic).toBeTruthy();
     expect(screen.queryByRole("button", { name: "보내기" })).toBeNull();
-    expect(CROSSFADE_MS).toBe(120);
+    expect(CROSSFADE_MS).toBe(100);
   });
 
   describe("사진 버튼과 미리 보기 (DR-86)", () => {

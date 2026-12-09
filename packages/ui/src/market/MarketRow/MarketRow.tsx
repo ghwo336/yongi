@@ -1,9 +1,10 @@
-import { Image, Pressable, View } from "react-native";
+import { Image, View } from "react-native";
 import { Text } from "../../Text";
+import { PressableRow } from "../../press";
 import { Icon } from "../../base/Icon";
 import { useYongiTheme } from "../../base/theme";
 import { size } from "../../tokens";
-import { PRESSED_OPACITY, styles } from "./MarketRow.styles";
+import { styles } from "./MarketRow.styles";
 
 export type MarketRowProps = {
   photo?: { url: string };
@@ -17,12 +18,12 @@ export type MarketRowProps = {
 export function MarketRow({ photo, title, sub, status, onPress }: MarketRowProps) {
   const theme = useYongiTheme();
   return (
-    <Pressable
+    <PressableRow
       testID="market-row"
       accessibilityRole="button"
       accessibilityLabel={`${title}, ${sub}, ${status.label}`}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed ? { opacity: PRESSED_OPACITY } : null]}
+      style={styles.row}
     >
       <View style={styles.photo}>
         {photo ? (
@@ -38,6 +39,6 @@ export function MarketRow({ photo, title, sub, status, onPress }: MarketRowProps
       <Text style={[styles.status, status.tone === "accent" ? { color: theme.accent } : status.tone === "danger" ? styles.statusDanger : null]}>
         {status.label}
       </Text>
-    </Pressable>
+    </PressableRow>
   );
 }

@@ -1,5 +1,5 @@
-import { Pressable } from "react-native";
 import { Text } from "../../Text";
+import { PressableScale } from "../../press";
 import type { IconName } from "@yongi/shared";
 import type { ColorToken } from "../../tokens";
 import { Icon } from "../Icon";
@@ -38,23 +38,22 @@ export function PillButton({ label, kind = "primary", size = "md", onPress, disa
   const height = HEIGHT[size];
   const slop = hitSlop ?? Math.max(0, Math.ceil((sizeTokens.touchMin - height) / 2));
   return (
-    <Pressable
+    <PressableScale
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: inactive, busy: Boolean(busy) }}
       disabled={inactive}
       hitSlop={slop}
       onPress={inactive ? undefined : onPress}
-      style={({ pressed }) => [
+      style={[
         styles.base,
         styles[kind],
         dimmed ? styles.disabled : null,
-        pressed && !inactive ? styles.pressed : null,
         { height, borderRadius: height / 2, paddingHorizontal: PADDING_H[size] },
       ]}
     >
       {icon ? <Icon name={icon} size={ICON_SIZE} color={dimmed ? "chevron" : ICON_COLOR[kind]} /> : null}
       <Text style={[styles.label, LABEL_STYLE[kind], dimmed ? styles.labelDisabled : null, { fontSize: FONT[size] }]}>{label}</Text>
-    </Pressable>
+    </PressableScale>
   );
 }

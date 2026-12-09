@@ -1,5 +1,5 @@
 import { StyleSheet } from "react-native";
-import { color, fontSize, opacity, size } from "../../tokens";
+import { color, fontSize, size } from "../../tokens";
 import { weight } from "../../typography";
 
 export const HEIGHT = { sm: size.pillSm, md: size.pillMd, lg: size.pillLg } as const;
@@ -17,7 +17,6 @@ export const styles = StyleSheet.create({
   dangerSoft: { backgroundColor: color.surface },
   disabled: { backgroundColor: color.surface },
   labelDisabled: { color: color.chevron },
-  pressed: { opacity: opacity.pressed },
   label: { fontWeight: weight.semibold },
   labelOnInk: { color: color.bg },
   labelOnLight: { color: color.ink },

@@ -6,7 +6,6 @@ import { weight } from "../../typography";
 export const NOTE_ROW_MIN_HEIGHT = 60;
 export const NOTE_ROW_ICON = 20;
 export const NOTE_ROW_CHEVRON = 16;
-export const PRESSED_OPACITY = 0.6;
 
 /**
  * 시안 NotesHome, NoteDoc: 최소 높이 60, 안쪽 위아래 8, 사이 12, 아이콘 20, 제목 15 / 600, 아래 13 muted 한 줄(말줄임),

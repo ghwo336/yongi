@@ -33,8 +33,8 @@ const BOTTOM = 90;
 const SOLID = 150;
 const FADE = 56;
 const FADE_HEIGHT = SOLID + FADE;
-/** ChatBottomFade 보드 (DR-84): 흐림은 위로 올려 볼 때만 나타난다. 투명도 0에서 1, 120ms (동작 줄이기면 바로) */
-const FADE_MS = 120;
+/** ChatBottomFade 보드 (DR-84): 흐림은 위로 올려 볼 때만 나타난다. 투명도 0에서 1, 150ms (동작 줄이기면 바로, DR-91) */
+const FADE_MS = 150;
 
 /**
  * 입력창 (home.md, composer-typing.md). 입력 중 글은 화면 안 상태(zustand). 보내면 내 말풍선을 바로 그리고 입력칸을 비운다.

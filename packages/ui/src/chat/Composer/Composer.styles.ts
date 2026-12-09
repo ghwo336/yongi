@@ -1,5 +1,5 @@
 import { StyleSheet } from "react-native";
-import { color, fontSize, opacity, radius, shadow, size } from "../../tokens";
+import { color, fontSize, radius, shadow, size } from "../../tokens";
 import { s2, s4, s6, s8, s18 } from "../../scale";
 
 /**
@@ -16,7 +16,7 @@ export const SEND_HIT_SLOP = (TOUCH - SEND) / 2;
 export const SEND_STROKE = 2;
 /**
  * 사진 버튼 (시안 PhotoAttach, PhotoAttachKeyboard, PhotoStates 보드, DR-86): 40 원 (바탕 없음), 아이콘 22,
- * 왼쪽 여백 4, 버튼과 입력칸 사이 2, 눌림 0.6. 이 버튼이 있거나 위 자리(top)가 있으면 입력 줄 안쪽 높이 52 (보드),
+ * 왼쪽 여백 4, 버튼과 입력칸 사이 2, 눌림 크기 0.97 (DR-91). 이 버튼이 있거나 위 자리(top)가 있으면 입력 줄 안쪽 높이 52 (보드),
  * 없으면 기존대로 테두리 포함 52. 위 자리가 있으면 모서리 24.
  */
 export const ATTACH = 40;
@@ -24,8 +24,8 @@ export const ATTACH_ICON = 22;
 export const ATTACH_HIT_SLOP = (TOUCH - ATTACH) / 2;
 export const TOP_RADIUS = 24;
 export const ROW_HEIGHT = 52;
-/** 마이크와 보내기 크로스페이드 (docs 움직임 표: 120ms) */
-export const CROSSFADE_MS = 120;
+/** 마이크와 보내기 크로스페이드 (docs 움직임 표: 100ms, DR-91) */
+export const CROSSFADE_MS = 100;
 /** 두 버튼이 겹쳐 서는 자리: 마이크 40 = 보내기 36 + 옆 2 + 2 */
 export const SLOT = MIC;
 
@@ -47,7 +47,6 @@ export const styles = StyleSheet.create({
   rowTyping: { paddingLeft: s18 },
   rowAttach: { gap: s2, paddingLeft: s4 },
   attach: { width: ATTACH, height: ATTACH, borderRadius: ATTACH / 2, alignItems: "center", justifyContent: "center" },
-  attachPressed: { opacity: opacity.pressed },
   spacer: { width: 8 },
   input: { flexGrow: 1, flexShrink: 1, minWidth: 0, padding: 0, fontSize: fontSize.body, color: color.ink },
   slot: { width: SLOT, height: SLOT },

@@ -1,8 +1,9 @@
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import type { IconName } from "@yongi/shared";
 import { Text } from "../../Text";
+import { PressableRow } from "../../press";
 import { Icon } from "../../base/Icon";
-import { NOTE_ROW_CHEVRON, NOTE_ROW_ICON, PRESSED_OPACITY, styles } from "./NoteListRow.styles";
+import { NOTE_ROW_CHEVRON, NOTE_ROW_ICON, styles } from "./NoteListRow.styles";
 
 export type NoteListRowProps = {
   icon?: IconName;
@@ -19,14 +20,14 @@ export type NoteListRowProps = {
 export function NoteListRow({ icon, title, sub, value, last, disabled, onPress }: NoteListRowProps) {
   const pressable = Boolean(onPress) && !disabled;
   return (
-    <Pressable
+    <PressableRow
       testID="note-list-row"
       accessibilityRole="button"
       accessibilityLabel={value ? `${title}, ${sub}, ${value}` : `${title}, ${sub}`}
       accessibilityState={{ disabled: Boolean(disabled) }}
       disabled={!pressable}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, last ? styles.last : null, pressed ? { opacity: PRESSED_OPACITY } : null]}
+      style={[styles.row, last ? styles.last : null]}
     >
       {icon ? <Icon name={icon} size={NOTE_ROW_ICON} /> : null}
       <View style={styles.texts}>
@@ -37,6 +38,6 @@ export function NoteListRow({ icon, title, sub, value, last, disabled, onPress }
       </View>
       {value ? <Text style={styles.value}>{value}</Text> : null}
       <Icon name="chevron" size={NOTE_ROW_CHEVRON} color="chevron" />
-    </Pressable>
+    </PressableRow>
   );
 }

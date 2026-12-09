@@ -45,9 +45,9 @@ describe("NoteListRow", () => {
     expect(screen.getByRole("button")).toBeDisabled();
   });
 
-  test("누르는 동안 줄 전체 투명도 0.6", async () => {
+  test("누르는 동안 줄 전체에 ink 6% 덮개, 크기 그대로 (DR-91)", async () => {
     await render(<NoteListRow title="나" sub="글" onPress={() => undefined} />);
     await fireEvent(screen.getByTestId("note-list-row"), "responderGrant", { nativeEvent: { touches: [], pageX: 0, pageY: 0, locationX: 0, locationY: 0, timestamp: 0 }, persist: () => undefined });
-    expect(screen.getByTestId("note-list-row")).toHaveStyle({ opacity: 0.6 });
+    expect(screen.getByTestId("press-overlay")).toHaveStyle({ opacity: 1, backgroundColor: color.pressOverlay });
   });
 });

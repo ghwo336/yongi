@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import type { IconName } from "@yongi/shared";
 import { Text } from "../../Text";
+import { PressableRow } from "../../press";
 import { Icon } from "../../base/Icon";
 import { IconBox } from "../../base/IconBox";
 import { size } from "../../tokens";
-import { PRESSED_OPACITY, styles } from "./OptionRow.styles";
+import { styles } from "./OptionRow.styles";
 
 export type OptionRowProps = {
   icon?: IconName;
@@ -24,13 +25,13 @@ export function OptionRow({ icon, title, sub, strong, children, onPress, busy, d
   const inactive = Boolean(busy || disabled);
   const hasTexts = Boolean(title || sub || strong);
   return (
-    <Pressable
+    <PressableRow
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: inactive, busy: Boolean(busy) }}
       disabled={inactive}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, hasTexts ? null : styles.rowChildrenOnly, pressed ? { opacity: PRESSED_OPACITY } : null]}
+      style={[styles.row, hasTexts ? null : styles.rowChildrenOnly]}
     >
       {icon ? <IconBox icon={icon} tone="gray" size={44} /> : null}
       {hasTexts ? (
@@ -47,6 +48,6 @@ export function OptionRow({ icon, title, sub, strong, children, onPress, busy, d
         </View>
       ) : null}
       <Icon name="chevron" size={size.icon[2]} color="chevron" />
-    </Pressable>
+    </PressableRow>
   );
 }

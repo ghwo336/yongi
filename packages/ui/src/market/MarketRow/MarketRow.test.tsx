@@ -3,13 +3,13 @@ import { HIDDEN } from "../../testing";
 import { color, species } from "../../tokens";
 import { MarketRow } from "./MarketRow";
 
-const base = { title: "에어팟", sub: "보여 줄 가격 95,000원", status: { label: "이야기 중", tone: "accent" as const }, onPress: () => undefined };
+const base = { title: "에어팟", sub: "합정역 · 95,000원", status: { label: "이야기 중", tone: "accent" as const }, onPress: () => undefined };
 
 describe("MarketRow", () => {
   test('버튼이고 라벨은 "제목, 부제, 상태", 누르면 콜백', async () => {
     const onPress = jest.fn();
     await render(<MarketRow {...base} onPress={onPress} />);
-    await userEvent.press(screen.getByRole("button", { name: "에어팟, 보여 줄 가격 95,000원, 이야기 중" }));
+    await userEvent.press(screen.getByRole("button", { name: "에어팟, 합정역 · 95,000원, 이야기 중" }));
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 

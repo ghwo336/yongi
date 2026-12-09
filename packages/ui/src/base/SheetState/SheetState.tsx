@@ -1,4 +1,5 @@
 import { Pressable, View } from "react-native";
+import { opacity } from "../../tokens";
 import { Text } from "../../Text";
 import { Icon } from "../Icon";
 import { PulseDots } from "../PulseDots";
@@ -36,7 +37,7 @@ export function SheetFail({ label, retryLabel, onRetry, disabled }: SheetFailPro
       <Text accessibilityLiveRegion="polite" style={styles.text}>
         {label}
       </Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={retryLabel} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onRetry} style={styles.retryHit}>
+      <Pressable accessibilityRole="button" accessibilityLabel={retryLabel} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onRetry} style={({ pressed }) => [styles.retryHit, pressed && !disabled ? { opacity: opacity.pressed } : null]}>
         <Text style={[styles.retry, disabled ? styles.retryDisabled : null]}>{retryLabel}</Text>
       </Pressable>
     </View>

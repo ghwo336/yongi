@@ -1,8 +1,8 @@
-import { act, render, screen, userEvent } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, userEvent } from "@testing-library/react-native";
 import { Text } from "react-native";
 import { fontFamilyFor } from "../../Text";
 import { HIDDEN } from "../../testing";
-import { color, radius, species } from "../../tokens";
+import { color, motion, radius, species } from "../../tokens";
 import { CheckRow } from "../CheckRow";
 import { LiveCard } from "./LiveCard";
 import { formatElapsed } from "./LiveCard.elapsed";
@@ -153,5 +153,14 @@ describe("LiveCard 꼬리표 (DR-50/51)", () => {
     expect(screen.getByText("멈춤")).toBeTruthy();
     expect(screen.queryByTestId("live-card-time")).toBeNull();
     expect(screen.getByLabelText("자전거 거래, 상대 용이와 건네는 중, 멈춤")).toBeTruthy();
+  });
+
+  test("누를 수 있는 카드는 머리를 누르는 동안 카드 전체가 0.97 (DR-91)", async () => {
+    await render(<LiveCard {...base} state="paying" onPress={() => undefined} />);
+    expect(screen.getByTestId("live-card")).toHaveStyle({ transform: [{ scale: 1 }] });
+    await fireEvent(screen.getByTestId("live-card-head"), "pressIn");
+    expect(screen.getByTestId("live-card")).toHaveStyle({ transform: [{ scale: motion.press.scale }] });
+    await fireEvent(screen.getByTestId("live-card-head"), "pressOut");
+    expect(screen.getByTestId("live-card")).toHaveStyle({ transform: [{ scale: 1 }] });
   });
 });

@@ -5,6 +5,7 @@ import { ScrollView, StyleSheet, Text, View } from "react-native";
 import type { ReactNode } from "react";
 import { services as copy } from "../../../copy/Services";
 import { fill } from "../../../lib/fill";
+import { ServiceListSkeleton } from "../../layout/ListSkeletons";
 import { ReadState } from "../../layout/ReadState";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
@@ -67,7 +68,7 @@ export function ServiceListContainer() {
   return (
     <View style={styles.screen}>
       <TopBar title={copy.title} backLabel={copy.back} onBack={() => router.back()} />
-      <ReadState query={query} hasData={rows !== undefined}>
+      <ReadState query={query} hasData={rows !== undefined} skeleton={<ServiceListSkeleton />}>
         {body()}
       </ReadState>
     </View>
