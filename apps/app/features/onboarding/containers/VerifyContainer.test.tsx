@@ -248,16 +248,16 @@ describe("입력 (VerifyForm, VerifyFormError)", () => {
   it("틀린 칸마다 1.5px danger 테두리와 danger 안내 글 (VerifyFormError 패턴). 눌러도 KYC로 안 간다. 고치면 그 칸만 사라진다", async () => {
     const { app } = await toForm();
     await press("인증 요청 보내기");
-    expect(screen.getByText("이름을 올바르게 입력해 주세요")).toBeTruthy();
+    expect(screen.getByText("이름을 다시 확인해 주세요")).toBeTruthy();
     expect(screen.getByText("전화번호 형식이 올바르지 않아요")).toBeTruthy();
-    expect(screen.getByText("생년월일 형식이 올바르지 않아요")).toBeTruthy();
+    expect(screen.getByText("생년월일 8자리로 입력해 주세요 (예: 19900101)")).toBeTruthy();
     for (const label of ["이름", "전화번호", "생년월일"]) expect(screen.getByLabelText(label)).toHaveStyle({ borderWidth: 1.5 });
     expect(screen.queryByText("실명으로 입력해 주세요")).toBeNull();
     expect(app.kyc.request).not.toHaveBeenCalled();
     await fireEvent.changeText(screen.getByLabelText("전화번호"), "01012345678");
     expect(screen.queryByText("전화번호 형식이 올바르지 않아요")).toBeNull();
     expect(screen.getByLabelText("전화번호")).not.toHaveStyle({ borderWidth: 1.5 });
-    expect(screen.getByText("이름을 올바르게 입력해 주세요")).toBeTruthy();
+    expect(screen.getByText("이름을 다시 확인해 주세요")).toBeTruthy();
   });
 
   it("전화번호만 틀리면 그 칸만 표시한다 (보드 VerifyFormError)", async () => {
@@ -265,8 +265,8 @@ describe("입력 (VerifyForm, VerifyFormError)", () => {
     await fillForm({ ...FILL, phone: "01012345" });
     await press("인증 요청 보내기");
     expect(screen.getByText("전화번호 형식이 올바르지 않아요")).toBeTruthy();
-    expect(screen.queryByText("이름을 올바르게 입력해 주세요")).toBeNull();
-    expect(screen.queryByText("생년월일 형식이 올바르지 않아요")).toBeNull();
+    expect(screen.queryByText("이름을 다시 확인해 주세요")).toBeNull();
+    expect(screen.queryByText("생년월일 8자리로 입력해 주세요 (예: 19900101)")).toBeNull();
     expect(screen.getByText("실명으로 입력해 주세요")).toBeTruthy();
     expect(screen.getByLabelText("이름")).not.toHaveStyle({ borderWidth: 1.5 });
     expect(app.kyc.request).not.toHaveBeenCalled();
@@ -423,6 +423,8 @@ describe("대기 (VerifyWait)", () => {
     app.kyc.verify.mockResolvedValue({ kind: "verified", attestationUid: UID });
     await tick(POLL_MS);
     expect(screen.getByText("인증을 아직 확인하지 못했어요")).toBeTruthy();
+    expect(screen.getByText("아직 확인되지 않았어요. 잠시 뒤 다시 확인을 눌러 주세요.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "다시 확인" })).toBeTruthy();
     await tick(POLL_MS * 5);
     expect(app.kyc.verify).toHaveBeenCalledTimes(1);
     expect(app.mockApi.count(COMPLETE)).toBe(1);
