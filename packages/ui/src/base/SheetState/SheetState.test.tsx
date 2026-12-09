@@ -9,6 +9,13 @@ describe("SheetState", () => {
     expect(screen.getAllByText("불러오는 중").length).toBeGreaterThan(0);
   });
 
+  test("불러오기 점은 PulseDots 8, muted (DR-75)", async () => {
+    await render(<SheetLoading label="불러오는 중" />);
+    const dots = screen.getAllByTestId("pulse-dot", { includeHiddenElements: true });
+    expect(dots).toHaveLength(3);
+    expect(dots[0]).toHaveStyle({ width: 8, height: 8, backgroundColor: color.muted });
+  });
+
   test("실패: 글과 다시 시도, 누르면 콜백", async () => {
     const onRetry = jest.fn();
     await render(<SheetFail label="못 불러왔어요" retryLabel="다시 시도" onRetry={onRetry} />);
