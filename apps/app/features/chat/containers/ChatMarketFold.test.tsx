@@ -55,7 +55,7 @@ describe("대화 속 중고 카드 접기 (ChatMarketFold, DR-98)", () => {
   it("줄을 누르면 내 중고 거래 상세 (심부름)", async () => {
     await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", listed), item("e02", fold({ errandId: "e2", itemKey: "w1", state: "waiting", fold: { status: "별용이와 이야기 중" }, sub: "자전거", market: { dealId: "d2", threadId: "t9", statusLabel: "진행 중" } }))] });
     await waitFor(() => expect(screen.getAllByTestId("card-fold")).toHaveLength(2));
-    fireEvent.press(screen.getByRole("button", { name: "에어팟 프로 2세대, 올렸어요, 95,000원" }));
+    await fireEvent.press(screen.getByRole("button", { name: "에어팟 프로 2세대, 올렸어요, 95,000원" }));
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/errands/[id]", params: { id: "e1" } });
 
   });
@@ -88,7 +88,7 @@ describe("대화 속 중고 카드 접기 (ChatMarketFold, DR-98)", () => {
     const view = await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", { type: "confirm_card", card: draft })], handlers: { "POST /api/errands/e1/confirm": { body: { status: "running" } } } });
     await waitFor(() => expect(screen.getByRole("button", { name: /올려 줘/ })).toBeTruthy());
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: /올려 줘/ }));
+      await fireEvent.press(screen.getByRole("button", { name: /올려 줘/ }));
     });
     expect(screen.queryByTestId("card-fold")).toBeNull();
     await view.push(listed, "e02");
@@ -99,7 +99,7 @@ describe("대화 속 중고 카드 접기 (ChatMarketFold, DR-98)", () => {
   it("이야기 줄을 누르면 용이끼리 이야기 화면", async () => {
     await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", fold({ errandId: "e2", itemKey: "w1", state: "waiting", fold: { status: "별용이와 이야기 중" }, sub: "자전거", market: { dealId: "d2", threadId: "t9", statusLabel: "진행 중" } }))] });
     await waitFor(() => expect(screen.getAllByTestId("card-fold")).toHaveLength(1));
-    fireEvent.press(screen.getByRole("button", { name: "자전거, 별용이와 이야기 중" }));
+    await fireEvent.press(screen.getByRole("button", { name: "자전거, 별용이와 이야기 중" }));
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/peer/[threadId]", params: { threadId: "t9" } });
   });
 });

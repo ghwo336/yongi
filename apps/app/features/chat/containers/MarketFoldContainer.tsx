@@ -23,7 +23,6 @@ export function MarketFoldContainer({ line, announce }: { line: FoldLine; announ
   useEffect(() => {
     if (announce) void AccessibilityInfo.announceForAccessibility(line.status);
     // 한 번만 읽는다: 줄이 처음 나타난 순간
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
     <CardFold
