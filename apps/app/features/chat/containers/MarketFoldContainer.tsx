@@ -1,4 +1,4 @@
-import { CardFold } from "@yongi/ui";
+import { CardFold, motion } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useEffect } from "react";
 import type { ReactNode } from "react";
@@ -44,26 +44,26 @@ export function MarketFoldContainer({ line, announce }: { line: FoldLine; announ
   );
 }
 
-/** 크게 있던 카드가 접히며 빠질 때: 내용 투명도 100ms, 이어서 높이 200ms ease-out (motion.md "중고 카드 접힘", DR-98) */
+/** 크게 있던 카드가 줄로 접히며 빠질 때: 내용 투명도 `fadeMs`, 이어서 높이 `heightMs` ease-out. 까닭(눌림, 새 사건, 시간 지남)과 상관없이 늘 같다 (DR-98, DR-103) */
 const bigExit: EntryExitAnimationFunction = (values: ExitAnimationsValues) => {
   "worklet";
   return {
     initialValues: { opacity: 1, height: values.currentHeight },
-    animations: { opacity: withTiming(0, { duration: 100 }), height: withDelay(100, withTiming(0, { duration: 200, easing: Easing.out(Easing.ease) })) },
+    animations: { opacity: withTiming(0, { duration: motion.fold.fadeMs }), height: withDelay(motion.fold.fadeMs, withTiming(0, { duration: motion.fold.heightMs, easing: Easing.out(Easing.ease) })) },
   };
 };
 
-/** 옛 줄이 빠질 때: 150ms (motion.md "옛 줄 빠짐") */
+/** 옛 줄이 빠질 때: `swapMs` (DR-103) */
 const lineExit: EntryExitAnimationFunction = (values: ExitAnimationsValues) => {
   "worklet";
   return {
     initialValues: { opacity: 1, height: values.currentHeight },
-    animations: { opacity: withTiming(0, { duration: 150 }), height: withTiming(0, { duration: 150 }) },
+    animations: { opacity: withTiming(0, { duration: motion.fold.swapMs }), height: withTiming(0, { duration: motion.fold.swapMs }) },
   };
 };
 
 /**
- * 중고 접기 대상 줄의 감싸개 (DR-98): 이 줄이 목록에서 빠질 때만 움직임이 있다 (크게 있던 카드는 `big`, 옛 줄은 150ms). 동작 줄이기면 즉시.
+ * 중고 접기 대상 줄의 감싸개 (DR-98): 이 줄이 목록에서 빠질 때만 움직임이 있다 (크게 있던 카드는 `big`, 옛 줄은 `swapMs`). 동작 줄이기면 즉시.
  * 나타날 때는 다른 말처럼 그냥 나타난다.
  */
 export function MarketFoldRow({ big, children }: { big: boolean; children: ReactNode }) {

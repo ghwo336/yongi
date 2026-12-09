@@ -6,8 +6,8 @@ import { Text } from "../../Text";
 import { PressableRow } from "../../press";
 import { Icon } from "../../base/Icon";
 import { PulseDots } from "../../base/PulseDots";
-import { size } from "../../tokens";
-import { CHEVRON, STATUS_FADE_MS, styles } from "./CardFold.styles";
+import { motion, size } from "../../tokens";
+import { CHEVRON, styles } from "./CardFold.styles";
 
 export type CardFoldProps = {
   /** "에어팟 프로 2세대" */
@@ -31,7 +31,7 @@ export type CardFoldProps = {
 /**
  * 대화 안에서 접힌 중고 카드 한 줄 (DR-98): 끝났거나 기다리는 중고 일을 사진, 제목, 상태 한 줄로 보여 주고, 줄 전체를 누르면 그 물건의 자리로 간다.
  * 누름은 목록 줄 덮개 6% (DR-91). 줄 하나가 버튼이라 읽기는 "제목, 상태, 버튼"이고 사진과 점은 장식이다.
- * 상태 글이 바뀌면 150ms 크로스페이드 (동작 줄이기면 바로). 한 물건에 한 줄, 언제 접히나, 접히는 움직임은 쓰는 쪽(컨테이너)이 정한다.
+ * 상태 글이 바뀌면 `motion.fold.swapMs` 크로스페이드 (동작 줄이기면 바로). 한 물건에 한 줄, 언제 접히나, 접히는 움직임은 쓰는 쪽(컨테이너)이 정한다.
  */
 export function CardFold({ title, status, tone = "muted", live, photo, accessibilityLabel, onPress, pressed }: CardFoldProps) {
   const reduced = useReducedMotion();
@@ -42,7 +42,7 @@ export function CardFold({ title, status, tone = "muted", live, photo, accessibi
     shown.current = status;
     if (reduced) return;
     opacity.value = 0;
-    opacity.value = withTiming(1, { duration: STATUS_FADE_MS });
+    opacity.value = withTiming(1, { duration: motion.fold.swapMs });
   }, [status, reduced, opacity]);
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
   return (
