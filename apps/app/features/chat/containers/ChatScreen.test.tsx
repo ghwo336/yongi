@@ -199,9 +199,10 @@ describe("Home (대화 화면)", () => {
   it("상세에서 온 맥락 심부름은 보내기가 닿을 때까지 지우지 않는다 (다시 보내기에도 붙는다)", async () => {
     let attempts = 0;
     const { requests } = await renderChat({
-      post: async () => {
+      post: async (_request, onFrame) => {
         attempts += 1;
         if (attempts === 1) throw new TypeError("network lost");
+        onFrame({ data: JSON.stringify({ type: "done", stopped: true }) }); // 답이 끝났다는 신호 없이 닫힌 스트림은 실패로 본다
       },
     });
     useDraftStore.setState({ contextErrandId: "e9" });
@@ -219,9 +220,10 @@ describe("Home (대화 화면)", () => {
   it("다시 보내기는 같은 clientMessageId, 말풍선은 하나, 줄은 사라진다 (사람이 누를 때만)", async () => {
     let attempts = 0;
     const { requests } = await renderChat({
-      post: async () => {
+      post: async (_request, onFrame) => {
         attempts += 1;
         if (attempts === 1) throw new TypeError("network lost");
+        onFrame({ data: JSON.stringify({ type: "done", stopped: true }) }); // 답이 끝났다는 신호 없이 닫힌 스트림은 실패로 본다
       },
     });
     await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
@@ -241,9 +243,10 @@ describe("Home (대화 화면)", () => {
   it("네트워크 오류 뒤 같은 글을 사람이 다시 입력해 보내도 같은 clientMessageId (CLAUDE.md 9 예외, 말풍선은 하나)", async () => {
     let attempts = 0;
     const { requests } = await renderChat({
-      post: async () => {
+      post: async (_request, onFrame) => {
         attempts += 1;
         if (attempts === 1) throw new TypeError("network lost");
+        onFrame({ data: JSON.stringify({ type: "done", stopped: true }) }); // 답이 끝났다는 신호 없이 닫힌 스트림은 실패로 본다
       },
     });
     await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());

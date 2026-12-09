@@ -465,3 +465,30 @@ describe("멈추기가 닿지 않을 때 (DR-90 리뷰 반영)", () => {
     await waitFor(() => expect(screen.getByText("멈췄어요")).toBeTruthy());
   });
 });
+
+describe("답이 끝났다는 신호 없이 닫힌 스트림 (옛 서버, 중간 장치)", () => {
+  it("done도 저장된 say도 없이 정상으로 닫히면 '답을 받지 못했어요 · 다시 보내기'다 (조용히 사라지지 않는다)", async () => {
+    const open = openPost();
+    await renderWait(open.script);
+    await send("닫힌 말");
+    await act(async () => {
+      open.frame(data({ type: "activity", kind: "web" }));
+      open.finish();
+    });
+    await waitFor(() => expect(screen.getByText("답을 받지 못했어요")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "다시 보내기" })).toBeTruthy();
+    expect(screen.queryByTestId("bubble-waiting")).toBeNull();
+  });
+
+  it("저장된 say나 done을 받고 닫히면 정상이다", async () => {
+    const open = openPost();
+    await renderWait(open.script);
+    await send("정상 말");
+    await act(async () => {
+      open.frame(data(say("m9", "네용"), "e9"));
+      open.finish();
+    });
+    await advance(50);
+    expect(screen.queryByText("답을 받지 못했어요")).toBeNull();
+  });
+});

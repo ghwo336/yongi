@@ -156,6 +156,8 @@ export function useSendMessage() {
       let silence: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
       let serverError: string | undefined;
+      /** 답이 끝났다는 신호(done, 저장된 say)를 받았나. 그것 없이 정상으로 닫힌 스트림은 실패다 */
+      let finished = false;
       const armSilence = (): void => {
         if (silence !== undefined) clearTimeout(silence);
         silence = setTimeout(() => {
@@ -185,17 +187,20 @@ export function useSendMessage() {
         }
         if (event.type === "done" && event.stopped === true) {
           // 사람이 멈추지 않았는데 서버가 멈춘 답으로 끝냈다 (다른 곳에서 멈춤): 멈춤으로 보인다
+          finished = true;
           batcher.cancel();
           dispatch({ type: "draftClear" });
           return dispatch({ type: "replyStopped", clientMessageId });
         }
         if (event.type === "done") {
+          finished = true;
           batcher.flushNow();
           dispatch({ type: "draftClear" });
           return dispatch({ type: "replyEnd", clientMessageId });
         }
         // 저장된 말이 왔으니 토큰 초안은 그 말로 바뀐다 (겹쳐 보이지 않게 먼저 지운다)
         if (event.type === "say") {
+          finished = true;
           batcher.cancel();
           dispatch({ type: "draftClear" });
           dispatch({ type: "replyEnd", clientMessageId });
@@ -219,6 +224,14 @@ export function useSendMessage() {
           batcher.cancel();
           dispatch({ type: "draftClear" });
           dispatch({ type: "replyFailed", clientMessageId, code: serverError });
+          return false;
+        }
+        if (!finished && !mine.stopped) {
+          // done도 저장된 say도 없이 정상으로 닫혔다 (끊긴 것을 정상으로 닫은 중간 장치, 옛 서버): 답을 받지 못한 것이다. 같은 키로 사람이 다시 보낼 수 있다
+          batcher.cancel();
+          dispatch({ type: "draftClear" });
+          dispatch({ type: "replyFailed", clientMessageId });
+          lastNetworkFailure = { text, photoKey: photos?.ids.join(",") ?? "", clientMessageId };
           return false;
         }
         if (contextErrandId !== undefined && useDraftStore.getState().contextErrandId === contextErrandId) useDraftStore.getState().setContextErrandId(undefined);
