@@ -153,4 +153,35 @@ describe("Composer", () => {
       expect(onSubmit).not.toHaveBeenCalled();
     });
   });
+
+  describe("멈추기 (DR-90)", () => {
+    const stop = { label: "멈추기", onPress: jest.fn() };
+
+    test("입력이 비어 있으면 마이크 자리에 ink 원 40 + 흰 네모 12 (모서리 3), 읽기는 멈추기, 마이크는 빠진다", async () => {
+      await render(<Composer {...base} value="" stop={stop} />);
+      const button = screen.getByRole("button", { name: "멈추기" });
+      expect(button).toHaveStyle({ width: 40, height: 40, borderRadius: 20, backgroundColor: color.ink });
+      expect(button.props.hitSlop).toBe(2);
+      expect(screen.queryByRole("button", { name: "말로 시키기" })).toBeNull();
+    });
+
+    test("누르면 onPress", async () => {
+      const onPress = jest.fn();
+      await render(<Composer {...base} value="" stop={{ label: "멈추기", onPress }} />);
+      await userEvent.press(screen.getByRole("button", { name: "멈추기" }));
+      expect(onPress).toHaveBeenCalledTimes(1);
+    });
+
+    test("글을 쓰기 시작하면 보내기 버튼이 되고 멈추기는 빠진다", async () => {
+      await render(<Composer {...base} value="앗 잠깐" stop={stop} />);
+      expect(screen.getByRole("button", { name: "보내기" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "멈추기" })).toBeNull();
+    });
+
+    test("stop이 없으면 늘 하던 마이크다", async () => {
+      await render(<Composer {...base} value="" />);
+      expect(screen.getByRole("button", { name: "말로 시키기" })).toBeTruthy();
+      expect(screen.queryByTestId("composer-stop")).toBeNull();
+    });
+  });
 });

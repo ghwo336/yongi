@@ -1,4 +1,4 @@
-import type { ChatHistoryItem, ChatPhotoView, StoredChatEvent, SuggestionView } from "@yongi/shared";
+import type { ActivityKind, ChatHistoryItem, ChatPhotoView, StoredChatEvent, SuggestionView } from "@yongi/shared";
 
 /** 내 말에 붙은 사진 하나. `url`은 기기 안 사본(방금 보낸 것)이거나 서명 주소, `null`은 보관 기간이 지남 (Y-35). */
 export type ChatItemPhoto = ChatPhotoView;
@@ -10,7 +10,7 @@ export type ChatItemPhoto = ChatPhotoView;
  * 보낼 때 마지막으로 받은 eventId(anchor) 바로 뒤에 둔다: 그 뒤에 온 용이 말이 내 말풍선 앞으로 끼어들지 않는다.
  */
 export type ChatItem =
-  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; anchor?: string; interjected?: true; /** 보낸 때 (크게 보기의 "보낸 때") */ atMs?: number; photos?: ChatItemPhoto[] }
+  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; /** 답 쪽 줄 (DR-90): 멈췄어요, 답을 받지 못했어요 · 다시 보내기. 보내기 실패(failed)와 따로다 (끼어들기, 고르는 줄은 이 줄이 없다) */ note?: "stopped" | "failed"; /** 서버가 error 사건으로 알린 실패 코드 (보이지 않는다, 진단용) */ noteCode?: string; anchor?: string; interjected?: true; /** 보낸 때 (크게 보기의 "보낸 때") */ atMs?: number; photos?: ChatItemPhoto[] }
   /** `latestEventId`: 같은 자리에서 바뀐 진행 카드(live_card)가 마지막으로 받은 사건 (순서는 처음 eventId, 멱등은 둘 다) */
   | { kind: "event"; key: string; eventId: string; latestEventId?: string; event: StoredChatEvent }
   /** 버튼 응답(`blocked`, `new_card`)으로 앱이 대화에 넣은 카드. 같은 카드가 스트림이나 기록으로 오면 그것으로 바뀐다 */
@@ -27,6 +27,11 @@ export type ChatState = {
   lastEventId?: string;
   /** 토큰으로 오는 중인 용이 말 (저장되기 전). */
   draft: string;
+  /**
+   * 지금 답을 쓰는 중인 말 하나 (DR-90, 이 요청의 응답이 끝나면 지운다). `activity`는 서버가 알린 지금 하는 일 (토큰이나 저장된 사건이 오면 지운다).
+   * `seq`는 이 응답에서 사건(token, activity, 저장된 사건)이 올 때마다 하나 늘어난다: 컨테이너의 8초 둘째 줄 타이머가 이것이 바뀌면 다시 센다.
+   */
+  reply?: { clientMessageId: string; activity?: ActivityKind; seq: number };
   /** 카드 키별 눌림 기록 */
   cards: Record<string, CardUse>;
   /** 진행 중인 버튼 하나 (서버나 파우치를 부르는 종류만). 같은 심부름의 새 카드는 그동안 보류 */
@@ -72,6 +77,18 @@ export type ChatAction =
   | { type: "interjected"; clientMessageId: string }
   | { type: "userSent"; clientMessageId: string; text: string; atMs?: number; photos?: ChatItemPhoto[] }
   | { type: "sendFailed"; clientMessageId: string }
+  /** 답을 쓰기 시작했다 (보내는 순간). 다시 보내기면 이전 줄(멈췄어요, 받지 못했어요)을 지운다 */
+  | { type: "replyStart"; clientMessageId: string; /** 사진이 든 말이면 처음 하는 일이 photo (서버가 다른 일을 알리면 바뀐다) */ photo?: boolean }
+  /** 서버가 지금 하는 일을 알렸다 (activity 사건) */
+  | { type: "replyActivity"; kind: ActivityKind }
+  /** 이 응답에서 저장된 사건(카드 등)이 왔다: 한 줄은 지우고 8초 타이머는 다시 센다 */
+  | { type: "replyBeat" }
+  /** 답이 끝났다 (say, done, 연결 끝) */
+  | { type: "replyEnd"; clientMessageId: string }
+  /** 멈췄다: 쓰던 글은 지우고 내 말풍선 아래 "멈췄어요". 이미 띄운 카드는 그대로 */
+  | { type: "replyStopped"; clientMessageId: string }
+  /** 답을 받지 못했다 (60초 사건 없음, 네트워크 실패): 내 말풍선 아래 "답을 받지 못했어요 · 다시 보내기" */
+  | { type: "replyFailed"; clientMessageId: string; /** 서버가 error 사건으로 알린 코드 */ code?: string }
   | { type: "draftToken"; text: string }
   | { type: "draftClear" }
   /** 버튼을 눌렀다. busy가 참이면 이 버튼이 진행 중 (다른 버튼은 비활성) */
@@ -253,8 +270,34 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const key = state.busy?.errandId === action.errandId ? state.busy.key : pressedCardKey(state, action.errandId);
       return releaseBusy(key === undefined ? state : endPress(state, key, "used"));
     }
+    case "replyStart": {
+      const items = state.items.map((item) => {
+        if (item.kind !== "user" || item.clientMessageId !== action.clientMessageId || item.note === undefined) return item;
+        const { note: _note, noteCode: _code, ...rest } = item;
+        return rest;
+      });
+      return { ...state, items, draft: "", reply: { clientMessageId: action.clientMessageId, ...(action.photo === true ? { activity: "photo" as const } : {}), seq: 0 } };
+    }
+    case "replyActivity":
+      return state.reply === undefined ? state : { ...state, reply: { clientMessageId: state.reply.clientMessageId, activity: action.kind, seq: state.reply.seq + 1 } };
+    case "replyBeat":
+      return state.reply === undefined ? state : { ...state, reply: { clientMessageId: state.reply.clientMessageId, seq: state.reply.seq + 1 } };
+    case "replyEnd": {
+      if (state.reply?.clientMessageId !== action.clientMessageId) return state;
+      const { reply: _reply, ...rest } = state;
+      return rest;
+    }
+    case "replyStopped":
+    case "replyFailed": {
+      const note = action.type === "replyStopped" ? ("stopped" as const) : ("failed" as const);
+      // 내 말이 서버에 저장돼 확정된 뒤여도(eventId가 있다) 줄은 그 말 아래에 붙는다
+      const items = state.items.map((item) => (item.kind === "user" && item.clientMessageId === action.clientMessageId ? { ...item, pending: false, failed: false, note, ...(action.type === "replyFailed" && action.code !== undefined ? { noteCode: action.code } : {}) } : item));
+      const { reply, ...rest } = state;
+      const own = reply?.clientMessageId === action.clientMessageId;
+      return { ...(own ? rest : state), items, draft: own ? "" : state.draft };
+    }
     case "draftToken":
-      return { ...state, draft: state.draft + action.text };
+      return { ...state, draft: state.draft + action.text, ...(state.reply !== undefined ? { reply: { clientMessageId: state.reply.clientMessageId, seq: state.reply.seq + 1 } } : {}) };
     case "draftClear":
       return state.draft === "" ? state : { ...state, draft: "" };
   }

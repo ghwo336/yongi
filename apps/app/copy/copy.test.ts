@@ -1,3 +1,4 @@
+import { chatWait } from "./Chat";
 import { cardStates } from "./CardStates";
 import { call } from "./Call";
 import { callInterject } from "./CallInterject";
@@ -40,7 +41,7 @@ function strings(value: unknown): string[] {
 
 describe("copy", () => {
   it("글에 em dash, en dash가 없다 (CLAUDE.md 1)", () => {
-    for (const text of strings([common, home, login, notify, pick, start, verify, verifyForm, verifyWait, verifyTaken, verifyExpired, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, refundReceipt, offline, offlinePaid, call, callInterject, refundHandoff, deleteAccount, alerts, alertsOff, services, serviceDisconnect, me, speciesScreen, perms, permsEmpty, paused, pausedHalf, topUp, wallet, write])) {
+    for (const text of strings([common, home, login, notify, pick, start, verify, verifyForm, verifyWait, verifyTaken, verifyExpired, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, refundReceipt, offline, offlinePaid, call, callInterject, refundHandoff, deleteAccount, alerts, alertsOff, services, serviceDisconnect, me, speciesScreen, perms, permsEmpty, paused, pausedHalf, topUp, wallet, write, chatWait])) {
       expect(text).not.toContain(EM);
       expect(text).not.toContain(EN);
     }
@@ -55,5 +56,6 @@ describe("copy", () => {
     expect(detail.talkTemplate).toContain("{name}");
     expect(topUp.ctaTemplate).toContain("{amount}");
     expect(verifyWait.resendTemplate).toContain("{seconds}");
+    expect(chatWait.waitingLabelTemplate).toContain("{subject}");
   });
 });

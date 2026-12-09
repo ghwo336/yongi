@@ -17,6 +17,8 @@ export const styles = StyleSheet.create({
   text: { fontSize: fontSize.body, lineHeight: lineHeight.body },
   textMe: { color: color.bg },
   textYongi: { color: color.ink },
+  /** 기다림 말풍선 (ChatWaitStart 보드): 안쪽 15 18, 점만 */
+  waiting: { paddingVertical: 15, paddingHorizontal: 18 },
   /** 아직 안 드러난 글: 자리만 차지한다 */
   unrevealed: { color: "transparent" },
   footnote: { fontSize: fontSize.small, color: color.muted },

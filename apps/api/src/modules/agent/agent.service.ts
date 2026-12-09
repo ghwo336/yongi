@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { AppError, formatWon } from "@yongi/shared";
-import type { AskOption, ConfirmCard, ConnectCard, WriteCard } from "@yongi/shared";
+import type { ActivityKind, AskOption, ConfirmCard, ConnectCard, WriteCard } from "@yongi/shared";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import { EventEmitter2 } from "@nestjs/event-emitter";
@@ -26,15 +26,44 @@ import { DashFilter } from "./output-filter";
 import { buildPeerBuyerPrompt, buildPeerSellerPrompt } from "./prompts/peer.ko";
 import { buildSystemPrompt } from "./prompts/system.ko";
 import { AgentToolRegistry } from "./tools/registry";
+import { activityOfTool } from "./tools/tool-activity";
 
 /** 에이전트 차례를 여는 이유 (agent-runtime.md "확장 지점"). 지금은 사용자 말 하나. 사건 trigger는 뒤 단계가 더한다. */
 /** `images`: 이 말에 붙은 사용자 사진 (Y-35, 서버 사본만). 사용자 말의 차례에만 간다. */
 export type AgentTrigger = { kind: "user_message"; text: string; images?: readonly LlmImage[] } | { kind: "peer_turn"; side: "seller" | "buyer"; threadId: string; dealId: string };
 /** 차례가 내보내는 것: 글 조각, 서버가 만든 확인 카드 (chat이 confirm_card 사건으로 저장하고 보낸다). */
-export type AgentTurnEvent = { type: "token"; text: string } | { type: "card"; card: ConfirmCard } | { type: "write_card"; card: WriteCard } | { type: "connect_card"; card: ConnectCard } | { type: "ask"; options: AskOption[] };
+export type AgentTurnEvent = { type: "token"; text: string } | { type: "activity"; kind: ActivityKind } | { type: "card"; card: ConfirmCard } | { type: "write_card"; card: WriteCard } | { type: "connect_card"; card: ConnectCard } | { type: "ask"; options: AskOption[] };
+
+/**
+ * `activity`: 도구를 부르기 전에 `activity` 사건을 내보낸다 (대화 응답 SSE만 켠다, 저장하지 않는다).
+ * `signal`: 멈추기 (DR-90). 글을 받는 중이거나 다음 모델 호출 전이면 바로 끝낸다. 이미 시작한 도구는 끝까지 하고(돈과 쓰기 도구가 반쯤 멈추지 않게),
+ * 그 도구가 낸 카드는 내보낸 뒤 끝낸다. 멈췄을 때 모아 둔 글과 질문 선택지는 내보내지 않는다. 멈추기는 이미 띄운 카드와 확인된 일을 건드리지 않는다.
+ */
+export type AgentTurnOptions = { activity?: boolean; signal?: AbortSignal };
 
 type Counters = { toolCalls: number; cardTools: number };
 type ToolRun = { content: string; card?: ConfirmCard; writeCard?: WriteCard; connectCard?: ConnectCard; ask?: { question: string; options: AskOption[] } };
+
+const ABORTED = "aborted" as const;
+/** 다음 조각을 기다리되 멈추기 신호가 먼저 오면 "aborted". 신호가 없으면 그냥 기다린다. */
+async function nextOrAbort<T>(iterator: AsyncIterator<T>, signal: AbortSignal | undefined): Promise<IteratorResult<T> | typeof ABORTED> {
+  if (signal === undefined) return iterator.next();
+  if (signal.aborted) return ABORTED;
+  return await new Promise((resolve, reject) => {
+    const onAbort = (): void => resolve(ABORTED);
+    signal.addEventListener("abort", onAbort, { once: true });
+    iterator.next().then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
 
 const json = (value: unknown): string => JSON.stringify(value, (_k, v: unknown) => (typeof v === "bigint" ? v.toString(10) : v));
 
@@ -69,7 +98,7 @@ export class AgentService {
    * 에이전트 한 차례 (입구는 이 하나, Y-16). `history`는 이 말 앞의 최근 대화 (chat이 골라 준다, 이 말은 안 들어 있다).
    * 모델에는 시스템 프롬프트(용이 이름과 종만)와 대화 글, 도구 결과만 간다. 카드는 모델에 주지 않고 `card` 사건으로 내보낸다.
    */
-  async *runTurn(userId: string, trigger: AgentTrigger, history: readonly LlmMessage[]): AsyncGenerator<AgentTurnEvent> {
+  async *runTurn(userId: string, trigger: AgentTrigger, history: readonly LlmMessage[], opts: AgentTurnOptions = {}): AsyncGenerator<AgentTurnEvent> {
     const user = await this.users.get(userId);
     let system: string;
     let messages: LlmMessage[];
@@ -117,6 +146,10 @@ export class AgentService {
     const hasPhotos = photoIds.length > 0;
     // 로그에는 사진 id만 남긴다 (사진 내용, 주소, 글 없음)
     if (hasPhotos) this.logger.log("사진 입력 user=" + userId + " photoIds=" + photoIds.join(","));
+    const signal = opts.signal;
+    const stopped = (): boolean => signal?.aborted === true;
+    /** 마지막으로 내보낸 하는 일 (같은 일을 거듭 보내지 않는다). 대화 응답은 첫 사건(thinking 또는 photo)을 직접 보낸다 */
+    let lastActivity: ActivityKind | undefined = "thinking";
     const filter = new DashFilter();
     const counters: Counters = { toolCalls: 0, cardTools: 0 };
     const cards: ConfirmCard[] = [];
@@ -129,16 +162,27 @@ export class AgentService {
     const maxCalls = this.config.agent.maxToolCalls;
     try {
       for (;;) {
+        if (stopped()) return; // 멈추기: 다음 모델 호출 전
         // 도구 호출을 다 썼으면 도구 없이 불러 말로 마무리하게 한다
         const toolsLeft = counters.toolCalls < maxCalls;
         const calls: LlmToolCall[] = [];
         let roundText = "";
         let separate = spoke;
-        for await (const chunk of this.llm.stream({ system, messages, tools: toolsLeft ? this.registry.defs(allowed) : [] })) {
+        const stream = this.llm.stream({ system, messages, tools: toolsLeft ? this.registry.defs(allowed) : [], ...(signal === undefined ? {} : { signal }) })[Symbol.asyncIterator]();
+        for (;;) {
+          // 글이 오기를 기다리는 동안에도 멈추기가 바로 듣는다 (모델이 첫 글자를 늦게 줘도 멈춘다)
+          const step = await nextOrAbort(stream, signal);
+          if (step === "aborted") {
+            void Promise.resolve(stream.return?.()).catch(() => undefined);
+            return;
+          }
+          if (step.done === true) break;
+          const chunk = step.value;
           if (chunk.type === "text") {
             const text = filter.push(chunk.text);
             if (text === "") continue;
             // 도구를 사이에 두고 이어지는 글은 줄을 바꿔 붙인다
+            lastActivity = undefined; // 글이 다시 오면 앱의 한 줄은 지워진다 (첫 token이 지운다)
             yield { type: "token", text: separate ? "\n" + text : text };
             separate = false;
             spoke = true;
@@ -166,6 +210,15 @@ export class AgentService {
         }
         messages.push({ role: "assistant", content: roundText, toolCalls: calls });
         for (const call of calls) {
+          if (stopped()) return; // 멈추기: 아직 시작하지 않은 도구는 하지 않는다
+          if (opts.activity === true) {
+            const kind = activityOfTool(call.name);
+            if (kind !== lastActivity) {
+              lastActivity = kind;
+              yield { type: "activity", kind };
+            }
+          }
+          // 이미 시작한 도구는 끝까지 한다 (멈추기가 와도 돈이나 쓰기 도구가 반쯤 하다 멈추지 않는다)
           const run = await this.runTool(userId, call, counters, maxCalls, trigger.kind === "peer_turn" ? [] : messages.filter((m) => m.role === "user").map((m) => m.content.replace(PHOTO_PLACEHOLDER_RE, "")), allowed, peer, hasPhotos);
           messages.push({ role: "tool", content: run.content, toolCallId: call.id });
           if (run.card !== undefined) {
@@ -182,6 +235,7 @@ export class AgentService {
           }
           if (run.ask !== undefined) asked = run.ask;
         }
+        if (stopped()) return; // 멈추기: 도구와 그 카드를 마친 뒤 다음 모델 호출은 하지 않는다
       }
     } catch (error) {
       // 공급자 오류는 상태 번호와 공급자 코드 이름만 들어 있다 (키, 글 없음). 429 insufficient_quota 같은 것이 로그에 보이게.
@@ -208,6 +262,7 @@ export class AgentService {
     try {
       for await (const e of this.runTurn(userId, trigger, history)) {
         if (e.type === "token") text += e.text;
+        else if (e.type === "activity") continue; // 이 길은 앱 응답이 아니다 (켜지 않았지만 타입을 좁힌다)
         else if (e.type === "ask") ask = e.options;
         else if (e.type === "write_card") await this.events.emitAsync(EVENTS.chatPublish, { userId, event: { type: "write_card", card: e.card } } satisfies ChatPublishEvent);
         else if (e.type === "connect_card") await this.events.emitAsync(EVENTS.chatPublish, { userId, event: { type: "connect_card", card: e.card } } satisfies ChatPublishEvent);

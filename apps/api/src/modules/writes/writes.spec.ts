@@ -96,7 +96,7 @@ describe("WritesService (실제 Postgres, 구글은 가짜)", () => {
         action: "create_event",
         foot: "내 구글 캘린더에 들어가요",
         primaryLabel: "만들기",
-        fields: [{ label: "제목", value: "웃기" }, { label: "언제", value: "12월 12일 토요일 하루종일" }],
+        fields: [{ label: "제목", value: "웃기" }, { label: "언제", value: "12월 12일(토) 하루종일" }],
       });
       expect(card.consentToken.length).toBeGreaterThan(20);
       expect(card.expiresAtMs).toBe(clock.now + 10 * 60_000);
@@ -127,7 +127,7 @@ describe("WritesService (실제 Postgres, 구글은 가짜)", () => {
     it("장소가 있으면 어디서 줄이 생긴다", async () => {
       const { card } = await propose(userA, { title: "송년회", allDay: false, start: "2026-12-12T19:00", end: "2026-12-12T21:00", location: "강남 화로" });
       expect(card.fields.map((f) => f.label)).toEqual(["제목", "언제", "어디서"]);
-      expect(card.fields[1]?.value).toBe("12월 12일 토요일 오후 7:00 ~ 오후 9:00");
+      expect(card.fields[1]?.value).toBe("12월 12일(토) 오후 7:00~오후 9:00");
     });
 
     it("허용 밖 서비스와 행동, 금액 칸이 든 입력은 거절하고 행을 만들지 않는다", async () => {

@@ -1,12 +1,12 @@
 import { useEffect, useRef } from "react";
 import type { ComponentRef, ReactNode } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { TextInput } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { useYongiTheme } from "../../base/theme";
 import { PressableScale } from "../../press";
-import { color } from "../../tokens";
+import { color, opacity } from "../../tokens";
 import {
   ATTACH_HIT_SLOP,
   ATTACH_ICON,
@@ -34,6 +34,11 @@ export type ComposerProps = {
   hasAttachments?: boolean;
   /** 올리는 중이거나 실패한 사진이 있어 보낼 수 없다: 보내기 버튼이 surface 바탕 + chevron 화살표 (DR-30 비활성) */
   sendDisabled?: boolean;
+  /**
+   * 용이가 답을 쓰는 동안 입력이 비어 있으면 마이크 자리가 멈추기 버튼 (DR-90: ink 원 40, 흰 네모 12 모서리 3, 읽기 label).
+   * 같은 40 자리에서 투명도만 바뀐다 (마이크, 보내기와 같은 100ms 크로스페이드). 글을 쓰기 시작하면 보내기 버튼이 된다.
+   */
+  stop?: { label: string; onPress: () => void };
 };
 
 /** 보이지 않는 쪽 버튼은 읽기와 눌림에서 빠진다 */
@@ -45,7 +50,7 @@ function hiddenWhen(hidden: boolean) {
  * 입력창. 글이 없으면 검정 마이크 버튼, 있으면 꽃색 보내기 버튼이 그 자리에 선다. 키보드 return도 보내기.
  * 마이크는 Q-13 전까지 입력칸에 초점만 준다 (기기 받아쓰기). 보내기 막힘(submitBlocked)은 모양 그대로 두고 보내지 않는다.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sendLabel, submitBlocked, attach, top, hasAttachments, sendDisabled }: ComposerProps) {
+export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sendLabel, submitBlocked, attach, top, hasAttachments, sendDisabled, stop }: ComposerProps) {
   const theme = useYongiTheme();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const typing = value.trim().length > 0 || Boolean(hasAttachments);
@@ -55,8 +60,14 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
   useEffect(() => {
     sendOpacity.value = withTiming(typing ? 1 : 0, { duration: reduced ? 0 : CROSSFADE_MS });
   }, [typing, reduced, sendOpacity]);
+  const stopShown = !typing && stop !== undefined;
+  const stopOpacity = useSharedValue(stopShown ? 1 : 0);
+  useEffect(() => {
+    stopOpacity.value = withTiming(stopShown ? 1 : 0, { duration: reduced ? 0 : CROSSFADE_MS });
+  }, [stopShown, reduced, stopOpacity]);
   const sendFade = useAnimatedStyle(() => ({ opacity: sendOpacity.value }));
-  const micFade = useAnimatedStyle(() => ({ opacity: 1 - sendOpacity.value }));
+  const stopFade = useAnimatedStyle(() => ({ opacity: stopOpacity.value }));
+  const micFade = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - sendOpacity.value - stopOpacity.value) }));
   const submit = () => {
     if (!typing || submitBlocked || sendDisabled) return;
     onSubmit();
@@ -95,11 +106,19 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
           style={styles.input}
         />
         <View style={styles.slot}>
-          <Animated.View pointerEvents={typing ? "none" : "auto"} style={[styles.layer, micFade]} {...hiddenWhen(typing)}>
+          <Animated.View pointerEvents={typing || stopShown ? "none" : "auto"} style={[styles.layer, micFade]} {...hiddenWhen(typing || stopShown)}>
             <PressableScale accessibilityRole="button" accessibilityLabel={micLabel} onPress={() => input.current?.focus()} hitSlop={MIC_HIT_SLOP} style={styles.mic}>
               <Icon name="mic" size={ICON} color="bg" />
             </PressableScale>
           </Animated.View>
+          {stop !== undefined ? (
+            <Animated.View pointerEvents={stopShown ? "auto" : "none"} style={[styles.layer, stopFade]} {...hiddenWhen(!stopShown)}>
+              {/* 누르는 동안 투명도 0.6 (ChatWaitStates 보드 "누르는 동안": 크기 변화 없이 투명도만) */}
+              <Pressable testID="composer-stop" accessibilityRole="button" accessibilityLabel={stop.label} onPress={stop.onPress} hitSlop={MIC_HIT_SLOP} style={({ pressed }) => [styles.mic, pressed ? { opacity: opacity.pressed } : null]}>
+                <View style={styles.stopSquare} />
+              </Pressable>
+            </Animated.View>
+          ) : null}
           <Animated.View pointerEvents={typing ? "auto" : "none"} style={[styles.layer, sendFade]} {...hiddenWhen(!typing)}>
             <PressableScale
               accessibilityRole="button"

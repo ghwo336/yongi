@@ -74,3 +74,6 @@ export const SendDisabled: Story = {
     ),
   },
 };
+
+/** 멈추기 (DR-90): 용이가 답을 쓰는 동안 입력이 비어 있으면 마이크 자리가 멈추기 */
+export const WithStop: Story = { args: { stop: { label: "멈추기", onPress: noop } } };

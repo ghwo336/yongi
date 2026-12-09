@@ -6,10 +6,18 @@ import { AppErrorCode } from "../errors/codes";
 import { ConnectCardSchema, WriteCardSchema, WriteResultSchema } from "./write";
 
 /**
- * SSE로 앱에 가는 대화 사건. 저장하는 사건(token, done 빼고 전부)에는 eventId가 있다:
+ * SSE로 앱에 가는 대화 사건. 저장하는 사건(token, activity, error, done 빼고 전부)에는 eventId가 있다:
  * SSE 프레임의 `id:` 줄, 기록의 ChatHistoryItem.eventId. 값은 chat_messages.id (UUID v7, 시간순). 앱은 eventId로 멱등.
  */
 const tokenEvent = z.object({ type: z.literal("token"), text: z.string() });
+/**
+ * 용이가 지금 하는 일 (DR-90 "일하는 중 보이기", 저장하지 않는다). 앱이 목록에서 글과 아이콘을 고른다 (모델 글은 쓰지 않는다).
+ * 모르는 kind는 앱이 `thinking`으로 그린다: 새 kind를 더해도 옛 앱이 깨지지 않게, 앱은 모르는 값을 거절하지 않고 받는다 (`ActivityKindSchema`는 아는 값만, 사건은 `.catch`로 thinking).
+ */
+export const ACTIVITY_KINDS = ["thinking", "notes", "web", "search", "check", "calendar", "photo"] as const;
+export const ActivityKindSchema = z.enum(ACTIVITY_KINDS);
+export type ActivityKind = z.infer<typeof ActivityKindSchema>;
+const activityEvent = z.object({ type: z.literal("activity"), kind: ActivityKindSchema.catch("thinking") });
 const errandEvent = z.object({ type: z.literal("errand"), errand: ErrandViewSchema });
 const confirmCardEvent = z.object({ type: z.literal("confirm_card"), card: ConfirmCardSchema });
 const liveCardEvent = z.object({ type: z.literal("live_card"), live: LiveCardViewSchema });
@@ -56,11 +64,24 @@ const writeCardEvent = z.object({ type: z.literal("write_card"), card: WriteCard
 /** 연결이나 권한이 모자라 하려던 일을 못 한다 ("권한 더 주기"). */
 const connectCardEvent = z.object({ type: z.literal("connect_card"), card: ConnectCardSchema });
 const writeResultEvent = z.object({ type: z.literal("write_result"), result: WriteResultSchema });
-/** 이 답을 저장한 say의 eventId. */
-const doneEvent = z.object({ type: z.literal("done"), messageId: z.string().min(1) });
+/**
+ * 이 답이 끝났다. `messageId` = 이 답을 저장한 say의 eventId.
+ * 멈추기(DR-90)로 끝났으면 `stopped: true`이고 `messageId`가 없다 (쓰던 글은 저장하지 않았다. 이미 저장한 카드는 남아 있다).
+ */
+const doneEvent = z.object({ type: z.literal("done"), messageId: z.string().min(1).optional(), stopped: z.literal(true).optional() }).refine((d) => d.messageId !== undefined || d.stopped === true, "done에는 messageId나 stopped가 있어야 한다");
+
+/**
+ * 첫 프레임을 낸 뒤 답이 실패했다 (저장하지 않는다, 이 요청의 응답 끝에 한 번 오고 연결이 닫힌다). 첫 프레임 전의 실패는 JSON 오류 응답이다.
+ * `code`는 서버 오류 코드 (모르는 값은 INTERNAL). 서버는 이 프레임을 보낸 뒤 연결을 정상으로 닫지 않고 끊는다:
+ * 옛 앱은 모르는 사건을 무시하고 정상으로 닫힌 스트림은 성공으로 보지만, 끊긴 스트림은 네트워크 오류로 보고 사람이 같은 키로 다시 보내게 한다.
+ * 새 앱은 이 프레임을 읽는다. `done`이나 저장된 `say` 없이 닫힌 스트림도 실패로 본다.
+ */
+const errorEvent = z.object({ type: z.literal("error"), code: AppErrorCode.catch("INTERNAL") });
 
 export const ChatEventSchema = z.discriminatedUnion("type", [
   tokenEvent,
+  activityEvent,
+  errorEvent,
   errandEvent,
   confirmCardEvent,
   liveCardEvent,
@@ -77,7 +98,7 @@ export const ChatEventSchema = z.discriminatedUnion("type", [
 ]);
 export type ChatEvent = z.infer<typeof ChatEventSchema>;
 
-/** 저장하는 사건만 (token, done 뺀 것). GET /chat/stream은 이것만 싣는다 (api.md). token, done은 POST /chat/messages 응답에만 온다. */
+/** 저장하는 사건만 (token, activity, error, done 뺀 것). GET /chat/stream은 이것만 싣는다 (api.md). token, activity, error, done은 POST /chat/messages 응답에만 온다. */
 export const StoredChatEventSchema = z.discriminatedUnion("type", [
   errandEvent,
   confirmCardEvent,

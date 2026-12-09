@@ -14,6 +14,7 @@ export const TOUCH = 44;
 export const MIC_HIT_SLOP = (TOUCH - MIC) / 2;
 export const SEND_HIT_SLOP = (TOUCH - SEND) / 2;
 export const SEND_STROKE = 2;
+export const STOP_SQUARE = 12;
 /**
  * 사진 버튼 (시안 PhotoAttach, PhotoAttachKeyboard, PhotoStates 보드, DR-86): 40 원 (바탕 없음), 아이콘 22,
  * 왼쪽 여백 4, 버튼과 입력칸 사이 2, 눌림 크기 0.97 (DR-91). 이 버튼이 있거나 위 자리(top)가 있으면 입력 줄 안쪽 높이 52 (보드),
@@ -52,5 +53,7 @@ export const styles = StyleSheet.create({
   slot: { width: SLOT, height: SLOT },
   layer: { position: "absolute", left: 0, top: 0, width: SLOT, height: SLOT, alignItems: "center", justifyContent: "center" },
   mic: { width: MIC, height: MIC, borderRadius: MIC / 2, backgroundColor: color.ink, alignItems: "center", justifyContent: "center" },
+  /** 멈추기 (ChatWaitStart 보드): ink 원 40(마이크와 같은 자리) 안에 흰 네모 12, 모서리 3 */
+  stopSquare: { width: STOP_SQUARE, height: STOP_SQUARE, borderRadius: 3, backgroundColor: color.bg },
   send: { width: SEND, height: SEND, borderRadius: SEND / 2, alignItems: "center", justifyContent: "center" },
 });

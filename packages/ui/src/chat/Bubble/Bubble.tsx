@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { AccessibilityInfo, Platform, View } from "react-native";
 import { Text } from "../../Text";
+import { PulseDots } from "../../base/PulseDots";
 import { useYongiTheme } from "../../base/theme";
 import { color } from "../../tokens";
 import { MAX_WIDTH, REVEAL_MAX_MS, REVEAL_TICK_MS, styles } from "./Bubble.styles";
@@ -25,6 +26,13 @@ export type BubbleProps = {
   width?: number;
   /** 오른쪽, 아래 안쪽 여백을 기본(16, 11)과 다르게 (평가 말풍선: 오른쪽 12, 아래 12). */
   inset?: { right: number; bottom: number };
+  /**
+   * 용이가 답을 쓰기 전 기다림 말풍선 (DR-90): 글 없이 점 8 x 3 꽃색만 (안쪽 15 18). 나타날 때 읽어 준다 (waitingLabel, 한 번, polite).
+   * 켜면 text는 쓰지 않는다 (빈 글). 첫 글자가 오면 쓰는 쪽이 waiting을 끄고 글을 넣는다 (같은 자리).
+   */
+  waiting?: boolean;
+  /** 기다림 말풍선의 읽기 글: "꽃용이가 답을 쓰는 중" */
+  waitingLabel?: string;
 };
 
 /** 드러난 글자 수. reveal이 아니면 전부. 보이지 않는 나머지는 투명한 글로 그려 줄바꿈과 높이가 처음부터 정해진다. */
@@ -60,7 +68,7 @@ function useRevealed(text: string, enabled: boolean): number {
 }
 
 /** 말풍선. 나(오른쪽, accent 바탕 흰 글자), 용이(왼쪽, surface 바탕). 마크다운 없이 받은 글 그대로. 읽을 때 speakerLabel이 앞에 붙는다. */
-export function Bubble({ from, text, speakerLabel, footnote, children, reveal, width, inset }: BubbleProps) {
+export function Bubble({ from, text, speakerLabel, footnote, children, reveal, width, inset, waiting, waitingLabel }: BubbleProps) {
   const theme = useYongiTheme();
   const me = from === "me";
   const enabled = Boolean(reveal) && !me;
@@ -70,6 +78,19 @@ export function Bubble({ from, text, speakerLabel, footnote, children, reveal, w
     if (enabled && done && text.length > 0 && Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(`${speakerLabel}: ${text}`);
     // 글이 끝까지 드러났을 때 한 번 (speakerLabel 바뀜으로 다시 읽지 않는다)
   }, [enabled, done, text]);
+  const waitingRead = waiting === true ? (waitingLabel ?? speakerLabel) : undefined;
+  useEffect(() => {
+    if (waitingRead !== undefined && Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(waitingRead);
+  }, [waitingRead]);
+  if (waiting === true) {
+    return (
+      <View style={[styles.wrap, styles.wrapYongi]}>
+        <View testID="bubble-waiting" accessible accessibilityLabel={waitingRead} accessibilityLiveRegion="polite" style={[styles.bubble, styles.waiting, { backgroundColor: color.surface }]}>
+          <PulseDots size={8} count={3} tone="accent" />
+        </View>
+      </View>
+    );
+  }
   const maxWidth = me ? MAX_WIDTH.me : children ? MAX_WIDTH.yongiWithChildren : MAX_WIDTH.yongi;
   return (
     <View style={[styles.wrap, me ? styles.wrapMe : styles.wrapYongi]}>

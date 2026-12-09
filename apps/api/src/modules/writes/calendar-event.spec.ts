@@ -53,9 +53,9 @@ describe("일정 입력 검증과 정규화", () => {
   });
 
   it("카드의 언제 줄 (서버 글)", () => {
-    expect(whenText(normalizeCreateEvent({ title: "웃기", allDay: true, startDate: "2026-12-12" }))).toBe("12월 12일 토요일 하루종일");
-    expect(whenText(normalizeCreateEvent({ title: "휴가", allDay: true, startDate: "2026-12-12", endDate: "2026-12-14" }))).toBe("12월 12일 토요일 ~ 12월 14일 월요일 하루종일");
-    expect(whenText(normalizeCreateEvent({ title: "송년회", allDay: false, start: "2026-12-12T19:00", end: "2026-12-12T21:00" }))).toBe("12월 12일 토요일 오후 7:00 ~ 오후 9:00");
-    expect(whenText(normalizeCreateEvent({ title: "야간", allDay: false, start: "2026-12-12T23:00", end: "2026-12-13T01:00" }))).toBe("12월 12일 토요일 오후 11:00 ~ 12월 13일 일요일 오전 1:00");
+    expect(whenText(normalizeCreateEvent({ title: "웃기", allDay: true, startDate: "2026-12-12" }))).toBe("12월 12일(토) 하루종일");
+    expect(whenText(normalizeCreateEvent({ title: "휴가", allDay: true, startDate: "2026-12-12", endDate: "2026-12-14" }))).toBe("12월 12일(토)~12월 14일(월) 하루종일");
+    expect(whenText(normalizeCreateEvent({ title: "송년회", allDay: false, start: "2026-12-12T19:00", end: "2026-12-12T21:00" }))).toBe("12월 12일(토) 오후 7:00~오후 9:00");
+    expect(whenText(normalizeCreateEvent({ title: "야간", allDay: false, start: "2026-12-12T23:00", end: "2026-12-13T01:00" }))).toBe("12월 12일(토) 오후 11:00~12월 13일(일) 오전 1:00");
   });
 });

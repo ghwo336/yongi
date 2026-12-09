@@ -133,7 +133,7 @@ describe("심부름 카드 (DR-33, 38, 39, 41, 43, 49)", () => {
         state: "confirmed",
         icon: "reserve",
         title: "강남 화로",
-        sub: "12월 11일 금요일 저녁 7시 · 2명",
+        sub: "12월 11일(금) 저녁 7시 · 2명",
         tag: { label: "예약 됨", tone: "good" },
         lines: [{ label: "보증금", value: "20,000원", tone: "strong" }, { label: "취소 기한", value: "12월 10일까지", tone: "strong" }],
       });

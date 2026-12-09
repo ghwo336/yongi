@@ -97,6 +97,9 @@ describe("대화와 심부름 요청", () => {
     expect(stream.safeParse({ type: "token", text: "a" }).success).toBe(false);
     expect(stream.safeParse({ type: "done", messageId: "m" }).success).toBe(false);
     expect(ERRAND_ROUTES.chatMessages.response.sse.safeParse({ type: "token", text: "a" }).success).toBe(true);
+    expect(ERRAND_ROUTES.chatMessages.response.sse.safeParse({ type: "activity", kind: "notes" }).success).toBe(true);
+    expect(ERRAND_ROUTES.chatMessages.response.sse.safeParse({ type: "done", stopped: true }).success).toBe(true);
+    expect(stream.safeParse({ type: "activity", kind: "notes" }).success).toBe(false);
   });
   it("상세 응답", () => {
     const res = { errand, cancellable: true, call: { transcript: [{ side: "other" as const, text: "네" }] } };
@@ -126,10 +129,10 @@ describe("권한 요청: 금액은 aokrw 10진 문자열", () => {
 
 describe("심부름 경로 목록 (api.md)", () => {
   const defs: RouteDef[] = Object.values(ERRAND_ROUTES);
-  it("서른넷 경로", () => {
+  it("서른다섯 경로", () => {
     expect(defs.map(routeKey).sort()).toEqual(
       [
-        "api POST /chat/messages", "api POST /chat/photos", "api GET /chat/photos/:id", "api GET /chat/stream", "api GET /chat/history", "api GET /errands", "api GET /errands/stats",
+        "api POST /chat/messages", "api POST /chat/messages/:clientMessageId/stop", "api POST /chat/photos", "api GET /chat/photos/:id", "api GET /chat/stream", "api GET /chat/history", "api GET /errands", "api GET /errands/stats",
         "api GET /errands/:id", "api POST /errands/:id/confirm", "api POST /errands/:id/confirm/complete", "api POST /errands/:id/decline",
         "api POST /errands/:id/cancel/prepare", "api POST /errands/:id/cancel", "api POST /errands/:id/rate", "api POST /errands/:id/resume",
         "api POST /errands/:id/answer", "api GET /errands/:id/options/:optionId", "api GET /perms/:serviceId", "api GET /perms", "api POST /perms/:serviceId/prepare",
@@ -140,7 +143,7 @@ describe("심부름 경로 목록 (api.md)", () => {
         "api POST /subscriptions/:id/cancel/prepare", "api POST /subscriptions/:id/cancel",
       ].sort(),
     );
-    expect(defs).toHaveLength(34);
+    expect(defs).toHaveLength(35);
   });
   it("전부 세션 인증, 동적 칸마다 params", () => {
     for (const d of defs) {

@@ -2,6 +2,7 @@
 // design: PhotoAttachKeyboard.dc.html 2026-12-08c
 // design: PhotoTray.dc.html 2026-12-08c
 // design: PhotoTrayUploading.dc.html 2026-12-08c
+// design: ChatWaitStart.dc.html 2026-12-09
 import { CHAT_PHOTO_MAX_PER_MESSAGE } from "@yongi/shared";
 import { Composer, PhotoThumb, PhotoTray, color } from "@yongi/ui";
 import { useRouter } from "expo-router";
@@ -10,6 +11,7 @@ import { Keyboard, StyleSheet, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { callInterject } from "../../../copy/CallInterject";
+import { chatWait } from "../../../copy/Chat";
 import { home } from "../../../copy/Home";
 import { photos as photosCopy } from "../../../copy/Photos";
 import { fill } from "../../../lib/fill";
@@ -25,6 +27,7 @@ import { useDraftStore } from "../store/draft-store";
 import { usePhotoTrayStore, trayBlocksSend } from "../store/photo-tray-store";
 import type { TrayItem, TrayNotice } from "../store/photo-tray-store";
 import { useScrollStore } from "../store/scroll-store";
+import { useChatState } from "../hooks/use-chat-state";
 
 /** 시안 Home 보드: 입력창은 옆 16, 바닥에서 90 위에 떠 있다 (메뉴바 위). */
 const SIDE = 16;
@@ -53,6 +56,7 @@ export function ComposerContainer() {
   const items = usePhotoTrayStore((store) => store.items);
   const notice = usePhotoTrayStore((store) => store.notice);
   usePhotoUploader();
+  const replying = useChatState()?.reply !== undefined;
   const atBottom = useScrollStore((store) => store.atBottom);
   // 입력창 위에서 시작한 가로 끌기는 탭 밀기가 아니다 (글자 커서, DR-87)
   const zone = useTabPagerZone();
@@ -76,7 +80,7 @@ export function ComposerContainer() {
       // 사진은 서버에 올라가 있다: 내 말풍선에 기기 안 사본으로 바로 그리고 미리 보기를 비운다 (실패하면 글처럼 되돌린다)
       const ready = items.filter((item): item is TrayItem & { photoId: string; w: number; h: number } => item.photoId !== undefined && item.w !== undefined && item.h !== undefined);
       usePhotoTrayStore.getState().clear();
-      void send(text, { ids: ready.map((item) => item.photoId), view: ready.map((item) => ({ id: item.photoId, w: item.w, h: item.h, url: item.file.uri })), restore: items });
+      void send(text, { ids: ready.map((item) => item.photoId), view: ready.map((item) => ({ id: item.photoId, w: item.w, h: item.h, url: item.file.uri })) });
       return;
     }
     // 사람과 통화 중이면(서버가 끼어들기를 줄 때) 새 심부름이 아니라 통화 중인 용이에게 전한다
@@ -103,6 +107,8 @@ export function ComposerContainer() {
       attach={{ label: photosCopy.attachLabel, onPress: openSource, disabled: !online || items.length >= CHAT_PHOTO_MAX_PER_MESSAGE || callRef !== undefined }}
       hasAttachments={items.length > 0}
       sendDisabled={blocked}
+      // 용이가 답을 쓰는 동안 입력이 비어 있으면 마이크 자리가 멈추기 (DR-90). 글을 쓰기 시작하면 보내기 버튼 (부품이 정한다)
+      {...(replying ? { stop: { label: chatWait.stopLabel, onPress: () => void send.stop() } } : {})}
       {...(items.length > 0 || notice !== undefined ? { top: <Tray items={items} notice={notice} online={online} /> } : {})}
     />
   );

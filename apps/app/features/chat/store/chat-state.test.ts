@@ -160,3 +160,76 @@ describe("사진이 붙은 내 말 (DR-86)", () => {
     expect(state.items[0]).toMatchObject({ photos: [{ id: "p1", url: "file:///local.jpg" }, { id: "p2", url: "https://new" }] });
   });
 });
+
+describe("답 쓰는 중 상태 (reply, DR-90)", () => {
+  const started = () => chatReducer(chatReducer(emptyChatState, { type: "userSent", clientMessageId: "c1", text: "말" }), { type: "replyStart", clientMessageId: "c1" });
+
+  it("시작하면 reply가 서고 초안은 비며, 토큰이 오면 seq가 늘고 하는 일은 지워진다", () => {
+    let state = started();
+    expect(state.reply).toEqual({ clientMessageId: "c1", seq: 0 });
+    state = chatReducer(state, { type: "replyActivity", kind: "web" });
+    expect(state.reply).toEqual({ clientMessageId: "c1", activity: "web", seq: 1 });
+    state = chatReducer(state, { type: "draftToken", text: "안" });
+    expect(state.draft).toBe("안");
+    expect(state.reply).toEqual({ clientMessageId: "c1", seq: 2 });
+  });
+
+  it("저장된 사건(카드)이 오면 한 줄만 지우고 seq를 센다 (replyBeat)", () => {
+    let state = chatReducer(started(), { type: "replyActivity", kind: "search" });
+    state = chatReducer(state, { type: "replyBeat" });
+    expect(state.reply).toEqual({ clientMessageId: "c1", seq: 2 });
+  });
+
+  it("reply가 없으면 activity, beat, 토큰이 reply를 만들지 않는다", () => {
+    let state = chatReducer(emptyChatState, { type: "replyActivity", kind: "web" });
+    state = chatReducer(state, { type: "replyBeat" });
+    state = chatReducer(state, { type: "draftToken", text: "a" });
+    expect(state.reply).toBeUndefined();
+  });
+
+  it("replyEnd는 그 말의 reply만 지운다", () => {
+    expect(chatReducer(started(), { type: "replyEnd", clientMessageId: "other" }).reply).toBeDefined();
+    expect(chatReducer(started(), { type: "replyEnd", clientMessageId: "c1" }).reply).toBeUndefined();
+  });
+
+  it("멈춤: 초안과 reply를 지우고 내 말에 stopped 줄. 이미 들어온 카드는 그대로", () => {
+    let state = chatReducer(started(), { type: "event", eventId: "e5", event: say("m1", "카드 앞 말") });
+    state = chatReducer(state, { type: "draftToken", text: "쓰던 글" });
+    state = chatReducer(state, { type: "replyStopped", clientMessageId: "c1" });
+    expect(state.draft).toBe("");
+    expect(state.reply).toBeUndefined();
+    expect(state.items.find((i) => i.kind === "user")).toMatchObject({ note: "stopped", pending: false });
+    expect(state.items.some((i) => i.kind === "event")).toBe(true);
+  });
+
+  it("서버가 error 사건으로 알린 코드는 줄에 남는다 (다시 보내면 지워진다)", () => {
+    const state = chatReducer(started(), { type: "replyFailed", clientMessageId: "c1", code: "SERVICE_UNAVAILABLE" });
+    expect(state.items[0]).toMatchObject({ note: "failed", noteCode: "SERVICE_UNAVAILABLE" });
+    const again = chatReducer(chatReducer(state, { type: "userSent", clientMessageId: "c1", text: "말" }), { type: "replyStart", clientMessageId: "c1" });
+    expect(again.items[0]).not.toHaveProperty("noteCode");
+  });
+
+  it("못 받음: failed 줄, 같은 말을 다시 보내면(replyStart) 줄이 지워진다", () => {
+    let state = chatReducer(started(), { type: "replyFailed", clientMessageId: "c1" });
+    expect(state.items[0]).toMatchObject({ note: "failed", pending: false, failed: false });
+    expect(state.reply).toBeUndefined();
+    state = chatReducer(state, { type: "userSent", clientMessageId: "c1", text: "말" });
+    state = chatReducer(state, { type: "replyStart", clientMessageId: "c1" });
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]).not.toHaveProperty("note");
+    expect(state.items[0]).toMatchObject({ pending: true });
+  });
+
+  it("끼어들기와 고르는 줄의 sendFailed는 답 쪽 줄(note)을 만들지 않는다", () => {
+    const state = chatReducer(chatReducer(emptyChatState, { type: "userSent", clientMessageId: "c2", text: "x" }), { type: "sendFailed", clientMessageId: "c2" });
+    expect(state.items[0]).toMatchObject({ failed: true });
+    expect(state.items[0]).not.toHaveProperty("note");
+  });
+
+  it("내 말이 서버에 확정된 뒤에도 줄은 그 말 아래에 남는다", () => {
+    let state = chatReducer(started(), { type: "userConfirmed", eventId: "e1", text: "말", clientMessageId: "c1" });
+    state = chatReducer(state, { type: "replyStopped", clientMessageId: "c1" });
+    expect(state.items[0]).toMatchObject({ eventId: "e1", note: "stopped" });
+  });
+});
+

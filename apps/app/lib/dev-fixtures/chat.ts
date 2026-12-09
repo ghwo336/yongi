@@ -1,4 +1,5 @@
 import type { ChatHistoryItem, ConfirmCard, StoredChatEvent } from "@yongi/shared";
+import type { ChatAction } from "../../features/chat/store/chat-state";
 import { fixturePhoto } from "./photo-images";
 import { usePhotoTrayStore } from "../../features/chat/store/photo-tray-store";
 import { useDraftStore } from "../../features/chat/store/draft-store";
@@ -149,6 +150,38 @@ export function seedPhotoScene(name: string): void {
   } else tray.setState({ items: [], notice: undefined });
 }
 
+/** 일하는 중 장면 (DR-90 보드 6장): 기록은 보드의 앞 대화, 답 쓰는 중 상태는 `waitSeed`가 대화 캐시에 넣는다 (서버가 아니라 앱 상태라서) */
+const WAIT_SCENES = ["wait-start", "wait-activity", "wait-slow", "wait-streaming", "wait-stopped", "wait-failed"] as const;
+export const isWaitScene = (name: string): boolean => (WAIT_SCENES as readonly string[]).includes(name);
+const WAIT_ID = "cm-wait";
+function waitHistory(): ChatHistoryItem[] {
+  return [
+    item({ type: "user", text: "이번 주 토요일 오전에 부산 가고 싶어" }),
+    item(say("몇 명이 가용? 서울역에서 출발하면 될까용?")),
+    item({ type: "user", text: "혼자, 서울역. SRT 남은 자리 있어?", clientMessageId: WAIT_ID }),
+  ];
+}
+/** 장면이 뜨고 대화 기록을 받은 뒤 대화 상태에 넣을 동작 (장면마다 보드의 한 상태). wait-start는 0.6초 뒤 한 줄이 뜨지 않게 DevWatcher가 새 id로 되풀이해 넣는다 */
+export function waitSeed(name: string, round = 0): ChatAction[] {
+  const id = name === "wait-start" ? WAIT_ID + String(round) : WAIT_ID;
+  switch (name) {
+    case "wait-start":
+      return [{ type: "replyStart", clientMessageId: id }];
+    case "wait-activity":
+      return [{ type: "replyStart", clientMessageId: id }, { type: "replyActivity", kind: "web" }];
+    case "wait-slow":
+      return [{ type: "replyStart", clientMessageId: id }, { type: "replyActivity", kind: "web" }];
+    case "wait-streaming":
+      return [{ type: "replyStart", clientMessageId: id }, { type: "draftToken", text: "토요일 오전 서울역 출발 SRT는 지금 세 편 남아 있어용." }, { type: "replyActivity", kind: "check" }];
+    case "wait-stopped":
+      return [{ type: "replyStart", clientMessageId: id }, { type: "replyStopped", clientMessageId: id }];
+    case "wait-failed":
+      return [{ type: "replyStart", clientMessageId: id }, { type: "replyFailed", clientMessageId: id }];
+    default:
+      return [];
+  }
+}
+
 export type ChatScenario = { history: ChatHistoryItem[]; /** 화면이 뜬 뒤 스트림으로 오는 사건 (ms 뒤) */ stream?: { afterMs: number; event: StoredChatEvent }[] };
 
 /** 사진 장면 (먼저 만들어 eventId가 f1001부터 시작하게 한다: 크게 보기 라우트가 그 id를 쓴다) */
@@ -215,6 +248,7 @@ export function chatScenario(name: string): ChatScenario {
   seq = 0;
   const photo = photoScenario(name);
   if (photo !== undefined) return photo;
+  if (isWaitScene(name)) return { history: waitHistory() };
   // MainPeerCard 보드: 짧은 카드 (마지막 말 하나 + 이야기 보기)
   if (name === "peer-card") {
     return {

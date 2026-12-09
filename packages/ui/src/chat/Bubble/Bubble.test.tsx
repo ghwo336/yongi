@@ -98,4 +98,35 @@ describe("Bubble", () => {
       Platform.OS = platform;
     });
   });
+
+  test("waiting: 글 없이 점 8 x 3 꽃색만, 안쪽 15 18, surface 바탕 (DR-90)", async () => {
+    await render(<Bubble from="yongi" text="" speakerLabel="꽃용이" waiting waitingLabel="꽃용이가 답을 쓰는 중" />);
+    expect(screen.getByTestId("bubble-waiting")).toHaveStyle({ backgroundColor: color.surface, paddingVertical: 15, paddingHorizontal: 18 });
+    const dots = screen.getAllByTestId("pulse-dot", { includeHiddenElements: true });
+    expect(dots).toHaveLength(3);
+    expect(dots[0]).toHaveStyle({ width: 8, height: 8, backgroundColor: species.flower.accent });
+    expect(screen.queryByTestId("bubble")).toBeNull();
+    expect(screen.getByLabelText("꽃용이가 답을 쓰는 중")).toBeTruthy();
+  });
+
+  test("waiting이 나타날 때 한 번 읽어 준다 (iOS)", async () => {
+    const original = Platform.OS;
+    Platform.OS = "ios";
+    const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
+    announce.mockClear();
+    const view = await render(<Bubble from="yongi" text="" speakerLabel="꽃용이" waiting waitingLabel="꽃용이가 답을 쓰는 중" />);
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith("꽃용이가 답을 쓰는 중");
+    await view.rerender(<Bubble from="yongi" text="" speakerLabel="꽃용이" waiting waitingLabel="꽃용이가 답을 쓰는 중" />);
+    expect(announce).toHaveBeenCalledTimes(1);
+    announce.mockRestore();
+    Platform.OS = original;
+  });
+
+  test("waiting을 끄면 같은 부품이 글 말풍선이 된다", async () => {
+    const view = await render(<Bubble from="yongi" text="" speakerLabel="꽃용이" waiting />);
+    await view.rerender(<Bubble from="yongi" text="네용" speakerLabel="꽃용이" />);
+    expect(screen.getByText("네용")).toBeTruthy();
+    expect(screen.queryByTestId("bubble-waiting")).toBeNull();
+  });
 });
