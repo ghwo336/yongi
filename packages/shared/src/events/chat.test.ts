@@ -3,7 +3,7 @@ import type { ConfirmCard } from "../api/card";
 import type { ErrandView } from "../api/views";
 import { ErrorResponseSchema } from "../api/route";
 import { AppError } from "../errors/app-error";
-import { ACTIVITY_KINDS, CHAT_REJECT_REASONS, CHAT_TEXT_MAX_CHARS, ChatEventSchema, ChatHistoryItemSchema, ChatRejectReasonSchema, StoredChatEventSchema, UserMessageSchema } from "./chat";
+import { ACTIVITY_KINDS, CHAT_REJECT_REASONS, CHAT_TEXT_MAX_CHARS, ChatEventSchema, chatTextLength, isChatTextTooLong, ChatHistoryItemSchema, ChatRejectReasonSchema, StoredChatEventSchema, UserMessageSchema } from "./chat";
 import type { ChatEvent, ChatHistoryItem } from "./chat";
 
 function roundTrip<T>(schema: { parse(v: unknown): T }, value: T): T {
@@ -158,5 +158,14 @@ describe("선택지 질문 줄 (ask_card, DR-38)", () => {
   it("선택지가 없는 줄이나 이름 없는 줄은 거절한다", () => {
     expect(ChatEventSchema.safeParse({ type: "ask_card", options: [] }).success).toBe(false);
     expect(ChatEventSchema.safeParse({ type: "ask_card", options: [{ id: "o0", title: "", button: { label: "x", action: { do: "send", text: "x" } } }] }).success).toBe(false);
+  });
+});
+
+describe("chatTextLength: 코드 포인트로 센다", () => {
+  it("이모지 한 개는 하나, 2000자 경계", () => {
+    expect(chatTextLength("😀")).toBe(1);
+    expect(chatTextLength("가나")).toBe(2);
+    expect(isChatTextTooLong("😀".repeat(CHAT_TEXT_MAX_CHARS))).toBe(false); // UTF-16으로는 4000이지만 2000자다
+    expect(isChatTextTooLong("😀".repeat(CHAT_TEXT_MAX_CHARS + 1))).toBe(true);
   });
 });

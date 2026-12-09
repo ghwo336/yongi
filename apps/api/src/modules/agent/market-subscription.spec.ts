@@ -242,6 +242,23 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     expect((await t.pool.query("select status from errands where id = $1", [errandId])).rows[0].status).toBe("awaiting_confirm");
   });
 
+  it("draft_listing: 고치는 도중에 사람이 멈춰도 새 카드는 닫히지 않는다 (옛 카드는 이미 지났다): 카드가 나가고 심부름은 확인 기다림, 살아 있는 토큰 하나 (DR-94)", async () => {
+    const errandId = await pendingDraft(false);
+    const abort = new AbortController();
+    const patch = market.patchListing.getMockImplementation()!;
+    market.patchListing.mockImplementationOnce(async (...args: Parameters<typeof patch>) => {
+      abort.abort(); // 도구가 도는 중에 멈추기가 왔다 (도구는 끝까지 한다)
+      return patch(...args);
+    });
+    const llm = new RecordedLlmProvider([{ when: /5만 원/, steps: [[call("1", "draft_listing", { ...listingArgs, priceShownWon: "50000" }), done], [text("고쳤어용"), done]] }]);
+    const out = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "가격 5만 원으로 고쳐 줘. 3만 원 밑으로는 안 팔아" }, [], { signal: abort.signal }));
+    const [card] = cardsOf(out);
+    expect(card?.errandId).toBe(errandId);
+    expect(card).toMatchObject({ action: "peer", consentToken: expect.any(String) });
+    expect((await t.pool.query("select status from errands where id = $1", [errandId])).rows[0].status).toBe("awaiting_confirm");
+    expect(await liveTokens(errandId)).toBe(1);
+  });
+
   it("draft_listing: 확인 시간(2시간)이 지난 초안도 같은 제목으로 다시 말하면 새 카드가 나온다 (영영 못 받는 일 없음)", async () => {
     const errandId = await pendingDraft(true);
     expect(await liveTokens(errandId)).toBe(0);

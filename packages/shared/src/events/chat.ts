@@ -117,6 +117,9 @@ export type StoredChatEvent = z.infer<typeof StoredChatEventSchema>;
 
 /** 한 말의 글자 수 상한 (모델 비용 보호). 넘으면 서버가 `reason: "too_long"`으로 거절한다 (DR-94). */
 export const CHAT_TEXT_MAX_CHARS = 2000;
+/** 글자 수는 코드 포인트로 센다 (이모지 한 개가 둘로 세어지지 않게). 서버와 앱이 같은 수를 본다 */
+export const chatTextLength = (text: string): number => Array.from(text).length;
+export const isChatTextTooLong = (text: string): boolean => chatTextLength(text) > CHAT_TEXT_MAX_CHARS;
 
 /**
  * 말 보내기를 서버가 거절한 이유 코드 (DR-94). 같은 말을 다시 보내도 같은 거절이라 앱이 "다시 보내기" 대신 이유와 "고쳐 쓰기"를 그린다.

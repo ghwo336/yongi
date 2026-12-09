@@ -46,7 +46,7 @@ export type AgentTurnOptions = { activity?: boolean; signal?: AbortSignal };
 export const GIVE_UP_REASON = "give-up";
 
 type Counters = { toolCalls: number; cardTools: number };
-type ToolRun = { content: string; card?: ConfirmCard; writeCard?: WriteCard; connectCard?: ConnectCard; ask?: { question: string; options: AskOption[] }; onDropped?: () => Promise<void> };
+type ToolRun = { content: string; keepOnStop?: true; card?: ConfirmCard; writeCard?: WriteCard; connectCard?: ConnectCard; ask?: { question: string; options: AskOption[] }; onDropped?: () => Promise<void> };
 
 const ABORTED = "aborted" as const;
 /** 다음 조각을 기다리되 멈추기 신호가 먼저 오면 "aborted". 신호가 없으면 그냥 기다린다. */
@@ -225,9 +225,10 @@ export class AgentService {
           // 이미 시작한 도구는 끝까지 한다 (멈추기가 와도 돈이나 쓰기 도구가 반쯤 하다 멈추지 않는다)
           const run = await this.runTool(userId, call, counters, maxCalls, trigger.kind === "peer_turn" ? [] : messages.filter((m) => m.role === "user").map((m) => m.content.replace(PHOTO_PLACEHOLDER_RE, "")), allowed, peer, hasPhotos);
           messages.push({ role: "tool", content: run.content, toolCallId: call.id });
-          if (stopped() && signal?.reason !== GIVE_UP_REASON) {
-            // 사람이 멈춘 뒤에 끝난 도구: 카드는 그리지 않고 닫는다 (멈추기 전에 이미 내보낸 카드는 그대로)
-            await this.closeStoppedCard(userId, run);
+          if (stopped() && signal?.reason !== GIVE_UP_REASON && run.keepOnStop !== true) {
+            // 사람이 멈춘 뒤에 끝난 도구: 카드는 그리지 않고 닫는다 (멈추기 전에 이미 내보낸 카드는 그대로).
+            // 예외: 이미 있는 초안을 고친 도구(keepOnStop)는 새 카드를 그대로 내보낸다 (옛 카드가 지나 버려서, 닫으면 사용자에게 쓸 수 있는 카드가 없다)
+            await this.closeStoppedCard(run);
             return;
           }
           if (run.card !== undefined) {
@@ -263,13 +264,13 @@ export class AgentService {
 
   /**
    * 멈춘 뒤 도구가 낸 카드를 닫는다 (DR-94): 확인할 수 없게 한다. 카드는 내보내지도 저장하지도 않으므로 확인 토큰은 누구에게도 가지 않는다. 여기서는 카드에 딸린 초안을 정리한다:
-   * 도구가 준 닫기(`onDropped`, 쓰기 제안 거절 등)가 있으면 그것을, 아니면 확인 카드의 심부름을 "안 할래"와 같은 길(`errandActions.decline`)로 그만둔다.
+   * 도구가 준 닫기(`onDropped`, 쓰기 제안 거절 등)가 있으면 그것을, 아니면 확인 카드의 심부름을 서버가 그만둔다 (`declined`, 출처 server: 사용자 길의 체인 조회가 없어 실패로 카드 없는 채 남지 않는다).
    * 그만둘 수 없는 상태(이미 진행 중, 취소 카드의 진행 중 심부름)는 건드리지 않는다. 돈과 전화는 사용자가 확인한 뒤에만 움직이므로 이 길에 없다. 실패해도 멈춤은 계속된다.
    */
-  private async closeStoppedCard(userId: string, run: ToolRun): Promise<void> {
+  private async closeStoppedCard(run: ToolRun): Promise<void> {
     try {
       if (run.onDropped !== undefined) await run.onDropped();
-      else if (run.card !== undefined && run.card.action !== "cancel") await this.errandActions.decline(userId, run.card.errandId);
+      else if (run.card !== undefined && run.card.action !== "cancel") await this.errands.applyEvent(run.card.errandId, { type: "declined", source: "server" });
     } catch (error) {
       this.logger.warn("멈춘 뒤 카드를 닫지 못했다 " + (error instanceof AppError ? error.code : "unknown"));
     }
@@ -329,7 +330,7 @@ export class AgentService {
         }
         counters.cardTools += 1;
       }
-      return { content: json(out.result), ...(out.card === undefined ? {} : { card: out.card }), ...(out.writeCard === undefined ? {} : { writeCard: out.writeCard }), ...(out.connectCard === undefined ? {} : { connectCard: out.connectCard }), ...(out.ask === undefined ? {} : { ask: out.ask }), ...(out.onDropped === undefined ? {} : { onDropped: out.onDropped }) };
+      return { content: json(out.result), ...(out.card === undefined ? {} : { card: out.card }), ...(out.writeCard === undefined ? {} : { writeCard: out.writeCard }), ...(out.connectCard === undefined ? {} : { connectCard: out.connectCard }), ...(out.ask === undefined ? {} : { ask: out.ask }), ...(out.onDropped === undefined ? {} : { onDropped: out.onDropped }), ...(out.keepOnStop === true ? { keepOnStop: true as const } : {}) };
     } catch (error) {
       if (error instanceof AppError) return { content: json({ error: error.code, message: error.message }) };
       this.logger.error("도구 오류 name=" + tool.name + " " + (error instanceof Error ? error.name : "unknown"));

@@ -234,6 +234,26 @@ describe("멈추기 POST /chat/messages/:clientMessageId/stop (DR-90, 실제 Pos
     expect(again.map((f) => f.event.type)).toEqual(["token", "say", "done"]);
   });
 
+  it("서버가 다시 뜬 뒤(멈춤 기억이 없다)에도 저장된 멈춘 말을 같은 키로 다시 보내면 모델을 부르지 않고 done stopped다", async () => {
+    const id = cid();
+    expect((await stop(app, id)).status).toBe(204);
+    await (await send(app, "길게", id)).text(); // 멈춘 말로 저장된다
+    (app.app.get(ChatService, { strict: false }) as unknown as { stops: Map<string, number> }).stops.clear(); // 재시작: 메모리의 멈춤 기억이 사라진다
+    const before = llm.requests.length;
+    const again = parseFrames(await (await send(app, "길게", id)).text());
+    expect(again.map((f) => f.event)).toEqual([{ type: "done", stopped: true }]);
+    expect(llm.requests.length).toBe(before);
+  });
+
+  it("2000자 제한은 코드 포인트로 센다: 이모지 2000개는 되고 2001개는 too_long", async () => {
+    const ok = await send(app, "😀".repeat(2000), cid());
+    expect(ok.status).toBe(200);
+    await ok.text();
+    const tooLong = await send(app, "😀".repeat(2001), cid());
+    expect(tooLong.status).toBe(400);
+    expect(((await tooLong.json()) as { error: { reason?: string } }).error.reason).toBe("too_long");
+  });
+
   /** 기록의 내 말들 (clientMessageId -> stopped 표시) */
   const stoppedMarks = async (): Promise<Record<string, true | undefined>> => {
     const res = await fetch(app.url + "/api" + API_ROUTES.chatHistory.path, { headers });

@@ -200,6 +200,25 @@ describe("예약 흐름: 후보 카드, 고르기, 전화로 확인, 자리 없�
     delete (errandActions as unknown as { draftReservationAfterCall?: unknown }).draftReservationAfterCall;
   });
 
+  it("전화 확인 카드가 멈춘 뒤에 끝나면 전화 심부름과 부모 예약을 둘 다 그만둔다 (예약이 planning에 남지 않는다, DR-94)", async () => {
+    const found = (await connectors.search(userId, { kind: "reservation", constraints: { area: "테스트", date: "2026-12-06", time: "19:00", partySize: 2 } })) as Candidate[];
+    const shop = found[0];
+    await calls.createNumber({ label: "테스트 전화 확인 가게 2", e164: "+82212345679", purpose: "shop", placeRef: shop?.placeRef ?? "x" }, "시험");
+    const abort = new AbortController();
+    const original = calls.resolveTarget.bind(calls);
+    const spy = vi.spyOn(calls, "resolveTarget").mockImplementationOnce(async (ref) => {
+      abort.abort(); // 도구가 도는 중에 멈추기가 왔다
+      return original(ref);
+    });
+    const llm = new RecordedLlmProvider([{ when: "예약", steps: [[call("1", "draft_errand", { kind: "reservation", serviceId: "reservation-mock", offerRef: shop?.offerRef, params: { startAtMs: TOMORROW_7PM, partySize: 2 } }), done], [text("전화로 확인해용"), done]] }]);
+    const out = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "예약" }, [], { signal: abort.signal }));
+    spy.mockRestore();
+    expect(cardsOf(out)).toEqual([]); // 멈춘 뒤의 카드는 내보내지 않는다
+    const rows = (await t.pool.query("select kind, status from errands where user_id = $1 and kind in ('call_shop', 'reservation') order by kind", [userId])).rows;
+    expect(rows.filter((r: { status: string }) => r.status === "cancelled").length).toBeGreaterThanOrEqual(2);
+    expect(rows.some((r: { status: string }) => r.status === "planning")).toBe(false);
+  });
+
   it("전화 확인 가게인데 번호 목록에 없으면 카드를 만들지 않고 알린다", async () => {
     const found = (await connectors.search(userId, { kind: "reservation", constraints: { area: "테스트", date: "2026-12-06", time: "19:00", partySize: 2 } })) as Candidate[];
     const llm = new RecordedLlmProvider([{ when: "예약", steps: [[call("1", "draft_errand", { kind: "reservation", serviceId: "reservation-mock", offerRef: found[0]?.offerRef, params: { startAtMs: TOMORROW_7PM, partySize: 2 } }), done], [text("못 걸어용"), done]] }]);

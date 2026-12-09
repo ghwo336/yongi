@@ -800,7 +800,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
     });
 
     /** 카드를 만드는 도구를 느리게 해서 도는 중에 멈추기(abort)를 건다. 반환: 도구가 끝난 뒤 이벤트와 만든 심부름 */
-    async function stopDuringCardTool(reason?: string): Promise<{ events: AgentTurnEvent[]; requests: number; finished: boolean; status: string | undefined }> {
+    async function stopDuringCardTool(reason?: string, keepOnStop = false): Promise<{ events: AgentTurnEvent[]; requests: number; finished: boolean; status: string | undefined }> {
       const real = registry.get("draft_errand")!;
       const g = gate();
       let started!: () => void;
@@ -815,7 +815,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
           const out = await real.run(args, ctx);
           errandId = out.card?.errandId;
           finished = true;
-          return out;
+          return keepOnStop ? { ...out, keepOnStop: true } : out;
         },
       };
       const reg = new AgentToolRegistry();
@@ -839,6 +839,12 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(out.events).toEqual([]); // 멈춘 뒤에 도착한 카드는 그리지 않는다
       expect(out.requests).toBe(1);
       expect(out.status).toBe("cancelled"); // 확인할 수 없다. 결제와 전화는 시작된 적 없다
+    });
+
+    it("이미 있는 초안을 고친 도구(keepOnStop)는 멈춘 뒤에 끝나도 새 카드를 닫지 않고 낸다 (옛 카드는 이미 지났다)", async () => {
+      const out = await stopDuringCardTool(undefined, true);
+      expect(out.events.map((e) => e.type)).toEqual(["card"]);
+      expect(out.status).toBe("awaiting_confirm");
     });
 
     it("앱이 60초 기다리다 포기한 멈추기(giveUp)는 카드를 닫지 않는다: 카드는 그대로 나가고 심부름은 확인 기다림", async () => {

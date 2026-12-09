@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 import type { AskOption, ChatEvent, ChatHistoryItem, UserMessage } from "@yongi/shared";
-import { CHAT_PHOTO_MAX_PER_MESSAGE, CHAT_TEXT_MAX_CHARS, formatKstDate } from "@yongi/shared";
+import { CHAT_PHOTO_MAX_PER_MESSAGE, CHAT_TEXT_MAX_CHARS, formatKstDate, isChatTextTooLong } from "@yongi/shared";
 import { photoPlaceholder } from "../agent/llm/llm-provider";
 import type { LlmImage, LlmMessage } from "../agent/llm/llm-provider";
 import { AppError, ChatEventSchema, ChatHistoryItemSchema, UserMessageSchema } from "@yongi/shared";
@@ -175,7 +175,7 @@ export class ChatService {
     if (photoIds.length > CHAT_PHOTO_MAX_PER_MESSAGE || new Set(photoIds).size !== photoIds.length) throw new AppError("VALIDATION", "사진은 서로 다른 " + CHAT_PHOTO_MAX_PER_MESSAGE + "장까지다", { field: "photoIds" });
     if (photoIds.some((id) => !UUID.test(id))) throw new AppError("VALIDATION", "사진 id가 맞지 않는다", { field: "photoIds" });
     if (body.text === "" && photoIds.length === 0) throw new AppError("VALIDATION", "글이나 사진이 있어야 한다", { field: "text" });
-    if (body.text.length > MAX_USER_TEXT) throw new AppError("VALIDATION", "말이 너무 길다 (" + MAX_USER_TEXT + "자까지)", { field: "text", reason: "too_long" });
+    if (isChatTextTooLong(body.text)) throw new AppError("VALIDATION", "말이 너무 길다 (" + MAX_USER_TEXT + "자까지)", { field: "text", reason: "too_long" });
     // 용이 답을 저장하는 키와 겹치지 못하게 한다
     if (body.clientMessageId.startsWith(REPLY_KEY_PREFIX) || body.clientMessageId.startsWith(CARD_KEY_PREFIX) || body.clientMessageId.startsWith(ASK_KEY_PREFIX)) throw new AppError("VALIDATION", "clientMessageId를 이렇게 시작할 수 없다", { field: "clientMessageId" });
     const replyKey = REPLY_KEY_PREFIX + body.clientMessageId;
@@ -210,18 +210,20 @@ export class ChatService {
     const signal = abort.signal;
     try {
       const saved = await this.saveUserMessage(userId, { type: "user", text: body.text, clientMessageId: body.clientMessageId }, photoIds);
+      let savedStopped = false; // 서버가 다시 떠도 남는 멈춤: 저장된 말 행이 멈춘 말이다 (같은 키로 다시 오면 모델을 부르지 않는다)
       if (!saved.created) {
         // 같은 키로 다른 글이나 다른 사진이 왔다 (api.md 멱등: 첫 결과가 기준이다). 첫 말과 다르면 거절한다
         const first = await this.repo.findByClientId(userId, body.clientMessageId);
         const firstContent = first?.contentJson as { text?: unknown; photos?: { id: string }[] } | undefined;
         const firstIds = (firstContent?.photos ?? []).map((p) => p.id);
+        savedStopped = (first?.contentJson as { stopped?: unknown } | undefined)?.stopped === true;
         if (firstContent?.text !== body.text || firstIds.length !== photoIds.length || firstIds.some((id, i) => id !== photoIds[i])) throw new AppError("VALIDATION", "같은 clientMessageId에 다른 글을 보낼 수 없다", { field: "clientMessageId" });
       }
       // 슬롯을 잡은 뒤에 다시 본다 (앞서 끝난 요청이 방금 저장했을 수 있다)
       const stored = await this.repo.findByClientId(userId, replyKey);
       if (stored !== undefined) return yield* this.replayFrames(userId, body.clientMessageId, stored);
       // 멈추기가 먼저 닿았다 (또는 멈춘 말이 다시 왔다): 모델을 부르지 않는다
-      if (this.stopWasRequested(userId, body.clientMessageId)) {
+      if (this.stopWasRequested(userId, body.clientMessageId) || savedStopped) {
         await this.markStopped(userId, body.clientMessageId);
         yield { event: { type: "done", stopped: true } };
         return;
