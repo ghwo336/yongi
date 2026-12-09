@@ -338,8 +338,11 @@ describe("WritesService (실제 Postgres, 구글은 가짜)", () => {
         expect(moved).toBe(true);
         throw new Error("바꾼 뒤 끊김");
       };
-      await expect(svc.confirm(userA, writeId, card.consentToken)).rejects.toThrow("바꾼 뒤 끊김");
-      repo.markExecuting = original;
+      try {
+        await expect(svc.confirm(userA, writeId, card.consentToken)).rejects.toThrow("바꾼 뒤 끊김");
+      } finally {
+        repo.markExecuting = original;
+      }
       expect(seenTx).toBe(true);
       expect((await rowOf(writeId)).state).toBe("proposed"); // 다른 연결로 했다면 executing이 남는다
       expect(cal.created).toEqual([]);
