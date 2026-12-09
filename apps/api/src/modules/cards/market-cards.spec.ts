@@ -4,13 +4,15 @@ import type { ErrandRecord } from "./errand-record";
 import { buildDealDoneCard, slotsLabelOf } from "./market-cards";
 
 const errand = { id: "e1", kind: "sell" } as unknown as ErrandRecord;
-const base = { dealId: "d1", title: "에어팟 프로", priceAokrw: 85_000n * 10n ** 18n };
+const base = { itemKey: "l1", dealId: "d1", title: "에어팟 프로", priceAokrw: 85_000n * 10n ** 18n };
 
 describe("buildDealDoneCard", () => {
   it("판매자 카드: 줄, 영수증, dealId, 별점 물음 (받침 없는 이름은 와)", () => {
     const card = buildDealDoneCard(errand, { ...base, side: "seller", peerName: "별용이", receiptUrl: "https://explorer.test/tx/0x1" });
     expect(ConfirmCardSchema.parse(card)).toEqual(card);
     expect(card.action).toBe("none");
+    expect(card.title).toBe("에어팟 프로"); // 접힌 줄 제목 (market.title은 카드에 제목 줄을 그리므로 쓰지 않는다)
+    expect(card.fold).toEqual({ status: "팔았어요 · 85,000원", tone: "good", deal: true });
     expect(card.say).toBe("85,000원 들어왔어용!");
     expect(card.lines.map((l) => l.label)).toEqual(["판 물건", "받은 돈", "산 사람"]);
     expect(card.market).toEqual({ dealId: "d1", receiptUrl: "https://explorer.test/tx/0x1", rateFor: "별용이와 거래는 어땠어요?" });

@@ -217,3 +217,12 @@ describe("주문 옵션 바꾸기 길 (DR-70)", () => {
     expect(ConfirmCardSchema.safeParse({ ...base, editOptions: {} }).success).toBe(false);
   });
 });
+
+describe("ConfirmCard 중고 카드 접기 (DR-98)", () => {
+  const base: ConfirmCard = { errandId: "e1", action: "peer", variant: "pay", say: "이대로 올릴까용?", lines: [], notes: [], consentToken: "t", expiresAtMs: 1 };
+  it("itemKey와 fold는 선택이고 있으면 왕복한다", () => {
+    expect(roundTrip(ConfirmCardSchema, base)).toEqual(base);
+    const folded: ConfirmCard = { ...base, itemKey: "l1", fold: { status: "지난 초안" } };
+    expect(roundTrip(ConfirmCardSchema, folded)).toEqual(folded);
+  });
+});

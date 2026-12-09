@@ -4,3 +4,4 @@ export * from "./StarRating";
 export * from "./PeerMessage";
 export * from "./PhotoStrip";
 export * from "./MarketRow";
+export * from "./CardFold";

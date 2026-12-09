@@ -1,5 +1,6 @@
 import type { ConfirmCard, LiveCardView, PeerLine, PhotoRef, Species } from "@yongi/shared";
-import { formatKstDayTime, formatWon, withParticle } from "@yongi/shared";
+import { formatKstDay, formatKstDayTime, formatWon, withParticle } from "@yongi/shared";
+import type { MarketFold } from "@yongi/shared";
 import type { ErrandRecord } from "./errand-record";
 
 /**
@@ -22,6 +23,37 @@ export function formatMeetLabel(ms: number): string {
   return formatKstDayTime(ms);
 }
 
+/**
+ * 대화 속 접힌 줄 글 (DR-98, 2026-12-09e DECISIONS 1절 3번과 5번). 글은 서버가 쓰고 금액과 날짜는 사실 그대로다 (aokrw는 formatWon으로만 원 글로).
+ * 한계 가격(최저가, 최고가)은 이 글들에 들어오지 않는다: 들어오는 값은 공개 가격과 성사 뒤 맞춘 가격뿐이다.
+ */
+export const FOLD_TEXT = {
+  /** 확인 카드가 그 물건의 마지막 사건인데 더는 눌리지 않을 때 (카드 자체의 fold) */
+  staleDraft: "지난 초안",
+  staleConfirm: "지난 확인",
+  /** 구함이 걸려 있다 (점) */
+  wanting: "찾는 중",
+  sellerDeclined: "안 팔기로 했어요",
+  buyerDeclined: "안 사기로 했어요",
+  checking: "확인 중",
+  refunded: "환불됐어요",
+  handedSeller: "건넸어요 · 3일 뒤 들어와요",
+  /** 성사 확인 카드(판매자 확인, 구매자 결제)가 눌리지 않게 됐을 때 */
+  staleDealConfirm: "지난 확인",
+} as const;
+
+const dot = " · ";
+export const foldListed = (priceShownAokrw: bigint): MarketFold => ({ status: "올렸어요" + dot + formatWon(priceShownAokrw) });
+export const foldSellerAgreed = (meetAtMs: number): MarketFold => ({ status: "팔기로 했어요" + dot + formatMeetLabel(meetAtMs), deal: true });
+/** 돈 맡겼어요 · 12월 11일(목) 합정역: 날짜까지만 (시각은 확인 카드가 이미 보였다) */
+export const foldFunded = (meetAtMs: number, place: string): MarketFold => ({ status: "돈 맡겼어요" + dot + formatKstDay(meetAtMs) + (place.trim() === "" ? "" : " " + place.trim()), deal: true });
+export const foldTalking = (peerName: string): MarketFold => ({ status: withParticle(peerName, "과/와") + " 이야기 중" });
+const TALK_ENDED_TAIL = { agreed: dot + "거래로 넘어갔어요", mismatch: dot + "안 맞았어요", closed: "" } as const;
+export const foldTalkEnded = (peerName: string, reason: keyof typeof TALK_ENDED_TAIL): MarketFold => ({ status: withParticle(peerName, "과/와") + " 이야기 끝" + TALK_ENDED_TAIL[reason] });
+export const foldDone = (side: "seller" | "buyer", priceAokrw: bigint): MarketFold => ({ status: (side === "seller" ? "팔았어요" : "샀어요") + dot + formatWon(priceAokrw), tone: "good", deal: true });
+/** 거래가 살아 있는 단계의 줄 글 (건넸어요, 확인 중, 환불됐어요) */
+export const foldDeal = (status: string): MarketFold => ({ status, deal: true });
+
 export type PeerSummary = { yongiName: string; deals: number; stars: number | null; verified: boolean };
 
 /** "별용이, 거래 3번, 별점 4.7" 또는 "별용이, 첫 거래". */
@@ -41,7 +73,8 @@ export function sellDraftSay(data: Pick<SellDraftData, "photos" | "fromChatPhoto
   return "사진 고마워용. 글은 제가 썼어용. 이대로 올릴까용?";
 }
 
-export function buildSellDraftCard(errand: ErrandRecord, data: SellDraftData, token: string, expiresAtMs: number): ConfirmCard {
+/** `listingId`는 물건 키 (DR-98): 이 초안이 그 물건의 마지막 사건인데 더는 눌리지 않으면 "지난 초안" 한 줄이 된다. */
+export function buildSellDraftCard(errand: ErrandRecord, listingId: string, data: SellDraftData, token: string, expiresAtMs: number): ConfirmCard {
   return {
     errandId: errand.id,
     action: "peer",
@@ -57,12 +90,14 @@ export function buildSellDraftCard(errand: ErrandRecord, data: SellDraftData, to
     primary: { label: "올려 줘", action: { do: "confirm" } },
     secondary: { label: "고칠래", action: { do: "focus" } },
     market: { photos: data.photos, canAddPhoto: data.photos.length < 10, ...(data.fromChatPhotos !== undefined && data.fromChatPhotos > 0 ? { fromChatPhotos: data.fromChatPhotos } : {}), title: data.title, body: data.body },
+    itemKey: listingId,
+    fold: { status: FOLD_TEXT.staleDraft },
     consentToken: token,
     expiresAtMs,
   };
 }
 
-export function buildWantDraftCard(errand: ErrandRecord, data: WantDraftData, token: string, expiresAtMs: number): ConfirmCard {
+export function buildWantDraftCard(errand: ErrandRecord, wantId: string, data: WantDraftData, token: string, expiresAtMs: number): ConfirmCard {
   return {
     errandId: errand.id,
     action: "peer",
@@ -80,12 +115,14 @@ export function buildWantDraftCard(errand: ErrandRecord, data: WantDraftData, to
     primary: { label: "걸어 둬", action: { do: "confirm" } },
     secondary: { label: "고칠래", action: { do: "focus" } },
     market: { title: data.summary, conditions: data.conditions },
+    itemKey: wantId,
+    fold: { status: FOLD_TEXT.staleDraft },
     consentToken: token,
     expiresAtMs,
   };
 }
 
-export type DealSellerData = { thumb?: PhotoRef; title: string; priceAokrw: bigint; place: string; meetAtMs: number; peer: PeerSummary };
+export type DealSellerData = { /** 물건 키: 매물 id (DR-98) */ listingId: string; thumb?: PhotoRef; title: string; priceAokrw: bigint; place: string; meetAtMs: number; peer: PeerSummary };
 
 /** 판매자 성사 확인 카드 (돈 없음, 서명 없음). 상대 한계 가격 줄이 없다. */
 export function buildDealSellerCard(errand: ErrandRecord, data: DealSellerData, token: string, expiresAtMs: number): ConfirmCard {
@@ -105,12 +142,14 @@ export function buildDealSellerCard(errand: ErrandRecord, data: DealSellerData, 
     primary: { label: "이대로 팔래", action: { do: "confirm" } },
     secondary: { label: "안 팔래", action: { do: "decline" } },
     market: { ...(data.thumb === undefined ? {} : { thumb: data.thumb }), peerVerified: data.peer.verified },
+    itemKey: data.listingId,
+    fold: { status: FOLD_TEXT.staleConfirm, deal: true },
     consentToken: token,
     expiresAtMs,
   };
 }
 
-export type DealBuyerData = { photos: PhotoRef[]; title: string; priceAokrw: bigint; place: string; meetAtMs: number; peer: PeerSummary };
+export type DealBuyerData = { /** 물건 키: 구함 id (DR-98) */ wantId: string; photos: PhotoRef[]; title: string; priceAokrw: bigint; place: string; meetAtMs: number; peer: PeerSummary };
 
 /** 구매자 결제 카드의 중고 모양. 바탕 카드(확인 토큰, 금액 해시)는 보통 결제 카드에서 오고 글과 줄만 시안대로 바꾼다. */
 export function overlayDealBuyerCard(base: ConfirmCard, data: DealBuyerData): ConfirmCard {
@@ -129,10 +168,12 @@ export function overlayDealBuyerCard(base: ConfirmCard, data: DealBuyerData): Co
     primary: { label: "이걸로 살래", action: base.primary?.action ?? { do: "confirm" } },
     secondary: { label: "안 살래", action: { do: "decline" } },
     market: { photos: data.photos, title: data.title, peerVerified: data.peer.verified },
+    itemKey: data.wantId,
+    fold: { status: FOLD_TEXT.staleConfirm, deal: true },
   };
 }
 
-export type PeerTalkData = { dealId: string; peerName: string; listingTitle: string; lines: PeerLine[]; statusLabel?: string; peerRef?: string; peerSpecies?: Species; /** 용이끼리 이야기 (앱의 "이야기 보기") */ threadId?: string };
+export type PeerTalkData = { /** 물건 키: 판매 쪽 매물 id, 구매 쪽 구함 id (DR-98) */ itemKey: string; dealId: string; peerName: string; listingTitle: string; lines: PeerLine[]; statusLabel?: string; peerRef?: string; peerSpecies?: Species; /** 용이끼리 이야기 (앱의 "이야기 보기") */ threadId?: string };
 
 /** 용이끼리 이야기 진행 카드: 같은 errandId면 앱이 그 자리에서 바꾼다. */
 export function buildPeerTalkLive(errand: ErrandRecord, data: PeerTalkData): LiveCardView {
@@ -143,6 +184,8 @@ export function buildPeerTalkLive(errand: ErrandRecord, data: PeerTalkData): Liv
     title: data.peerName + "와 이야기 중",
     sub: data.listingTitle,
     market: { dealId: data.dealId, ...(data.threadId === undefined ? {} : { threadId: data.threadId }), statusLabel: data.statusLabel ?? "진행 중", peerName: data.peerName, ...(data.peerSpecies === undefined ? {} : { peerSpecies: data.peerSpecies }), ...(data.peerRef === undefined ? {} : { peerRef: data.peerRef }), lines: data.lines },
+    itemKey: data.itemKey,
+    fold: foldTalking(data.peerName),
   };
 }
 
@@ -153,7 +196,7 @@ export const PEER_ENDED_TEXT = {
   closed: "이야기가 끝났어요",
 } as const;
 
-export type PeerEndedData = { dealId: string; peerName: string; listingTitle: string; reason: keyof typeof PEER_ENDED_TEXT; peerSpecies?: Species; threadId?: string };
+export type PeerEndedData = { /** 접힌 줄 글의 끝만 이 이유로 쓴다 (카드의 ended 이유와 따로: 상대가 거래를 놓쳤을 때 "안 맞았어요") */ foldReason?: keyof typeof TALK_ENDED_TAIL; itemKey: string; dealId: string; peerName: string; listingTitle: string; reason: keyof typeof PEER_ENDED_TEXT; peerSpecies?: Species; threadId?: string };
 
 /**
  * 끝난 이야기 접힌 진행 카드 (DR-95): 거래 카드가 이어받거나(agreed) 이야기가 접혔을(mismatch, closed) 때 같은 errandId로 보낸다.
@@ -168,10 +211,12 @@ export function buildPeerEndedLive(errand: ErrandRecord, data: PeerEndedData): L
     sub: data.listingTitle,
     doneText: "끝남",
     market: { dealId: data.dealId, ...(data.threadId === undefined ? {} : { threadId: data.threadId }), statusLabel: "끝남", peerName: data.peerName, ...(data.peerSpecies === undefined ? {} : { peerSpecies: data.peerSpecies }), ended: { reason: data.reason, text: PEER_ENDED_TEXT[data.reason] } },
+    itemKey: data.itemKey,
+    fold: foldTalkEnded(data.peerName, data.foldReason ?? data.reason),
   };
 }
 
-export type DealDoneData = { side: "seller" | "buyer"; dealId: string; title: string; priceAokrw: bigint; peerName: string; receiptUrl?: string };
+export type DealDoneData = { /** 물건 키 (DR-98) */ itemKey: string; side: "seller" | "buyer"; dealId: string; title: string; priceAokrw: bigint; peerName: string; receiptUrl?: string };
 
 /**
  * 정산 끝 카드 (시안 보드 DealDone, 토큰 없음, 돈이 이미 움직인 뒤). 별점 물음은 서버가 조사까지 맞춰 쓰고 (별용이와, 꽃용이와, 달과),
@@ -190,10 +235,24 @@ export function buildDealDoneCard(errand: ErrandRecord, data: DealDoneData): Con
       { label: seller ? "산 사람" : "판 사람", value: data.peerName },
     ],
     notes: [{ icon: "info", text: "별점은 상대 용이의 평판에 남아요", chain: false }],
+    title: data.title,
+    itemKey: data.itemKey,
+    fold: foldDone(data.side, data.priceAokrw),
     market: {
       dealId: data.dealId,
       ...(data.receiptUrl === undefined ? {} : { receiptUrl: data.receiptUrl }),
       rateFor: withParticle(data.peerName, "과/와") + " 거래는 어땠어요?",
     },
   };
+}
+
+export type MarketFoldLiveData = { itemKey: string; title: string; fold: MarketFold; /** 진행 중 줄이면 점 (찾는 중) */ live?: boolean };
+
+/**
+ * 접힌 줄만 싣는 진행 카드 (DR-98): 물건의 상태가 바뀌는 순간(올렸어요, 팔기로 했어요, 돈 맡겼어요 ...)에 보낸다.
+ * 앱은 같은 `itemKey`의 옛 줄을 빼고 이 줄을 맨 아래에 그린다. `state`는 점(waiting)과 점 없음(done)만 가른다.
+ * 누르면 이 심부름(`errandId`)의 상세로 간다. 용이끼리 이야기로 가는 줄은 이야기 카드(buildPeerTalkLive, buildPeerEndedLive)가 맡는다.
+ */
+export function buildMarketFoldLive(errand: ErrandRecord, data: MarketFoldLiveData): LiveCardView {
+  return { errandId: errand.id, state: data.live === true ? "waiting" : "done", icon: "tag", title: data.title, itemKey: data.itemKey, fold: data.fold };
 }

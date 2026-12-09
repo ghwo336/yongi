@@ -320,7 +320,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const lives = published.filter((p) => p.event.type === "live_card");
       const last = (userId: string) => lives.filter((p) => p.userId === userId).at(-1)?.event.live;
       expect(last(w.buyerUser)).toMatchObject({ errandId: w.buyErrand, state: "waiting", title: "꽃용이와 이야기 중", market: { dealId: deal.id, threadId: thread?.id, peerName: "꽃용이", peerSpecies: "flower", lines: [{ from: "theirs", text: "네, 정품이에요" }] } });
-      expect(last(w.sellerUser)).toMatchObject({ errandId: w.sellErrand, title: "별용이와 이야기 중", market: { threadId: thread?.id, peerName: "별용이", peerSpecies: "star", lines: [{ from: "mine", text: "네, 정품이에요" }] } });
+      expect(last(w.sellerUser)).toBeUndefined(); // 판매자는 성사 제안(확인 카드)이 와 있는 동안 이야기 줄을 받지 않는다 (DR-98)
       expect((last(w.buyerUser)?.market?.lines as unknown[]).length).toBe(1);
       expect(dump(lives)).not.toMatch(new RegExp(String(FLOOR_WON) + "|" + String(CEILING_WON)));
       // 쓰는 모양(원 표기)으로도 없다
@@ -378,7 +378,9 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const buyer = ended.find((p) => p.userId === w.buyerUser)?.event.live;
       expect(buyer).toMatchObject({ errandId: w.buyErrand, state: "done", title: "꽃용이와 이야기 끝", doneText: "끝남", market: { dealId: deal.id, threadId: thread?.id, statusLabel: "끝남", peerSpecies: "flower", ended: { reason: "agreed", text: "가격이 맞아 거래 카드로 넘어갔어요" } } });
       expect(buyer?.market?.lines).toBeUndefined();
-      expect(ended.find((p) => p.userId === w.sellerUser)?.event.live).toMatchObject({ errandId: w.sellErrand, title: "별용이와 이야기 끝" });
+      // 판매자 쪽은 이야기 끝 줄 대신 "팔기로 했어요 · 언제" 한 줄 (DR-98)
+      expect(ended.find((p) => p.userId === w.sellerUser)?.event.live).toMatchObject({ errandId: w.sellErrand, itemKey: w.listing.id, fold: { status: expect.stringMatching(/^팔기로 했어요 · \d+월 \d+일\(.\) (오전|오후) \d+:\d{2}$/) } });
+      expect(buyer).toMatchObject({ itemKey: w.want.id, fold: { status: "꽃용이와 이야기 끝 · 거래로 넘어갔어요" } });
       expect(dump(ended)).not.toMatch(new RegExp(String(FLOOR_WON) + "|" + String(CEILING_WON)));
       // 접힌 뒤에는 이야기 줄이 더 적혀도 진행 카드를 다시 내지 않는다
       published.length = 0;
@@ -397,7 +399,10 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const published2: typeof published = [];
       w2.emitter.on(EVENTS.chatPublish, (e: (typeof published)[number]) => published2.push(e));
       await w2.market.decline(w2.sellErrand);
-      expect(published2.filter((p) => p.event.type === "live_card").map((p) => p.event.live?.market?.ended?.reason)).toEqual(["closed", "closed"]);
+      // 누른 판매자 쪽은 "안 팔기로 했어요" 한 줄 (DR-98), 구매자 쪽은 이야기 끝 줄 (closed)
+      const lives2 = published2.filter((p) => p.event.type === "live_card");
+      expect(lives2.map((p) => p.event.live?.market?.ended?.reason)).toEqual([undefined, "closed"]);
+      expect(lives2.map((p) => (p.event.live as { fold?: { status: string } } | undefined)?.fold?.status)).toEqual(["안 팔기로 했어요", "꽃용이와 이야기 끝"]);
     });
 
     it("가운데 값이 공개 가격을 넘으면 공개 가격까지", async () => {
@@ -1757,6 +1762,141 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(text).toContain(formatWon(won(MIDDLE_WON)));
       // 상대의 user id, 지갑 주소도 없다
       for (const hidden of [w.sellerUser, w.buyerUser]) expect(dump(await w.peer.threadDetail(hidden === w.sellerUser ? w.buyerUser : w.sellerUser, thread.id))).not.toContain(hidden);
+    });
+  });
+
+  // ------------------------------------------------------------ 대화 속 접힌 줄 (DR-98)
+  describe("대화 속 접힌 줄 (DR-98)", () => {
+    type Pub = { userId: string; event: { type: string; live?: { errandId: string; state: string; title: string; itemKey?: string; fold?: { status: string; tone?: string } } } };
+    const folds = (published: Pub[], userId: string): string[] => published.filter((p) => p.userId === userId && p.event.type === "live_card" && p.event.live?.fold !== undefined).map((p) => p.event.live?.fold?.status as string);
+    type CardPub = { userId: string; event: { type: string; card?: { itemKey?: string; fold?: { status: string; tone?: string }; market?: { title?: string } } } };
+    const cardOf = (published: CardPub[], userId: string) => published.find((p) => p.userId === userId && p.event.type === "confirm_card")?.event.card;
+
+    it("올려 줘, 걸어 둬: 판매는 \"올렸어요 · 보여 줄 가격\", 구매는 점이 있는 \"찾는 중\"으로 매물 id, 구함 id 키로 접힌다", async () => {
+      const w = await makeWorld({ open: false });
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      await w.market.open(w.sellErrand);
+      await w.market.open(w.buyErrand);
+      await w.market.open(w.sellErrand); // 두 번 눌러도 줄은 한 번
+      const sell = published.find((p) => p.userId === w.sellerUser)?.event.live;
+      expect(sell).toMatchObject({ errandId: w.sellErrand, state: "done", title: "에어팟 프로 2세대", itemKey: w.listing.id, fold: { status: "올렸어요 · " + formatWon(won(SHOWN_WON)) } });
+      const buy = published.find((p) => p.userId === w.buyerUser)?.event.live;
+      expect(buy).toMatchObject({ errandId: w.buyErrand, state: "waiting", itemKey: w.want.id, fold: { status: "찾는 중" } });
+      expect(published.filter((p) => p.event.type === "live_card")).toHaveLength(2);
+      expect(dump(published)).not.toMatch(new RegExp(String(FLOOR_WON) + "|" + String(CEILING_WON)));
+    });
+
+    it("이야기 중 -> 팔기로 했어요 -> 돈 맡겼어요 -> 건넸어요 -> 팔았어요, 샀어요 (판매와 구매 줄이 각자 키로)", async () => {
+      const w = await makeWorld();
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      await w.market.runMatch();
+      const deal = await w.dealOf();
+      const thread = await w.peer.threadByRef("market", deal.id);
+      await w.market.ask(deal.id, "정품 맞나요?");
+      await w.market.publishTalk(thread?.id as string);
+      // 판매자는 성사 제안(눌러야 할 확인 카드)이 와 있어 이야기 줄을 받지 않는다 (그 카드가 가려지지 않게). 구매자는 받는다
+      expect(folds(published, w.sellerUser)).toEqual([]);
+      expect(folds(published, w.buyerUser)).toEqual(["꽃용이와 이야기 중"]);
+      // 성사 카드는 크게, 같은 물건 키를 싣는다 (옛 줄은 앱이 뺀다)
+      expect(cardOf(published as unknown as CardPub[], w.sellerUser)).toMatchObject({ itemKey: w.listing.id, fold: { status: "지난 확인" } });
+      published.length = 0;
+      await w.market.agree(w.sellErrand);
+      expect(folds(published, w.sellerUser)).toEqual([expect.stringMatching(/^팔기로 했어요 · /)]);
+      expect(published.find((p) => p.userId === w.sellerUser && p.event.live?.fold !== undefined)?.event.live?.fold).toMatchObject({ deal: true });
+      expect(cardOf(published as unknown as CardPub[], w.buyerUser)).toMatchObject({ itemKey: w.want.id, fold: { status: "지난 확인", deal: true } });
+      // 늦게 온 이야기 줄은 거래 줄을 되돌리지 않는다
+      published.length = 0;
+      await w.market.publishTalk(thread?.id as string);
+      expect(published).toEqual([]);
+      await w.payBuyer();
+      const funded = "돈 맡겼어요 · 12월 4일(금) 합정";
+      expect(folds(published, w.sellerUser)).toEqual([funded]);
+      expect(folds(published, w.buyerUser)).toEqual([funded]);
+      published.length = 0;
+      await w.market.handed(w.sellerUser, deal.id);
+      expect(folds(published, w.sellerUser)).toEqual(["건넸어요 · 3일 뒤 들어와요"]);
+      expect(folds(published, w.buyerUser)).toEqual([]); // 구매자는 받았어요를 누를 차례
+      await w.market.received(w.buyerUser, deal.id);
+      w.setNow(T0 + HOLD_MS);
+      published.length = 0;
+      await w.jobs.run(JOBS.release, { dealId: deal.id });
+      expect(cardOf(published as unknown as CardPub[], w.sellerUser)).toMatchObject({ itemKey: w.listing.id, fold: { status: "팔았어요 · " + formatWon(won(MIDDLE_WON)), tone: "good", deal: true }, title: "에어팟 프로 2세대" });
+      expect(cardOf(published as unknown as CardPub[], w.buyerUser)).toMatchObject({ itemKey: w.want.id, fold: { status: "샀어요 · " + formatWon(won(MIDDLE_WON)), tone: "good" } });
+    });
+
+    it("안 팔래는 판매 쪽 줄이 \"안 팔기로 했어요\", 구매 쪽 안 살래는 \"안 사기로 했어요\", 확인 시간이 지나면 확인하던 쪽이 \"지난 확인\"", async () => {
+      const w = await matched();
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      await w.market.decline(w.sellErrand);
+      expect(folds(published, w.sellerUser)).toEqual(["안 팔기로 했어요"]);
+      expect(folds(published, w.buyerUser)).toEqual(["꽃용이와 이야기 끝"]);
+
+      const w2 = await agreed();
+      const published2: Pub[] = [];
+      w2.emitter.on(EVENTS.chatPublish, (e: Pub) => published2.push(e));
+      await w2.market.decline(w2.buyErrand);
+      expect(folds(published2, w2.buyerUser)).toEqual(["안 사기로 했어요"]);
+      expect(folds(published2, w2.sellerUser)).toEqual(["별용이와 이야기 끝 · 안 맞았어요"]); // 구매자가 거래를 놓쳤다
+
+      const w3 = await matched();
+      const published3: Pub[] = [];
+      w3.emitter.on(EVENTS.chatPublish, (e: Pub) => published3.push(e));
+      await w3.jobs.run(JOBS.confirmTimeout, { dealId: (await w3.dealOf()).id, stage: "seller" });
+      expect(folds(published3, w3.sellerUser)).toEqual(["지난 확인"]);
+      expect(folds(published3, w3.buyerUser)).toEqual(["꽃용이와 이야기 끝"]);
+    });
+
+    it("성사 제안이 와 있는 동안 판매자에게 이야기 줄을 보내지 않고, 구매자에게는 보낸다 (확인 카드가 가려지지 않는다)", async () => {
+      const w = await matched();
+      const deal = await w.dealOf();
+      const thread = await w.peer.threadByRef("market", deal.id);
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      await w.market.ask(deal.id, "정품 맞나요?");
+      await w.market.publishTalk(thread?.id as string);
+      expect(folds(published, w.sellerUser)).toEqual([]);
+      expect(folds(published, w.buyerUser)).toEqual(["꽃용이와 이야기 중"]);
+    });
+
+    it("시간이 안 맞아 접히면 \"안 맞았어요\", 구매자 결제 시간이 지나면 판매자 줄도 \"안 맞았어요\"", async () => {
+      const w = await makeWorld({ slots: ["2026-12-03T01:00:00.000Z"] }); // 확인과 결제 시간을 못 주는 만날 시각
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      await w.market.runMatch();
+      expect(folds(published, w.sellerUser)).toEqual(["꽃용이와 이야기 끝 · 안 맞았어요"].map((t) => t.replace("꽃용이", "별용이")));
+
+      const w2 = await agreed();
+      const published2: Pub[] = [];
+      w2.emitter.on(EVENTS.chatPublish, (e: Pub) => published2.push(e));
+      await w2.jobs.run(JOBS.confirmTimeout, { dealId: (await w2.dealOf()).id, stage: "buyer" });
+      expect(folds(published2, w2.buyerUser)).toEqual(["지난 확인"]);
+      expect(folds(published2, w2.sellerUser)).toEqual(["별용이와 이야기 끝 · 안 맞았어요"]);
+    });
+
+    it("거래 없이 안 팔래가 눌려도 누른 쪽 줄을 보낸다 (눌린 카드가 크게 남지 않게)", async () => {
+      const w = await makeWorld({ open: false });
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      await w.market.decline(w.sellErrand);
+      expect(published.map((p) => p.event.live)).toMatchObject([{ itemKey: w.listing.id, fold: { status: "안 팔기로 했어요" } }]);
+    });
+
+    it("이의는 \"확인 중\", 환불은 \"환불됐어요\" (양쪽)", async () => {
+      const w = await funded();
+      const id = (await w.dealOf()).id;
+      await w.market.handed(w.sellerUser, id);
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      await w.market.dispute(w.buyerUser, id, { reason: "broken" });
+      expect(folds(published, w.sellerUser)).toEqual(["확인 중"]);
+      expect(folds(published, w.buyerUser)).toEqual(["확인 중"]);
+      published.length = 0;
+      await w.market.resolve(id, false, "admin");
+      expect(folds(published, w.sellerUser)).toEqual(["환불됐어요"]);
+      expect(folds(published, w.buyerUser)).toEqual(["환불됐어요"]);
     });
   });
 

@@ -4,7 +4,7 @@ import { ErrandKind, ErrandStatus, Species, WakeStepId } from "../domain/status"
 import { AddressSchema, Hex32Schema } from "../hex";
 import { AokrwStringSchema } from "../money";
 import { CardButtonSchema, ConfirmCardSchema, IconNameSchema, SignStepSchema, TrainSchema } from "./card";
-import { PeerLineSchema } from "./market";
+import { MarketFoldSchema, MarketItemKeySchema, PeerLineSchema } from "./market";
 
 /**
  * 화면이 그대로 그리는 모양 (docs/wiki/tech/shared.md). 금액, 날짜, 기간, 짧은 주소처럼 화면에 찍히는 글은
@@ -59,6 +59,13 @@ export const LiveCardViewSchema = z.object({
       ended: z.object({ reason: z.enum(["agreed", "mismatch", "closed"]), text: z.string().min(1) }).optional(),
     })
     .optional(),
+  /**
+   * 중고 카드 접기 (DR-98): 물건 키와 접힌 줄 글. 있으면 이 사건은 대화에서 크게 그리지 않고 한 줄(CardFold)로만 그린다.
+   * 줄 제목은 `sub ?? title`, 줄을 누르면 `market.threadId`가 있으면 용이끼리 이야기, 없으면 이 심부름의 상세. 상태 앞 점은 `state === "waiting"`일 때.
+   * 같은 물건의 새 사건이 오면 옛 줄은 빠지고 이 줄이 맨 아래에 온다 (앱은 같은 errandId라도 제자리에서 바꾸지 않는다).
+   */
+  itemKey: MarketItemKeySchema.optional(),
+  fold: MarketFoldSchema.optional(),
 });
 export type LiveCardView = z.infer<typeof LiveCardViewSchema>;
 

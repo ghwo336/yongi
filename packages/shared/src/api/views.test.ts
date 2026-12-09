@@ -129,3 +129,25 @@ describe("화면 모양 왕복", () => {
     expect(refunded.detail?.refund?.value).toBe("20,000원");
   });
 });
+
+describe("중고 카드 접기 (DR-98)", () => {
+  it("LiveCardView는 itemKey와 fold가 있어도 없어도 왕복한다 (옛 앱 호환)", () => {
+    const base = { errandId: "e1", state: "done" as const, icon: "tag" as const, title: "에어팟 프로 2세대" };
+    expect(roundTrip(LiveCardViewSchema, base)).toEqual(base);
+    const folded = { ...base, itemKey: "l1", fold: { status: "팔았어요 · 85,000원", tone: "good" as const } };
+    expect(roundTrip(LiveCardViewSchema, folded)).toEqual(folded);
+  });
+
+  it("fold.deal은 true만 (거래가 살아 있는 단계 줄)", () => {
+    const base = { errandId: "e1", state: "done" as const, icon: "tag" as const, title: "에어팟", itemKey: "l1" };
+    expect(roundTrip(LiveCardViewSchema, { ...base, fold: { status: "팔기로 했어요", deal: true as const } }).fold).toEqual({ status: "팔기로 했어요", deal: true });
+    expect(LiveCardViewSchema.safeParse({ ...base, fold: { status: "x", deal: false } }).success).toBe(false);
+  });
+
+  it("fold.status는 비면 안 되고 tone은 muted나 good만", () => {
+    const base = { errandId: "e1", state: "done" as const, icon: "tag" as const, title: "에어팟" };
+    expect(LiveCardViewSchema.safeParse({ ...base, itemKey: "l1", fold: { status: "" } }).success).toBe(false);
+    expect(LiveCardViewSchema.safeParse({ ...base, itemKey: "l1", fold: { status: "올렸어요", tone: "danger" } }).success).toBe(false);
+    expect(LiveCardViewSchema.safeParse({ ...base, itemKey: "", fold: { status: "올렸어요" } }).success).toBe(false);
+  });
+});

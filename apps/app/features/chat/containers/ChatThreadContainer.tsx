@@ -9,6 +9,8 @@
 // design: ChatSendFailed.dc.html 2026-12-09
 // design: DevAnswers1209.dc.html 2026-12-09c
 // design: ChatWaitStart.dc.html 2026-12-09c
+// design: ChatMarketFold.dc.html 2026-12-09e
+// design: ChatMarketFoldStates.dc.html 2026-12-09e
 import { API_ROUTES, CHAT_TEXT_MAX_CHARS } from "@yongi/shared";
 import { Bubble, CardFlash, FLASH_MS, MessageList, PhotoBubble, PromptChip, PulseDots, SectionLabel, SendNote, WorkLine } from "@yongi/ui";
 import { useRouter } from "expo-router";
@@ -41,6 +43,8 @@ import { usePhotoTrayStore } from "../store/photo-tray-store";
 import { useDraftStore } from "../store/draft-store";
 import { cardLife, errandIdOf, isCardEvent } from "../store/chat-state";
 import { useScrollStore } from "../store/scroll-store";
+import { planMarketFolds } from "../store/market-fold";
+import type { FoldDecision } from "../store/market-fold";
 import { AskCardContainer } from "./AskCardContainer";
 import { ConnectCardContainer } from "./ConnectCardContainer";
 import { ReplyBubble } from "./ReplyBubble";
@@ -49,6 +53,7 @@ import { SuggestionCardContainer } from "./SuggestionCardContainer";
 import { InfoCardContainer } from "./InfoCardContainer";
 import type { PausedErrand } from "./LiveCardContainer";
 import { LiveCardContainer, PausedLiveCardContainer, pausedErrandOf } from "./LiveCardContainer";
+import { MarketFoldContainer, MarketFoldRow } from "./MarketFoldContainer";
 import { RatingContainer, ResultBubbleContainer } from "./ResultBubbleContainer";
 import { WriteCardContainer } from "./WriteCardContainer";
 
@@ -75,6 +80,7 @@ export function ChatThreadContainer() {
   const keyboardOpen = useKeyboardOpen();
   const setAtBottom = useScrollStore((store) => store.setAtBottom);
   const reveal = useFreshSayKey(chat.state);
+  const folds = useMarketFolds(chat.state);
   const user = me.data?.user;
   const state = chat.state;
   const workLine = useWorkLine(state?.reply, (state?.draft ?? "") !== "");
@@ -89,7 +95,7 @@ export function ChatThreadContainer() {
   const yongiName = user.yongiName;
   const rows = isEmpty(state)
     ? emptyRows(fill(home.greetingTemplate, { name: user.displayName }), yongiName, (text) => void send(text))
-    : threadRows(state, yongiName, online ? undefined : pausedErrandOf(state), reveal, {
+    : threadRows(state, yongiName, online ? undefined : pausedErrandOf(state), reveal, folds, {
         waitingLabel: fill(chatWait.waitingLabelTemplate, { subject: user.yongiNameForms?.subject ?? yongiName }),
         workLine,
         onRetry: (clientMessageId) => void send.resend(clientMessageId),
@@ -176,10 +182,18 @@ function emptyRows(greeting: string, yongiName: string, onPrompt: (text: string)
  * `paused`가 있으면(끊김, 진행 중 심부름) 그 심부름의 진행 카드 자리를 멈춤 카드로 바꾸고(버튼이 있는 진행 카드는 그대로), 진행 카드가 없으면 맨 아래에 붙인다
  * (같은 심부름은 그 자리에서 바뀐다, offline.md 보드). 다시 이어지면 서버가 준 카드로 돌아간다.
  */
-function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | undefined, revealKey: string | undefined, view: ReplyView): Row[] {
+function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | undefined, revealKey: string | undefined, folds: MarketFolds, view: ReplyView): Row[] {
   const rows: Row[] = [];
   let pausedPlaced = false;
   for (const [index, item] of state.items.entries()) {
+    // 중고 카드 접기 (DR-98): 물건마다 마지막 사건 하나만 그린다. 옛 사건은 빠지고, 지금 눌러야 할 카드만 크게, 나머지는 한 줄
+    const decision = item.kind === "user" ? undefined : folds.plan.get(index);
+    if (decision?.mode === "hide") continue;
+    if (decision?.mode === "fold") {
+      if (paused?.errandId === decision.line.errandId) pausedPlaced = true; // 접힌 줄이 이 심부름의 자리다 (끊김 카드를 따로 붙이지 않는다)
+      rows.push({ key: item.key, node: <MarketFoldRow big={false}><MarketFoldContainer line={decision.line} announce={folds.fresh.has(item.key)} /></MarketFoldRow> });
+      continue;
+    }
     if (item.kind === "user") {
       // 사진은 글 위 말풍선, 글은 그 아래 (사진만 보냈으면 글 말풍선은 없다)
       if (item.photos !== undefined) rows.push({ key: item.key, message: item.key, node: <MyPhotosContainer item={item} /> });
@@ -209,7 +223,7 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
       const answer = state.items.slice(index + 1).find((later) => later.kind === "user");
       const answered = answer !== undefined;
       const node = eventNode(item.key, item.event, yongiName, item.key === revealKey, answered, view.flashKey, answer?.kind === "user" ? answer.text : undefined);
-      if (node) rows.push({ key: item.key, node });
+      if (node) rows.push({ key: item.key, node: decision?.mode === "big" ? <MarketFoldRow big>{node}</MarketFoldRow> : node });
     }
   }
   if (paused !== undefined && !pausedPlaced) rows.push({ key: "paused:" + paused.errandId, node: <PausedLiveCardContainer paused={paused} /> });
@@ -274,6 +288,32 @@ function useFreshSayKey(state: ChatState | undefined): string | undefined {
   }
   lastDraft.current = state.draft;
   return fresh.current;
+}
+
+type MarketFolds = { plan: Map<number, FoldDecision>; /** 화면이 뜬 뒤에 새로 접힌 줄의 key (상태 글을 한 번 읽어 준다) */ fresh: Set<string> };
+const NO_FOLDS: MarketFolds = { plan: new Map(), fresh: new Set() };
+
+/**
+ * 중고 접기 계획 (DR-98, market-fold.ts)과 새로 접힌 줄. 새 줄 = 이 대화를 연 뒤에 온 사건 자리의 접힌 줄: 기록을 여는 것, 위로 불러온 옛 쪽,
+ * 같은 줄 글이 이어져 자리를 지키는 줄은 읽지 않는다 (사건 id가 이 대화를 열었을 때의 마지막 id보다 커야 새 줄).
+ */
+function useMarketFolds(state: ChatState | undefined): MarketFolds {
+  const baseline = useRef<string | null>(null);
+  const last = state?.lastEventId;
+  // 기준은 그린 뒤에 올린다 (다시 그려도 새 줄이 새 줄로 남는다)
+  useEffect(() => {
+    if (last !== undefined && (baseline.current === null || last > baseline.current)) baseline.current = last;
+  }, [last]);
+  if (state === undefined) return NO_FOLDS;
+  const plan = planMarketFolds(state);
+  const base = baseline.current ?? state.lastEventId ?? "";
+  if (baseline.current === null) baseline.current = base;
+  const fresh = new Set<string>();
+  for (const [index, decision] of plan) {
+    const entry = state.items[index];
+    if (decision.mode === "fold" && entry?.eventId !== undefined && entry.eventId > base) fresh.add(entry.key);
+  }
+  return { plan, fresh };
 }
 
 /** 내 말풍선 ("전했어요" 줄은 전해진 순간 한 번 읽어 준다: `useSendInterject`). */
