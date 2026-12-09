@@ -13,7 +13,7 @@
 // design: ChatMarketFoldStates.dc.html 2026-12-09e
 // design: AskSellerQuote.dc.html 2026-12-09f
 // design: DevAnswers1209f.dc.html 2026-12-09f
-import { API_ROUTES, CHAT_TEXT_MAX_CHARS } from "@yongi/shared";
+import { API_ROUTES, CHAT_TEXT_MAX_CHARS, PEER_QUESTION_TEXT_MAX_CHARS } from "@yongi/shared";
 import { Bubble, CardFlash, FLASH_MS, MessageList, PhotoBubble, PromptChip, PulseDots, SectionLabel, SendNote, WorkLine } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import type { StoredChatEvent } from "@yongi/shared";
@@ -113,6 +113,12 @@ export function ChatThreadContainer() {
             return;
           }
           setDraft(restore.text);
+          // 상대 물음에 하던 답이면 띠도 되살린다 (고친 글이 보통 말로 가지 않게)
+          if (item.replyTo !== undefined) {
+            const questionId = item.replyTo;
+            const quote = state.items.find((it) => it.kind !== "user" && it.event.type === "peer_question" && it.event.questionId === questionId);
+            if (quote !== undefined && quote.kind !== "user" && quote.event.type === "peer_question") useDraftStore.getState().setReplyTo({ questionId, peerName: quote.event.peerName });
+          }
           if (restore.tray.length > 0) usePhotoTrayStore.getState().restore(restore.tray);
           if (item.clientMessageId !== undefined) dispatch({ type: "userRemoved", clientMessageId: item.clientMessageId });
         },
@@ -210,7 +216,7 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
       if (item.note === "fix") {
         // 같은 거절 (DR-94): 이유 + 고쳐 쓰기. 이유 코드를 모르면 이 줄은 오지 않는다 (보통 실패, 다시 보내기)
         const template = fixReasonTemplate(item.noteReason);
-        if (template !== undefined) rows.push({ key: "note:" + item.key, node: <SendNote kind="fix" label={fill(template, { max: formatThousands(CHAT_TEXT_MAX_CHARS) })} fixLabel={chatWait.fixLabel} onFix={() => view.onFix(item)} /> });
+        if (template !== undefined) rows.push({ key: "note:" + item.key, node: <SendNote kind="fix" label={fill(template, { max: formatThousands(item.replyTo !== undefined ? PEER_QUESTION_TEXT_MAX_CHARS : CHAT_TEXT_MAX_CHARS) })} fixLabel={chatWait.fixLabel} onFix={() => view.onFix(item)} /> });
       }
       if (item.note === "failed" && item.clientMessageId !== undefined) {
         const clientMessageId = item.clientMessageId;

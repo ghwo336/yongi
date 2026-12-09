@@ -4,7 +4,7 @@ import { Text } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { PressableScale } from "../../press";
 import { YongiAvatar } from "../../yongi/YongiAvatar";
-import { ANSWERED_ICON, FACE, ICON, REPLY_HIT_SLOP, TEXT_MAX, styles } from "./QuoteCard.styles";
+import { ANSWERED_ICON, ANSWERED_STROKE, FACE, ICON, REPLY_HIT_SLOP, TEXT_MAX, styles } from "./QuoteCard.styles";
 
 export type QuoteCardProps = {
   /** 머리 줄 글: "별용이가 물어봤어요 · 에어팟 프로 2세대" (글은 쓰는 쪽이 만든다) */
@@ -41,7 +41,7 @@ export function QuoteCard({ head, peerSpecies, text, answered, replyLabel, onRep
       </View>
       {answered !== undefined ? (
         <View testID="quote-answered" accessible accessibilityLabel={answered.label} style={styles.answered}>
-          <Icon name="check" size={ANSWERED_ICON} color="muted" />
+          <Icon name="check" size={ANSWERED_ICON} color="good" strokeWidth={ANSWERED_STROKE} />
           <Text style={styles.answeredText}>{answered.label}</Text>
         </View>
       ) : (

@@ -84,15 +84,17 @@ export function ComposerContainer() {
   const yongiName = me.data?.user.yongiName;
   if (!yongiName) return null;
 
-  const blocked = trayBlocksSend(items);
+  const blocked = trayBlocksSend(items) || (replyTo !== undefined && (items.length > 0 || callRef !== undefined));
   const submit = (): void => {
     const text = draft.trim();
     if (text === "" && items.length === 0) return;
+    // 답하는 중 띠가 있는 동안에는 보통 말을 보내지 않는다 (DR-102): 답은 글만, 통화 중 말이나 사진과 섞이지 않는다
+    if (replyTo !== undefined && (text === "" || items.length > 0 || callRef !== undefined)) return;
     // 올리는 중이거나 실패한 칸이 있으면 보내지 않는다 (글은 그대로 남는다)
     if (blocked) return;
     setDraft("");
     // 답하는 중 띠가 있을 때 보낸 말만 상대에게 간다 (DR-102): 사진 없이 글만, 보내면 띠를 끈다. 띠 없이 쓴 말은 보통 말이다
-    if (replyTo !== undefined && text !== "" && items.length === 0 && callRef === undefined) {
+    if (replyTo !== undefined) {
       setReplyTo(undefined);
       void send.reply(text, replyTo.questionId);
       return;

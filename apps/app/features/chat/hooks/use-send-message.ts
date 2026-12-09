@@ -1,4 +1,4 @@
-import { API_ROUTES, AppError, ChatEventSchema, ChatRejectReasonSchema } from "@yongi/shared";
+import { API_ROUTES, AppError, ChatEventSchema, ChatRejectReasonSchema, PEER_QUESTION_TEXT_MAX_CHARS } from "@yongi/shared";
 import { useCallback, useEffect, useRef } from "react";
 import { newClientMessageId } from "../../../lib/ids";
 import { useServices } from "../../../lib/services";
@@ -294,6 +294,12 @@ export function useSendMessage() {
       resendable.set(clientMessageId, { text, photos: undefined, replyTo });
       while (resendable.size > RESENDABLE_MAX) resendable.delete(resendable.keys().next().value as string);
       dispatch({ type: "userSent", clientMessageId, text, atMs: Date.now(), replyTo });
+      // 상대에게 가는 글이라 물음과 같은 300자까지: 넘으면 서버에 보내지 않고 같은 "말이 너무 길어요 + 고쳐 쓰기" (서버도 같은 한도로 거절한다)
+      if (Array.from(text).length > PEER_QUESTION_TEXT_MAX_CHARS) {
+        dispatch({ type: "replyRejected", clientMessageId, reason: "too_long" });
+        resendable.delete(clientMessageId);
+        return false;
+      }
       const controller = new AbortController();
       controllers.current.add(controller);
       let timedOut = false;
@@ -332,6 +338,12 @@ export function useSendMessage() {
         if (status === 401 || code === "AUTH_REQUIRED") {
           dispatch({ type: "sendFailed", clientMessageId });
           api.notifyAuthRequired();
+          return false;
+        }
+        const reason = rejectReasonOf(error);
+        if (reason !== undefined) {
+          dispatch({ type: "replyRejected", clientMessageId, reason });
+          resendable.delete(clientMessageId);
           return false;
         }
         if (code === "MARKET_QUESTION_CLOSED") {

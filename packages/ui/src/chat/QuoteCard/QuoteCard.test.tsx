@@ -54,11 +54,14 @@ describe("QuoteCard", () => {
     expect(onReply).toHaveBeenCalledTimes(1);
   });
 
-  test("답함이면 버튼 자리가 check + 12 muted 글이고 답하기는 없다", async () => {
+  test("답함이면 버튼 자리가 check(13, good, 선 2.2) + 12 muted 글이고 답하기는 없다", async () => {
     await render(<QuoteCard {...base} answered={{ label: "답을 별용이에게 전했어요" }} />);
     expect(screen.queryByRole("button", { name: "답하기" })).toBeNull();
     expect(screen.getByText("답을 별용이에게 전했어요")).toHaveStyle({ fontSize: 12, color: color.muted });
-    expect(screen.getByTestId("icon-check", HIDDEN)).toBeTruthy();
+    const check = screen.getByTestId("icon-check", HIDDEN);
+    expect(check.props.width).toBe(13);
+    expect(check.props.stroke).toBe(color.good);
+    expect(check.props.strokeWidth).toBe(2.2);
     expect(screen.getByLabelText("답을 별용이에게 전했어요")).toBeTruthy();
   });
 

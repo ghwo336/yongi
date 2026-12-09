@@ -10,6 +10,7 @@ import { useOnlineStore } from "../../net/use-online";
 import { resetSendMessageState } from "../hooks/use-send-message";
 import { useChatNavStore } from "../store/chat-nav-store";
 import { useDraftStore } from "../store/draft-store";
+import { usePhotoTrayStore } from "../store/photo-tray-store";
 import { useScrollStore } from "../store/scroll-store";
 import { ChatHeaderContainer } from "./ChatHeaderContainer";
 import { ChatThreadContainer } from "./ChatThreadContainer";
@@ -153,5 +154,30 @@ describe("상대 물음 인용 카드 (DR-102)", () => {
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(bodyOf(posts[1])).toMatchObject({ replyTo: QUESTION_ID, clientMessageId: bodyOf(posts[0]).clientMessageId });
     await waitFor(() => expect(screen.getByText("답을 별용이에게 전했어요")).toBeTruthy());
+  });
+
+  it("300자를 넘는 답은 서버에 보내지 않고 같은 말이 너무 길어요 (300자) + 고쳐 쓰기. 고쳐 쓰기는 글과 띠를 되살린다", async () => {
+    const { posts } = await renderQuote([bubble, quote]);
+    await fireEvent.press(await screen.findByRole("button", { name: "답하기" }));
+    await fireEvent.changeText(await screen.findByPlaceholderText("꽃용이에게 시키기"), "가".repeat(301));
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(screen.getByText("말이 너무 길어요. 300자까지 보낼 수 있어요")).toBeTruthy());
+    expect(posts).toHaveLength(0);
+    expect(screen.queryByText("답을 별용이에게 전했어요")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "고쳐 쓰기" }));
+    await waitFor(() => expect(screen.getByDisplayValue("가".repeat(301))).toBeTruthy());
+    expect(screen.getByTestId("composer-reply-band")).toBeTruthy();
+    expect(useDraftStore.getState().replyTo).toEqual({ questionId: QUESTION_ID, peerName: "별용이" });
+  });
+
+  it("답하기를 누르면 미리 보기 사진은 비워지고, 띠가 있는 동안 사진 버튼은 꺼진다. 글이 없으면 보내지 않는다", async () => {
+    usePhotoTrayStore.setState({ items: [{ key: 1, file: { uri: "file:///a.jpg", name: "a.jpg", type: "image/jpeg" }, state: "done", photoId: "p1", w: 10, h: 10 }] });
+    const { posts } = await renderQuote([bubble, quote]);
+    await fireEvent.press(await screen.findByRole("button", { name: "답하기" }));
+    await waitFor(() => expect(usePhotoTrayStore.getState().items).toHaveLength(0));
+    expect(screen.getByRole("button", { name: "사진 보내기" })).toBeDisabled();
+    await fireEvent(screen.getByPlaceholderText("꽃용이에게 시키기"), "submitEditing");
+    expect(posts).toHaveLength(0);
+    expect(useDraftStore.getState().replyTo).toBeDefined();
   });
 });

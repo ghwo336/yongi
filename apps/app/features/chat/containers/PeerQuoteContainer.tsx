@@ -7,6 +7,7 @@ import { peerQuote } from "../../../copy/PeerQuote";
 import { fill } from "../../../lib/fill";
 import { useChatNavStore } from "../store/chat-nav-store";
 import { useDraftStore } from "../store/draft-store";
+import { usePhotoTrayStore } from "../store/photo-tray-store";
 
 type PeerQuoteEvent = Extract<StoredChatEvent, { type: "peer_question" }>;
 
@@ -24,6 +25,8 @@ export function PeerQuoteContainer({ event, answered }: { event: PeerQuoteEvent;
       text={event.text}
       replyLabel={peerQuote.replyLabel}
       onReply={() => {
+        // 답은 글만 상대에게 간다: 미리 보기에 올려 둔 사진은 비운다 (보낸 사진이 아니라서 되돌리지 않는다)
+        usePhotoTrayStore.getState().clear();
         setReplyTo({ questionId: event.questionId, peerName: event.peerName });
         useChatNavStore.getState().requestComposerFocus();
       }}
