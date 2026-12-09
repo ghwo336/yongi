@@ -179,7 +179,7 @@ describe("Home (대화 화면)", () => {
     expect(requests.filter((r) => r.method === "POST")).toHaveLength(0);
   });
 
-  it("보내기가 실패하면 내 말풍선은 그대로, 글은 입력칸에 되돌아온다 (자동으로 다시 보내지 않는다)", async () => {
+  it("보내기가 실패하면 내 말풍선은 그대로, 그 아래 '답을 받지 못했어요 · 다시 보내기' (글을 입력칸에 되돌리지 않는다, 자동으로 다시 보내지 않는다, DR-90)", async () => {
     const { requests } = await renderChat({
       post: async () => {
         throw new TypeError("network lost");
@@ -188,12 +188,15 @@ describe("Home (대화 화면)", () => {
     await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
     await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "예약해 줘");
     await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
-    await waitFor(() => expect(useDraftStore.getState().draft).toBe("예약해 줘"));
-    expect(screen.getAllByText("예약해 줘").length).toBeGreaterThanOrEqual(1);
+    await waitFor(() => expect(screen.getByText("답을 받지 못했어요")).toBeTruthy());
+    expect(useDraftStore.getState().draft).toBe("");
+    expect(screen.getAllByText("예약해 줘")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "다시 보내기" })).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(requests.filter((r) => r.method === "POST")).toHaveLength(1);
   });
 
-  it("상세에서 온 맥락 심부름은 보내기가 닿을 때까지 지우지 않는다 (실패하면 다시 보낼 때도 붙는다)", async () => {
+  it("상세에서 온 맥락 심부름은 보내기가 닿을 때까지 지우지 않는다 (다시 보내기에도 붙는다)", async () => {
     let attempts = 0;
     const { requests } = await renderChat({
       post: async () => {
@@ -205,15 +208,15 @@ describe("Home (대화 화면)", () => {
     await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
     await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "어떻게 됐어?");
     await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
-    await waitFor(() => expect(useDraftStore.getState().draft).toBe("어떻게 됐어?"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 보내기" })).toBeTruthy());
     expect(useDraftStore.getState().contextErrandId).toBe("e9");
-    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await fireEvent.press(screen.getByRole("button", { name: "다시 보내기" }));
     await waitFor(() => expect(requests.filter((r) => r.method === "POST")).toHaveLength(2));
     for (const post of requests.filter((r) => r.method === "POST")) expect(JSON.parse(String(post.body)).contextErrandId).toBe("e9");
     await waitFor(() => expect(useDraftStore.getState().contextErrandId).toBeUndefined());
   });
 
-  it("네트워크 오류 뒤 같은 글을 다시 보내면 같은 clientMessageId, 말풍선은 하나 (사람이 다시 누를 때만)", async () => {
+  it("다시 보내기는 같은 clientMessageId, 말풍선은 하나, 줄은 사라진다 (사람이 누를 때만)", async () => {
     let attempts = 0;
     const { requests } = await renderChat({
       post: async () => {
@@ -224,14 +227,35 @@ describe("Home (대화 화면)", () => {
     await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
     await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "다시 보낼 말");
     await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
-    await waitFor(() => expect(useDraftStore.getState().draft).toBe("다시 보낼 말"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 보내기" })).toBeTruthy());
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(requests.filter((r) => r.method === "POST")).toHaveLength(1);
-    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await fireEvent.press(screen.getByRole("button", { name: "다시 보내기" }));
     await waitFor(() => expect(requests.filter((r) => r.method === "POST")).toHaveLength(2));
     const ids = requests.filter((r) => r.method === "POST").map((r) => (JSON.parse(r.body ?? "{}") as { clientMessageId: string }).clientMessageId);
     expect(ids[0]).toBe(ids[1]);
     expect(screen.getAllByText("다시 보낼 말")).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByText("답을 받지 못했어요")).toBeNull());
+  });
+
+  it("네트워크 오류 뒤 같은 글을 사람이 다시 입력해 보내도 같은 clientMessageId (CLAUDE.md 9 예외, 말풍선은 하나)", async () => {
+    let attempts = 0;
+    const { requests } = await renderChat({
+      post: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new TypeError("network lost");
+      },
+    });
+    await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
+    await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "다시 칠 말");
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(screen.getByText("답을 받지 못했어요")).toBeTruthy());
+    await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "다시 칠 말");
+    await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(requests.filter((r) => r.method === "POST")).toHaveLength(2));
+    const ids = requests.filter((r) => r.method === "POST").map((r) => (JSON.parse(r.body ?? "{}") as { clientMessageId: string }).clientMessageId);
+    expect(ids[0]).toBe(ids[1]);
+    expect(screen.getAllByText("다시 칠 말")).toHaveLength(1);
   });
 
   it("로그아웃(상태 초기화) 뒤에는 같은 글도 새 clientMessageId", async () => {
@@ -243,8 +267,9 @@ describe("Home (대화 화면)", () => {
     await waitFor(() => expect(screen.getByPlaceholderText("꽃용이에게 시키기")).toBeTruthy());
     await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "초기화 시험");
     await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
-    await waitFor(() => expect(useDraftStore.getState().draft).toBe("초기화 시험"));
+    await waitFor(() => expect(screen.getByText("답을 받지 못했어요")).toBeTruthy());
     resetSendMessageState();
+    await fireEvent.changeText(screen.getByPlaceholderText("꽃용이에게 시키기"), "초기화 시험");
     await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
     await waitFor(() => expect(requests.filter((r) => r.method === "POST")).toHaveLength(2));
     const ids = requests.filter((r) => r.method === "POST").map((r) => (JSON.parse(r.body ?? "{}") as { clientMessageId: string }).clientMessageId);

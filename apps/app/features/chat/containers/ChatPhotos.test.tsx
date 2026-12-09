@@ -197,18 +197,28 @@ describe("사진 보내기 흐름 (Composer)", () => {
     expect(screen.getByText("20MB가 넘는 사진은 보낼 수 없어요.")).toBeTruthy();
   });
 
-  it("보내기가 서버에 닿지 않으면 사진은 미리 보기에 되돌아온다 (이미 올려 둔 것, 다시 올리지 않는다)", async () => {
+  it("보내기가 서버에 닿지 않으면 '다시 보내기'가 같은 사진 id로 다시 보낸다 (다시 올리지 않는다, DR-90)", async () => {
     const { app } = await renderChatHarness(<Screen />, { handlers: { [UPLOAD]: upload(ID1) } });
-    // 보내기 POST를 서버 오류로 끝낸다
-    (app.services as { sse: unknown }).sse = () => Promise.reject(new Error("net"));
+    const posts: { body?: string }[] = [];
+    let attempts = 0;
+    (app.services as { sse: unknown }).sse = (request: { method: string; body?: string }) => {
+      if (request.method !== "POST") return new Promise<void>(() => undefined);
+      posts.push(request);
+      attempts += 1;
+      return attempts === 1 ? Promise.reject(new Error("net")) : Promise.resolve();
+    };
     await waitFor(() => expect(screen.getByRole("button", { name: "사진 보내기" })).toBeTruthy());
     await addPhotos(file(1));
     await waitFor(() => expect(usePhotoTrayStore.getState().items[0]?.state).toBe("done"));
     await fireEvent.changeText(screen.getByTestId("composer-input"), "이거");
     await fireEvent.press(screen.getByRole("button", { name: "보내기" }));
-    await waitFor(() => expect(usePhotoTrayStore.getState().items).toHaveLength(1));
-    expect(usePhotoTrayStore.getState().items[0]?.state).toBe("done");
-    expect(useDraftStore.getState().draft).toBe("이거");
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 보내기" })).toBeTruthy());
+    expect(usePhotoTrayStore.getState().items).toHaveLength(0);
+    await fireEvent.press(screen.getByRole("button", { name: "다시 보내기" }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    const bodies = posts.map((p) => JSON.parse(p.body ?? "{}") as { clientMessageId: string; photoIds: string[] });
+    expect(bodies[1]?.photoIds).toEqual(bodies[0]?.photoIds);
+    expect(bodies[1]?.clientMessageId).toBe(bodies[0]?.clientMessageId);
     expect(app.mockApi.count(UPLOAD)).toBe(1);
   });
 

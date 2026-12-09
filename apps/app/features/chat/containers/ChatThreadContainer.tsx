@@ -1,13 +1,20 @@
 // design: PhotoSent.dc.html 2026-12-08c
 // design: PhotoAsk.dc.html 2026-12-08c
 // design: PhotoInjection.dc.html 2026-12-08c
+// design: ChatWaitStart.dc.html 2026-12-09
+// design: ChatWaitActivity.dc.html 2026-12-09
+// design: ChatWaitSlow.dc.html 2026-12-09
+// design: ChatStreaming.dc.html 2026-12-09
+// design: ChatStopped.dc.html 2026-12-09
+// design: ChatSendFailed.dc.html 2026-12-09
 import { API_ROUTES } from "@yongi/shared";
-import { Bubble, MessageList, PhotoBubble, PromptChip, PulseDots, SectionLabel } from "@yongi/ui";
+import { Bubble, MessageList, PhotoBubble, PromptChip, PulseDots, SectionLabel, SendNote, WorkLine } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import type { StoredChatEvent } from "@yongi/shared";
 import { useRef } from "react";
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
+import { chatWait } from "../../../copy/Chat";
 import { photos as photosCopy } from "../../../copy/Photos";
 import type { FlatList } from "react-native";
 import { callInterject } from "../../../copy/CallInterject";
@@ -21,10 +28,13 @@ import { useTabRepress } from "../../layout/tab-press";
 import { DOCK_HEIGHT, LIST_PART_BOTTOM_PAD, OPEN_LIST_GAP } from "../keyboard-layout";
 import { useChatDispatch, useChatItems, useLoadOlderChat } from "../hooks/use-chat-state";
 import { useSendMessage } from "../hooks/use-send-message";
+import { useWorkLine } from "../hooks/use-work-line";
+import type { WorkLineView } from "../hooks/use-work-line";
 import type { ChatItem, ChatState } from "../store/chat-state";
 import { useScrollStore } from "../store/scroll-store";
 import { AskCardContainer } from "./AskCardContainer";
 import { ConnectCardContainer } from "./ConnectCardContainer";
+import { ReplyBubble } from "./ReplyBubble";
 import { ConsentCardContainer } from "./ConsentCardContainer";
 import { SuggestionCardContainer } from "./SuggestionCardContainer";
 import { InfoCardContainer } from "./InfoCardContainer";
@@ -56,12 +66,18 @@ export function ChatThreadContainer() {
   const reveal = useFreshSayKey(chat.state);
   const user = me.data?.user;
   const state = chat.state;
+  const workLine = useWorkLine(state?.reply, (state?.draft ?? "") !== "");
   if (!user?.yongiName || !state) return null;
 
   const yongiName = user.yongiName;
   const rows = isEmpty(state)
     ? emptyRows(fill(home.greetingTemplate, { name: user.displayName }), yongiName, (text) => void send(text))
-    : threadRows(state, yongiName, online ? undefined : pausedErrandOf(state), reveal);
+    : threadRows(state, yongiName, online ? undefined : pausedErrandOf(state), reveal, {
+        waitingLabel: fill(chatWait.waitingLabelTemplate, { subject: user.yongiNameForms?.subject ?? yongiName }),
+        workLine,
+        onRetry: (clientMessageId) => void send.resend(clientMessageId),
+        retryDisabled: !online,
+      });
 
   // 키보드가 열리면 목록은 입력창 줄 위에서 끝나고 마지막 말풍선이 8 위에 앉는다 (ChatKeyboard 보드).
   // 부품의 아래 빈 자리 170을 넘치는 만큼 목록 칸을 아래로 늘리고 가려서 지운다. 같은 나무라 목록이 다시 만들어지지 않는다.
@@ -101,8 +117,11 @@ const styles = StyleSheet.create({
 });
 
 function isEmpty(state: ChatState): boolean {
-  return state.items.length === 0 && state.draft === "";
+  return state.items.length === 0 && state.draft === "" && state.reply === undefined;
 }
+
+/** 답 쓰는 중 표시에 필요한 것 (DR-90): 기다림 말풍선 읽기 글, 하는 일 한 줄, 다시 보내기 */
+type ReplyView = { waitingLabel: string; workLine: WorkLineView | undefined; onRetry: (clientMessageId: string) => void; retryDisabled: boolean };
 
 /** 시안 순서 위에서 아래: 인사, 안내 글, 예시 셋. MessageList는 아래가 첫째라 거꾸로 만든다. */
 function emptyRows(greeting: string, yongiName: string, onPrompt: (text: string) => void): Row[] {
@@ -118,7 +137,7 @@ function emptyRows(greeting: string, yongiName: string, onPrompt: (text: string)
  * `paused`가 있으면(끊김, 진행 중 심부름) 그 심부름의 진행 카드 자리를 멈춤 카드로 바꾸고(버튼이 있는 진행 카드는 그대로), 진행 카드가 없으면 맨 아래에 붙인다
  * (같은 심부름은 그 자리에서 바뀐다, offline.md 보드). 다시 이어지면 서버가 준 카드로 돌아간다.
  */
-function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand, revealKey?: string): Row[] {
+function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | undefined, revealKey: string | undefined, view: ReplyView): Row[] {
   const rows: Row[] = [];
   let pausedPlaced = false;
   for (const [index, item] of state.items.entries()) {
@@ -126,6 +145,12 @@ function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand, 
       // 사진은 글 위 말풍선, 글은 그 아래 (사진만 보냈으면 글 말풍선은 없다)
       if (item.photos !== undefined) rows.push({ key: item.key, message: item.key, node: <MyPhotosContainer item={item} /> });
       if (item.photos === undefined || item.text !== "") rows.push({ key: item.photos === undefined ? item.key : item.key + ":text", message: item.key, node: <MyBubble text={item.text} {...(item.interjected === true ? { footnote: fill(callInterject.interjectedTemplate, { name: yongiName }) } : {})} /> });
+      // 내 말풍선 아래 줄 (DR-90): 멈췄어요, 답을 받지 못했어요 · 다시 보내기. 목록 간격 16에서 -10은 부품이 가진다 (같은 말로 묶지 않는다)
+      if (item.note === "stopped") rows.push({ key: "note:" + item.key, node: <SendNote kind="stopped" label={chatWait.stoppedLabel} /> });
+      if (item.note === "failed" && item.clientMessageId !== undefined) {
+        const clientMessageId = item.clientMessageId;
+        rows.push({ key: "note:" + item.key, node: <SendNote kind="failed" label={chatWait.failedLabel} retryLabel={chatWait.retryLabel} onRetry={() => view.onRetry(clientMessageId)} disabled={view.retryDisabled} /> });
+      }
     }
     else if (paused !== undefined && item.event.type === "live_card" && item.event.live.errandId === paused.errandId) {
       pausedPlaced = true; // 같은 심부름은 진행 카드 하나만 보인다 (두 장이 되지 않게 붙이지 않는다)
@@ -143,7 +168,12 @@ function threadRows(state: ChatState, yongiName: string, paused?: PausedErrand, 
     }
   }
   if (paused !== undefined && !pausedPlaced) rows.push({ key: "paused:" + paused.errandId, node: <PausedLiveCardContainer paused={paused} /> });
-  if (state.draft !== "") rows.push({ key: "draft", node: <Bubble from="yongi" text={state.draft} speakerLabel={yongiName} /> });
+  // 용이 자리 한 곳 (DR-90): 글이 오기 전에는 기다림 점, 글이 오면 같은 자리에서 글 말풍선, 그 아래 하는 일 한 줄. 머리, 메뉴바에는 두지 않는다
+  if (state.draft !== "" || state.reply !== undefined) rows.push({ key: "draft", node: <ReplyBubble text={state.draft} speakerLabel={yongiName} waitingLabel={view.waitingLabel} /> });
+  if (view.workLine !== undefined) {
+    const entry = chatWait.activities[view.workLine.kind];
+    rows.push({ key: "work-line", node: <WorkLine icon={entry.icon} label={entry.label} {...(view.workLine.slow ? { slowLabel: chatWait.slowLabel } : {})} {...(view.workLine.dots ? { dots: true } : {})} /> });
+  }
   return rows.reverse();
 }
 
