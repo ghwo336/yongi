@@ -39,6 +39,8 @@ export type AppConfig = {
   expoAccessToken?: string;
   /** true면 jobs 작업자로만 뜬다 (WORKER=1). */
   worker: boolean;
+  /** 개발 전용 데모 상대 구동기를 켠다 (DEMO_PEERS=1, 개발 서버에서만). 시험은 켜는 시험만 true로 둔다. */
+  demoPeers: boolean;
 };
 
 export const APP_CONFIG = "APP_CONFIG";
@@ -61,6 +63,32 @@ export function assertMockKeysAllowed(hasKeys: boolean, profile: string): void {
 /** 에스크로 운영자 키는 테스트넷에서만 (Y-17). 메인넷 설정에서 키가 있으면 서버가 뜨지 않는다 (다중서명으로 옮기기 전, Q-47). */
 export function assertEscrowKeyAllowed(hasKey: boolean, profile: string): void {
   if (hasKey && profile !== "testnet") throw new ConfigError(["ESCROW_OPERATOR_PRIVATE_KEY"], "에스크로 운영자 키는 테스트넷에서만 쓴다 (메인넷 설정에서는 서버가 뜨지 않는다, Y-17)"); // verify-allow: R2 에스크로 운영자 키 이름
+}
+
+/** DATABASE_URL이 이 컴퓨터의 DB(127.0.0.1, localhost, ::1)를 가리키나. 데모 상대는 로컬 개발 DB에서만 돈다. */
+export function isLocalDatabaseUrl(databaseUrl: string): boolean {
+  try {
+    const url = new URL(databaseUrl);
+    // pg는 쿼리의 host, hostaddr가 있으면 주소의 호스트 대신 그것으로 연결한다: 있으면 로컬로 보지 않는다
+    if (url.searchParams.has("host") || url.searchParams.has("hostaddr")) return false;
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    return host === "127.0.0.1" || host === "localhost" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 데모 상대 구동기 스위치 (개발 전용): DEMO_PEERS=1이고, 운영이 아니고, 테스트넷 설정이고, DATABASE_URL이 이 컴퓨터의 DB일 때만 켠다.
+ * NODE_ENV는 이 저장소 어디에서도 정하지 않으므로 그것만 믿지 않는다: 원격 DB를 가리키면 켜 달라는 값이 있는 것 자체를 설정 오류로 본다.
+ * 하나라도 어긋난 채 켜 달라고 하면 서버가 뜨지 않는다 (조용히 끄지 않는다: 운영 환경에 이 값이 들어간 실수를 드러낸다).
+ */
+export function resolveDemoPeers(flag: boolean, nodeEnv: string | undefined, profile: string, databaseUrl: string): boolean {
+  if (!flag) return false;
+  if (nodeEnv === "production") throw new ConfigError(["DEMO_PEERS"], "DEMO_PEERS는 개발에서만 켠다 (NODE_ENV=production이면 서버가 뜨지 않는다)");
+  if (profile !== "testnet") throw new ConfigError(["DEMO_PEERS"], "DEMO_PEERS는 테스트넷 설정에서만 켠다 (메인넷 설정에서는 서버가 뜨지 않는다)");
+  if (!isLocalDatabaseUrl(databaseUrl)) throw new ConfigError(["DEMO_PEERS"], "DEMO_PEERS는 이 컴퓨터의 DB(127.0.0.1, localhost)에서만 켠다 (DATABASE_URL이 원격이면 서버가 뜨지 않는다)");
+  return true;
 }
 
 export function loadConfig(env: Record<string, string | undefined>): AppConfig {
@@ -108,6 +136,7 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     ...(e.ESCROW_OPERATOR_PRIVATE_KEY === undefined ? {} : { escrowOperatorKey: e.ESCROW_OPERATOR_PRIVATE_KEY }), // verify-allow: R2 에스크로 운영자 키 이름
     expoAccessToken: e.EXPO_ACCESS_TOKEN,
     worker: e.WORKER === "1",
+    demoPeers: resolveDemoPeers(e.DEMO_PEERS === "1", env["NODE_ENV"], getChainConfig().profile, e.DATABASE_URL),
   };
 }
 

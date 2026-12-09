@@ -8,6 +8,7 @@ import { ChainModule } from "../chain/chain.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { JobsModule } from "../jobs/jobs.module";
 import { PeerModule } from "../peer/peer.module";
+import { DemoPeersDriver } from "./demo-peers.driver";
 import { EscrowOperator } from "./escrow-operator";
 import { ESCROW_PORT } from "./escrow-port";
 import { MarketController } from "./market.controller";
@@ -22,6 +23,7 @@ import { S3PhotoStore } from "./photo-store";
   providers: [
     MarketRepository,
     MarketService,
+    DemoPeersDriver, // 개발 전용: config.demoPeers가 꺼져 있으면 아무것도 등록하지 않는다
     EscrowOperator,
     { provide: ESCROW_PORT, useExisting: EscrowOperator },
     // 사진 저장소 설정(PHOTO_STORE_*)이 없으면 null: 사진 올리기는 설정 없음으로 거절한다

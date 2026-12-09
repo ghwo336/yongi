@@ -58,6 +58,9 @@ describe("매물 초안과 구하기 (SellDraft, WantDraft)", () => {
     await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm")).toBe(1));
     expect(app.mockApi.requests.find((r) => r.key === "POST /api/errands/e1/confirm")?.body).toEqual({ consentToken: "tk" });
     await waitFor(() => expect(screen.queryByRole("button", { name: "올려 줘" })).toBeNull());
+    // 씀 모양 (sell-draft.md "올림"): 버튼은 없어지고 누른 글자 "올려 줘"가 결과 줄로 남는다. 고칠래도 함께 막힌다
+    expect(screen.getByText("올려 줘")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "고칠래" })).toBeNull();
   });
 
   it("사진 더하기: 고른 사진(JPEG)을 올리는 동안 그 칸은 올리는 중, 올려 줘는 busy. 올리기가 끝나면 풀린다", async () => {

@@ -26,6 +26,7 @@
     "dev:call-bridge": "pnpm --filter @yongi/call-bridge dev",
     "db:migrate": "pnpm --filter @yongi/api db:migrate",
     "db:seed": "pnpm --filter @yongi/api db:seed",
+    "demo:peers": "pnpm --filter @yongi/api demo:peers",
     "contracts:deploy:testnet": "packages/chain-ops/node_modules/.bin/tsx packages/chain-ops/src/bin/deploy.ts",
     "policy:apply": "packages/chain-ops/node_modules/.bin/tsx packages/chain-ops/src/bin/policy.ts",
     "services:sweep": "packages/chain-ops/node_modules/.bin/tsx packages/chain-ops/src/bin/sweep.ts",

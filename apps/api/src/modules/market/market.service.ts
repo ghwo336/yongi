@@ -29,6 +29,7 @@ import type { PeerSide } from "./market-peer-facts";
 import { UsersService } from "../users/users.service";
 import { ESCROW_PORT, EscrowUnknownError } from "./escrow-port";
 import type { EscrowCall, EscrowPort } from "./escrow-port";
+import { isDemoUserId } from "../../demo-peers/roster";
 import { PEER_SYSTEM_LINES, PUSH, STUCK_FUNDED_LINE, type PushCopy } from "./market-copy";
 import { mentionsAmount } from "./amount-mentions";
 import { priceFor } from "./market-pricing";
@@ -90,6 +91,47 @@ type Ctx = { deal: DealRow; listing: ListingRow; want: WantRow; seller: ErrandRe
 
 export type ListingDraftInput = { title: string; body: string; photoIds: string[]; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slots: string[]; category: string };
 export type WantDraftInput = { summary: string; conditions: string[]; ceilingAokrw: bigint; area: string; category: string };
+
+/** 제목 비교용 (저장 때의 한 줄 정리 뒤에 부른다): 유니코드 NFC, 대소문자와 모든 공백 차이를 없앤다. */
+export const normalizeTitle = (title: string): string => title.normalize("NFC").toLowerCase().replace(/\s+/g, "");
+
+/** 판매 심부름의 중고 사정 (모델이 읽는 사실 글). */
+function sellFact(listing: string, deal: string | undefined): string {
+  if (listing === "draft") return "초안이다. 사용자가 카드에서 올려 줘를 아직 누르지 않았다 (매물은 아직 안 열렸다)";
+  if (listing === "withdrawn") return "매물을 내렸다";
+  if (listing === "sold") return "팔렸다";
+  if (listing === "listed") return "매물이 열려 있다. 사는 사람을 찾는 중이다";
+  switch (deal) {
+    case "proposed":
+      return "사려는 사람의 용이와 이야기를 마쳤고 가격이 맞았다. 사용자가 이대로 팔래를 누르기를 기다린다";
+    case "seller_agreed":
+      return "사용자가 이대로 팔래를 눌렀다. 구매자가 결제하기를 기다린다";
+    case undefined:
+    case "matched":
+      return "사려는 사람의 용이와 이야기 중이다";
+    default:
+      return "거래가 진행 중이다 (" + deal + ")";
+  }
+}
+
+/** 구매 심부름의 중고 사정. */
+function wantFact(want: string, deal: string | undefined): string {
+  if (want === "draft") return "초안이다. 사용자가 카드에서 걸어 둬를 아직 누르지 않았다 (구하기는 아직 안 걸렸다)";
+  if (want === "withdrawn") return "구하기를 내렸다";
+  if (want === "bought") return "샀다";
+  if (want === "wanting") return "구하기가 걸려 있다. 파는 사람을 찾는 중이다";
+  switch (deal) {
+    case "proposed":
+      return "파는 사람의 용이와 이야기를 마쳤다. 판매자가 확인하기를 기다린다";
+    case "seller_agreed":
+      return "판매자가 확인했다. 사용자가 결제하기를 기다린다";
+    case undefined:
+    case "matched":
+      return "파는 사람의 용이와 이야기 중이다";
+    default:
+      return "거래가 진행 중이다 (" + deal + ")";
+  }
+}
 
 /** 한계 가격을 봉하는 키: 서버 비밀에서 쓰임 이름으로 따로 뽑는다 (HMAC 도메인 분리, 다른 암호화 값과 키가 겹치지 않는다). */
 const sealKey = (config: AppConfig): string => keyedHash(config.phoneEncKey, "market-limit", "seal");
@@ -220,6 +262,41 @@ export class MarketService implements OnModuleInit {
       if (deal.some((d) => d.listingId === listingId && d.status !== "failed" && d.status !== "refunded")) return true;
     }
     return false;
+  }
+
+  /**
+   * 같은 제목의 매물이 이미 있나 (draft_listing이 같은 카드를 또 만들지 않게 본다). 읽기만 한다.
+   * - `draft`: 같은 제목의 초안이 있고 그 심부름이 아직 확인을 기다린다 (카드의 올려 줘를 아직 안 눌렀다). 그만둔 초안(심부름이 접힘)은 세지 않는다.
+   * - `open`: 같은 제목의 매물이 열려 있거나(listed) 짝과 이야기 중이다(matched).
+   * 내린(withdrawn), 팔린(sold) 매물은 세지 않는다: 같은 물건을 다시 올리는 것은 새 매물이다. 제목은 저장 때와 같은 한 줄 정리를 한 글을 받아 NFC, 대소문자, 공백 차이를 없애고 비교한다 (normalizeTitle).
+   */
+  async findSameTitleListing(userId: string, title: string): Promise<{ state: "draft" | "open"; errandId: string; listingId: string } | undefined> {
+    const key = normalizeTitle(title);
+    if (key === "") return undefined;
+    for (const l of await this.repo.listingsOfUser(userId)) {
+      if (normalizeTitle(l.title) !== key) continue;
+      if (l.status === "listed" || l.status === "matched") return { state: "open", errandId: l.errandId, listingId: l.id };
+      if (l.status === "draft" && (await this.errands.find(l.errandId))?.status === "awaiting_confirm") return { state: "draft", errandId: l.errandId, listingId: l.id };
+    }
+    return undefined;
+  }
+
+  /**
+   * 사용자의 판매, 구매 심부름이 중고에서 지금 어디까지 왔는지 짧은 사실 글로 (모델이 "올라갔나"를 맞게 답하게, list_errands가 쓴다). 읽기만 한다.
+   * 심부름 상태(waiting_external)만으로는 초안인지 열렸는지 모른다: 매물, 구하기, 거래 상태에서 만든다. 한계 가격은 없다.
+   */
+  async stateFacts(userId: string, errandIds: readonly string[]): Promise<Map<string, { item: string; fact: string }>> {
+    const wanted = new Set(errandIds);
+    const out = new Map<string, { item: string; fact: string }>();
+    if (wanted.size === 0) return out;
+    const ls = (await this.repo.listingsOfUser(userId)).filter((l) => wanted.has(l.errandId));
+    const ws = (await this.repo.wantsOfUser(userId)).filter((w) => wanted.has(w.errandId));
+    const deals = await this.repo.dealsOfErrands([...ls.map((l) => l.errandId), ...ws.map((w) => w.errandId)]);
+    const dealOf = (errandId: string, side: "seller" | "buyer"): DealRow | undefined =>
+      deals.filter((d) => (side === "seller" ? d.sellerErrandId : d.buyerErrandId) === errandId && !["failed", "refunded"].includes(d.status)).at(0);
+    for (const l of ls) out.set(l.errandId, { item: l.title, fact: sellFact(l.status, dealOf(l.errandId, "seller")?.status) });
+    for (const w of ws) out.set(w.errandId, { item: w.summary, fact: wantFact(w.status, dealOf(w.errandId, "buyer")?.status) });
+    return out;
   }
 
   /**
@@ -491,6 +568,8 @@ export class MarketService implements OnModuleInit {
     const floor = patch.floor ?? this.unseal(l.floorEnc);
     if (floor > price) throw new AppError("VALIDATION", "최저가가 보여 줄 가격보다 높다");
     if (patch.photoIds !== undefined) await this.assertOwnPhotos(userId, patch.photoIds, 1);
+    // 초안이면 카드가 가리키는 내용이 바뀐다: 쓰기 전에 살아 있는 올려 줘 토큰을 죽인다 (옛 카드가 사용자가 보지 못한 값으로 매물을 여는 일이 없게). 새 카드는 부른 쪽이 낸다
+    if (l.status === "draft") await this.cards.expirePeerTokens(l.errandId);
     const updated = await this.repo.updateListing(listingId, {
       ...(patch.title === undefined ? {} : { title: patch.title.trim() }),
       ...(patch.body === undefined ? {} : { body: patch.body.trim() }),
@@ -499,8 +578,8 @@ export class MarketService implements OnModuleInit {
       ...(patch.area === undefined ? {} : { area: patch.area.trim() }),
       ...(patch.slots === undefined ? {} : { slotsJson: patch.slots }),
       ...(patch.photoIds === undefined ? {} : { photoIds: patch.photoIds }),
-    });
-    if (updated === undefined) throw new AppError("NOT_FOUND", "매물이 없다");
+    }, l.status); // 읽은 뒤 상태가 바뀌었으면(열렸다, 내렸다) 0행: 쓰지 않는다
+    if (updated === undefined) throw new AppError("MARKET_LISTING_CLOSED", "지금은 고칠 수 없다");
     return await this.listingView(updated, userId);
   }
 
@@ -514,6 +593,7 @@ export class MarketService implements OnModuleInit {
       const wantTokens = new Set(tokens(want.summary));
       for (const listing of listed) {
         if (listing.userId === want.userId) continue;
+        if (isDemoUserId(want.userId) && isDemoUserId(listing.userId)) continue; // 개발 데모 상대끼리는 짝이 되지 않는다 (진짜 사용자와 데모 상대만)
         if (!this.fits(want, listing, wantTokens)) continue;
         if (await this.peer.isBlocked(want.userId, listing.userId)) continue;
         // 한 번 시도한 짝(접힌 것 포함)은 다시 맞추지 않는다. 한 매물이 하루에 시도하는 거래 수도 제한한다.
