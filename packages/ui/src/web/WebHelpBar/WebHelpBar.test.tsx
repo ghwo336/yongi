@@ -48,10 +48,10 @@ describe("WebHelpBar", () => {
     expect(screen.getByLabelText("꽃용이가 할 일, 보여 준 화면에서 배송 상황을 정리해요")).toBeTruthy();
   });
 
-  test("버튼은 52 높이, 누르면 콜백. 보내는 중, 비활성은 누르지 않는다", async () => {
+  test("버튼은 54 높이 (DR-66), 누르면 콜백. 보내는 중, 비활성은 누르지 않는다", async () => {
     await render(<WebHelpBar {...base} />);
     const button = screen.getByRole("button", { name: "이 화면 보여 주기" });
-    expect(button).toHaveStyle({ height: 52 });
+    expect(button).toHaveStyle({ height: 54 });
     await userEvent.press(button);
     expect(base.action.onPress).toHaveBeenCalledTimes(1);
     await render(<WebHelpBar {...base} action={{ ...base.action, busy: true }} />);
