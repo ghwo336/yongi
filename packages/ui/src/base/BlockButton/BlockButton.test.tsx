@@ -1,3 +1,4 @@
+import { Text } from "react-native";
 import { render, screen, userEvent } from "@testing-library/react-native";
 import { color, size } from "../../tokens";
 import { BlockButton } from "./BlockButton";
@@ -49,5 +50,11 @@ describe("BlockButton", () => {
     expect(screen.getByRole("button", { name: "주문하기" })).toHaveStyle({ shadowOpacity: 1 });
     await rerender(<BlockButton label="주문하기" disabled onPress={() => undefined} />);
     expect(screen.getByRole("button", { name: "주문하기" })).toHaveStyle({ shadowOpacity: 0, backgroundColor: color.surface });
+  });
+
+  test("leading 그림은 글 왼쪽에 놓이고 버튼 이름은 글만", async () => {
+    await render(<BlockButton label="복사했어요" leading={<Text testID="lead">v</Text>} onPress={() => undefined} />);
+    expect(screen.getByTestId("lead")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "복사했어요" })).toBeTruthy();
   });
 });

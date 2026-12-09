@@ -1,6 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize, shadow, size } from "../../tokens";
-import { s4, s10 } from "../../scale";
+import { s4, s6, s10 } from "../../scale";
 import { weight } from "../../typography";
 
 /**
@@ -30,6 +30,7 @@ export const styles = StyleSheet.create({
   disabled: { backgroundColor: color.surface, ...NO_SHADOW },
   labelDisabled: { color: color.chevron },
   /** 진행 중: 글 0.7 + 점 3개 (7, 사이 4, 글과 사이 10, 투명도 .9 .6 .3) */
+  leading: { marginRight: s6, alignItems: "center", justifyContent: "center" },
   labelBusy: { opacity: 0.7 },
   dots: { flexDirection: "row", gap: s4, marginLeft: s10 },
   dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: color.bg },

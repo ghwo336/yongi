@@ -1,10 +1,11 @@
-import { BlockButton, KvRow, Panel, TopBar, color, fontFamily, fontFamilyFor, fontSize } from "@yongi/ui";
+import { BlockButton, Icon, KvRow, Panel, TopBar, color, fontFamily, fontFamilyFor, fontSize } from "@yongi/ui";
 import { useRouter } from "expo-router";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable } from "react-native";
 import { StyleSheet, Text, View } from "react-native";
 import { topUp as copy } from "../../../copy/TopUp";
 import { topUpEmpty } from "../../../copy/TopUpEmpty";
+import { announce } from "../../../lib/announce";
 import { useServices } from "../../../lib/services";
 import { CopyGlyph } from "../components/Glyphs";
 import { fill } from "../../../lib/fill";
@@ -17,6 +18,9 @@ import { useFaucet, useWallet } from "../hooks/use-wallet";
  * 금액과 "받은 뒤" 글은 서버가 준 미리 보기(`faucet`) 그대로 (앱은 계산하지 않는다). 받은 뒤에도 화면을 옮기지 않고 다시 읽은 값만 바뀐다.
  * 받기 실패는 busy만 풀고 그대로 (자동 재시도 없음), 끊김이면 비활성. 미리 보기가 없으면(테스트넷이 아님) 받기 칸을 그리지 않는다 (시안 없음).
  */
+/** 복사했어요가 보이는 시간 (DR-69: 1.5초) */
+export const TOPUP_COPIED_MS = 1500;
+
 export function TopUpContainer() {
   const router = useRouter();
   const online = useOnline();
@@ -28,10 +32,18 @@ export function TopUpContainer() {
   // 받기 창구가 없다 (미리 보기가 없거나, 받기를 눌렀더니 서버가 SERVICE_UNAVAILABLE): TopUpEmpty (DR-58)
   const closed = preview === undefined || isUnavailable(faucet.error);
   const address = query.data?.address;
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
   const copyAddress = (): void => {
     if (address === undefined) return;
     void clipboard.copy(address);
     haptics.selection();
+    // 1.5초 동안 큰 버튼이 체크 + "복사했어요" (DR-69). 다시 누르면 1.5초를 새로 세고, 화면 읽기는 누를 때마다 한 번 알린다
+    setCopied(true);
+    announce(topUpEmpty.copied);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(false), TOPUP_COPIED_MS);
   };
 
   return (
@@ -53,14 +65,19 @@ export function TopUpContainer() {
                   <Text selectable style={styles.address}>
                     {address}
                   </Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel={topUpEmpty.copy} onPress={copyAddress} style={styles.copyIcon}>
+                  <Pressable testID="topup-copy-icon" accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden onPress={copyAddress} style={styles.copyIcon}>
                     <CopyGlyph />
                   </Pressable>
                 </View>
               </View>
             </View>
             <View style={styles.footer}>
-              <BlockButton size="md" label={topUpEmpty.copy} onPress={copyAddress} />
+              <BlockButton
+                size="md"
+                label={copied ? topUpEmpty.copied : topUpEmpty.copy}
+                leading={copied ? <Icon name="check" size={16} color="bg" strokeWidth={2.2} /> : <CopyGlyph size={18} tone="bg" />}
+                onPress={copyAddress}
+              />
             </View>
           </>
         ) : preview ? (

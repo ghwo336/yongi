@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { View } from "react-native";
 import { Text } from "../../Text";
 import { PressableScale } from "../../press";
@@ -10,13 +11,15 @@ export type BlockButtonProps = {
   onPress: () => void;
   disabled?: boolean;
   busy?: boolean;
+  /** 글 왼쪽 그림 (장식, 접근성에서 숨김은 쓰는 쪽이). 글과 사이 6 (DevAnswers1209d "복사했어요": 복사 아이콘 18, 체크 16) */
+  leading?: ReactNode;
 };
 
 /**
  * 넓은 버튼. 글자 16, 600. 진행 중, 비활성에서는 콜백을 부르지 않는다.
  * 시안 ComponentStates: 비활성은 회색 바탕에 흐린 글, 진행 중은 바탕 그대로에 글 0.7과 점 3개, 누름은 크기 0.97 (DR-91).
  */
-export function BlockButton({ label, kind = "primary", size = "md", onPress, disabled, busy }: BlockButtonProps) {
+export function BlockButton({ label, kind = "primary", size = "md", onPress, disabled, busy, leading }: BlockButtonProps) {
   const inactive = Boolean(disabled || busy);
   return (
     <PressableScale
@@ -32,6 +35,7 @@ export function BlockButton({ label, kind = "primary", size = "md", onPress, dis
         { height: HEIGHT[size], borderRadius: RADIUS[size] },
       ]}
     >
+      {leading !== undefined && leading !== null ? <View style={styles.leading}>{leading}</View> : null}
       <Text style={[styles.label, disabled && !busy ? styles.labelDisabled : null, busy ? styles.labelBusy : null]}>{label}</Text>
       {busy ? (
         <View style={styles.dots}>
