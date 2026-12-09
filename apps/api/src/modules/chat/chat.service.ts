@@ -139,7 +139,7 @@ export class ChatService {
 
   private async publishWithId(userId: string, id: string, rawEvent: ChatEvent, clientMessageId: string | null): Promise<StreamItem> {
     const event = ChatEventSchema.parse(rawEvent);
-    if (event.type === "token" || event.type === "done") throw new AppError("INTERNAL", event.type + " 사건은 저장하지 않는다");
+    if (event.type === "token" || event.type === "activity" || event.type === "done") throw new AppError("INTERNAL", event.type + " 사건은 저장하지 않는다");
     const row = await this.repo.insert({ id, userId, role: "yongi", contentJson: event, clientMessageId });
     if (row === undefined) {
       // 같은 키의 답이 먼저 저장됐다 (멱등): 던지지 않고 먼저 저장된 것을 돌려준다 (이미 나간 사건이라 다시 퍼뜨리지 않는다)
@@ -206,6 +206,8 @@ export class ChatService {
         return;
       }
 
+      // 첫 "지금 하는 일"(thinking, 사진이 든 말은 photo)은 앱이 보내자마자 스스로 둔다: 서버가 먼저 프레임을 내면 모델이 실패했을 때 JSON 오류가 아니라 끊긴 연결이 된다.
+      // 서버는 도구를 부를 때 그 kind를 보낸다 (agent `activity` 옵션, 같은 일은 거듭 보내지 않는다)
       // 이 말의 사진 (서버 사본만, 모델에 그림으로). 못 읽었으면 글 자리로 대신한다
       const images = await this.photos.imagesFor(userId, photoIds);
       const modelText = photoIds.length > 0 && images.length === 0 ? (body.text === "" ? "" : body.text + "\n") + photoPlaceholder(photoIds.length, formatKstDate(this.clock.nowMs())) : body.text;
@@ -213,7 +215,11 @@ export class ChatService {
       let cardCount = 0;
       let text = "";
       let ask: AskOption[] | undefined;
-      for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: modelText, ...(images.length === 0 ? {} : { images }) }, history)) {
+      for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: modelText, ...(images.length === 0 ? {} : { images }) }, history, { activity: true })) {
+        if (turnEvent.type === "activity") {
+          yield { event: { type: "activity", kind: turnEvent.kind } };
+          continue;
+        }
         if (turnEvent.type === "ask") {
           ask = turnEvent.options; // 질문 말풍선(say)을 저장한 뒤에 그 아래 줄로 저장한다
           continue;

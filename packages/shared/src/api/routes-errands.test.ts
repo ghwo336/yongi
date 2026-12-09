@@ -97,6 +97,8 @@ describe("대화와 심부름 요청", () => {
     expect(stream.safeParse({ type: "token", text: "a" }).success).toBe(false);
     expect(stream.safeParse({ type: "done", messageId: "m" }).success).toBe(false);
     expect(ERRAND_ROUTES.chatMessages.response.sse.safeParse({ type: "token", text: "a" }).success).toBe(true);
+    expect(ERRAND_ROUTES.chatMessages.response.sse.safeParse({ type: "activity", kind: "notes" }).success).toBe(true);
+    expect(stream.safeParse({ type: "activity", kind: "notes" }).success).toBe(false);
   });
   it("상세 응답", () => {
     const res = { errand, cancellable: true, call: { transcript: [{ side: "other" as const, text: "네" }] } };

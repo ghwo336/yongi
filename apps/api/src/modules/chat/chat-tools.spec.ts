@@ -64,12 +64,15 @@ describe("POST /chat/messages 도구 차례 (실제 Postgres, 녹화 모델)", (
         const data = raw.split("\n").find((l) => l.startsWith("data: "))?.slice(6) ?? "";
         return { ...(id === undefined ? {} : { id }), event: ChatEventSchema.parse(JSON.parse(data)) };
       });
-    expect(frames.map((f) => f.event.type)).toEqual(["token", "confirm_card", "token", "say", "done"]);
-    const cardFrame = frames[1];
+    // activity는 도구를 부를 때 (DR-90): 저장하지 않는 사건이라 id가 없다
+    expect(frames.map((f) => f.event.type)).toEqual(["token", "activity", "activity", "confirm_card", "token", "say", "done"]);
+    expect(frames.filter((f) => f.event.type === "activity").map((f) => (f.event.type === "activity" ? f.event.kind : ""))).toEqual(["search", "check"]);
+    expect(frames.filter((f) => f.event.type === "activity").every((f) => f.id === undefined)).toBe(true);
+    const cardFrame = frames[3];
     if (cardFrame?.event.type !== "confirm_card") throw new Error("카드 사건이 없다");
     expect(cardFrame.id).toBeDefined();
     expect(cardFrame.event.card).toMatchObject({ action: "pay", say: expect.stringContaining("7,000원"), consentToken: expect.any(String) });
-    expect(frames[3]?.event).toMatchObject({ type: "say", text: "찾아볼게용\n카드를 띄웠어용" });
+    expect(frames[5]?.event).toMatchObject({ type: "say", text: "찾아볼게용\n카드를 띄웠어용" });
 
     // 기록(GET /chat/history)에도 카드 사건이 남는다
     const { rows } = await t.pool.query("select content_json from chat_messages where user_id = $1 and id = $2", [me, cardFrame.id]);

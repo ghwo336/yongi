@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConfirmCard } from "../api/card";
 import type { ErrandView } from "../api/views";
-import { ChatEventSchema, ChatHistoryItemSchema } from "./chat";
+import { ACTIVITY_KINDS, ChatEventSchema, ChatHistoryItemSchema, StoredChatEventSchema } from "./chat";
 import type { ChatEvent, ChatHistoryItem } from "./chat";
 
 function roundTrip<T>(schema: { parse(v: unknown): T }, value: T): T {
@@ -38,6 +38,7 @@ const errand: ErrandView = {
 
 const samples: ChatEvent[] = [
   { type: "token", text: "안녕" },
+  { type: "activity", kind: "web" },
   { type: "errand", errand },
   { type: "confirm_card", card },
   { type: "live_card", live: { errandId: "e1", state: "calling", icon: "phone", title: "전화 거는 중", callRef: "c1", transcript: [{ side: "yongi", text: "안녕하세요" }] } },
@@ -53,10 +54,22 @@ describe("ChatEvent 왕복 (종류마다 하나)", () => {
   for (const sample of samples) {
     it(sample.type, () => expect(roundTrip(ChatEventSchema, sample)).toEqual(sample));
   }
-  it("열 종류를 다 덮었다", () => expect(new Set(samples.map((s) => s.type)).size).toBe(10));
+  it("열한 종류를 다 덮었다", () => expect(new Set(samples.map((s) => s.type)).size).toBe(11));
   it("모르는 종류, 모르는 에러 코드는 거절", () => {
     expect(ChatEventSchema.safeParse({ type: "pay", amount: "1" }).success).toBe(false);
     expect(ChatEventSchema.safeParse({ type: "blocked", errandId: "e", code: "NOPE", card: infoCard }).success).toBe(false);
+  });
+});
+
+describe("activity (DR-90, 저장하지 않는 사건)", () => {
+  it("아는 kind마다 왕복한다", () => {
+    for (const kind of ACTIVITY_KINDS) expect(roundTrip(ChatEventSchema, { type: "activity", kind })).toEqual({ type: "activity", kind });
+  });
+  it("모르는 kind는 thinking으로 받는다 (새 kind를 더해도 옛 앱이 깨지지 않게)", () => {
+    expect(ChatEventSchema.parse({ type: "activity", kind: "future" })).toEqual({ type: "activity", kind: "thinking" });
+  });
+  it("저장하는 사건 목록(GET /chat/stream)에는 없다", () => {
+    expect(StoredChatEventSchema.safeParse({ type: "activity", kind: "web" }).success).toBe(false);
   });
 });
 
@@ -71,7 +84,8 @@ describe("ChatHistoryItem", () => {
     for (const item of items) expect(roundTrip(ChatHistoryItemSchema, item)).toEqual(item);
   });
 
-  it("token, done은 기록에 없다", () => {
+  it("token, activity, done은 기록에 없다", () => {
+    expect(ChatHistoryItemSchema.safeParse({ eventId: "1", atMs: 1, event: { type: "activity", kind: "web" } }).success).toBe(false);
     expect(ChatHistoryItemSchema.safeParse({ eventId: "1", atMs: 1, event: { type: "token", text: "a" } }).success).toBe(false);
     expect(ChatHistoryItemSchema.safeParse({ eventId: "1", atMs: 1, event: { type: "done", messageId: "m" } }).success).toBe(false);
   });

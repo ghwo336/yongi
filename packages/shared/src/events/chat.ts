@@ -6,10 +6,18 @@ import { AppErrorCode } from "../errors/codes";
 import { ConnectCardSchema, WriteCardSchema, WriteResultSchema } from "./write";
 
 /**
- * SSE로 앱에 가는 대화 사건. 저장하는 사건(token, done 빼고 전부)에는 eventId가 있다:
+ * SSE로 앱에 가는 대화 사건. 저장하는 사건(token, activity, done 빼고 전부)에는 eventId가 있다:
  * SSE 프레임의 `id:` 줄, 기록의 ChatHistoryItem.eventId. 값은 chat_messages.id (UUID v7, 시간순). 앱은 eventId로 멱등.
  */
 const tokenEvent = z.object({ type: z.literal("token"), text: z.string() });
+/**
+ * 용이가 지금 하는 일 (DR-90 "일하는 중 보이기", 저장하지 않는다). 앱이 목록에서 글과 아이콘을 고른다 (모델 글은 쓰지 않는다).
+ * 모르는 kind는 앱이 `thinking`으로 그린다: 새 kind를 더해도 옛 앱이 깨지지 않게, 앱은 모르는 값을 거절하지 않고 받는다 (`ActivityKindSchema`는 아는 값만, 사건은 `.catch`로 thinking).
+ */
+export const ACTIVITY_KINDS = ["thinking", "notes", "web", "search", "check", "calendar", "photo"] as const;
+export const ActivityKindSchema = z.enum(ACTIVITY_KINDS);
+export type ActivityKind = z.infer<typeof ActivityKindSchema>;
+const activityEvent = z.object({ type: z.literal("activity"), kind: ActivityKindSchema.catch("thinking") });
 const errandEvent = z.object({ type: z.literal("errand"), errand: ErrandViewSchema });
 const confirmCardEvent = z.object({ type: z.literal("confirm_card"), card: ConfirmCardSchema });
 const liveCardEvent = z.object({ type: z.literal("live_card"), live: LiveCardViewSchema });
@@ -61,6 +69,7 @@ const doneEvent = z.object({ type: z.literal("done"), messageId: z.string().min(
 
 export const ChatEventSchema = z.discriminatedUnion("type", [
   tokenEvent,
+  activityEvent,
   errandEvent,
   confirmCardEvent,
   liveCardEvent,
@@ -77,7 +86,7 @@ export const ChatEventSchema = z.discriminatedUnion("type", [
 ]);
 export type ChatEvent = z.infer<typeof ChatEventSchema>;
 
-/** 저장하는 사건만 (token, done 뺀 것). GET /chat/stream은 이것만 싣는다 (api.md). token, done은 POST /chat/messages 응답에만 온다. */
+/** 저장하는 사건만 (token, activity, done 뺀 것). GET /chat/stream은 이것만 싣는다 (api.md). token, activity, done은 POST /chat/messages 응답에만 온다. */
 export const StoredChatEventSchema = z.discriminatedUnion("type", [
   errandEvent,
   confirmCardEvent,

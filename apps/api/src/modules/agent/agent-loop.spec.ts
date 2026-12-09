@@ -717,4 +717,35 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(llm.requests[0]?.messages).toEqual([{ role: "user", content: "앞 말" }, { role: "assistant", content: "앞 답" }, { role: "user", content: "지금 말" }]);
     });
   });
+
+  describe("지금 하는 일 (activity, DR-90)", () => {
+    const lunchLlm = (): ScriptedLlm =>
+      new RecordedLlmProvider([
+        {
+          when: "점심 시켜 줘",
+          steps: [
+            [text("찾아볼게용"), call("c1", "search_services", { kind: "order", query: "김밥" }), done],
+            [call("c2", "get_offer", { serviceId: "order-mock", offerRef: "gimbap" }), done],
+            [call("c3", "draft_errand", order(2)), done],
+            [text("카드를 띄웠어용"), done],
+          ],
+        },
+      ]) as unknown as ScriptedLlm;
+
+    it("켜면 도구를 부르기 전에 그 도구의 kind를 낸다 (글이 오기 시작한 뒤에도 다시 낸다)", async () => {
+      const events = await drain(service(lunchLlm()).runTurn(userId, { kind: "user_message", text: "점심 시켜 줘" }, [], { activity: true }));
+      expect(events.map((e) => (e.type === "activity" ? "activity:" + e.kind : e.type))).toEqual(["token", "activity:search", "activity:check", "card", "token"]);
+    });
+
+    it("끄면(기본) activity 사건은 나오지 않는다", async () => {
+      const events = await drain(service(lunchLlm()).runTurn(userId, { kind: "user_message", text: "점심 시켜 줘" }, []));
+      expect(events.some((e) => e.type === "activity")).toBe(false);
+    });
+
+    it("기본 일(thinking)인 도구는 거듭 내지 않고, 같은 kind가 이어지면 한 번만 낸다", async () => {
+      const llm = new ScriptedLlm((req) => (req.messages.length < 3 ? [call("a" + req.messages.length, "get_context", {}), done] : req.messages.length < 5 ? [call("b" + req.messages.length, "get_limits", {}), done] : [text("끝"), done]));
+      const events = await drain(service(llm).runTurn(userId, { kind: "user_message", text: "x" }, [], { activity: true }));
+      expect(events.filter((e) => e.type === "activity")).toEqual([]);
+    });
+  });
 });
