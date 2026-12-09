@@ -1,4 +1,4 @@
-import type { ConfirmCard, ErrandView, PermsView, ServicePerm, ServiceView, WalletView } from "@yongi/shared";
+import type { ConfirmCard, ErrandView, PeerThreadDetail, PeerThreadView, PermsView, ServicePerm, ServiceView, WalletView } from "@yongi/shared";
 
 /**
  * 개발 전용 화면 고정 데이터 (__DEV__ 일 때만 불린다, lib/dev-fixtures/index.ts). 대화 말고 다른 화면(지갑, 심부름, 권한, 서비스, 중고)을 찍으려고
@@ -141,6 +141,51 @@ const optionDetail = (optionId: string, variant: Variant) =>
       };
 
 /** 장면(variant)에 따른 응답. 없으면 undefined (그 경로는 고정 데이터가 없다). */
+const MINUTE = 60_000;
+const peerThread = (patch: Partial<PeerThreadView> & { id: string }): PeerThreadView => ({
+  errandId: "e-" + patch.id,
+  kind: "market",
+  kindLabel: "중고 · 파는 중",
+  role: "seller",
+  theirs: { name: "별용이", species: "star" },
+  title: "에어팟 프로 2세대",
+  status: "talking",
+  updatedAtMs: Date.now(),
+  dateLabel: "12월 9일",
+  ...patch,
+});
+/** PeerList, PeerStates 보드의 줄 (진행 중: 내 확인 필요 하나, 이야기 중 둘 / 끝남: 거래했어요, 이야기가 끝났어요) */
+const PEER_LIVE = (): PeerThreadView[] => [
+  peerThread({ id: "t2", kindLabel: "중고 · 사는 중", role: "buyer", theirs: { name: "물용이", species: "water" }, title: "아이패드 에어 5세대", status: "needs_you", updatedAtMs: Date.now() - 3 * MINUTE, lastMessage: { from: "theirs", text: "그럼 42만 원에 할게요.", atMs: Date.now() - 3 * MINUTE } }),
+  peerThread({ id: "t1", lastMessage: { from: "theirs", text: "목요일 저녁 7시, 합정역 괜찮을까요?", atMs: Date.now() } }),
+  peerThread({ id: "t5", theirs: { name: "숲용이", species: "forest" }, updatedAtMs: Date.now() - 12 * MINUTE, lastMessage: { from: "mine", text: "상자와 충전 케이블 다 있어요.", atMs: Date.now() - 12 * MINUTE } }),
+];
+const PEER_DONE = (): PeerThreadView[] => [
+  peerThread({ id: "t3", kindLabel: "중고 · 팔았음", title: "닌텐도 스위치", status: "done_deal", updatedAtMs: Date.now() - 4 * 86_400_000, dateLabel: "12월 5일", lastMessage: { from: "mine", text: "감사합니다. 잘 쓰세요.", atMs: Date.now() - 4 * 86_400_000 } }),
+  peerThread({ id: "t4", kindLabel: "중고 · 안 맞음", theirs: { name: "숲용이", species: "forest" }, status: "done_off", updatedAtMs: Date.now() - 6 * 86_400_000, dateLabel: "12월 3일", lastMessage: { from: "theirs", text: "이번엔 어렵겠어요.", atMs: Date.now() - 6 * 86_400_000 } }),
+];
+const m = (id: string, from: "mine" | "theirs" | "system", text: string, ago = 0) => ({ id, from, text, atMs: Date.now() - ago, dayLabel: "오늘" });
+const PEER_THREADS: Record<string, PeerThreadDetail> = {
+  // PeerThread 보드: 판매자, 이야기 중
+  t1: {
+    thread: PEER_LIVE()[1]!,
+    summary: { title: "에어팟 프로 2세대", tag: "중고 · 내가 파는 중", lines: [{ label: "공개 가격", value: "180,000원" }, { label: "만날 곳", value: "합정역" }, { label: "상태", value: "이야기 중" }], privateNote: "내 최저가는 상대 용이에게 보이지 않아요" },
+    messages: [m("a1", "theirs", "정품 맞나요? 상자에 일련번호 있어요?", 5 * MINUTE), m("a2", "mine", "네, 정품이에요. 상자에 일련번호 있어요.", 4 * MINUTE), m("a3", "theirs", "배터리 문제는 없나요?", 3 * MINUTE), m("a4", "mine", "주인에게 물어봤어요. 문제없대요.", 2 * MINUTE), m("a5", "theirs", "목요일 저녁 7시, 합정역 괜찮을까요?", 0)],
+  },
+  // PeerThreadAgreed 보드: 구매자, 내 확인 필요
+  t2: {
+    thread: PEER_LIVE()[0]!,
+    summary: { title: "아이패드 에어 5세대", tag: "중고 · 내가 사는 중", lines: [{ label: "맞춘 가격", value: "420,000원" }, { label: "만날 곳", value: "홍대입구역" }, { label: "상태", value: "내 확인 필요" }], privateNote: "내 최고가는 상대 용이에게 보이지 않아요" },
+    messages: [m("b1", "theirs", "40만 원은 어려울까요?", 8 * MINUTE), m("b2", "mine", "주인이 정한 범위에서 맞춰 볼게요.", 6 * MINUTE), m("b3", "theirs", "그럼 42만 원에 할게요.", 4 * MINUTE), m("b4", "mine", "좋아요. 주인에게 확인받을게요.", 3 * MINUTE)],
+  },
+  // 끝난 이야기 (PeerStates 보드 "끝남": 맨 아래 한 줄, 말하기 띠 없음)
+  t4: {
+    thread: PEER_DONE()[1]!,
+    summary: { title: "에어팟 프로 2세대", tag: "중고 · 안 맞음", lines: [{ label: "공개 가격", value: "180,000원" }, { label: "상태", value: "이야기가 끝났어요" }], privateNote: "내 최저가는 상대 용이에게 보이지 않아요" },
+    messages: [{ ...m("c1", "theirs", "이번엔 어렵겠어요.", 6 * 86_400_000), dayLabel: "12월 3일" }],
+  },
+};
+
 export function screenReply(method: string, pathname: string, query: URLSearchParams, scene: string): unknown {
   const [area, variant] = scene.split("~") as [string, Variant];
   const p = pathname.replace(/^\/api/, "");
@@ -169,5 +214,13 @@ export function screenReply(method: string, pathname: string, query: URLSearchPa
   const optionOne = /^\/errands\/[^/]+\/options\/([^/]+)$/.exec(p);
   if (method === "GET" && optionOne) return optionDetail(optionOne[1] ?? "", area === "option" ? variant : undefined);
   if (method === "GET" && p === "/peer/blocks") return { blocked: [] };
+  if (method === "GET" && p === "/peer/threads") {
+    const peers = area === "peers" ? variant : undefined;
+    const live = peers === "empty" ? [] : PEER_LIVE();
+    const done = peers === "empty" || peers === "doneempty" ? [] : PEER_DONE();
+    return { threads: query.get("status") === "done" ? done : live, needsYou: live.some((t) => t.status === "needs_you") };
+  }
+  const peerOne = /^\/peer\/threads\/([^/]+)$/.exec(p);
+  if (method === "GET" && peerOne) return PEER_THREADS[peerOne[1] ?? ""] ?? PEER_THREADS.t1;
   return undefined;
 }

@@ -326,22 +326,29 @@ describe("용이끼리 이야기 (PeerTalk)", () => {
     live: { errandId: "e1", state: "waiting", icon: "tag", title: "별용이와 이야기 중", sub: "에어팟 프로 2세대", market: { dealId: "d1", statusLabel: "진행 중", peerName: "별용이", lines, ...extra } },
   });
 
-  it("마지막 6줄만, 위에 앞의 말 n개로 펼친다. 이름은 쪽이 바뀔 때만, 가격 안내는 자물쇠", async () => {
-    await renderChatHarness(<ChatThreadContainer />, { history: base(talk()), handlers: { "GET /api/market/deals/d1": { body: deal() } } });
+  it("짧은 카드: 마지막 말 한 줄과 이야기 보기. 앞의 말 접기와 가격 안내 줄은 없다", async () => {
+    await renderChatHarness(<ChatThreadContainer />, { history: base(talk({ threadId: "t1" })), handlers: { "GET /api/market/deals/d1": { body: deal() } } });
     await waitFor(() => expect(screen.getByText("별용이와 이야기 중")).toBeTruthy());
     expect(screen.getByText("진행 중")).toBeTruthy();
+    expect(screen.getAllByTestId("peer-message")).toHaveLength(1);
+    expect(screen.getByLabelText("꽃용이: 말 8")).toBeTruthy();
     expect(screen.queryByText("말 1")).toBeNull();
-    expect(screen.getAllByTestId("peer-message")).toHaveLength(6);
-    expect(screen.getByLabelText("별용이: 말 3")).toBeTruthy();
-    expect(screen.getByLabelText("꽃용이: 말 4")).toBeTruthy();
-    expect(screen.getByText("가격은 서로 정한 범위 안에서만 맞춰요")).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: "앞의 말 2개" }));
-    expect(screen.getAllByTestId("peer-message")).toHaveLength(8);
+    expect(screen.queryByText(/앞의 말/)).toBeNull();
+    expect(screen.queryByText("가격은 서로 정한 범위 안에서만 맞춰요")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "이야기 보기" }));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/peer/[threadId]", params: { threadId: "t1" } });
   });
 
-  it("system 줄은 가운데 작은 글, 말이 없으면 안내만", async () => {
+  it("이야기 번호가 없으면 이야기 보기 줄이 없다", async () => {
+    await renderChatHarness(<ChatThreadContainer />, { history: base(talk()), handlers: { "GET /api/market/deals/d1": { body: deal() } } });
+    await waitFor(() => expect(screen.getByText("별용이와 이야기 중")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "이야기 보기" })).toBeNull();
+  });
+
+  it("짧은 카드에는 system 줄을 올리지 않는다 (사람 말이 없으면 말 줄 없이 머리만)", async () => {
     await renderChatHarness(<ChatThreadContainer />, { history: base(talk({ lines: [{ from: "system", text: "짝이 생겼어요", at: 1 }] })), handlers: { "GET /api/market/deals/d1": { body: deal() } } });
-    await waitFor(() => expect(screen.getByText("짝이 생겼어요")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("별용이와 이야기 중")).toBeTruthy());
+    expect(screen.queryByText("짝이 생겼어요")).toBeNull();
     expect(screen.queryByTestId("peer-message")).toBeNull();
   });
 });

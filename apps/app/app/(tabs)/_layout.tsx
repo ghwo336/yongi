@@ -7,6 +7,7 @@ import { TabPager } from "../../features/layout/tab-pager/TabPager";
 import { emitTabRepress } from "../../features/layout/tab-press";
 import { useTabsBack } from "../../features/layout/use-tabs-back";
 import { useErrandSync } from "../../features/chat/hooks/use-errand-sync";
+import { usePeerSync } from "../../features/peers/hooks/use-peers";
 import { useResultHaptics } from "../../features/chat/hooks/use-result-haptics";
 
 const ROUTE_OF = { chat: "index", errands: "errands", peers: "peers", perms: "perms", me: "me" } as const;
@@ -53,6 +54,7 @@ function TabBarHost() {
 export default function TabsLayout() {
   useResultHaptics();
   useErrandSync();
+  usePeerSync();
   useTabsBack();
   return (
     <TabPager count={TAB_ORDER.length}>

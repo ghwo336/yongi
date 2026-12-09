@@ -215,6 +215,16 @@ export function chatScenario(name: string): ChatScenario {
   seq = 0;
   const photo = photoScenario(name);
   if (photo !== undefined) return photo;
+  // MainPeerCard 보드: 짧은 카드 (마지막 말 하나 + 이야기 보기)
+  if (name === "peer-card") {
+    return {
+      history: [
+        item({ type: "user", text: "안 쓰는 에어팟 팔아 줘" }),
+        item(say("에어팟 올렸어용. 찾는 사람이 나오면 알려 드릴게용.")),
+        item({ type: "live_card", live: { errandId: "e-t1", state: "waiting", icon: "tag", title: "별용이와 이야기 중", sub: "에어팟 프로 2세대", market: { dealId: "d1", statusLabel: "진행 중", peerName: "별용이", threadId: "t1", lines: [{ from: "theirs", text: "목요일 저녁 7시, 합정역 괜찮을까요?", at: 1 }] } } }),
+      ],
+    };
+  }
   const base = [item({ type: "user", text: "내일 오후 5시까지 부산 가는 열차 알아봐 줘" }), item(confirm(pick))];
   const picked = [...base, item({ type: "user", text: "14:00 열차 일반실로 해 줘" }), item(say("오후 5시까지 부산에 도착하는 열차 카드에서 골라주세용."))];
   const mixed: ChatHistoryItem[] = [

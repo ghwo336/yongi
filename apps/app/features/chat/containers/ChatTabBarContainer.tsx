@@ -3,6 +3,7 @@ import type { ComponentProps } from "react";
 import { StyleSheet, View } from "react-native";
 import { useTabPagerZone } from "../../layout/tab-pager/pager-context";
 import { home } from "../../../copy/Home";
+import { usePeerNeeds } from "../../peers/hooks/use-peers";
 
 type Tab = ComponentProps<typeof FloatingTabBar>["active"];
 
@@ -19,10 +20,14 @@ export const AVAILABLE_TABS: readonly Tab[] = ["chat", "errands", "peers", "perm
 export function ChatTabBarContainer({ active = "chat", onSelect }: { active?: Tab; onSelect?: (tab: Tab) => void }) {
   // 메뉴바 자리에서 시작한 손길은 탭 밀기가 아니다 (누르기 자리, DR-87)
   const zone = useTabPagerZone();
+  // 용이끼리 탭 점: 내 확인이 필요한 이야기가 있으면 (읽기 실패면 켜지 않는다)
+  const peerNeeds = usePeerNeeds();
   return (
     <View pointerEvents="box-none" style={styles.dock} {...zone}>
       <FloatingTabBar
         active={active}
+        badge={peerNeeds ? "peers" : undefined}
+        badgeLabel={home.peersBadgeLabel}
         labels={home.tabLabels}
         onSelect={(tab) => {
           if (AVAILABLE_TABS.includes(tab)) onSelect?.(tab);
