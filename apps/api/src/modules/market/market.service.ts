@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { OnModuleInit } from "@nestjs/common";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
-import { AppError, aokrwToString, errandRefToBytes32, explorer } from "@yongi/shared";
+import { AppError, PEER_QUESTION_TEXT_MAX_CHARS, aokrwToString, errandRefToBytes32, explorer } from "@yongi/shared";
 import type { ChatEvent, DealStatus, DealView, ErrandEvent, ListingView, MarketFold, MarketTerms, PhotoRef, Reputation, WantView } from "@yongi/shared";
 import type { Hex } from "viem";
 import { CLOCK } from "../../common/clock";
@@ -64,8 +64,15 @@ export const SHIP_GRACE_MS = HOUR; // 건넬 기한 = 약속 시각 + 1시간
 export const AUTO_RECEIVE_MS = HOUR; // 건넸어 뒤 1시간 동안 구매자가 아무것도 안 누르면 받음
 /** 판매자가 이 시간 안에 답하지 않은 물음은 닫힌 것으로 본다 (24시간). */
 export const OWNER_QUESTION_TTL_MS = 24 * HOUR;
-/** 사용자 말의 차례에 모델에 알리는(그리고 답 잇기가 받는) 열린 물음의 수 */
-export const OWNER_QUESTIONS_SHOWN = 3;
+/**
+ * 인용 카드와 답 보내기가 물음을 가리키는 값 = 거래 id + "." + 물음이 열린 때(밀리초). 거래 id만으로는 그 사이 새로 열린 물음과 구별되지 않아서 열린 때를 함께 둔다.
+ * 열린 때가 맞아야만 닫힌다 (옛 카드의 답이 새 물음에 가지 않는다).
+ */
+export const ownerQuestionId = (dealId: string, atMs: number): string => dealId + "." + atMs;
+function parseOwnerQuestionId(questionId: string): { dealId: string; at: number } | undefined {
+  const m = /^([^.]{1,60})\.(\d{1,15})$/.exec(questionId);
+  return m === null ? undefined : { dealId: m[1] as string, at: Number(m[2]) };
+}
 /** 판매자에게 묻지 않는 물음: 가격, 한계, 흥정, 연락처. 판매자 한계 가격이나 연락처를 구매자 쪽 말로 끌어내는 길을 열지 않는다. */
 const OWNER_FORBIDDEN_TOPIC = /가격|얼마에|얼마예|얼마인|얼마까지|깎|네고|흥정|최저가|최고가|할인|에누리|\d\s*(원|만\s*원)|연락|전화|카톡|계좌|문자|메일|링크/;
 export const HOLD_MS = 3 * 24 * HOUR; // 받은 뒤 3일 이의 기간
@@ -716,7 +723,7 @@ export class MarketService implements OnModuleInit {
     await this.push(ctx.seller.userId, "market_question", "deal:" + dealId + ":question" + keySuffix, PUSH.question(ctx.listing.title, question), ctx.seller.id);
   }
 
-  // ---- 판매자 용이가 판매자(사람)에게 묻고 답을 이야기로 잇는 길 (peer_ask_owner, peer_relay_answer)
+  // ---- 판매자 용이가 판매자(사람)에게 묻고 답을 이야기로 잇는 길 (peer_ask_owner, 판매자의 답은 `replyTo`)
   // 규칙: 한 거래에 열린 물음은 한 번에 하나다. 판매자가 답해 닫힌 뒤(또는 OWNER_QUESTION_TTL_MS가 지난 뒤)에는 새 물음을 다시 열 수 있다.
   /** 판매자가 이 시간 안에 답하지 않은 물음은 닫힌 것으로 본다 (모델에 알리지 않고, 새 물음을 열 수 있다). 푸시를 다시 보내지는 않는다. */
   private ownerQuestionSince(): Date {
@@ -728,21 +735,6 @@ export class MarketService implements OnModuleInit {
     const deal = await this.repo.deal(dealId);
     if (deal?.ownerQuestion == null || deal.ownerQuestionAt === null || deal.ownerQuestionAt < this.ownerQuestionSince()) return undefined;
     return deal.ownerQuestion;
-  }
-
-  /**
-   * 이 사용자가 판매자인 거래 중 답을 기다리는 물음, 최대 OWNER_QUESTIONS_SHOWN개 (사용자 말의 차례에서 모델에 알리고, 답 잇기도 이 안의 것만 받는다).
-   * `questionId`는 물음이 열린 때(밀리초)다: 답이 그 물음에만 가게 한다 (그 사이 새 물음이 열렸으면 닫지 않는다). 막기가 걸린 거래는 뺀다.
-   */
-  async openOwnerQuestions(userId: string): Promise<{ dealId: string; questionId: string; title: string; question: string }[]> {
-    const rows = await this.repo.openOwnerQuestionsOfSeller(userId, this.ownerQuestionSince(), OWNER_QUESTIONS_SHOWN);
-    const out: { dealId: string; questionId: string; title: string; question: string }[] = [];
-    for (const { deal, title } of rows) {
-      if (deal.ownerQuestion === null || deal.ownerQuestionAt === null) continue;
-      if (await this.isDealBlocked(deal.id)) continue;
-      out.push({ dealId: deal.id, questionId: String(deal.ownerQuestionAt.getTime()), title, question: deal.ownerQuestion });
-    }
-    return out;
   }
 
   /**
@@ -767,27 +759,36 @@ export class MarketService implements OnModuleInit {
       return now !== undefined && now.ownerQuestion !== null && !CLOSED_DEAL_STATUSES.includes(now.status as never) ? "already_open" : "unavailable";
     }
     await this.askSeller(dealId, clean, ":" + at.getTime());
-    this.publish(ctx.seller.userId, { type: "say", messageId: uuidv7(), text: OWNER_ASK_BUBBLE(ctx.listing.title), errandId: ctx.seller.id });
+    // 판매자 대화: 용이 말풍선(원문 없음) 다음에 인용 카드 (원문). 인용 카드는 모델 기록에 들어가지 않는다 (DR-102)
+    const peer = await this.peer.peerView(ctx.buyer.userId, "market");
+    this.publish(ctx.seller.userId, { type: "say", messageId: uuidv7(), text: OWNER_ASK_BUBBLE(ctx.listing.title, peer.yongiName), errandId: ctx.seller.id });
+    this.publish(ctx.seller.userId, { type: "peer_question", questionId: ownerQuestionId(dealId, at.getTime()), peerName: peer.yongiName, peerSpecies: peer.species, itemTitle: ctx.listing.title, text: Array.from(clean).slice(0, PEER_QUESTION_TEXT_MAX_CHARS).join("") });
     return "asked";
   }
 
   /**
-   * 판매자가 자기 대화에서 한 답을 이야기로 잇는다 (peer_relay_answer): 이 사용자가 판매자인 거래이고 `questionId`의 물음이 열려 있을 때만.
-   * 답은 `answer`와 같은 거르기와 한계 가격 가림을 거쳐 적히고 (적히면 구매자 용이의 차례가 열린다), 그 물음은 닫힌다.
-   * - `none`: 열린 물음이 없다 (닫혔거나 만료, 남의 거래).
+   * 판매자가 인용 카드의 답하기로 한 답을 이야기로 잇는다 (`POST /chat/messages`의 `replyTo`, DR-102): 이 사용자가 판매자인 거래이고 `questionId`의 물음이 열려 있을 때만.
+   * 답은 `answer`와 같은 거르기와 한계 가격 가림을 거쳐 적히고 (적히면 구매자 용이의 차례가 열린다), 그 물음은 닫힌다. 모델은 이 길에 없다.
+   * - `unknown`: questionId가 맞지 않거나 없는 거래, 남의 거래 (있는지 없는지 알리지 않으려고 NOT_FOUND로 같게).
+   * - `none`: 열린 물음이 없다 (이미 답했거나 만료, 거래가 끝났다).
    * - `changed`: 물음이 그 사이 다른 것으로 바뀌었다. 아무것도 적지 않는다 (새 물음의 답이 아닐 수 있다).
    */
-  async relayOwnerAnswer(userId: string, dealId: string, questionId: string, text: string): Promise<{ status: "written"; text: string; filtered: boolean } | { status: "none" | "changed" }> {
-    const open = (await this.repo.openOwnerQuestionsOfSeller(userId, this.ownerQuestionSince(), OWNER_QUESTIONS_SHOWN)).find((r) => r.deal.id === dealId);
-    if (open === undefined || open.deal.ownerQuestion === null || open.deal.ownerQuestionAt === null) return { status: "none" };
-    const at = open.deal.ownerQuestionAt;
-    if (String(at.getTime()) !== questionId) return { status: "changed" };
+  async relayOwnerAnswer(userId: string, questionId: string, text: string): Promise<{ status: "written"; text: string; filtered: boolean } | { status: "unknown" | "none" | "changed" }> {
+    const parsed = parseOwnerQuestionId(questionId);
+    if (parsed === undefined) return { status: "unknown" };
+    const deal = await this.repo.deal(parsed.dealId);
+    if (deal === undefined) return { status: "unknown" };
+    const ctx = await this.ctx(deal);
+    if (ctx.seller.userId !== userId) return { status: "unknown" };
+    if (deal.ownerQuestion === null || deal.ownerQuestionAt === null || deal.ownerQuestionAt < this.ownerQuestionSince() || CLOSED_DEAL_STATUSES.includes(deal.status as never)) return { status: "none" };
+    const at = deal.ownerQuestionAt;
+    if (at.getTime() !== parsed.at) return { status: "changed" };
     // 먼저 닫는다: 같은 답이 두 번 가지 않게, 그 사이 열린 새 물음을 닫지 않게 (열린 때가 같을 때만 닫힌다)
-    if (!(await this.repo.clearOwnerQuestion(dealId, at))) return { status: "changed" };
+    if (!(await this.repo.clearOwnerQuestion(parsed.dealId, at))) return { status: "changed" };
     try {
-      return { status: "written", ...(await this.answer(dealId, text)) };
+      return { status: "written", ...(await this.answer(parsed.dealId, text)) };
     } catch (error) {
-      await this.repo.claimOwnerQuestion(dealId, open.deal.ownerQuestion, at, this.ownerQuestionSince()).catch(() => undefined);
+      await this.repo.claimOwnerQuestion(parsed.dealId, deal.ownerQuestion, at, this.ownerQuestionSince()).catch(() => undefined);
       throw error;
     }
   }

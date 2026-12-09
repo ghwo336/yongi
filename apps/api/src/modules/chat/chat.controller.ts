@@ -57,7 +57,7 @@ export class ChatController {
    * 받는 쪽이 먼저 끊어도 답은 끝까지 만들어 저장한다.
    */
   @Api(API_ROUTES.chatMessages)
-  async send(@CurrentUser() user: AuthUser, @RouteBody(API_ROUTES.chatMessages) body: { text: string; clientMessageId: string; contextErrandId?: string; photoIds?: string[] }, @Res() res: Response): Promise<void> {
+  async send(@CurrentUser() user: AuthUser, @RouteBody(API_ROUTES.chatMessages) body: { text: string; clientMessageId: string; contextErrandId?: string; photoIds?: string[]; replyTo?: string }, @Res() res: Response): Promise<void> {
     const frames = this.chat.reply(user.userId, body);
     const first = await frames.next(); // 여기서 던지면 SSE를 열기 전이라 필터가 JSON 오류로 답한다
     res.status(200).set({

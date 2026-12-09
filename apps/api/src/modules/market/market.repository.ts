@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, asc, desc, eq, gte, inArray, lt, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, notInArray, or, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { dealDisputes, deals, listings, marketPhotos, ratings, wants } from "../../db/schema";
@@ -173,18 +173,6 @@ export class MarketRepository {
       .where(and(eq(deals.id, id), eq(deals.ownerQuestionAt, at)))
       .returning({ id: deals.id });
     return rows.length > 0;
-  }
-
-  /** 이 사용자가 판매자인 거래 중 `since` 이후에 열린 물음 (끝난 거래는 뺀다, 오래된 물음이 먼저, 최대 `limit`개). 한 번의 조인으로 매물 제목까지. */
-  async openOwnerQuestionsOfSeller(userId: string, since: Date, limit: number): Promise<{ deal: DealRow; title: string }[]> {
-    const rows = await this.db
-      .select({ deal: deals, title: listings.title })
-      .from(deals)
-      .innerJoin(listings, eq(deals.listingId, listings.id))
-      .where(and(eq(listings.userId, userId), sql`${deals.ownerQuestion} is not null`, gte(deals.ownerQuestionAt, since), notInArray(deals.status, [...CLOSED_DEAL_STATUSES])))
-      .orderBy(asc(deals.ownerQuestionAt))
-      .limit(limit);
-    return rows;
   }
 
   async dealsOfErrands(errandIds: readonly string[]): Promise<DealRow[]> {

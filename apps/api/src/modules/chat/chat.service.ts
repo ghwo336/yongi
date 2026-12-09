@@ -14,6 +14,7 @@ import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import { AgentService, GIVE_UP_REASON } from "../agent/agent.service";
 import { CardsService } from "../cards/cards.service";
+import { MarketService } from "../market/market.service";
 import { ChatNotifier } from "./chat-notify";
 import { ChatStreamHub } from "./chat-stream.hub";
 import type { StreamItem } from "./chat-stream.hub";
@@ -86,6 +87,7 @@ export class ChatService {
     @Inject(ChatPhotosService) private readonly photos: ChatPhotosService,
     @Inject(ChatPhotosRepository) private readonly photoRepo: ChatPhotosRepository,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(MarketService) private readonly market: MarketService,
   ) {}
 
   /**
@@ -170,7 +172,7 @@ export class ChatService {
    * 저장한 say는 연결된 /chat/stream에도 나간다. 첫 프레임을 내기 전의 오류는 HTTP 오류로, 낸 뒤의 오류는 `error` 사건으로 간다 (컨트롤러가 첫 프레임을 기다린다).
    * 첫 프레임 뒤에 실패하면 `error { code }` 사건 하나를 보내고 끝난다 (저장하지 않는다). 받는 쪽이 끊겨도 이 함수는 끝까지 돌아 답을 저장한다 (기록과 이어받기로 만난다). 실패한 말은 답이 없어서, 같은 키로 다시 오면 다시 묻는다.
    */
-  async *reply(userId: string, body: { text: string; clientMessageId: string; photoIds?: readonly string[] }): AsyncGenerator<ReplyFrame> {
+  async *reply(userId: string, body: { text: string; clientMessageId: string; photoIds?: readonly string[]; replyTo?: string }): AsyncGenerator<ReplyFrame> {
     const photoIds = body.photoIds ?? [];
     if (photoIds.length > CHAT_PHOTO_MAX_PER_MESSAGE || new Set(photoIds).size !== photoIds.length) throw new AppError("VALIDATION", "사진은 서로 다른 " + CHAT_PHOTO_MAX_PER_MESSAGE + "장까지다", { field: "photoIds" });
     if (photoIds.some((id) => !UUID.test(id))) throw new AppError("VALIDATION", "사진 id가 맞지 않는다", { field: "photoIds" });
@@ -179,6 +181,8 @@ export class ChatService {
     // 용이 답을 저장하는 키와 겹치지 못하게 한다
     if (body.clientMessageId.startsWith(REPLY_KEY_PREFIX) || body.clientMessageId.startsWith(CARD_KEY_PREFIX) || body.clientMessageId.startsWith(ASK_KEY_PREFIX)) throw new AppError("VALIDATION", "clientMessageId를 이렇게 시작할 수 없다", { field: "clientMessageId" });
     const replyKey = REPLY_KEY_PREFIX + body.clientMessageId;
+    // 상대 물음에 하는 답 (인용 카드의 답하기): 용이(모델)를 거치지 않는다
+    if (body.replyTo !== undefined) return yield* this.replyToPeerQuestion(userId, { text: body.text, clientMessageId: body.clientMessageId, replyTo: body.replyTo, hasPhotos: photoIds.length > 0 });
 
     // 지금 답하는 말이 있으면: 같은 말은 끝나기를 기다려 그 결과를 다시 주고, 멈추기를 받은 앞의 답은 끝나기를 기다린 뒤 이 말을 처리하고(DR-90, 앱이 새 말을 보내면 앞의 답을 멈추고 이어 보낸다),
     // 멈추기를 받지 않은 앞의 답이 있으면 바쁘다고 거절한다 (비용 보호: 사용자당 동시 답 1개)
@@ -313,6 +317,30 @@ export class ChatService {
       this.inFlight.delete(userId);
       release();
     }
+  }
+
+  /**
+   * 상대 용이의 물음에 판매자(나)가 하는 답 (`replyTo`, DR-102). 모델 차례를 돌리지 않는다: 이 말이 있는 차례에 모델이 또 전하거나 다른 일을 벌일 길을 두지 않는다 (용이가 짐작해 전하지 않는다).
+   * 서버가 이 물음이 내 거래의 열린 물음인지 보고(market.relayOwnerAnswer: 거르기, 한계 가격 가림, 한 번만 닫힘, 구매자 용이의 차례 열기) 전한 뒤에야 내 말을 보통 말로 저장한다
+   * (닫혔거나 바뀐 물음이면 MARKET_QUESTION_CLOSED, 남의 것이거나 없으면 NOT_FOUND이고 말은 저장되지 않는다). 응답은 `done { messageId = 저장한 내 말의 eventId }` 하나다 (용이 말은 없다).
+   * 같은 clientMessageId가 다시 오면 다시 전하지 않고 같은 done을 준다 (앱이 응답을 못 받았을 때 같은 키로 한 번 더 묻는 예외).
+   * 한계: 전한 뒤 내 말을 저장하기 전에 죽으면 같은 키로 다시 보내도 물음이 이미 닫혀 MARKET_QUESTION_CLOSED가 된다 (구매자 쪽에는 이미 갔다).
+   */
+  private async *replyToPeerQuestion(userId: string, body: { text: string; clientMessageId: string; replyTo: string; hasPhotos: boolean }): AsyncGenerator<ReplyFrame> {
+    if (body.hasPhotos) throw new AppError("VALIDATION", "물음에 하는 답에는 사진을 붙일 수 없다", { field: "photoIds" });
+    if (body.text.trim() === "") throw new AppError("VALIDATION", "답이 비어 있다", { field: "text" });
+    const first = await this.repo.findByClientId(userId, body.clientMessageId);
+    if (first !== undefined) {
+      const content = first.contentJson as { text?: unknown; replyTo?: unknown };
+      if (content.text !== body.text || content.replyTo !== body.replyTo) throw new AppError("VALIDATION", "같은 clientMessageId에 다른 글을 보낼 수 없다", { field: "clientMessageId" });
+      yield { event: { type: "done", messageId: first.id } };
+      return;
+    }
+    const out = await this.market.relayOwnerAnswer(userId, body.replyTo, body.text);
+    if (out.status === "unknown") throw new AppError("NOT_FOUND", "답할 물음이 없다", { field: "replyTo" });
+    if (out.status !== "written") throw new AppError("MARKET_QUESTION_CLOSED", "그 물음은 이미 닫혔거나 바뀌었다. 아무것도 전하지 않았다", { field: "replyTo" });
+    const saved = await this.saveUserMessage(userId, { type: "user", text: body.text, clientMessageId: body.clientMessageId, replyTo: body.replyTo });
+    yield { event: { type: "done", messageId: saved.eventId } };
   }
 
   /**

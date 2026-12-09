@@ -19,7 +19,7 @@ import { PeerService } from "../peer/peer.service";
 import type { UsersService } from "../users/users.service";
 import { MARKET_ESCROW_ABI } from "../chain/abi";
 import { encodeEscrowCall } from "./escrow-port";
-import { AUTO_RECEIVE_MS, CONFIRM_WINDOW_MS, FUND_MARGIN_MS, HOLD_MS, JOBS, MAX_DEALS_PER_LISTING_PER_DAY, MAX_DRAFTS_PER_DAY, MAX_PHOTOS_PER_HOUR, MIN_LEAD_MS, MarketService, ORPHAN_PHOTO_AFTER_MS, REFUND_UNOPENED_AFTER_MS, SHIP_GRACE_MS } from "./market.service";
+import { AUTO_RECEIVE_MS, CONFIRM_WINDOW_MS, FUND_MARGIN_MS, HOLD_MS, JOBS, MAX_DEALS_PER_LISTING_PER_DAY, MAX_DRAFTS_PER_DAY, MAX_PHOTOS_PER_HOUR, MIN_LEAD_MS, MarketService, ORPHAN_PHOTO_AFTER_MS, REFUND_UNOPENED_AFTER_MS, SHIP_GRACE_MS, ownerQuestionId } from "./market.service";
 import { DEMO_SELLER_IDS } from "../../demo-peers/roster";
 import { MarketRepository } from "./market.repository";
 import { marketQuoteHash } from "./market-terms";
@@ -935,7 +935,11 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const thread = await w.peer.threadByRef("market", id);
       return (await t.pool.query("select text from peer_lines where thread_id = $1 order by id", [thread?.id])).rows.map((r) => r.text as string);
     };
-    const qid = async (w: World): Promise<string> => (await w.market.openOwnerQuestions(w.sellerUser))[0]?.questionId as string;
+    /** 거래에 열려 있는 물음의 questionId (거래 id + 열린 때) */
+    const qid = async (_w: World, id: string): Promise<string> => {
+      const at = (await t.pool.query("select owner_question_at from deals where id = $1", [id])).rows[0]?.owner_question_at as Date;
+      return ownerQuestionId(id, at.getTime());
+    };
 
     it("물음을 열면 판매자에게 푸시(물음 글은 여기에만)와 판매 심부름에 묶인 용이 말풍선(고정 글과 매물 제목뿐)이 가고, 한 거래에 열린 물음은 하나다", async () => {
       const w = await matched();
@@ -951,10 +955,14 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(bubbles).toHaveLength(1);
       expect(bubbles[0]?.event).toMatchObject({ errandId: w.sellErrand });
       // 말풍선은 대화 기록으로 저장되어 모델 입력에 되돌아간다: 구매자 쪽 글(물음)은 없고 고정 글과 판매자 자기 매물 제목뿐
-      expect(bubbles[0]?.event.text).toBe("에어팟 프로 2세대 거래에서 구매자 용이가 물어본 게 있어용. 알림에서 물음을 보고 답해 주면 전할게용.");
+      expect(bubbles[0]?.event.text).toMatch(/^에어팟 프로 2세대 거래에서 .+ 물어본 게 있어용\. 답해 주면 전할게용\.$/);
       expect(bubbles[0]?.event.text).not.toContain("배터리");
-      expect(await w.market.openOwnerQuestions(w.sellerUser)).toEqual([{ dealId: id, questionId: expect.stringMatching(/^\d+$/), title: "에어팟 프로 2세대", question: "배터리 효율이 몇 퍼센트인가요?" }]);
-      expect(await w.market.openOwnerQuestions(w.buyerUser)).toEqual([]);
+      // 그 다음에 인용 카드 (원문, 거르기를 거친 글). 말풍선이 먼저다
+      const sellerEvents = said.filter((e) => e.userId === w.sellerUser && (e.event.type === "say" || e.event.type === "peer_question")).map((e) => e.event.type);
+      expect(sellerEvents).toEqual(["say", "peer_question"]);
+      const quote = said.find((e) => e.event.type === "peer_question")?.event as unknown as { questionId: string; peerName: string; peerSpecies: string; itemTitle: string; text: string };
+      expect(quote).toMatchObject({ questionId: await qid(w, id), itemTitle: "에어팟 프로 2세대", text: "배터리 효율이 몇 퍼센트인가요?" });
+      expect(bubbles[0]?.event.text).toContain(quote.peerName);
       // 다시 물어도 새로 열지 않는다
       expect(await w.market.askOwner(id, "다른 질문")).toBe("already_open");
       expect(w.push.sent.filter((p) => p.kind === "market_question")).toHaveLength(1);
@@ -977,16 +985,15 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const w = await matched();
       const id = (await w.dealOf()).id;
       await w.market.askOwner(id, "박스도 있나요?");
-      const q = await qid(w);
+      const q = await qid(w, id);
       const turnsBefore = w.turns.length;
-      expect(await w.market.relayOwnerAnswer(w.buyerUser, id, q, "있어요")).toEqual({ status: "none" });
-      expect(await w.market.relayOwnerAnswer(w.sellerUser, id, q, "네, 박스 있어요")).toEqual({ status: "written", text: "네, 박스 있어요", filtered: false });
+      expect(await w.market.relayOwnerAnswer(w.buyerUser, q, "있어요")).toEqual({ status: "unknown" });
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, q, "네, 박스 있어요")).toEqual({ status: "written", text: "네, 박스 있어요", filtered: false });
       expect((await lines(w, id)).at(-1)).toBe("네, 박스 있어요");
       expect(w.turns.length).toBe(turnsBefore + 1);
       expect(w.turns.at(-1)).toMatchObject({ refId: id, toErrandId: w.buyErrand });
       expect(await w.market.ownerQuestionOf(id)).toBeUndefined();
-      expect(await w.market.openOwnerQuestions(w.sellerUser)).toEqual([]);
-      expect(await w.market.relayOwnerAnswer(w.sellerUser, id, q, "네, 박스 있어요")).toEqual({ status: "none" });
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, q, "네, 박스 있어요")).toEqual({ status: "none" });
       expect((await lines(w, id)).filter((l) => l === "네, 박스 있어요")).toHaveLength(1);
       // 닫힌 뒤에는 새 물음을 다시 열 수 있다 (푸시 중복 키가 겹치지 않는다)
       w.setNow(w.now() + 1000);
@@ -998,28 +1005,39 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const w = await matched();
       const id = (await w.dealOf()).id;
       await w.market.askOwner(id, "박스도 있나요?");
-      const q1 = await qid(w);
+      const q1 = await qid(w, id);
       // Q1이 답으로 닫히고 새 Q2가 열린 뒤 (모델은 아직 Q1의 questionId를 갖고 있다)
       w.setNow(w.now() + 5000);
-      expect(await w.market.relayOwnerAnswer(w.sellerUser, id, q1, "네")).toMatchObject({ status: "written" });
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, q1, "네")).toMatchObject({ status: "written" });
       expect(await w.market.askOwner(id, "충전기는요?")).toBe("asked");
       const linesBefore = (await lines(w, id)).length;
-      expect(await w.market.relayOwnerAnswer(w.sellerUser, id, q1, "네, 있어요")).toEqual({ status: "changed" });
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, q1, "네, 있어요")).toEqual({ status: "changed" });
       expect((await lines(w, id)).length).toBe(linesBefore);
       expect(await w.market.ownerQuestionOf(id)).toBe("충전기는요?");
       // 새 물음의 id로는 전해진다
-      expect(await w.market.relayOwnerAnswer(w.sellerUser, id, await qid(w), "충전기 있어요")).toMatchObject({ status: "written" });
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, await qid(w, id), "충전기 있어요")).toMatchObject({ status: "written" });
       expect(await w.market.ownerQuestionOf(id)).toBeUndefined();
+    });
+
+    it("없는 거래, 남의 거래, 모양이 틀린 questionId는 unknown (있는지 알리지 않는다). 아무것도 닫지 않는다", async () => {
+      const w = await matched();
+      const id = (await w.dealOf()).id;
+      await w.market.askOwner(id, "박스도 있나요?");
+      const q = await qid(w, id);
+      expect(await w.market.relayOwnerAnswer(w.buyerUser, q, "있어요")).toEqual({ status: "unknown" });
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, "nope", "있어요")).toEqual({ status: "unknown" });
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, ownerQuestionId("00000000-0000-0000-0000-000000000000", 1), "있어요")).toEqual({ status: "unknown" });
+      expect(await w.market.ownerQuestionOf(id)).toBe("박스도 있나요?");
     });
 
     it("답에 판매자의 최저가나 연락처가 나오면 가려서 적는다 (한계 가격 말하기 막기가 그대로)", async () => {
       const w = await matched();
       const id = (await w.dealOf()).id;
       await w.market.askOwner(id, "상태는요?");
-      expect(await w.market.relayOwnerAnswer(w.sellerUser, id, await qid(w), "최저가는 81,234원이에요")).toEqual({ status: "written", text: "[가려짐]", filtered: true });
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, await qid(w, id), "최저가는 81,234원이에요")).toEqual({ status: "written", text: "[가려짐]", filtered: true });
       w.setNow(w.now() + 1000);
       await w.market.askOwner(id, "흠집은요?");
-      expect(await w.market.relayOwnerAnswer(w.sellerUser, id, await qid(w), "010-1234-5678로 연락 주세요")).toMatchObject({ status: "written", filtered: true });
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, await qid(w, id), "010-1234-5678로 연락 주세요")).toMatchObject({ status: "written", filtered: true });
       const stored = (await lines(w, id)).join("\n");
       expect(stored).not.toContain("81,234");
       expect(stored).not.toContain("010-1234");
@@ -1029,16 +1047,12 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const w = await matched();
       const id = (await w.dealOf()).id;
       await w.market.askOwner(id, "박스도 있나요?");
-      const q = await qid(w);
+      const q = await qid(w, id);
       w.setNow(w.now() + 24 * HOUR + 1000);
       expect(await w.market.ownerQuestionOf(id)).toBeUndefined();
-      expect(await w.market.openOwnerQuestions(w.sellerUser)).toEqual([]);
-      expect(await w.market.relayOwnerAnswer(w.sellerUser, id, q, "네")).toEqual({ status: "none" });
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, q, "네")).toEqual({ status: "none" });
       expect(await w.market.askOwner(id, "충전기는요?")).toBe("asked");
       expect(await w.market.ownerQuestionOf(id)).toBe("충전기는요?");
-      // 막기: 판매자가 구매자를 막으면 그 거래의 물음은 목록에서 빠진다
-      await t.pool.query("insert into peer_blocks (user_id, blocked_user_id) values ($1, $2)", [w.sellerUser, w.buyerUser]);
-      expect(await w.market.openOwnerQuestions(w.sellerUser)).toEqual([]);
     });
 
     it("끝난 거래에는 물음을 열지 않는다. 개발 데모 판매자는 사람이 없어서 묻지도, 답을 지어내지도 않는다 (물음도 푸시도 말풍선도 없다)", async () => {

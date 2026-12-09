@@ -23,7 +23,7 @@ import { LLM_PROVIDER } from "./llm/llm-provider";
 import { PHOTO_PLACEHOLDER_RE } from "./llm/llm-provider";
 import type { LlmImage, LlmMessage, LlmProvider, LlmToolCall } from "./llm/llm-provider";
 import { DashFilter } from "./output-filter";
-import { buildOwnerQuestionNote, buildPeerBuyerPrompt, buildPeerSellerPrompt, PEER_BUYER_DONE, PEER_BUYER_MAX_QUESTIONS } from "./prompts/peer.ko";
+import { buildPeerBuyerPrompt, buildPeerSellerPrompt, PEER_BUYER_DONE, PEER_BUYER_MAX_QUESTIONS } from "./prompts/peer.ko";
 import { buildSystemPrompt } from "./prompts/system.ko";
 import { AgentToolRegistry } from "./tools/registry";
 import { activityOfTool } from "./tools/tool-activity";
@@ -162,16 +162,9 @@ export class AgentService {
       }
     } else {
       system = buildSystemPrompt({ yongiName: user.yongiName, species: user.species as "forest" | "water" | "flower" | "star" | null });
-      // 판매자 용이가 이 사용자에게 물어 둔 물음이 열려 있을 때만 답 잇기 도구를 주고, 물음을 모델에 알린다 (구매자 글이라 wrapData로 감싼다)
-      // 읽지 못해도 사용자 말의 차례는 평소대로 돈다 (물음이 없는 것으로 본다)
-      const openQuestions = await this.market.openOwnerQuestions(userId).catch((e: unknown) => {
-        this.logger.warn("열린 판매자 물음을 못 읽었다 " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
-        return [];
-      });
-      if (openQuestions.length > 0) system += "\n" + buildOwnerQuestionNote(openQuestions);
       messages = [...history, { role: "user", content: trigger.text, ...(trigger.images === undefined || trigger.images.length === 0 ? {} : { images: trigger.images }) }];
       // 용이끼리 차례에서만 쓰는 도구는 사용자 말의 차례에 주지 않는다
-      allowed = new Set(this.registry.names().filter((n) => !PEER_ONLY_TOOLS.has(n) && (n !== "peer_relay_answer" || openQuestions.length > 0)));
+      allowed = new Set(this.registry.names().filter((n) => !PEER_ONLY_TOOLS.has(n)));
     }
     // 사진은 사용자 말의 차례에서만 모델에 간다. 용이끼리 차례(위 두 갈래)의 입력은 거래 글뿐이라 사진이 들어올 길이 없고, 여기서 한 번 더 확인한다 (Y-35)
     if (trigger.kind !== "user_message" && messages.some((m) => m.images !== undefined)) throw new AppError("INTERNAL", "사진은 사용자 말의 차례에만 간다");
