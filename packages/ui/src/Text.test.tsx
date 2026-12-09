@@ -24,6 +24,21 @@ describe("Text, TextInput", () => {
     expect(screen.getByTestId("t")).toHaveStyle({ fontFamily: font.family });
   });
 
+  test("iOS 줄바꿈 기본은 hangul-word, 부르는 쪽이 이기게 한다", async () => {
+    await render(
+      <>
+        <Text testID="a">글</Text>
+        <Text testID="b" lineBreakStrategyIOS="none">글</Text>
+        <TextInput testID="c" />
+        <TextInput testID="d" lineBreakStrategyIOS="standard" />
+      </>,
+    );
+    expect(screen.getByTestId("a").props.lineBreakStrategyIOS).toBe("hangul-word");
+    expect(screen.getByTestId("b").props.lineBreakStrategyIOS).toBe("none");
+    expect(screen.getByTestId("c").props.lineBreakStrategyIOS).toBe("hangul-word");
+    expect(screen.getByTestId("d").props.lineBreakStrategyIOS).toBe("standard");
+  });
+
   test("fontFamilyFor: bold는 700, normal은 400, 사이 값은 가까운 쪽", () => {
     expect(fontFamilyFor("bold")).toBe(`${font.family} 700`);
     expect(fontFamilyFor("normal")).toBe(font.family);
