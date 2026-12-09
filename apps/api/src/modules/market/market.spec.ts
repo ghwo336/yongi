@@ -251,6 +251,8 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(last(w.sellerUser)).toMatchObject({ errandId: w.sellErrand, title: "별용이와 이야기 중", market: { threadId: thread?.id, peerName: "별용이", peerSpecies: "star", lines: [{ from: "mine", text: "네, 정품이에요" }] } });
       expect((last(w.buyerUser)?.market?.lines as unknown[]).length).toBe(1);
       expect(dump(lives)).not.toMatch(new RegExp(String(FLOOR_WON) + "|" + String(CEILING_WON)));
+      // 쓰는 모양(원 표기)으로도 없다
+      for (const shown of [formatWon(won(FLOOR_WON)), formatWon(won(CEILING_WON))]) expect(dump(lives)).not.toContain(shown);
     });
 
     it("거래가 제안을 지나면 이야기 줄이 더 적혀도 진행 카드를 다시 내지 않는다", async () => {
