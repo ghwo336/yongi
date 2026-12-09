@@ -16,7 +16,7 @@ export type CardFlashProps = {
 export function CardFlash({ on, children }: CardFlashProps) {
   const theme = useYongiTheme();
   return (
-    <View testID="card-flash">
+    <View testID="card-flash" style={styles.wrap}>
       {children}
       {on ? <View testID="card-flash-frame" pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.frame, { borderColor: theme.accent }]} /> : null}
     </View>

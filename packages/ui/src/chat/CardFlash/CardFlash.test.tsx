@@ -16,6 +16,15 @@ describe("CardFlash", () => {
     expect(screen.queryByTestId("card-flash-frame")).toBeNull();
   });
 
+  test("카드 폭만큼만 차지한다 (테두리가 카드 가장자리에 붙는다)", async () => {
+    await render(
+      <CardFlash on>
+        <Text>카드</Text>
+      </CardFlash>,
+    );
+    expect(screen.getByTestId("card-flash")).toHaveStyle({ alignSelf: "flex-start", maxWidth: "100%" });
+  });
+
   test("켜면 꽃색 테두리 2, 모서리 20 (DR-93). 눌림을 가로채지 않는다", async () => {
     await render(
       <CardFlash on>
