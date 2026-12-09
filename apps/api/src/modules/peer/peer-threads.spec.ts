@@ -69,6 +69,7 @@ describe("용이끼리 탭 경로와 스트림 (실제 Postgres, 가짜 템플�
   const fakeUsers = {
     get: async (id: string) => ({ id }),
     getMe: async (id: string) => ({ user: { yongiName: "용이" + id.slice(0, 4), species: "star" }, identity: { verified: true } }),
+    peerProfile: async (id: string) => ({ yongiName: "용이" + id.slice(0, 4), species: "star", verified: true }),
   };
   const members = new Map<string, readonly [string, string]>();
   const template: PeerTemplate = {

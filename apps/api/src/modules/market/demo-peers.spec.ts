@@ -52,9 +52,15 @@ describe("데모 상대 (개발 전용)", () => {
         if (isDemoUserId(id)) throw new AppError("NOT_FOUND", "지갑이 없다");
         return "0x" + "11".repeat(20);
       },
+      // 진짜 getMe는 체인 용이(agents 행)를 읽어 데모 사용자에서 "용이가 없다"로 던진다. 상대 보기는 getMe를 쓰면 안 된다
       getMe: async (id: string) => {
+        if (isDemoUserId(id)) throw new AppError("NOT_FOUND", "용이가 없다");
         const { rows } = await t.pool.query("select yongi_name, species from users where id = $1", [id]);
         return { user: { yongiName: rows[0]?.yongi_name ?? "용이", species: rows[0]?.species ?? "forest" }, identity: { verified: false } };
+      },
+      peerProfile: async (id: string) => {
+        const { rows } = await t.pool.query("select yongi_name, species from users where id = $1", [id]);
+        return { yongiName: rows[0]?.yongi_name ?? null, species: rows[0]?.species ?? null, verified: false };
       },
     } as unknown as UsersService;
     const peer = new PeerService(new PeerRepository(t.db), users, emitter, testConfig());

@@ -69,6 +69,17 @@ export class UsersService {
     return { user: this.toMeUser(row), agent, identity };
   }
 
+  /**
+   * 용이끼리 상대에게 보여 줄 것만 (이름, 종, 본인 인증). `getMe`와 달리 용이 신분(agents 행, 체인)을 읽지 않는다:
+   * 상대 화면에는 필요 없고, 체인 용이가 아직 없는 사용자(개발 데모 상대, Y-37)에서도 이야기가 돌아야 한다.
+   */
+  async peerProfile(userId: string): Promise<{ yongiName: string | null; species: string | null; verified: boolean }> {
+    const row = await this.get(userId);
+    const identity = await this.identity.status(userId);
+    const user = this.toMeUser(row);
+    return { yongiName: user.yongiName ?? null, species: user.species ?? null, verified: identity.verified };
+  }
+
   /** `PATCH /me`. 이름은 앞뒤 공백을 뗀다. 전화번호는 암호화해 저장만 한다. */
   async patchMe(userId: string, input: PatchMeInput): Promise<MeUser> {
     await this.get(userId);

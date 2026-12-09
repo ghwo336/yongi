@@ -219,12 +219,12 @@ export class PeerService {
 
   /** 상대에게 보이는 모습: 용이 이름, 종, 평판, 본인 인증됨. 실명, 번호, 지갑 주소는 없다. */
   async peerView(userId: string, template: PeerTemplateId): Promise<PeerView> {
-    const me = await this.users.getMe(userId);
+    const me = await this.users.peerProfile(userId);
     const reputation = await this.template(template).reputationOf(userId);
     return {
-      yongiName: me.user.yongiName ?? "용이",
-      species: (me.user.species ?? "forest") as Species,
-      reputation: { ...reputation, verified: me.identity.verified },
+      yongiName: me.yongiName ?? "용이",
+      species: (me.species ?? "forest") as Species,
+      reputation: { ...reputation, verified: me.verified },
     };
   }
 
@@ -283,8 +283,8 @@ export class PeerService {
   }
 
   private async bareView(userId: string): Promise<PeerView> {
-    const me = await this.users.getMe(userId);
-    return { yongiName: me.user.yongiName ?? "용이", species: (me.user.species ?? "forest") as Species, reputation: { ...NO_REPUTATION, verified: me.identity.verified } };
+    const me = await this.users.peerProfile(userId);
+    return { yongiName: me.yongiName ?? "용이", species: (me.species ?? "forest") as Species, reputation: { ...NO_REPUTATION, verified: me.verified } };
   }
 
   @OnEvent(EVENTS.accountDeleted)

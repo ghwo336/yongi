@@ -134,6 +134,7 @@ describe("PeerService (실제 Postgres)", () => {
   const fakeUsers = {
     get: async (id: string) => ({ id }),
     getMe: async (id: string) => ({ user: { yongiName: "별용이 " + id.slice(0, 4), species: "star" }, identity: { verified: true } }),
+    peerProfile: async (id: string) => ({ yongiName: "별용이 " + id.slice(0, 4), species: "star", verified: true }),
   };
 
   beforeAll(async () => {
@@ -292,6 +293,7 @@ describe("막기 경로 (GET, POST, DELETE /peer/blocks)", () => {
     const fakeUsers = {
       get: async (id: string) => ({ id }),
       getMe: async (id: string) => ({ user: { yongiName: "용이" + id.slice(0, 4), species: "water" }, identity: { verified: true } }),
+      peerProfile: async (id: string) => ({ yongiName: "용이" + id.slice(0, 4), species: "water", verified: true }),
     };
     peerRefs = new PeerService(new PeerRepository(t.db), fakeUsers as unknown as UsersService, new EventEmitter2(), testConfig()); // 같은 설정이면 같은 값을 만든다
     @Module({

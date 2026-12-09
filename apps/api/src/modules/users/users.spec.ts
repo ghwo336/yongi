@@ -74,6 +74,15 @@ describe("UsersService (실제 Postgres)", () => {
     expect(me.identity).toEqual({ verified: false });
   });
 
+  it("peerProfile: 용이 신분(agents)을 읽지 않는다 (체인 용이가 없는 사용자도 상대로 보인다)", async () => {
+    const throwing = { status: async () => { throw new Error("용이가 없다"); } };
+    const local = new UsersService(new UsersRepository(t.db), fakeIdentity as unknown as IdentityService, throwing as unknown as AgentsService, testConfig());
+    const { userId } = await signup();
+    await local.patchMe(userId, { yongiName: "별용이", species: "star" });
+    expect(await local.peerProfile(userId)).toEqual({ yongiName: "별용이", species: "star", verified: false });
+    await expect(local.getMe(userId)).rejects.toThrow("용이가 없다");
+  });
+
   it("patchMe: 이름은 공백을 떼고 조사 붙인 이름을 만든다, 종과 나중에 표시도 바꾼다", async () => {
     const { userId } = await signup();
     const user = await svc.patchMe(userId, { yongiName: "  꽃용이  ", species: "flower", verifyDeferred: true, wakeDeferred: true });

@@ -63,6 +63,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       get: async (id: string) => ({ id }),
       walletOf: async (id: string) => wallets.get(id),
       getMe: async (id: string) => ({ user: { yongiName: id === sellerUser ? "꽃용이" : "별용이", species: id === sellerUser ? "flower" : "star" }, identity: { verified: true } }),
+      peerProfile: async (id: string) => ({ yongiName: id === sellerUser ? "꽃용이" : "별용이", species: id === sellerUser ? "flower" : "star", verified: true }),
     } as unknown as UsersService;
     const peer = new PeerService(new PeerRepository(t.db), users, emitter, testConfig());
     const jobs = fakeJobs();
