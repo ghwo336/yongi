@@ -10,7 +10,7 @@ type Tab = ComponentProps<typeof FloatingTabBar>["active"];
 const BOTTOM = 26;
 
 /** 화면이 있는 탭 (나머지 탭은 그 단계의 화면이 생길 때까지 눌러도 아무 일 없다: 내 권한은 단계 8, 나는 나 화면과 함께) */
-export const AVAILABLE_TABS: readonly Tab[] = ["chat", "errands", "perms", "me"];
+export const AVAILABLE_TABS: readonly Tab[] = ["chat", "errands", "peers", "perms", "me"];
 
 /**
  * 떠 있는 메뉴바 (탭 틀). 지금 탭은 `active`(탭 라우터가 알려 준다), 누르면 `onSelect`(그 탭 라우트로 간다).

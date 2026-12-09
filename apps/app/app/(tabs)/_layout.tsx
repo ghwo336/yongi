@@ -9,8 +9,8 @@ import { useTabsBack } from "../../features/layout/use-tabs-back";
 import { useErrandSync } from "../../features/chat/hooks/use-errand-sync";
 import { useResultHaptics } from "../../features/chat/hooks/use-result-haptics";
 
-const ROUTE_OF = { chat: "index", errands: "errands", perms: "perms", me: "me" } as const;
-const HREF_OF = { chat: "/", errands: "/errands", perms: "/perms", me: "/me" } as const;
+const ROUTE_OF = { chat: "index", errands: "errands", peers: "peers", perms: "perms", me: "me" } as const;
+const HREF_OF = { chat: "/", errands: "/errands", peers: "/peers", perms: "/perms", me: "/me" } as const;
 type TabKey = keyof typeof ROUTE_OF;
 const TAB_ORDER = Object.keys(ROUTE_OF) as TabKey[];
 const TAB_OF = (route: string | undefined): TabKey => TAB_ORDER.find((tab) => ROUTE_OF[tab] === (route ?? "index")) ?? "chat";
@@ -46,9 +46,9 @@ function TabBarHost() {
 }
 
 /**
- * 탭 틀: 떠 있는 메뉴바, 결과 진동(한 곳), 스트림 사건으로 읽기 캐시 맞추기. 내 권한과 나 탭은 화면이 생기는 단계에서 더한다.
+ * 탭 틀: 떠 있는 메뉴바, 결과 진동(한 곳), 스트림 사건으로 읽기 캐시 맞추기. 
  * 탭 내용은 좌우 밀기 틀(TabPager, DR-87)이 감싼다. 기본 Tabs는 안 보이는 탭을 숨겨(display none) 밀 때 옆 탭을 보여 줄 수 없어
- * expo-router/ui의 TabSlot으로 네 화면을 모두 붙여 두고 화면마다 위치를 옮긴다. 주소는 그대로 (/, /errands, /perms, /me).
+ * expo-router/ui의 TabSlot으로 다섯 화면을 모두 붙여 두고 화면마다 위치를 옮긴다. 주소는 그대로 (/, /errands, /peers, /perms, /me).
  */
 export default function TabsLayout() {
   useResultHaptics();
