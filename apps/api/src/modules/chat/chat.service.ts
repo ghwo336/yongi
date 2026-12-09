@@ -41,6 +41,8 @@ const MAX_CARDS_PER_TURN = 2;
 /** 멈추기를 기억하는 시간과 개수 (이 프로세스 안, 늦게 온 멈추기가 쌓이지 않게). */
 const STOP_MEMORY_MS = 10 * 60_000;
 const STOP_MEMORY_PER_USER = 20;
+/** 멈추기 요청이 `giveUp`이었음을 AbortSignal.reason으로 알린다 */
+const GIVE_UP = "give-up";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function mustBeEventId(value: string, field: string): string {
@@ -276,7 +278,7 @@ export class ChatService {
         }
         if (signal.aborted) {
           // 멈춤 (DR-90): 쓰던 글과 질문 선택지는 저장하지 않는다. 이미 저장한 카드는 그대로 두고 (카드는 사람이 눌러야 움직인다) 끝만 알린다
-          this.rememberStop(userId, body.clientMessageId);
+          if (signal.reason !== GIVE_UP) this.rememberStop(userId, body.clientMessageId);
           sent = true;
           yield { event: { type: "done", stopped: true } };
           return;
@@ -310,10 +312,11 @@ export class ChatService {
    * 멈추기는 글 쓰기와 다음 모델 호출만 멈춘다. 이미 시작한 도구는 끝까지 하고, 이미 띄운 카드, 사용자가 확인한 결제, 전화, 쓰기는 건드리지 않는다:
    * 그것들은 확인 토큰이 있는 따로 온 요청이라 이 길에 없다 (CLAUDE.md 3, 9).
    */
-  stop(userId: string, clientMessageId: string): void {
+  stop(userId: string, clientMessageId: string, opts: { giveUp?: boolean } = {}): void {
     const running = this.inFlight.get(userId);
-    if (running?.clientMessageId === clientMessageId) running.abort.abort();
-    this.rememberStop(userId, clientMessageId);
+    // giveUp(앱이 60초 기다리다 포기): 쓰던 답은 끊지만 멈춘 말로 기억하지 않는다. 같은 키로 사람이 다시 보내면 다시 답한다
+    if (running?.clientMessageId === clientMessageId) running.abort.abort(opts.giveUp === true ? GIVE_UP : undefined);
+    if (opts.giveUp !== true) this.rememberStop(userId, clientMessageId);
   }
 
   private rememberStop(userId: string, clientMessageId: string): void {

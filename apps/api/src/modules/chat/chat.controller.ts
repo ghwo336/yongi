@@ -86,8 +86,8 @@ export class ChatController {
 
   /** 멈추기 (DR-90). 답을 쓰는 중이면 끊고 그 응답이 `done { stopped: true }`로 끝난다. 없거나 끝났어도 204. 규칙은 `ChatService.stop`. */
   @Api(API_ROUTES.chatStop)
-  stop(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.chatStop) params: { clientMessageId: string }): void {
-    this.chat.stop(user.userId, params.clientMessageId);
+  stop(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.chatStop) params: { clientMessageId: string }, @RouteQuery(API_ROUTES.chatStop) query: { giveUp?: "1" }): void {
+    this.chat.stop(user.userId, params.clientMessageId, { giveUp: query.giveUp === "1" });
   }
 
   /**

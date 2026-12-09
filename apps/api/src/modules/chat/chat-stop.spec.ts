@@ -23,10 +23,14 @@ const WALLET = "0x00000000000000000000000000000000000000e5" as Address;
  */
 class StopLlm implements LlmProvider {
   readonly requests: LlmRequest[] = [];
+  seenOnce = false;
   async *stream(request: LlmRequest): AsyncIterable<LlmChunk> {
     this.requests.push(request);
     const last = request.messages.filter((m) => m.role === "user").at(-1)?.content ?? "";
-    if (last === "길게") {
+    // "길게한번": 처음만 길게 쓴다 (포기 뒤 같은 키로 다시 보내면 보통대로 답한다)
+    const long = last === "길게" || (last === "길게한번" && !this.seenOnce);
+    if (last === "길게한번") this.seenOnce = true;
+    if (long) {
       yield { type: "text", text: "쓰는 중" };
       await new Promise<void>((resolve) => request.signal?.addEventListener("abort", () => resolve(), { once: true }));
       yield { type: "text", text: "이 글은 저장되면 안 된다" };
@@ -194,6 +198,18 @@ describe("멈추기 POST /chat/messages/:clientMessageId/stop (DR-90, 실제 Pos
     expect(frames.map((f) => f.event)).toEqual([{ type: "done", stopped: true }]);
     expect(llm.requests.length).toBe(before);
     expect(await rowsOf(id)).toEqual([{ role: "user", type: "user" }]);
+  });
+
+  it("앱이 기다리다 포기한 멈추기(giveUp=1)는 답을 끊지만 멈춘 말로 기억하지 않는다: 같은 키로 다시 보내면 다시 답한다", async () => {
+    const id = cid();
+    const res = await send(app, "길게한번", id);
+    const { rest } = await readUntilToken(res);
+    const gave = await fetch(app.url + "/api/chat/messages/" + id + "/stop?giveUp=1", { method: "POST", headers });
+    expect(gave.status).toBe(204);
+    expect((await rest()).map((f) => f.event)).toEqual([{ type: "done", stopped: true }]);
+    expect(await rowsOf(id)).toEqual([{ role: "user", type: "user" }]);
+    const again = parseFrames(await (await send(app, "길게한번", id)).text());
+    expect(again.map((f) => f.event.type)).toEqual(["token", "say", "done"]);
   });
 
   it("멈춘 말을 같은 키로 다시 보내도 같은 결과(멈춤)다", async () => {
