@@ -493,7 +493,7 @@ export class MarketService implements OnModuleInit {
         floorAokrw: this.unseal(l.floorEnc),
         area: l.area,
         slotsLabel: slotsLabelOf(l.slotsJson as string[]),
-        ...(opts.fromChatPhotos !== undefined && opts.fromChatPhotos > 0 ? { fromChatPhotos: Math.min(opts.fromChatPhotos, (l.photoIds as string[]).length) } : {}),
+        ...(opts.fromChatPhotos !== undefined && opts.fromChatPhotos > 0 ? { fromChatPhotos: opts.revised === true ? Math.min(opts.fromChatPhotos, (l.photoIds as string[]).length) : opts.fromChatPhotos } : {}),
         ...(opts.revised === true ? { revised: true } : {}),
       });
     }
