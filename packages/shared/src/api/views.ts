@@ -83,7 +83,7 @@ export const ErrandViewSchema = z.object({
   /** 표시 글 ("9,000원"). */
   amount: z.string().optional(),
   statusTag: z.object({ label: z.string(), tone: z.enum(["muted", "danger", "accent"]) }),
-  /** 환불된 심부름의 보조 꼬리표 ("환불됨", muted). 상태 꼬리표는 그대로고 금액은 취소선 없이 둔다 (DR-33). */
+  /** 환불된 심부름의 보조 꼬리표 ("환불됨"). 앱은 good 글에 goodTint 바탕으로 그리고 금액은 muted 취소선 (2026-12-09d DECISIONS 12절, DR-33을 바꿈). tone 값은 옛 앱 호환으로 muted 그대로. */
   amountTag: z.object({ label: z.string(), tone: z.literal("muted") }).optional(),
   struck: z.boolean(),
   /** 날짜 묶음 글. */
