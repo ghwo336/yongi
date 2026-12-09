@@ -72,7 +72,9 @@ const doneEvent = z.object({ type: z.literal("done"), messageId: z.string().min(
 
 /**
  * 첫 프레임을 낸 뒤 답이 실패했다 (저장하지 않는다, 이 요청의 응답 끝에 한 번 오고 연결이 닫힌다). 첫 프레임 전의 실패는 JSON 오류 응답이다.
- * `code`는 서버 오류 코드 (모르는 값은 INTERNAL). 옛 앱은 모르는 사건을 무시하므로 연결이 닫히기만 보고 네트워크 오류로 다룬다.
+ * `code`는 서버 오류 코드 (모르는 값은 INTERNAL). 서버는 이 프레임을 보낸 뒤 연결을 정상으로 닫지 않고 끊는다:
+ * 옛 앱은 모르는 사건을 무시하고 정상으로 닫힌 스트림은 성공으로 보지만, 끊긴 스트림은 네트워크 오류로 보고 사람이 같은 키로 다시 보내게 한다.
+ * 새 앱은 이 프레임을 읽는다. `done`이나 저장된 `say` 없이 닫힌 스트림도 실패로 본다.
  */
 const errorEvent = z.object({ type: z.literal("error"), code: AppErrorCode.catch("INTERNAL") });
 

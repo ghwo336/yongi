@@ -194,6 +194,8 @@ export class ChatService {
             yield { event: { type: "done", stopped: true } };
             return;
           }
+          // 앞의 실행이 앱의 포기(giveUp)로 끊겼다: 사람이 같은 키로 다시 보냈으니 이 말을 이어서 처리한다 (카드가 이미 나갔으면 그 카드로 마무리한다)
+          if (running.abort.signal.reason === GIVE_UP) continue;
           throw new AppError("SERVICE_UNAVAILABLE", "답을 만들지 못했다");
         }
         return yield* this.replayFrames(userId, body.clientMessageId, after);
@@ -312,6 +314,7 @@ export class ChatService {
    * 멈추기는 글 쓰기와 다음 모델 호출만 멈춘다. 이미 시작한 도구는 끝까지 하고, 이미 띄운 카드, 사용자가 확인한 결제, 전화, 쓰기는 건드리지 않는다:
    * 그것들은 확인 토큰이 있는 따로 온 요청이라 이 길에 없다 (CLAUDE.md 3, 9).
    */
+  // 한계: 늦게 닿은 giveUp은 같은 키의 새 실행도 끊는다 (실행 번호로 가르지 않는다). 앱은 같은 키를 다시 보내기 전에 보내는 중인 멈추기를 3초까지 기다려 이 경우를 줄인다
   stop(userId: string, clientMessageId: string, opts: { giveUp?: boolean } = {}): void {
     const running = this.inFlight.get(userId);
     // giveUp(앱이 60초 기다리다 포기): 쓰던 답은 끊지만 멈춘 말로 기억하지 않는다. 같은 키로 사람이 다시 보내면 다시 답한다

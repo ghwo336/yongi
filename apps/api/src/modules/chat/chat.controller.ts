@@ -53,7 +53,7 @@ export class ChatController {
 
   /**
    * 사용자 말 하나와 그 답 (이 요청의 SSE). 첫 프레임이 나오기 전의 오류(검증, 모델 오류)는 일반 JSON 오류 응답이다.
-   * 첫 프레임(지금 하는 일 포함) 뒤에 실패하면 저장하지 않는 `error { code }` 사건을 보내고 닫는다 (앱이 "답을 받지 못했어요"로 그리고 같은 clientMessageId로 사람이 다시 보낼 수 있다). 사건을 보내지 못한 채 끊기면 연결이 끊긴다.
+   * 첫 프레임(지금 하는 일 포함) 뒤에 실패하면 저장하지 않는 `error { code }` 사건을 보내고 닫는다 (앱이 "답을 받지 못했어요"로 그리고 같은 clientMessageId로 사람이 다시 보낼 수 있다). 그 사건을 보낸 뒤에는 연결을 정상으로 닫지 않고 끊는다 (옛 앱이 닫힌 스트림을 성공으로 보지 않게).
    * 받는 쪽이 먼저 끊어도 답은 끝까지 만들어 저장한다.
    */
   @Api(API_ROUTES.chatMessages)
@@ -67,9 +67,17 @@ export class ChatController {
       "X-Accel-Buffering": "no",
     });
     res.flushHeaders();
+    let failed = false;
     const write = (frame: ReplyFrame): void => {
       if (res.writableEnded || res.destroyed) return;
-      res.write((frame.eventId === undefined ? "" : "id: " + frame.eventId + "\n") + "data: " + JSON.stringify(frame.event) + "\n\n");
+      const raw = (frame.eventId === undefined ? "" : "id: " + frame.eventId + "\n") + "data: " + JSON.stringify(frame.event) + "\n\n";
+      if (frame.event.type === "error") {
+        // 실패를 알리는 마지막 프레임: 보낸 뒤 연결을 끊는다 (정상으로 닫지 않는다). 옛 앱은 정상으로 닫힌 스트림을 성공으로 보고 답을 조용히 버린다. 끊기면 옛 앱도 네트워크 오류로 보고 같은 키로 다시 보내게 한다
+        failed = true;
+        res.write(raw, () => res.destroy());
+        return;
+      }
+      res.write(raw);
     };
     try {
       let step = first;
@@ -77,7 +85,7 @@ export class ChatController {
         write(step.value);
         step = await frames.next();
       }
-      res.end();
+      if (!failed) res.end();
     } catch (error) {
       new Logger("Chat").warn("답을 끝내지 못했다: " + (error instanceof Error ? error.message : String(error)));
       res.destroy();

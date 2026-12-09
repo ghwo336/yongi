@@ -21,6 +21,9 @@ const WALLET = "0x00000000000000000000000000000000000000e5" as Address;
  * 말마다 다르게 구는 가짜 모델. "길게": 첫 글을 주고 멈추기(signal)가 올 때까지 기다린다. 그 밖: 바로 답한다.
  * 멈추기가 오면 더 주지 않는다 (공급자가 요청을 끊는 것과 같다).
  */
+/** "점심3"처럼 끝의 숫자가 수량이다 (같은 수량의 확인 중 심부름이 있으면 새 초안이 안 만들어지므로 시험마다 다르게). 없으면 2 */
+const qtyOf = (text: string): number => Number(text.replace(/\D/g, "")) || 2;
+
 class StopLlm implements LlmProvider {
   readonly requests: LlmRequest[] = [];
   seenOnce = false;
@@ -38,12 +41,19 @@ class StopLlm implements LlmProvider {
       return;
     }
     // "점심": 카드를 만드는 도구를 부르고(느릴 수 있다), 도구 결과가 오면 글로 마무리한다
-    if (last === "점심") {
+    if (last.startsWith("점심")) {
       if (request.messages.some((m) => m.role === "tool")) {
         yield { type: "text", text: "카드를 띄웠어용" };
       } else {
-        yield { type: "tool_call", id: "t1", name: "draft_errand", input: { kind: "order", serviceId: "order-mock", offerRef: "gimbap", params: { qty: 2 } } };
+        yield { type: "tool_call", id: "t1", name: "draft_errand", input: { kind: "order", serviceId: "order-mock", offerRef: "gimbap", params: { qty: qtyOf(last) } } };
       }
+      yield { type: "done" };
+      return;
+    }
+    // "카드후실패": 카드를 만든 뒤 둘째 모델 호출이 실패한다
+    if (last.startsWith("카드후실패")) {
+      if (request.messages.some((m) => m.role === "tool")) throw new AppError("SERVICE_UNAVAILABLE", "대화 모델에 닿지 못했다 (HTTP 503)");
+      yield { type: "tool_call", id: "t3", name: "draft_errand", input: { kind: "order", serviceId: "order-mock", offerRef: "gimbap", params: { qty: qtyOf(last) } } };
       yield { type: "done" };
       return;
     }
@@ -71,8 +81,8 @@ const parseFrames = (text: string): Frame[] =>
     });
 
 const headers = { "content-type": "application/json", authorization: "Bearer tok" };
-const send = (app: TestApp, text: string, clientMessageId: string): Promise<Response> =>
-  fetch(app.url + "/api" + API_ROUTES.chatMessages.path, { method: "POST", headers, body: JSON.stringify({ text, clientMessageId }) });
+const send = (app: TestApp, text: string, clientMessageId: string, token = "tok"): Promise<Response> =>
+  fetch(app.url + "/api" + API_ROUTES.chatMessages.path, { method: "POST", headers: { ...headers, authorization: "Bearer " + token }, body: JSON.stringify({ text, clientMessageId }) });
 const stop = (app: TestApp, clientMessageId: string, token = "tok"): Promise<Response> =>
   fetch(app.url + "/api/chat/messages/" + clientMessageId + "/stop", { method: "POST", headers: { ...headers, authorization: "Bearer " + token } });
 
@@ -231,6 +241,7 @@ describe("멈추기와 느린 도구 (DR-90, 실제 Postgres, 가짜 모델)", (
   let me: string;
   let n = 0;
   const cid = (): string => "slow-" + ++n;
+  const users: Record<string, string> = {};
   let gate: Promise<void> = Promise.resolve();
   let open: () => void = () => undefined;
   let started: () => void = () => undefined;
@@ -243,8 +254,15 @@ describe("멈추기와 느린 도구 (DR-90, 실제 Postgres, 가짜 모델)", (
   beforeAll(async () => {
     t = await createTestDb();
     me = await insertUser(t.db, { yongiName: "꽃순이", species: "flower" });
+    // 같은 서비스의 카드는 잠깐 다시 못 띄우므로(COOLDOWN) 카드를 만드는 시험은 사람마다 따로 한다
+    const sessions: Record<string, ReturnType<typeof authUser>> = { tok: authUser(me, WALLET) };
+    for (const name of ["u3", "u4", "u5"]) {
+      const id = await insertUser(t.db, { yongiName: name, species: "flower" });
+      users[name] = id;
+      sessions[name] = authUser(id, WALLET);
+    }
     app = await startApp(
-      { imports: [DbModule, fakeSessionModule({ tok: authUser(me, WALLET) }), ChatModule], config: { databaseUrl: t.url } },
+      { imports: [DbModule, fakeSessionModule(sessions), ChatModule], config: { databaseUrl: t.url } },
       (b) => b.overrideProvider(LLM_PROVIDER).useValue(new StopLlm()),
     );
     // 카드를 만드는 도구를 느리게 (시작을 알리고 문이 열릴 때까지 기다린다)
@@ -264,8 +282,8 @@ describe("멈추기와 느린 도구 (DR-90, 실제 Postgres, 가짜 모델)", (
   });
 
   const kinds = (frames: Frame[]): string[] => frames.map((f) => f.event.type);
-  const rowTypes = async (clientMessageId: string): Promise<string[]> => {
-    const { rows } = await t.pool.query("select content_json->>'type' as type from chat_messages where user_id = $1 and (client_message_id = $2 or client_message_id like $3) order by id", [me, clientMessageId, "yongi-%:" + clientMessageId + "%"]);
+  const rowTypes = async (clientMessageId: string, user = me): Promise<string[]> => {
+    const { rows } = await t.pool.query("select content_json->>'type' as type from chat_messages where user_id = $1 and (client_message_id = $2 or client_message_id like $3) order by id", [user, clientMessageId, "yongi-%:" + clientMessageId + "%"]);
     return (rows as { type: string }[]).map((r) => r.type);
   };
   const waitingOrDone = (p: Promise<Response>): Promise<"waiting" | "answered"> => Promise.race([p.then(() => "answered" as const), new Promise<"waiting">((r) => setTimeout(() => r("waiting"), 200))]);
@@ -323,14 +341,79 @@ describe("멈추기와 느린 도구 (DR-90, 실제 Postgres, 가짜 모델)", (
     expect(kinds(parseFrames(await after.text()))).toEqual(["token", "say", "done"]);
   });
 
-  it("첫 프레임(지금 하는 일)을 낸 뒤 모델이 실패하면 error { code } 사건 하나로 끝난다 (저장하지 않는다, 용이 글은 없다)", async () => {
+  /** 끝까지 읽되, 연결이 정상으로 닫혔는지 끊겼는지 함께 돌려준다 */
+  const readAll = async (res: Response): Promise<{ frames: Frame[]; cleanEnd: boolean }> => {
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let cleanEnd = true;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+      }
+    } catch {
+      cleanEnd = false;
+    }
+    return { frames: parseFrames(buf), cleanEnd };
+  };
+  const errandCount = async (user: string): Promise<number> => (await t.pool.query("select count(*)::int as n from errands where user_id = $1", [user])).rows[0].n as number;
+  const giveUp = (id: string, token: string): Promise<Response> => fetch(app.url + "/api/chat/messages/" + id + "/stop?giveUp=1", { method: "POST", headers: { ...headers, authorization: "Bearer " + token } });
+
+  it("첫 프레임(지금 하는 일)을 낸 뒤 모델이 실패하면 error { code } 사건 하나를 보내고 연결을 끊는다 (정상으로 닫지 않는다: 옛 앱이 성공으로 보지 않게). 저장하지 않는다, 용이 글은 없다", async () => {
     const id = cid();
     const res = await send(app, "실패", id);
     expect(res.status).toBe(200);
-    const frames = parseFrames(await res.text());
+    const { frames, cleanEnd } = await readAll(res);
     expect(frames.map((f) => f.event)).toEqual([{ type: "activity", kind: "search" }, { type: "error", code: "SERVICE_UNAVAILABLE" }]);
     expect(frames.every((f) => f.id === undefined)).toBe(true);
+    expect(cleanEnd).toBe(false); // error 프레임을 받은 뒤 연결이 끊겼다
     expect(await rowTypes(id)).toEqual(["user"]);
+  });
+
+  it("giveUp 때 카드가 이미 나갔으면, 같은 키로 다시 보냈을 때 그 카드와 마무리 말이 돌아오고 심부름은 하나다", async () => {
+    closeGate();
+    const id = cid();
+    const res = await send(app, "점심3", id, "u3");
+    await startedP;
+    expect((await giveUp(id, "u3")).status).toBe(204);
+    open();
+    const first = parseFrames(await res.text());
+    expect(kinds(first)).toEqual(["activity", "confirm_card", "done"]);
+    const before = await errandCount(users.u3 as string);
+    const again = parseFrames(await (await send(app, "점심3", id, "u3")).text());
+    expect(kinds(again)).toEqual(["confirm_card", "say", "done"]);
+    expect(again[0]?.id).toBe(first[1]?.id); // 같은 카드
+    expect(await errandCount(users.u3 as string)).toBe(before);
+  });
+
+  it("giveUp한 실행이 아직 느린 도구 안에 있을 때 같은 키로 다시 보내면, 기다렸다가 이어서 답한다 (한 번 더 누르게 하지 않는다)", async () => {
+    closeGate();
+    const id = cid();
+    const first = await send(app, "점심4", id, "u4");
+    await startedP;
+    await giveUp(id, "u4");
+    const retry = send(app, "점심4", id, "u4");
+    expect(await waitingOrDone(retry)).toBe("waiting");
+    open();
+    const retryRes = await retry;
+    expect(retryRes.status).toBe(200);
+    expect(kinds(parseFrames(await retryRes.text()))).toEqual(["confirm_card", "say", "done"]);
+    await first.text();
+    expect(await errandCount(users.u4 as string)).toBe(1); // 도구는 한 번만 돌았다
+  });
+
+  it("카드를 보낸 뒤 error 사건으로 끝났어도, 같은 키로 다시 보내면 저장된 카드로 마무리한다 (심부름은 하나)", async () => {
+    const id = cid();
+    const { frames, cleanEnd } = await readAll(await send(app, "카드후실패5", id, "u5"));
+    expect(kinds(frames)).toEqual(["activity", "confirm_card", "error"]);
+    expect(cleanEnd).toBe(false);
+    const before = await errandCount(users.u5 as string);
+    const again = parseFrames(await (await send(app, "카드후실패5", id, "u5")).text());
+    expect(kinds(again)).toEqual(["confirm_card", "say", "done"]);
+    expect(again[0]?.id).toBe(frames[1]?.id);
+    expect(await errandCount(users.u5 as string)).toBe(before);
   });
 
   it("멈추기 기억은 사용자마다 상한이 있다: 다른 사람이 많이 보내도 내 기억은 밀려나지 않고, 내 것은 오래된 것부터 버린다", async () => {
