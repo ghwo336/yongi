@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
-import { color, species } from "../../tokens";
+import { color, motion, species } from "../../tokens";
 import { Text } from "react-native";
 import { HIDDEN } from "../../testing";
 import { Composer } from "./Composer";
@@ -182,6 +182,41 @@ describe("Composer", () => {
       await render(<Composer {...base} value="" />);
       expect(screen.getByRole("button", { name: "말로 시키기" })).toBeTruthy();
       expect(screen.queryByTestId("composer-stop")).toBeNull();
+    });
+  });
+
+  describe("누름 모양 (DR-92)", () => {
+    const grant = { nativeEvent: { touches: [], pageX: 0, pageY: 0, locationX: 0, locationY: 0, timestamp: 0 }, persist: () => undefined };
+    const scaled = { transform: [{ scale: motion.press.scale }] };
+
+    test("바탕 없는 사진 버튼은 투명도 0.6, 크기는 그대로", async () => {
+      await render(<Composer {...base} value="" attach={{ label: "사진 보내기", onPress: () => undefined }} />);
+      await fireEvent(screen.getByTestId("composer-attach"), "responderGrant", grant);
+      expect(screen.getByTestId("composer-attach")).toHaveStyle({ opacity: 0.6 });
+      expect(screen.getByTestId("composer-attach")).not.toHaveStyle(scaled);
+    });
+
+    test("비활성 사진 버튼은 눌러도 반응이 없다", async () => {
+      await render(<Composer {...base} value="" attach={{ label: "사진 보내기", onPress: () => undefined, disabled: true }} />);
+      await fireEvent(screen.getByTestId("composer-attach"), "responderGrant", grant);
+      expect(screen.getByTestId("composer-attach")).not.toHaveStyle({ opacity: 0.6 });
+    });
+
+    test("채운 원(마이크, 보내기, 멈추기)은 크기 0.97", async () => {
+      const stop = { label: "멈추기", onPress: () => undefined };
+      await render(<Composer {...base} value="" stop={stop} />);
+      await fireEvent(screen.getByRole("button", { name: "멈추기" }), "pressIn");
+      expect(screen.getByRole("button", { name: "멈추기" })).toHaveStyle(scaled);
+      expect(screen.getByRole("button", { name: "멈추기" })).not.toHaveStyle({ opacity: 0.6 });
+    });
+
+    test("마이크와 보내기도 0.97", async () => {
+      const { rerender } = await render(<Composer {...base} value="" />);
+      await fireEvent(screen.getByRole("button", { name: "말로 시키기" }), "pressIn");
+      expect(screen.getByRole("button", { name: "말로 시키기" })).toHaveStyle(scaled);
+      await rerender(<Composer {...base} value="점심" />);
+      await fireEvent(screen.getByRole("button", { name: "보내기" }), "pressIn");
+      expect(screen.getByRole("button", { name: "보내기" })).toHaveStyle(scaled);
     });
   });
 });

@@ -78,7 +78,8 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
       {top}
       <View testID="composer-row" style={[styles.row, extras ? styles.rowExtras : null, attach ? styles.rowAttach : typing ? styles.rowTyping : styles.rowEmpty]}>
         {attach ? (
-          <PressableScale
+          // 바탕 없는 아이콘 버튼이라 누르는 동안 투명도 0.6 (크기 0.97은 채운 원만, DR-92). 비활성이면 반응 없음
+          <Pressable
             testID="composer-attach"
             accessibilityRole="button"
             accessibilityLabel={attach.label}
@@ -86,10 +87,10 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
             disabled={attach.disabled}
             onPress={attach.onPress}
             hitSlop={ATTACH_HIT_SLOP}
-            style={styles.attach}
+            style={({ pressed }) => [styles.attach, pressed ? { opacity: opacity.pressed } : null]}
           >
             <Icon name="image" size={ATTACH_ICON} color={attach.disabled ? "chevron" : "muted"} />
-          </PressableScale>
+          </Pressable>
         ) : typing ? null : (
           <View style={styles.spacer} />
         )}
@@ -113,10 +114,10 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
           </Animated.View>
           {stop !== undefined ? (
             <Animated.View pointerEvents={stopShown ? "auto" : "none"} style={[styles.layer, stopFade]} {...hiddenWhen(!stopShown)}>
-              {/* 누르는 동안 투명도 0.6 (ChatWaitStates 보드 "누르는 동안": 크기 변화 없이 투명도만) */}
-              <Pressable testID="composer-stop" accessibilityRole="button" accessibilityLabel={stop.label} onPress={stop.onPress} hitSlop={MIC_HIT_SLOP} style={({ pressed }) => [styles.mic, pressed ? { opacity: opacity.pressed } : null]}>
+              {/* 채운 원이라 마이크, 보내기와 같이 크기 0.97 (DR-92 답: 멈추기도 0.97) */}
+              <PressableScale testID="composer-stop" accessibilityRole="button" accessibilityLabel={stop.label} onPress={stop.onPress} hitSlop={MIC_HIT_SLOP} style={styles.mic}>
                 <View style={styles.stopSquare} />
-              </Pressable>
+              </PressableScale>
             </Animated.View>
           ) : null}
           <Animated.View pointerEvents={typing ? "auto" : "none"} style={[styles.layer, sendFade]} {...hiddenWhen(!typing)}>

@@ -43,6 +43,13 @@ describe("지갑 (Wallet, WalletEmpty)", () => {
     expect(screen.queryByText("아직 오간 돈이 없어요")).toBeNull();
   });
 
+  it("첫 불러오기가 300ms를 넘으면 공통 상세 뼈대 (DR-92), 점은 없다", async () => {
+    await renderIt(<WalletContainer />, () => new Promise(() => undefined));
+    await waitFor(() => expect(screen.getByTestId("detail-skeleton")).toBeTruthy());
+    expect(screen.queryByTestId("content-loading")).toBeNull();
+    expect(screen.getByRole("button", { name: "뒤로" })).toBeTruthy();
+  });
+
   it("채우기는 me/topup으로, 뒤로는 back", async () => {
     await renderIt(<WalletContainer />, { body: view });
     await waitFor(() => expect(screen.getByRole("button", { name: "채우기" })).toBeTruthy());

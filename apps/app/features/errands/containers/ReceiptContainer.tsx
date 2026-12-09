@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { receipt as payCopy } from "../../../copy/Receipt";
 import { refundReceipt } from "../../../copy/RefundReceipt";
 import { useServices } from "../../../lib/services";
+import { DetailSkeleton } from "../../layout/ListSkeletons";
 import { ReadState } from "../../layout/ReadState";
 import { useErrand } from "../hooks/use-errands";
 
@@ -24,7 +25,7 @@ export function ReceiptContainer({ id, kind = "pay" }: { id: string; kind?: "pay
   return (
     <View style={styles.screen}>
       <TopBar title={copy.title} backLabel={copy.back} onBack={() => router.back()} />
-      <ReadState query={query} hasData={shown !== undefined}>
+      <ReadState query={query} hasData={shown !== undefined} skeleton={<DetailSkeleton />}>
         {shown ? (
           <ScrollView contentContainerStyle={styles.content}>
             <ReceiptHeader kind={shown.kind} label={copy.headerLabel} amount={shown.amount} sub={shown.title} />

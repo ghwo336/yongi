@@ -12,6 +12,8 @@ import { tabularNums, weight } from "../../typography";
 export const BOX = { normal: 36, compact: 40 } as const;
 export const BOX_RADIUS = { normal: 10, compact: radius.iconBox } as const;
 export const ICON_IN_BOX = 20;
+/** 머리 줄 눌림 덮개의 모서리 (PressStates 보드 "눌리는 곳만 반응": 카드 안쪽 모서리 14) */
+export const HEAD_RADIUS = 14;
 export const DONE_ICON = 14;
 export const DONE_ICON_STROKE = 2;
 export const HANDOFF_DOT = 8;

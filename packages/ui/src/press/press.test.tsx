@@ -3,6 +3,7 @@ import { Text } from "react-native";
 import * as Reanimated from "react-native-reanimated";
 import { color, motion } from "../tokens";
 import { PressableRow } from "./PressableRow";
+import { RowCornersContext } from "./rowCorners";
 import { PressableScale } from "./PressableScale";
 
 const down = (testID: string) => fireEvent(screen.getByTestId(testID), "pressIn");
@@ -86,12 +87,12 @@ describe("PressableRow (목록 줄)", () => {
         <Text>가</Text>
       </PressableRow>,
     );
-    expect(screen.getByTestId("press-overlay")).toHaveStyle({ borderRadius: 18 });
+    expect(screen.getByTestId("press-overlay")).toHaveStyle({ borderTopLeftRadius: 18, borderTopRightRadius: 18, borderBottomLeftRadius: 18, borderBottomRightRadius: 18 });
   });
 
   test("모서리가 없는 줄의 덮개도 모서리 0", async () => {
     await view();
-    expect(screen.getByTestId("press-overlay")).toHaveStyle({ borderRadius: 0 });
+    expect(screen.getByTestId("press-overlay")).toHaveStyle({ borderTopLeftRadius: 0, borderBottomRightRadius: 0 });
   });
 
   test("덮개는 눌림을 가로채지 않는다", async () => {
@@ -111,5 +112,42 @@ describe("PressableRow (목록 줄)", () => {
     expect(screen.queryByTestId("press-overlay")).toBeNull();
     await down("r");
     expect(screen.getByTestId("r")).toHaveStyle({ opacity: 0.6 });
+  });
+
+  describe("묶음 안 줄 (DR-92)", () => {
+    const inGroup = (corners: { top: number; bottom: number; inset: number }, style?: object) =>
+      render(
+        <RowCornersContext.Provider value={corners}>
+          <PressableRow testID="r" onPress={() => undefined} style={style}>
+            <Text>가</Text>
+          </PressableRow>
+        </RowCornersContext.Provider>,
+      );
+
+    test("첫 줄은 위 두 모서리만 둥글다", async () => {
+      await inGroup({ top: 20, bottom: 0, inset: 16 });
+      expect(screen.getByTestId("press-overlay")).toHaveStyle({ borderTopLeftRadius: 20, borderTopRightRadius: 20, borderBottomLeftRadius: 0, borderBottomRightRadius: 0 });
+    });
+
+    test("끝 줄은 아래 두 모서리만 둥글다", async () => {
+      await inGroup({ top: 0, bottom: 20, inset: 16 });
+      expect(screen.getByTestId("press-overlay")).toHaveStyle({ borderTopLeftRadius: 0, borderBottomRightRadius: 20, borderBottomLeftRadius: 20 });
+    });
+
+    test("한 줄뿐이면 네 모서리 모두", async () => {
+      await inGroup({ top: 20, bottom: 20, inset: 16 });
+      expect(screen.getByTestId("press-overlay")).toHaveStyle({ borderTopLeftRadius: 20, borderBottomRightRadius: 20 });
+    });
+
+    test("줄은 묶음 옆 여백만큼 넓어져 덮개가 묶음 끝까지 닿는다", async () => {
+      await inGroup({ top: 20, bottom: 20, inset: 16 });
+      expect(screen.getByTestId("r")).toHaveStyle({ marginHorizontal: -16, paddingHorizontal: 16 });
+    });
+
+    test("혼자 모서리가 있는 줄은 자기 값을 쓴다", async () => {
+      await inGroup({ top: 20, bottom: 0, inset: 16 }, { borderRadius: 14 });
+      expect(screen.getByTestId("press-overlay")).toHaveStyle({ borderTopLeftRadius: 14, borderBottomLeftRadius: 14 });
+      expect(screen.getByTestId("r")).not.toHaveStyle({ marginHorizontal: -16 });
+    });
   });
 });

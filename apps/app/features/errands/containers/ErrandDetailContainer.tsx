@@ -5,6 +5,7 @@ import { common } from "../../../copy/common";
 import { detail as copy } from "../../../copy/Detail";
 import { fill } from "../../../lib/fill";
 import { useDraftStore } from "../../chat/store/draft-store";
+import { DetailSkeleton } from "../../layout/ListSkeletons";
 import { ReadState } from "../../layout/ReadState";
 import { useMe } from "../../me/hooks/use-me";
 import { useErrand } from "../hooks/use-errands";
@@ -31,7 +32,7 @@ export function ErrandDetailContainer({ id }: { id: string }) {
   return (
     <View style={styles.screen}>
       <TopBar backLabel={copy.back} onBack={() => router.back()} />
-      <ReadState query={query} hasData={data !== undefined}>
+      <ReadState query={query} hasData={data !== undefined} skeleton={<DetailSkeleton />}>
         {data ? (
           <>
             <ScrollView contentContainerStyle={styles.content}>

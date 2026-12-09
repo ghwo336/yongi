@@ -155,13 +155,19 @@ describe("LiveCard 꼬리표 (DR-50/51)", () => {
     expect(screen.getByLabelText("자전거 거래, 상대 용이와 건네는 중, 멈춤")).toBeTruthy();
   });
 
-  test("누를 수 있는 카드는 머리를 누르는 동안 카드 전체가 0.97 (DR-91)", async () => {
+  test("누를 수 있는 카드는 머리 줄에만 덮개 6% (안쪽 모서리 14), 카드는 줄지 않는다 (DR-92)", async () => {
     await render(<LiveCard {...base} state="paying" onPress={() => undefined} />);
-    expect(screen.getByTestId("live-card")).toHaveStyle({ transform: [{ scale: 1 }] });
+    expect(screen.getByTestId("press-overlay")).toHaveStyle({ opacity: 0, backgroundColor: color.pressOverlay, borderTopLeftRadius: 14, borderBottomRightRadius: 14 });
     await fireEvent(screen.getByTestId("live-card-head"), "pressIn");
-    expect(screen.getByTestId("live-card")).toHaveStyle({ transform: [{ scale: motion.press.scale }] });
+    expect(screen.getByTestId("press-overlay")).toHaveStyle({ opacity: 1 });
+    expect(screen.getByTestId("live-card")).not.toHaveStyle({ transform: [{ scale: motion.press.scale }] });
     await fireEvent(screen.getByTestId("live-card-head"), "pressOut");
-    expect(screen.getByTestId("live-card")).toHaveStyle({ transform: [{ scale: 1 }] });
+    expect(screen.getByTestId("press-overlay")).toHaveStyle({ opacity: 0 });
+  });
+
+  test("누를 수 없는 카드에는 덮개가 없다", async () => {
+    await render(<LiveCard {...base} state="paying" />);
+    expect(screen.queryByTestId("press-overlay")).toBeNull();
   });
 });
 

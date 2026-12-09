@@ -6,7 +6,7 @@ import { color } from "../../tokens";
 import { Icon } from "../Icon";
 import { useYongiTheme } from "../theme";
 import { ICON_SIZE, styles } from "./FloatingTabBar.styles";
-import { usePressScale } from "./usePressScale";
+import { usePressScale } from "../../press";
 
 export type Tab = "chat" | "errands" | "peers" | "perms" | "me";
 

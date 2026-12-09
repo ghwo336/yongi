@@ -44,6 +44,19 @@ async function renderList(threads: PeerThreadView[], done: PeerThreadView[] = []
   return renderWithApp(<PeerListContainer />, app, { me: ME });
 }
 
+describe("용이끼리 목록 첫 불러오기 (DR-91)", () => {
+  it("300ms를 넘으면 틀은 그대로 줄 뼈대 4개 (점 없음)", async () => {
+    const app = createTestApp({ handlers: { "GET /api/me": { body: ME }, "GET /api/peer/threads": () => new Promise(() => undefined) } });
+    await renderWithApp(<PeerListContainer />, app, { me: ME });
+    expect(screen.queryByTestId("peer-list-skeleton")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("peer-list-skeleton")).toBeTruthy());
+    expect(screen.getAllByTestId("skeleton", { hidden: true })).toHaveLength(4 * 5);
+    expect(screen.getByLabelText("불러오는 중")).toBeTruthy();
+    expect(screen.queryByTestId("content-loading")).toBeNull();
+    expect(screen.getByText("진행 중")).toBeTruthy();
+  });
+});
+
 describe("용이끼리 목록 (PeerList, PeerEmpty)", () => {
   it("진행 중: 내 확인이 필요해요 묶음이 위, 이야기 중이 아래. 아래 자물쇠 안내는 없다", async () => {
     await renderList([needs, talking]);
