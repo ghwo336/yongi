@@ -92,6 +92,47 @@ export type ListingDraftInput = { title: string; body: string; photoIds: string[
 export type WantDraftInput = { summary: string; conditions: string[]; ceilingAokrw: bigint; area: string; category: string };
 
 /** 한계 가격을 봉하는 키: 서버 비밀에서 쓰임 이름으로 따로 뽑는다 (HMAC 도메인 분리, 다른 암호화 값과 키가 겹치지 않는다). */
+/** 제목 비교용: 대소문자와 공백 차이를 없앤다. */
+const normalizeTitle = (title: string): string => title.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** 판매 심부름의 중고 사정 (모델이 읽는 사실 글). */
+function sellFact(listing: string, deal: string | undefined): string {
+  if (listing === "draft") return "초안이다. 사용자가 카드에서 올려 줘를 아직 누르지 않았다 (매물은 아직 안 열렸다)";
+  if (listing === "withdrawn") return "매물을 내렸다";
+  if (listing === "sold") return "팔렸다";
+  if (listing === "listed") return "매물이 열려 있다. 사는 사람을 찾는 중이다";
+  switch (deal) {
+    case "proposed":
+      return "사려는 사람의 용이와 이야기를 마쳤고 가격이 맞았다. 사용자가 이대로 팔래를 누르기를 기다린다";
+    case "seller_agreed":
+      return "사용자가 이대로 팔래를 눌렀다. 구매자가 결제하기를 기다린다";
+    case undefined:
+    case "matched":
+      return "사려는 사람의 용이와 이야기 중이다";
+    default:
+      return "거래가 진행 중이다 (" + deal + ")";
+  }
+}
+
+/** 구매 심부름의 중고 사정. */
+function wantFact(want: string, deal: string | undefined): string {
+  if (want === "draft") return "초안이다. 사용자가 카드에서 걸어 둬를 아직 누르지 않았다 (구하기는 아직 안 걸렸다)";
+  if (want === "withdrawn") return "구하기를 내렸다";
+  if (want === "bought") return "샀다";
+  if (want === "wanting") return "구하기가 걸려 있다. 파는 사람을 찾는 중이다";
+  switch (deal) {
+    case "proposed":
+      return "파는 사람의 용이와 이야기를 마쳤다. 판매자가 확인하기를 기다린다";
+    case "seller_agreed":
+      return "판매자가 확인했다. 사용자가 결제하기를 기다린다";
+    case undefined:
+    case "matched":
+      return "파는 사람의 용이와 이야기 중이다";
+    default:
+      return "거래가 진행 중이다 (" + deal + ")";
+  }
+}
+
 const sealKey = (config: AppConfig): string => keyedHash(config.phoneEncKey, "market-limit", "seal");
 const tokens = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2);
 
@@ -220,6 +261,41 @@ export class MarketService implements OnModuleInit {
       if (deal.some((d) => d.listingId === listingId && d.status !== "failed" && d.status !== "refunded")) return true;
     }
     return false;
+  }
+
+  /**
+   * 같은 제목의 매물이 이미 있나 (draft_listing이 같은 카드를 또 만들지 않게 본다). 읽기만 한다.
+   * - `draft`: 같은 제목의 초안이 있고 그 심부름이 아직 확인을 기다린다 (카드의 올려 줘를 아직 안 눌렀다). 그만둔 초안(심부름이 접힘)은 세지 않는다.
+   * - `open`: 같은 제목의 매물이 열려 있거나(listed) 짝과 이야기 중이다(matched).
+   * 내린(withdrawn), 팔린(sold) 매물은 세지 않는다: 같은 물건을 다시 올리는 것은 새 매물이다. 제목은 대소문자, 공백 차이를 없애고 비교한다.
+   */
+  async findSameTitleListing(userId: string, title: string): Promise<{ state: "draft" | "open"; errandId: string } | undefined> {
+    const key = normalizeTitle(title);
+    if (key === "") return undefined;
+    for (const l of await this.repo.listingsOfUser(userId)) {
+      if (normalizeTitle(l.title) !== key) continue;
+      if (l.status === "listed" || l.status === "matched") return { state: "open", errandId: l.errandId };
+      if (l.status === "draft" && (await this.errands.find(l.errandId))?.status === "awaiting_confirm") return { state: "draft", errandId: l.errandId };
+    }
+    return undefined;
+  }
+
+  /**
+   * 사용자의 판매, 구매 심부름이 중고에서 지금 어디까지 왔는지 짧은 사실 글로 (모델이 "올라갔나"를 맞게 답하게, list_errands가 쓴다). 읽기만 한다.
+   * 심부름 상태(waiting_external)만으로는 초안인지 열렸는지 모른다: 매물, 구하기, 거래 상태에서 만든다. 한계 가격은 없다.
+   */
+  async stateFacts(userId: string, errandIds: readonly string[]): Promise<Map<string, { item: string; fact: string }>> {
+    const wanted = new Set(errandIds);
+    const out = new Map<string, { item: string; fact: string }>();
+    if (wanted.size === 0) return out;
+    const ls = (await this.repo.listingsOfUser(userId)).filter((l) => wanted.has(l.errandId));
+    const ws = (await this.repo.wantsOfUser(userId)).filter((w) => wanted.has(w.errandId));
+    const deals = await this.repo.dealsOfErrands([...ls.map((l) => l.errandId), ...ws.map((w) => w.errandId)]);
+    const dealOf = (errandId: string, side: "seller" | "buyer"): DealRow | undefined =>
+      deals.filter((d) => (side === "seller" ? d.sellerErrandId : d.buyerErrandId) === errandId && !["failed", "refunded"].includes(d.status)).at(0);
+    for (const l of ls) out.set(l.errandId, { item: l.title, fact: sellFact(l.status, dealOf(l.errandId, "seller")?.status) });
+    for (const w of ws) out.set(w.errandId, { item: w.summary, fact: wantFact(w.status, dealOf(w.errandId, "buyer")?.status) });
+    return out;
   }
 
   /**

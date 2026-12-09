@@ -30,6 +30,10 @@ export function draftListingTool(deps: ToolDeps) {
     emitsCard: true,
     async run(args, ctx) {
       if ((await deps.users.get(ctx.userId)).serverPaused) return { result: { error: "PAUSED", message: "지금 용이가 멈춰 있어서 카드를 만들 수 없다. 사용자에게 멈춤 상태를 알린다" } };
+      // 같은 제목의 초안 카드가 이미 떠 있거나 매물이 이미 열려 있으면 또 만들지 않는다 ("올려줘"라고 글로 말해도 올리는 길은 카드의 버튼이다)
+      const same = await deps.market.findSameTitleListing(ctx.userId, args.title);
+      if (same?.state === "draft") return { result: { error: "DRAFT_EXISTS", message: "같은 제목의 초안 카드가 이미 떠 있다 (사용자가 올려 줘를 아직 안 눌렀다). 새 카드를 만들지 않았다. 위의 카드에서 올려 줘를 눌러 달라고 사용자에게 말한다. 값을 바꾸고 싶다면 카드의 고칠래를 쓰라고 한다" } };
+      if (same?.state === "open") return { result: { error: "ALREADY_LISTED", message: "같은 제목의 매물이 이미 열려 있다. 새로 만들지 않았다. 이미 올라가 있고 사는 사람을 찾는 중이라고 사용자에게 알린다 (내 중고 거래에서 볼 수 있다)" } };
       const floorWon = limitFromUserTexts(recentLimitTexts(ctx.userTexts), "floor");
       if (floorWon === undefined) return { result: { error: "NEEDS_LIMIT", message: "최저가를 사용자가 아직 말하지 않았다. 그 밑으로는 안 파는 가격을 사용자에게 묻는다 (네가 정하지 않는다)" } };
       // 사진은 사용자가 직접 올렸거나 대화로 보낸 것에서만 고른다 (모델이 준 id는 그 안에 있을 때만 받는다)
