@@ -84,7 +84,29 @@ const scopeCard: StoredChatEvent = {
   card: { cardId: "c1", reason: "scope", serviceId: "google-calendar", say: "일정을 만들려면 권한이 더 필요해용.", lines: [{ label: "더 받는 권한", value: "일정 만들기" }], primaryLabel: "권한 더 주기", secondaryLabel: "다음에", level: "read_write" },
 } as StoredChatEvent;
 
-const photoOf = (name: keyof typeof fixturePhoto, id: string) => ({ id, w: fixturePhoto[name].w, h: fixturePhoto[name].h, url: fixturePhoto[name].url });
+const photoOf = (name: keyof typeof fixturePhoto, id: string, size?: { w: number; h: number }) => ({ id, w: size?.w ?? fixturePhoto[name].w, h: size?.h ?? fixturePhoto[name].h, url: fixturePhoto[name].url });
+/** 실기기 기록의 중고 초안 카드 (시간 줄 값은 서버가 준 날것 그대로) */
+const marketDraftCard = card({
+  say: "사진 고마워용. 글은 제가 썼어용. 이대로 올릴까용?",
+  lines: [
+    { tone: "strong", label: "보여 줄 가격", value: "1,100원" },
+    { label: "최저가", value: "1,000원" },
+    { label: "만나는 곳", value: "강남" },
+    { label: "시간", value: "2026-12-10T20:00:00+09:00" },
+  ],
+  notes: [{ icon: "lock", text: "최저가는 나만 봐요. 상대 용이에게는 안 보여요", chain: false }],
+  action: "peer",
+  market: {
+    title: "스윙칩",
+    body: "스윙칩 팝니다.",
+    photos: [photoOf("notice", "mp1", { w: 1200, h: 1600 })],
+    canAddPhoto: true,
+  } as ConfirmCard["market"],
+  primary: { label: "올려 줘", action: { do: "confirm" } },
+  secondary: { label: "고칠래", action: { do: "focus" } },
+  consentToken: "mtok1",
+  expiresAtMs: 4102444800000,
+});
 const noticeCard: StoredChatEvent = {
   type: "write_card",
   card: {
@@ -151,6 +173,17 @@ function photoScenario(name: string): ChatScenario | undefined {
         history: [
           item({ type: "user", text: "셋 중에 출근용으로 뭐가 나아?", photos: [photoOf("jacket", "ph1"), photoOf("jacketB", "ph2"), photoOf("jacketC", "ph3")] }),
           item(say("출근용이면 두 번째 남색이 무난해용.")),
+        ],
+      };
+    case "market-photo-draft":
+      // 실기기 기록 그대로 (사진 1200x1600을 보낸 글, 되물음, 최저가 답, 중고 초안 카드, 마무리 말): 카드가 아래 말들 위에 겹치던 문제를 찍는다
+      return {
+        history: [
+          item({ type: "user", text: "스윙칩 1100원에 팝니다", photos: [photoOf("notice", "ph1", { w: 1200, h: 1600 })] }),
+          item(say("초안에서 최저가를 확인하지 못했어용. 그 밑으로는 안 팔 가격을 다시 알려주세용.")),
+          item({ type: "user", text: "1000원" }),
+          item(confirm(marketDraftCard)),
+          item(say("매물 초안 카드를 띄웠어용. 확인하고 올려 줘를 눌러주세용.")),
         ],
       };
     case "photo-injection":

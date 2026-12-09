@@ -32,7 +32,7 @@ export function PhotoStrip({ photos, canAdd, onAdd, onOpen, onRetry, help, addLa
     // photoLabel은 매번 새로 만들어질 수 있어 실패 목록이 바뀔 때만 읽는다
   }, [failedKey]);
   return (
-    <ScrollView testID="photo-strip" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
+    <ScrollView testID="photo-strip" style={styles.scroll} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
       {photos.map((photo, index) => {
         const press = photo.failed ? () => onRetry?.(index) : () => onOpen?.(index);
         const pressable = !photo.uploading && (photo.failed ? Boolean(onRetry) : Boolean(onOpen));
