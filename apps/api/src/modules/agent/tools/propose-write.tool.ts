@@ -30,7 +30,8 @@ export function proposeWriteTool(deps: ToolDeps) {
         // 연결이나 권한이 모자란다: 쓰기 카드 대신 연결 카드. 모델에는 카드를 띄웠다는 사실만 간다
         return { result: { status: "connect_needed", reason: out.card.reason, message: "연결 카드를 띄웠다. 사용자가 연결하면 다시 말해 달라고 짧게 알린다." }, connectCard: out.card };
       }
-      return { result: { status: "proposed", writeId: out.writeId }, writeCard: out.card };
+      // 멈춘 뒤에 끝났으면 카드는 그리지 않고 이 쓰기를 거절로 닫는다 (DR-94): 확인할 수 없다
+      return { result: { status: "proposed", writeId: out.writeId }, writeCard: out.card, onDropped: () => deps.writes.decline(ctx.userId, out.writeId) };
     },
   });
 }

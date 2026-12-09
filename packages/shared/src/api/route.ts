@@ -55,7 +55,7 @@ export type ResponseBody<R extends { response: RouteResponse }> = R["response"] 
 
 export const IdParamsSchema = z.object({ id: z.string().min(1) });
 
-/** 에러 응답: `{ error: { code, message, field?, facts? } }`. */
+/** 에러 응답: `{ error: { code, message, field?, facts?, reason? } }`. */
 export const ErrorResponseSchema = z.object({
   error: z.object({
     code: AppErrorCode,
@@ -63,6 +63,8 @@ export const ErrorResponseSchema = z.object({
     /** 입력 검증 오류가 붙을 칸 이름 (InputError 보드). */
     field: z.string().optional(),
     facts: z.array(FactLineSchema).optional(),
+    /** 같은 거절이 되풀이될 말이라 다시 보내도 소용없을 때 서버가 붙이는 이유 코드 (DR-94, `ChatRejectReason`). 문자열이라 모르는 값도 통과한다: 앱이 아는 코드만 모양을 바꾼다. */
+    reason: z.string().optional(),
   }),
 });
 export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;

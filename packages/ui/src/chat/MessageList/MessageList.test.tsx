@@ -134,6 +134,14 @@ describe("MessageList", () => {
     });
   });
 
+  test("onScrollToIndexFailed는 목록에 그대로 넘어간다 (확인 카드까지 스크롤, DR-93)", async () => {
+    const failed = jest.fn();
+    await render(<MessageList items={items} keyOf={(item) => item.id} renderItem={(item) => <Text>{item.text}</Text>} onScrollToIndexFailed={failed} />);
+    const info = { index: 2, highestMeasuredFrameIndex: 0, averageItemLength: 80 };
+    screen.getByTestId("message-list").props.onScrollToIndexFailed(info);
+    expect(failed).toHaveBeenCalledWith(info);
+  });
+
   test("같은 메시지의 조각 사이는 4, 다른 항목 사이는 16 (DR-86)", async () => {
     type Piece = { id: string; message: string };
     const pieces: Piece[] = [

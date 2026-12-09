@@ -1,6 +1,7 @@
 export * from "./Bubble";
 export * from "./WorkLine";
 export * from "./SendNote";
+export * from "./CardFlash";
 export * from "./PromptChip";
 export * from "./ChatHeader";
 export * from "./MessageList";

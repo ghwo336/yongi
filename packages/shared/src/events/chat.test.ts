@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ConfirmCard } from "../api/card";
 import type { ErrandView } from "../api/views";
-import { ACTIVITY_KINDS, ChatEventSchema, ChatHistoryItemSchema, StoredChatEventSchema } from "./chat";
+import { ErrorResponseSchema } from "../api/route";
+import { AppError } from "../errors/app-error";
+import { ACTIVITY_KINDS, CHAT_REJECT_REASONS, CHAT_TEXT_MAX_CHARS, ChatEventSchema, chatTextLength, isChatTextTooLong, ChatHistoryItemSchema, ChatRejectReasonSchema, StoredChatEventSchema, UserMessageSchema } from "./chat";
 import type { ChatEvent, ChatHistoryItem } from "./chat";
 
 function roundTrip<T>(schema: { parse(v: unknown): T }, value: T): T {
@@ -57,6 +59,34 @@ describe("done (멈춤)", () => {
   it("messageId도 stopped도 없는 done은 거절", () => {
     expect(ChatEventSchema.safeParse({ type: "done" }).success).toBe(false);
     expect(ChatEventSchema.safeParse({ type: "done", stopped: false }).success).toBe(false);
+  });
+});
+
+describe("말 거절 이유 코드 (DR-94)", () => {
+  it("코드 집합은 too_long 하나, 상한은 2000자", () => {
+    expect([...CHAT_REJECT_REASONS]).toEqual(["too_long"]);
+    expect(CHAT_TEXT_MAX_CHARS).toBe(2000);
+    expect(ChatRejectReasonSchema.safeParse("too_long").success).toBe(true);
+    expect(ChatRejectReasonSchema.safeParse("other").success).toBe(false);
+  });
+  it("에러 응답은 reason을 싣고, 모르는 문자열도 통과한다 (앱이 아는 코드만 모양을 바꾼다)", () => {
+    const body = { error: { code: "VALIDATION", message: "말이 너무 길다", field: "text", reason: "too_long" } };
+    expect(ErrorResponseSchema.parse(body)).toEqual(body);
+    expect(ErrorResponseSchema.safeParse({ error: { code: "VALIDATION", message: "x", reason: "future_code" } }).success).toBe(true);
+    expect(ErrorResponseSchema.safeParse({ error: { code: "VALIDATION", message: "x" } }).success).toBe(true);
+  });
+  it("AppError는 reason을 가진다", () => {
+    expect(new AppError("VALIDATION", "x", { field: "text", reason: "too_long" }).reason).toBe("too_long");
+    expect(new AppError("VALIDATION", "x").reason).toBeUndefined();
+  });
+});
+
+describe("내 말의 멈춤 표시 (DR-94)", () => {
+  it("기록의 사용자 말은 stopped: true를 가질 수 있다 (false는 거절)", () => {
+    const item = { eventId: "e1", atMs: 1, event: { type: "user", text: "알아봐 줘", clientMessageId: "c1", stopped: true } };
+    expect(roundTrip(ChatHistoryItemSchema, item as ChatHistoryItem)).toEqual(item);
+    expect(UserMessageSchema.safeParse({ type: "user", text: "a", stopped: false }).success).toBe(false);
+    expect(UserMessageSchema.parse({ type: "user", text: "a" })).toEqual({ type: "user", text: "a" });
   });
 });
 
@@ -128,5 +158,14 @@ describe("선택지 질문 줄 (ask_card, DR-38)", () => {
   it("선택지가 없는 줄이나 이름 없는 줄은 거절한다", () => {
     expect(ChatEventSchema.safeParse({ type: "ask_card", options: [] }).success).toBe(false);
     expect(ChatEventSchema.safeParse({ type: "ask_card", options: [{ id: "o0", title: "", button: { label: "x", action: { do: "send", text: "x" } } }] }).success).toBe(false);
+  });
+});
+
+describe("chatTextLength: 코드 포인트로 센다", () => {
+  it("이모지 한 개는 하나, 2000자 경계", () => {
+    expect(chatTextLength("😀")).toBe(1);
+    expect(chatTextLength("가나")).toBe(2);
+    expect(isChatTextTooLong("😀".repeat(CHAT_TEXT_MAX_CHARS))).toBe(false); // UTF-16으로는 4000이지만 2000자다
+    expect(isChatTextTooLong("😀".repeat(CHAT_TEXT_MAX_CHARS + 1))).toBe(true);
   });
 });

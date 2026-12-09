@@ -1,4 +1,4 @@
-import { createSseParser } from "./sse";
+import { SseHttpError, createSseParser, sseErrorDetail } from "./sse";
 
 describe("SSE 파서", () => {
   it("id와 data가 있는 프레임을 낸다", () => {
@@ -27,5 +27,25 @@ describe("SSE 파서", () => {
   it("id는 다음 프레임에 이어진다 (SSE 규칙), event는 이어지지 않는다", () => {
     const frames = createSseParser().push("id: a\nevent: e\ndata: 1\n\ndata: 2\n\n");
     expect(frames).toEqual([{ id: "a", event: "e", data: "1" }, { id: "a", data: "2" }]);
+  });
+});
+
+describe("SSE 오류 응답 (DR-94)", () => {
+  it("JSON 오류 본문에서 코드와 이유 코드만 읽는다", () => {
+    expect(sseErrorDetail({ error: { code: "VALIDATION", message: "말이 너무 길다", field: "text", reason: "too_long" } })).toEqual({ code: "VALIDATION", reason: "too_long" });
+    expect(sseErrorDetail({ error: { code: "VALIDATION", message: "x" } })).toEqual({ code: "VALIDATION" });
+  });
+
+  it("본문이 오류 모양이 아니면 비어 있다 (문자열이 아닌 값도 거른다)", () => {
+    expect(sseErrorDetail(null)).toEqual({});
+    expect(sseErrorDetail("x")).toEqual({});
+    expect(sseErrorDetail({ error: "x" })).toEqual({});
+    expect(sseErrorDetail({ error: { code: 4, reason: {} } })).toEqual({});
+  });
+
+  it("SseHttpError는 상태 번호와 (있으면) 코드, 이유를 가진다", () => {
+    const error = new SseHttpError(400, { code: "VALIDATION", reason: "too_long" });
+    expect([error.status, error.code, error.reason]).toEqual([400, "VALIDATION", "too_long"]);
+    expect(new SseHttpError(401).reason).toBeUndefined();
   });
 });

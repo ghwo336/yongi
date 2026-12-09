@@ -39,6 +39,11 @@ export type ComposerProps = {
    * 같은 40 자리에서 투명도만 바뀐다 (마이크, 보내기와 같은 100ms 크로스페이드). 글을 쓰기 시작하면 보내기 버튼이 된다.
    */
   stop?: { label: string; onPress: () => void };
+  /**
+   * 입력칸에 초점을 달라는 신호 (DR-93: 용이끼리 "꽃용이에게 말하기"가 대화 탭으로 와서 커서와 키보드를 연다, 글은 넣지 않는다).
+   * 값이 바뀔 때마다 한 번 초점을 준다 (처음 그릴 때 값은 무시한다: 이미 지난 신호로 키보드가 열리지 않게). 쓰는 쪽이 요청마다 하나씩 늘린다.
+   */
+  focusSignal?: number;
 };
 
 /** 보이지 않는 쪽 버튼은 읽기와 눌림에서 빠진다 */
@@ -50,9 +55,15 @@ function hiddenWhen(hidden: boolean) {
  * 입력창. 글이 없으면 검정 마이크 버튼, 있으면 꽃색 보내기 버튼이 그 자리에 선다. 키보드 return도 보내기.
  * 마이크는 Q-13 전까지 입력칸에 초점만 준다 (기기 받아쓰기). 보내기 막힘(submitBlocked)은 모양 그대로 두고 보내지 않는다.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sendLabel, submitBlocked, attach, top, hasAttachments, sendDisabled, stop }: ComposerProps) {
+export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sendLabel, submitBlocked, attach, top, hasAttachments, sendDisabled, stop, focusSignal }: ComposerProps) {
   const theme = useYongiTheme();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const handledFocus = useRef(0); // 0에서 시작: 마운트 전에 이미 올라간 신호도 놓치지 않는다
+  useEffect(() => {
+    if (focusSignal === undefined || focusSignal === 0 || focusSignal === handledFocus.current) return;
+    handledFocus.current = focusSignal;
+    input.current?.focus();
+  }, [focusSignal]);
   const typing = value.trim().length > 0 || Boolean(hasAttachments);
   const reduced = useReducedMotion();
   /** 마이크와 보내기는 같은 자리에서 투명도만 바뀐다 (100ms 크로스페이드, 동작 줄이기면 즉시). 자리와 크기는 그대로. */

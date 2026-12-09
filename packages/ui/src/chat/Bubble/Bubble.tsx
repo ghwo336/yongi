@@ -27,7 +27,7 @@ export type BubbleProps = {
   /** 오른쪽, 아래 안쪽 여백을 기본(16, 11)과 다르게 (평가 말풍선: 오른쪽 12, 아래 12). */
   inset?: { right: number; bottom: number };
   /**
-   * 용이가 답을 쓰기 전 기다림 말풍선 (DR-90): 글 없이 점 8 x 3 꽃색만 (안쪽 15 18). 나타날 때 읽어 준다 (waitingLabel, 한 번, polite).
+   * 용이가 답을 쓰기 전 기다림 말풍선 (DR-90): 글 없이 점 8 x 3 꽃색만 (안쪽 18 18, 높이 44, DR-94). 나타날 때 읽어 준다 (waitingLabel, 한 번, polite).
    * 켜면 text는 쓰지 않는다 (빈 글). 첫 글자가 오면 쓰는 쪽이 waiting을 끄고 글을 넣는다 (같은 자리).
    */
   waiting?: boolean;

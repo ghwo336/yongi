@@ -13,6 +13,10 @@ export const chatWait = {
   stoppedLabel: "멈췄어요",
   failedLabel: "답을 받지 못했어요",
   retryLabel: "다시 보내기",
+  /** 같은 거절이라 다시 보내도 소용없을 때 (DR-94): 이유 + "고쳐 쓰기". 이유 코드는 shared `ChatRejectReason`, 모르는 코드는 "다시 보내기" */
+  fixLabel: "고쳐 쓰기",
+  /** {max} = shared `CHAT_TEXT_MAX_CHARS` 천 단위 쉼표 ("2,000") */
+  rejectReasonTemplates: { too_long: "말이 너무 길어요. {max}자까지 보낼 수 있어요" },
   /** 8초 동안 새 글도 새 일도 없을 때 한 줄 아래 */
   slowLabel: "시간이 조금 걸리고 있어요. 그만하려면 멈추기를 눌러 주세요.",
   activities: {

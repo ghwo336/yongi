@@ -1,4 +1,5 @@
 import { render, screen, userEvent } from "@testing-library/react-native";
+import { fontFamilyFor } from "../../Text";
 import { color } from "../../tokens";
 import { PeerThreadRow } from "./PeerThreadRow";
 import type { PeerThreadRowProps } from "./PeerThreadRow";
@@ -46,11 +47,34 @@ describe("PeerThreadRow", () => {
     expect(screen.getByTestId("peer-thread-row-needs")).toHaveStyle({ backgroundColor: "#FBE6EE" });
   });
 
-  test("거래했어요는 good 체크, 끝남은 회색 글. 줄을 흐리게 하지 않는다", async () => {
-    await render(<PeerThreadRow {...base} status="done_deal" statusLabel="거래했어요" />);
-    expect(screen.getByText("거래했어요")).toHaveStyle({ color: color.good });
-    expect(screen.getByTestId("icon-check", { hidden: true })).toBeTruthy();
-    expect(screen.getByTestId("peer-thread-row")).not.toHaveStyle({ opacity: 0.55 });
+  test("팔았어요, 샀어요는 good 체크 + good 600 글. 줄을 흐리게 하지 않는다", async () => {
+    for (const [status, label] of [["sold", "팔았어요"], ["bought", "샀어요"]] as const) {
+      const view = await render(<PeerThreadRow {...base} status={status} statusLabel={label} />);
+      expect(screen.getByText(label)).toHaveStyle({ color: color.good, fontSize: 12, fontFamily: fontFamilyFor("600") });
+      expect(screen.getByTestId("icon-check", { hidden: true })).toBeTruthy();
+      expect(screen.getByTestId("peer-thread-row")).not.toHaveStyle({ opacity: 0.55 });
+      await view.unmount();
+    }
+  });
+
+  test("거래 중, 확인 중, 안 맞았어요, 이야기가 끝났어요는 회색 600 글 (체크도 꽃색도 없다, DR-93)", async () => {
+    for (const [status, label] of [["trading", "거래 중"], ["checking", "확인 중"], ["mismatch", "안 맞았어요"], ["closed", "이야기가 끝났어요"]] as const) {
+      const view = await render(<PeerThreadRow {...base} status={status} statusLabel={label} />);
+      expect(screen.getByText(label)).toHaveStyle({ color: color.muted, fontSize: 12, fontFamily: fontFamilyFor("600") });
+      expect(screen.queryByTestId("icon-check", { hidden: true })).toBeNull();
+      expect(screen.queryByTestId("peer-thread-row-needs")).toBeNull();
+      expect(screen.queryByTestId("pulse-dots", { hidden: true })).toBeNull();
+      await view.unmount();
+    }
+  });
+
+  test("꽃색은 내 확인 필요에만 쓴다 (나머지 일곱 꼬리표에는 꽃색 글이 없다)", async () => {
+    const accent = "#B03A64";
+    for (const status of ["talking", "trading", "checking", "sold", "bought", "mismatch", "closed"] as const) {
+      const view = await render(<PeerThreadRow {...base} status={status} statusLabel="꼬리표" />);
+      expect(screen.getByText("꼬리표")).not.toHaveStyle({ color: accent });
+      await view.unmount();
+    }
   });
 
   test("아래 선은 last가 아닐 때만", async () => {

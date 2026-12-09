@@ -9,6 +9,12 @@ import { makeTheme } from "../../base/theme";
 import { YongiAvatar } from "../../yongi/YongiAvatar";
 import { MINE, STATUS_DOT, THEIRS_ART, styles } from "./PeerThreadRow.styles";
 
+/**
+ * 꼬리표 하나 (DR-93, 2026-12-09c 2절 표). 모양은 넷: talking은 회색 점 + 회색 600 글, needs_you는 내 꽃색 글 + 연한 바탕 (꽃색은 이것만),
+ * sold와 bought는 good 체크 + good 600 글, trading, checking, mismatch, closed는 회색 600 글. 글은 쓰는 쪽이 준다.
+ */
+export type PeerRowStatus = "talking" | "needs_you" | "trading" | "checking" | "sold" | "bought" | "mismatch" | "closed";
+
 export type PeerThreadRowProps = {
   theirs: { name: string; species: Species };
   mine: { species: Species };
@@ -20,8 +26,8 @@ export type PeerThreadRowProps = {
   lastMessage: string;
   /** "방금", "3분 전", "12월 5일" */
   timeLabel: string;
-  status: "talking" | "needs_you" | "done_deal" | "done_off";
-  /** "이야기 중", "내 확인 필요", "거래했어요", "이야기가 끝났어요" */
+  status: PeerRowStatus;
+  /** 꼬리표 글: "이야기 중", "내 확인 필요", "거래 중", "확인 중", "팔았어요", "샀어요", "안 맞았어요", "이야기가 끝났어요" (DR-93 표) */
   statusLabel: string;
   onPress: () => void;
   /** 아래 선 없음 */
@@ -87,13 +93,15 @@ export function PeerThreadRow({ theirs, mine, kindLabel, title, lastMessage, tim
             <View testID="peer-thread-row-needs" style={[styles.statusNeeds, { backgroundColor: mineTheme.accentTint }]}>
               <Text style={[styles.statusNeedsText, { color: mineTheme.accent }]}>{statusLabel}</Text>
             </View>
-          ) : status === "done_deal" ? (
+          ) : status === "sold" || status === "bought" ? (
             <View style={styles.statusRow}>
               <Icon name="check" size={13} color="good" />
               <Text style={styles.statusDeal}>{statusLabel}</Text>
             </View>
           ) : (
-            <Text style={styles.statusOff}>{statusLabel}</Text>
+            <Text testID="peer-thread-row-muted" style={styles.statusOff}>
+              {statusLabel}
+            </Text>
           )}
         </View>
       </View>

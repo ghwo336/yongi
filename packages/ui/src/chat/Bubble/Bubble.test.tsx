@@ -1,7 +1,8 @@
 import { act, render, screen } from "@testing-library/react-native";
 import { AccessibilityInfo, Platform, Text } from "react-native";
-import { color, species } from "../../tokens";
+import { color, lineHeight, species } from "../../tokens";
 import { Bubble } from "./Bubble";
+import { WAITING_HEIGHT } from "./Bubble.styles";
 
 describe("Bubble", () => {
   test("나는 오른쪽 accent 바탕 흰 글자", async () => {
@@ -99,14 +100,19 @@ describe("Bubble", () => {
     });
   });
 
-  test("waiting: 글 없이 점 8 x 3 꽃색만, 안쪽 15 18, surface 바탕 (DR-90)", async () => {
+  test("waiting: 글 없이 점 8 x 3 꽃색만, 안쪽 18 18, 높이 44, surface 바탕 (DR-94)", async () => {
     await render(<Bubble from="yongi" text="" speakerLabel="꽃용이" waiting waitingLabel="꽃용이가 답을 쓰는 중" />);
-    expect(screen.getByTestId("bubble-waiting")).toHaveStyle({ backgroundColor: color.surface, paddingVertical: 15, paddingHorizontal: 18 });
+    expect(screen.getByTestId("bubble-waiting")).toHaveStyle({ backgroundColor: color.surface, paddingVertical: 18, paddingHorizontal: 18, height: 44 });
     const dots = screen.getAllByTestId("pulse-dot", { includeHiddenElements: true });
     expect(dots).toHaveLength(3);
     expect(dots[0]).toHaveStyle({ width: 8, height: 8, backgroundColor: species.flower.accent });
     expect(screen.queryByTestId("bubble")).toBeNull();
     expect(screen.getByLabelText("꽃용이가 답을 쓰는 중")).toBeTruthy();
+  });
+
+  test("waiting 높이 44는 한 줄 글 말풍선(위아래 11 + 줄 22)과 같다 (DR-94: 점이 글로 바뀔 때 튀지 않는다)", async () => {
+    expect(WAITING_HEIGHT).toBe(11 + lineHeight.body + 11);
+    expect(18 + 8 + 18).toBe(WAITING_HEIGHT); // 안쪽 18 + 점 8 + 안쪽 18
   });
 
   test("waiting이 나타날 때 한 번 읽어 준다 (iOS)", async () => {

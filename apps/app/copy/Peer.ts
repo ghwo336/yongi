@@ -1,4 +1,4 @@
-/** 용이끼리 탭: PeerList, PeerEmpty, PeerThread, PeerThreadAgreed, MainPeerCard 보드 (2026-12-08e, 2026-12-09b). */
+/** 용이끼리 탭: PeerList, PeerEmpty, PeerThread, PeerThreadAgreed, MainPeerCard 보드 (2026-12-08e, 2026-12-09b, 2026-12-09c). */
 export const peer = {
   title: "용이끼리",
   /** {yongiSubject} = nameForms(user.yongiName).subject ("꽃용이가") */
@@ -18,7 +18,16 @@ export const peer = {
   ],
   doneEmpty: "끝난 이야기가 없어요",
   /** PeerThreadRow 상태 글 (서버 상태 -> 글) */
-  statusLabels: { talking: "이야기 중", needs_you: "내 확인 필요", done_deal: "거래했어요", done_off: "이야기가 끝났어요" },
+  statusLabels: {
+    talking: "이야기 중",
+    needs_you: "내 확인 필요",
+    trading: "거래 중",
+    checking: "확인 중",
+    sold: "팔았어요",
+    bought: "샀어요",
+    mismatch: "안 맞았어요",
+    closed: "이야기가 끝났어요",
+  },
   /** PeerThreadRow 때 글: 한 시간 안은 분, 하루 안은 시간, 그 뒤는 서버가 준 날짜 글 */
   time: { now: "방금", minutesTemplate: "{n}분 전", hoursTemplate: "{n}시간 전" },
   /** 마지막 말 앞에 이름: "{name}: {text}" */

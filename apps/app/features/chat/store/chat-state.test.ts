@@ -231,5 +231,9 @@ describe("답 쓰는 중 상태 (reply, DR-90)", () => {
     state = chatReducer(state, { type: "replyStopped", clientMessageId: "c1" });
     expect(state.items[0]).toMatchObject({ eventId: "e1", note: "stopped" });
   });
-});
 
+  it("멈춘 말이 서버에서 다시 확정되어 와도 (stopped) 먼저 그린 내 말풍선 아래 멈췄어요가 붙는다", () => {
+    const state = chatReducer(started(), { type: "userConfirmed", eventId: "e1", text: "말", clientMessageId: "c1", stopped: true });
+    expect(state.items[0]).toMatchObject({ eventId: "e1", note: "stopped" });
+  });
+});

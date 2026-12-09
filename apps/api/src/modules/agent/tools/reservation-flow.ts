@@ -86,6 +86,11 @@ export async function reserve(deps: ToolDeps, ctx: { userId: string }, req: Rese
     return {
       result: { ok: true, callRequired: true, callErrandId: errandId, reservationErrandId: first.errand.id, message: "전화로 자리를 확인해야 하는 곳이라 전화 확인 카드를 띄웠다. 사용자가 누르면 건다. 통화가 끝나면 서버가 보증금 확인 카드를 이어서 띄운다. 카드가 떴다고 한 줄로 알린다." },
       card,
+      // 멈춘 뒤에 끝나 카드를 닫을 때 (DR-94): 전화 확인 심부름과 그 부모 예약(planning에 남아 있다) 둘 다 그만둔다
+      onDropped: async () => {
+        await deps.errands.applyEvent(errandId, { type: "declined", source: "server" }).catch(() => undefined);
+        await deps.errands.applyEvent(first.errand.id, { type: "declined", source: "server" }).catch(() => undefined);
+      },
     };
   }
 

@@ -1,14 +1,12 @@
 import type { ConfirmCard, LiveCardView, PeerLine, PhotoRef, Species } from "@yongi/shared";
-import { formatWon, kstParts, withParticle } from "@yongi/shared";
+import { formatKstDayTime, formatWon, withParticle } from "@yongi/shared";
 import type { ErrandRecord } from "./errand-record";
 
 /**
  * 중고 카드 글 (시안 보드: SellDraft, WantDraft, PeerTalk, DealSeller, DealBuyer. docs/wiki/design/screens/market/). 글과 버튼은 이 한 곳에서만 만든다.
  * 한계 가격 줄(최저가, 최고가)은 본인 카드에만 있고 상대 카드에는 값이 없다 (privacy.md).
  */
-const WEEKDAYS = ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"];
-
-/** 저장된 만나는 시간들(ISO, `+09:00`)을 카드 줄 글로: "12월 10일 목요일 저녁 8시, ..." 읽지 못한 값은 그대로 둔다. */
+/** 저장된 만나는 시간들(ISO, `+09:00`)을 카드 줄 글로: "12월 10일(목) 오후 8:00, ..." 읽지 못한 값은 그대로 둔다. */
 export function slotsLabelOf(slots: readonly string[]): string {
   return slots.map((slot) => {
     const ms = Date.parse(slot);
@@ -16,13 +14,12 @@ export function slotsLabelOf(slots: readonly string[]): string {
   }).join(", ");
 }
 
-/** "12월 4일 목요일 저녁 7시" (KST). 분이 있으면 "저녁 7시 30분". */
+/**
+ * 중고 만남 카드의 "언제" 값 (DR-94): 화면 글이라 짧은 꼴 "12월 4일(목) 오후 7:00" (KST). 용이가 하는 말(말풍선, say)의 긴 꼴 "12월 4일 목요일 저녁 7시"와 다르다.
+ * 날짜 꼴은 shared `formatKstDayTime` 하나다.
+ */
 export function formatMeetLabel(ms: number): string {
-  const p = kstParts(ms);
-  const part = p.hour < 6 ? "새벽" : p.hour < 12 ? "오전" : p.hour < 18 ? "오후" : p.hour < 22 ? "저녁" : "밤";
-  const hour12 = p.hour % 12 === 0 ? 12 : p.hour % 12;
-  const minute = p.minute === 0 ? "" : " " + String(p.minute) + "분";
-  return String(p.month) + "월 " + String(p.day) + "일 " + (WEEKDAYS[p.weekday] as string) + " " + part + " " + String(hour12) + "시" + minute;
+  return formatKstDayTime(ms);
 }
 
 export type PeerSummary = { yongiName: string; deals: number; stars: number | null; verified: boolean };

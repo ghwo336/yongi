@@ -40,6 +40,18 @@ class StopLlm implements LlmProvider {
       yield { type: "done" };
       return;
     }
+    // "점심후길게": 카드가 나간 뒤 글을 쓰다 멈추기가 올 때까지 기다린다 (카드는 멈추기 전에 이미 나갔다)
+    if (last.startsWith("점심후길게")) {
+      if (request.messages.some((m) => m.role === "tool")) {
+        yield { type: "text", text: "카드를 띄웠어용" };
+        await new Promise<void>((resolve) => request.signal?.addEventListener("abort", () => resolve(), { once: true }));
+        yield { type: "done" };
+        return;
+      }
+      yield { type: "tool_call", id: "t4", name: "draft_errand", input: { kind: "order", serviceId: "order-mock", offerRef: "gimbap", params: { qty: qtyOf(last) } } };
+      yield { type: "done" };
+      return;
+    }
     // "점심": 카드를 만드는 도구를 부르고(느릴 수 있다), 도구 결과가 오면 글로 마무리한다
     if (last.startsWith("점심")) {
       if (request.messages.some((m) => m.role === "tool")) {
@@ -222,6 +234,69 @@ describe("멈추기 POST /chat/messages/:clientMessageId/stop (DR-90, 실제 Pos
     expect(again.map((f) => f.event.type)).toEqual(["token", "say", "done"]);
   });
 
+  it("서버가 다시 뜬 뒤(멈춤 기억이 없다)에도 저장된 멈춘 말을 같은 키로 다시 보내면 모델을 부르지 않고 done stopped다", async () => {
+    const id = cid();
+    expect((await stop(app, id)).status).toBe(204);
+    await (await send(app, "길게", id)).text(); // 멈춘 말로 저장된다
+    (app.app.get(ChatService, { strict: false }) as unknown as { stops: Map<string, number> }).stops.clear(); // 재시작: 메모리의 멈춤 기억이 사라진다
+    const before = llm.requests.length;
+    const again = parseFrames(await (await send(app, "길게", id)).text());
+    expect(again.map((f) => f.event)).toEqual([{ type: "done", stopped: true }]);
+    expect(llm.requests.length).toBe(before);
+  });
+
+  it("2000자 제한은 코드 포인트로 센다: 이모지 2000개는 되고 2001개는 too_long", async () => {
+    const ok = await send(app, "😀".repeat(2000), cid());
+    expect(ok.status).toBe(200);
+    await ok.text();
+    const tooLong = await send(app, "😀".repeat(2001), cid());
+    expect(tooLong.status).toBe(400);
+    expect(((await tooLong.json()) as { error: { reason?: string } }).error.reason).toBe("too_long");
+  });
+
+  /** 기록의 내 말들 (clientMessageId -> stopped 표시) */
+  const stoppedMarks = async (): Promise<Record<string, true | undefined>> => {
+    const res = await fetch(app.url + "/api" + API_ROUTES.chatHistory.path, { headers });
+    const body = (await res.json()) as { messages: { event: { type: string; clientMessageId?: string; stopped?: true } }[] };
+    return Object.fromEntries(body.messages.filter((m) => m.event.type === "user" && m.event.clientMessageId !== undefined).map((m) => [m.event.clientMessageId as string, m.event.stopped]));
+  };
+
+  it("다시 열어도 멈췄어요가 남는다 (DR-94): 사람이 멈춘 말은 기록에 stopped: true, 멈추기가 답보다 먼저 닿아도 같다. 끝난 말과 앱의 60초 포기(giveUp)는 남기지 않는다", async () => {
+    const stopped = cid();
+    const { rest } = await readUntilToken(await send(app, "길게", stopped));
+    await stop(app, stopped);
+    await rest();
+    const early = cid();
+    await stop(app, early);
+    await (await send(app, "길게", early)).text();
+    const answered = cid();
+    await (await send(app, "안녕", answered)).text();
+    const gaveUp = cid();
+    const gaveRes = await readUntilToken(await send(app, "길게", gaveUp));
+    await fetch(app.url + "/api/chat/messages/" + gaveUp + "/stop?giveUp=1", { method: "POST", headers });
+    await gaveRes.rest();
+    const marks = await stoppedMarks();
+    expect(Object.keys(marks)).toEqual(expect.arrayContaining([stopped, early, answered, gaveUp]));
+    expect(marks[stopped]).toBe(true);
+    expect(marks[early]).toBe(true);
+    expect(marks[answered]).toBeUndefined();
+    expect(marks[gaveUp]).toBeUndefined(); // 다시 열면 답 없는 내 말만
+    // 늦게 온 멈추기가 이미 끝난 말의 기록을 바꾸지 않는다
+    await stop(app, answered);
+    expect((await stoppedMarks())[answered]).toBeUndefined();
+  });
+
+  it("너무 긴 말은 reason: too_long으로 거절한다 (DR-94): 400 VALIDATION, 내 말도 저장되지 않는다. 2000자는 통과", async () => {
+    const id = cid();
+    const res = await send(app, "가".repeat(2001), id);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: { code: "VALIDATION", message: "말이 너무 길다 (2000자까지)", field: "text", reason: "too_long" } });
+    expect(await rowsOf(id)).toEqual([]);
+    const ok = await send(app, "나".repeat(2000), cid());
+    expect(ok.status).toBe(200);
+    await ok.text();
+  });
+
   it("멈춘 말을 같은 키로 다시 보내도 같은 결과(멈춤)다", async () => {
     const id = cid();
     const res = await send(app, "길게", id);
@@ -256,7 +331,7 @@ describe("멈추기와 느린 도구 (DR-90, 실제 Postgres, 가짜 모델)", (
     me = await insertUser(t.db, { yongiName: "꽃순이", species: "flower" });
     // 같은 서비스의 카드는 잠깐 다시 못 띄우므로(COOLDOWN) 카드를 만드는 시험은 사람마다 따로 한다
     const sessions: Record<string, ReturnType<typeof authUser>> = { tok: authUser(me, WALLET) };
-    for (const name of ["u3", "u4", "u5"]) {
+    for (const name of ["u3", "u4", "u5", "u6"]) {
       const id = await insertUser(t.db, { yongiName: name, species: "flower" });
       users[name] = id;
       sessions[name] = authUser(id, WALLET);
@@ -288,7 +363,7 @@ describe("멈추기와 느린 도구 (DR-90, 실제 Postgres, 가짜 모델)", (
   };
   const waitingOrDone = (p: Promise<Response>): Promise<"waiting" | "answered"> => Promise.race([p.then(() => "answered" as const), new Promise<"waiting">((r) => setTimeout(() => r("waiting"), 200))]);
 
-  it("도구가 도는 중에 멈추면: 도구는 끝나고 카드는 저장되고 글은 없다. done stopped로 끝나고, 같은 키로 다시 보내도 멈춤이다 (심부름이 또 생기지 않는다)", async () => {
+  it("도구가 도는 중에 멈추면 (DR-94): 도구는 끝나지만 그 카드는 내보내지도 저장하지도 않고 닫는다 (심부름은 취소됨, 돈은 원래 안 움직였다). 글도 없다. 같은 키로 다시 보내도 멈춤이고 심부름이 또 생기지 않는다", async () => {
     closeGate();
     const id = cid();
     const res = await send(app, "점심", id);
@@ -296,14 +371,26 @@ describe("멈추기와 느린 도구 (DR-90, 실제 Postgres, 가짜 모델)", (
     expect((await stop(app, id)).status).toBe(204);
     open();
     const frames = parseFrames(await res.text());
-    expect(kinds(frames)).toEqual(["activity", "confirm_card", "done"]);
+    expect(kinds(frames)).toEqual(["activity", "done"]); // 멈춘 뒤에 끝난 도구의 카드는 오지 않는다
     expect(frames.at(-1)?.event).toEqual({ type: "done", stopped: true });
-    expect(await rowTypes(id)).toEqual(["user", "confirm_card"]); // 카드는 남고 용이 글(say)은 없다
-    const errands = await t.pool.query("select status from errands where user_id = $1", [me]);
-    expect(errands.rows).toEqual([{ status: "awaiting_confirm" }]); // 결제도 취소도 없다
+    expect(await rowTypes(id)).toEqual(["user"]); // 카드도 용이 글(say)도 저장되지 않는다
+    const errands = await t.pool.query("select status from errands where user_id = $1 order by created_at", [me]);
+    expect(errands.rows).toEqual([{ status: "cancelled" }]); // 확인할 수 없게 닫혔다. 결제와 전화는 없다
+    expect((await t.pool.query("select count(*)::int as n from consents where user_id = $1 and used_at is not null", [me])).rows).toEqual([{ n: 0 }]);
     const again = parseFrames(await (await send(app, "점심", id)).text());
     expect(again.map((f) => f.event)).toEqual([{ type: "done", stopped: true }]);
     expect((await t.pool.query("select count(*)::int as n from errands where user_id = $1", [me])).rows).toEqual([{ n: 1 }]);
+  });
+
+  it("멈추기 전에 이미 나간 카드는 그대로다 (저장되고 심부름은 확인 기다림). 글은 저장되지 않고 done stopped로 끝난다", async () => {
+    const id = cid();
+    const res = await send(app, "점심후길게6", id, "u6");
+    const { first, rest } = await readUntilToken(res);
+    expect(first.map((f) => f.event.type)).toEqual(["activity", "confirm_card", "token"]);
+    expect((await stop(app, id, "u6")).status).toBe(204);
+    expect((await rest()).map((f) => f.event)).toEqual([{ type: "done", stopped: true }]);
+    expect(await rowTypes(id, users.u6 as string)).toEqual(["user", "confirm_card"]);
+    expect((await t.pool.query("select status from errands where user_id = $1", [users.u6])).rows).toEqual([{ status: "awaiting_confirm" }]);
   });
 
   it("멈춘 답이 느린 도구 안에 있으면 새 말은 기다리고, 도구가 끝나면 이어서 답한다", async () => {

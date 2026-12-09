@@ -73,7 +73,7 @@ const writeCard: StoredChatEvent = {
     say: "이 일정 만들까용?",
     fields: [
       { label: "제목", value: "웃기" },
-      { label: "날짜", value: "12월 12일 (토) 하루종일" },
+      { label: "날짜", value: "12월 12일(토) 하루종일" },
     ],
     foot: "구글 캘린더에 만들어요",
   },
@@ -93,7 +93,7 @@ const marketDraftCard = card({
     { tone: "strong", label: "보여 줄 가격", value: "1,100원" },
     { label: "최저가", value: "1,000원" },
     { label: "만나는 곳", value: "강남" },
-    { label: "시간", value: "2026-12-10T20:00:00+09:00" },
+    { label: "시간", value: "12월 10일(목) 오후 8:00" },
   ],
   notes: [{ icon: "lock", text: "최저가는 나만 봐요. 상대 용이에게는 안 보여요", chain: false }],
   action: "peer",
@@ -120,7 +120,7 @@ const noticeCard: StoredChatEvent = {
     say: "일정 만들까용?",
     fields: [
       { label: "제목", value: "팀 송년회" },
-      { label: "언제", value: "12월 12일 (금) 오후 7:00" },
+      { label: "언제", value: "12월 12일(금) 오후 7:00" },
       { label: "어디서", value: "강남 화로" },
     ],
     foot: "내 구글 캘린더에 들어가요",
@@ -151,7 +151,7 @@ export function seedPhotoScene(name: string): void {
 }
 
 /** 일하는 중 장면 (DR-90 보드 6장): 기록은 보드의 앞 대화, 답 쓰는 중 상태는 `waitSeed`가 대화 캐시에 넣는다 (서버가 아니라 앱 상태라서) */
-const WAIT_SCENES = ["wait-start", "wait-activity", "wait-slow", "wait-streaming", "wait-stopped", "wait-failed"] as const;
+const WAIT_SCENES = ["wait-start", "wait-activity", "wait-slow", "wait-streaming", "wait-stopped", "wait-failed", "wait-fix"] as const;
 export const isWaitScene = (name: string): boolean => (WAIT_SCENES as readonly string[]).includes(name);
 const WAIT_ID = "cm-wait";
 function waitHistory(): ChatHistoryItem[] {
@@ -177,6 +177,9 @@ export function waitSeed(name: string, round = 0): ChatAction[] {
       return [{ type: "replyStart", clientMessageId: id }, { type: "replyStopped", clientMessageId: id }];
     case "wait-failed":
       return [{ type: "replyStart", clientMessageId: id }, { type: "replyFailed", clientMessageId: id }];
+    case "wait-fix":
+      // DR-94: 같은 결과로 거절된 말 (말이 너무 김): 이유 한 줄과 "고쳐 쓰기"
+      return [{ type: "replyStart", clientMessageId: id }, { type: "replyRejected", clientMessageId: id, reason: "too_long" }];
     default:
       return [];
   }

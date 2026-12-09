@@ -16,7 +16,7 @@ const card: WriteCard = {
   say: "이 일정 만들까용?",
   fields: [
     { label: "제목", value: "웃기" },
-    { label: "날짜", value: "12월 12일 (토) 하루종일" },
+    { label: "날짜", value: "12월 12일(토) 하루종일" },
   ],
   foot: "구글 캘린더에 만들어요",
 };
@@ -38,7 +38,7 @@ describe("쓰기 확인 카드 (WriteConfirm)", () => {
   it("글이 서버가 준 그대로 그려지고 버튼은 만들기, 고칠래", async () => {
     await renderChatHarness(<ChatThreadContainer />, { history: history() });
     await waitFor(() => expect(screen.getByText("이 일정 만들까용?")).toBeTruthy());
-    for (const text of ["웃기", "12월 12일 (토) 하루종일", "구글 캘린더에 만들어요"]) expect(screen.getByText(text)).toBeTruthy();
+    for (const text of ["웃기", "12월 12일(토) 하루종일", "구글 캘린더에 만들어요"]) expect(screen.getByText(text)).toBeTruthy();
     expect(screen.getByRole("button", { name: "만들기" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "고칠래" })).toBeTruthy();
   });

@@ -22,8 +22,8 @@ import { PeerRepository } from "./peer.repository";
 import { PeerService } from "./peer.service";
 
 describe("peer-views (순수)", () => {
-  it("탭: 진행 중은 talking, needs_you / 끝남은 done_deal, done_off", () => {
-    expect((["talking", "needs_you", "done_deal", "done_off"] as PeerThreadStatus[]).map(tabOf)).toEqual(["live", "live", "done", "done"]);
+  it("탭: 진행 중은 talking, needs_you, trading, checking / 끝남은 sold, bought, mismatch, closed (DR-93)", () => {
+    expect((["talking", "needs_you", "trading", "checking", "sold", "bought", "mismatch", "closed"] as PeerThreadStatus[]).map(tabOf)).toEqual(["live", "live", "live", "live", "done", "done", "done", "done"]);
   });
   it("제목 줄은 만날 곳이 있으면 ' · {만날 곳}', 없으면 이름만", () => {
     expect(threadTitle("에어팟", "합정역")).toBe("에어팟 · 합정역");
@@ -148,7 +148,7 @@ describe("용이끼리 탭 경로와 스트림 (실제 Postgres, 가짜 템플�
   it("목록: 진행 중은 내 확인 필요 먼저, 그다음 최근 순. 끝난 것은 끝남 탭. 내 눈으로 본 마지막 말, 제목 줄에 만날 곳", async () => {
     const talking = await open("r-talk", "talking", "에어팟", "합정역");
     const needs = await open("r-needs", "needs_you", "아이패드");
-    const done = await open("r-done", "done_deal", "스위치", "연남동");
+    const done = await open("r-done", "sold", "스위치", "연남동");
     const of = (id: string): readonly [string, string] => errands.get(id) as readonly [string, string];
     await svc.say(needs, { errandId: of(needs)[1], role: "yongi" }, "42만 원에 할게요.");
     await svc.say(talking, { errandId: of(talking)[1], role: "yongi" }, "합정역 괜찮을까요?");

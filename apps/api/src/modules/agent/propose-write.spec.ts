@@ -12,7 +12,7 @@ import { ConsentService } from "../consent/consent.service";
 import { JobsService } from "../jobs/jobs.service";
 import { WritesRepository } from "../writes/writes.repository";
 import { WritesService } from "../writes/writes.service";
-import { AgentService } from "./agent.service";
+import { AgentService, GIVE_UP_REASON } from "./agent.service";
 import type { AgentTurnEvent } from "./agent.service";
 import type { LlmChunk, LlmMessage, LlmProvider, LlmRequest } from "./llm/llm-provider";
 import { buildAgentTools } from "./tools/index";
@@ -116,6 +116,36 @@ describe("propose_write 도구 (카드만: 모델은 쓰지 못한다)", () => {
     expect(seen).toEqual([{ status: "proposed", writeId: cards[0]?.writeId }]);
     const everything = JSON.stringify(llm.requests.map((r) => r.messages));
     expect(everything).not.toContain(cards[0]?.consentToken);
+  });
+
+  /** 모델이 propose_write를 부른 뒤, 제안이 저장되고 카드를 내보내기 전에 멈추기가 온다 (카드를 만드는 도구가 도는 중에 멈춤) */
+  async function stopAfterPropose(reason?: string): Promise<{ events: AgentTurnEvent[]; consent: unknown[] }> {
+    const abort = new AbortController();
+    const llm = new ScriptedLlm((_req, round) => (round === 0 ? [call("1", "propose_write", GOOD), done] : [text("안 나온다"), done]));
+    const service = agent(llm);
+    const real = writes.propose.bind(writes);
+    (writes as { propose: typeof real }).propose = async (...args) => {
+      const out = await real(...args);
+      abort.abort(reason); // 제안이 저장된 직후에 멈추기가 왔다
+      return out;
+    };
+    const events = await drain(service.runTurn(userId, { kind: "user_message", text: "웃기 일정" }, [], { signal: abort.signal }));
+    const consent = (await t.pool.query("select expires_at <= now() as expired from consents where user_id = $1 and action = 'write'", [userId])).rows;
+    return { events, consent };
+  }
+
+  it("사람이 멈춘 뒤 끝난 쓰기 제안은 카드를 내보내지 않고 거절로 닫는다 (DR-94): 확인 토큰도 만료, 구글은 부르지 않는다", async () => {
+    const { events, consent } = await stopAfterPropose();
+    expect(events).toEqual([]);
+    expect(await rows()).toEqual([{ state: "declined", action: "create_event" }]);
+    expect(consent).toEqual([{ expired: true }]);
+    expect(cal.created).toEqual([]);
+  });
+
+  it("앱이 포기한 멈추기(giveUp)에는 쓰기 카드를 그대로 내보내고 닫지 않는다", async () => {
+    const { events } = await stopAfterPropose(GIVE_UP_REASON);
+    expect(events.map((e) => e.type)).toEqual(["write_card"]);
+    expect(await rows()).toEqual([{ state: "proposed", action: "create_event" }]);
   });
 
   it("모델이 말을 안 해도 카드의 용이 말(서버 글)이 나간다", async () => {

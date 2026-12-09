@@ -1,8 +1,9 @@
+import { isPeerDone } from "@yongi/shared";
 import type { PeerListTab, PeerThreadStatus, PeerThreadView } from "@yongi/shared";
 
-/** 끝남 탭에 가는 상태 (done_deal, done_off). 나머지는 진행 중. */
+/** 끝남 탭에 가는 상태 (sold, bought, mismatch, closed). 거래 중(trading)과 확인 중(checking)은 진행 중 탭이다 (DR-93). */
 export function tabOf(status: PeerThreadStatus): PeerListTab {
-  return status === "done_deal" || status === "done_off" ? "done" : "live";
+  return isPeerDone(status) ? "done" : "live";
 }
 
 /** 목록 줄 제목: 물건 이름 + " · {만날 곳}" (DR-91 5절). 만날 곳이 없으면 이름만. */

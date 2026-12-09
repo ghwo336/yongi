@@ -115,12 +115,28 @@ export const StoredChatEventSchema = z.discriminatedUnion("type", [
 ]);
 export type StoredChatEvent = z.infer<typeof StoredChatEventSchema>;
 
+/** 한 말의 글자 수 상한 (모델 비용 보호). 넘으면 서버가 `reason: "too_long"`으로 거절한다 (DR-94). */
+export const CHAT_TEXT_MAX_CHARS = 2000;
+/** 글자 수는 코드 포인트로 센다 (이모지 한 개가 둘로 세어지지 않게). 서버와 앱이 같은 수를 본다 */
+export const chatTextLength = (text: string): number => Array.from(text).length;
+export const isChatTextTooLong = (text: string): boolean => chatTextLength(text) > CHAT_TEXT_MAX_CHARS;
+
+/**
+ * 말 보내기를 서버가 거절한 이유 코드 (DR-94). 같은 말을 다시 보내도 같은 거절이라 앱이 "다시 보내기" 대신 이유와 "고쳐 쓰기"를 그린다.
+ * 에러 응답의 `error.reason`에 실린다 (코드는 VALIDATION). 모르는 값은 앱이 "다시 보내기"로 둔다 (새 코드를 더해도 옛 앱이 깨지지 않게).
+ */
+export const CHAT_REJECT_REASONS = ["too_long"] as const;
+export const ChatRejectReasonSchema = z.enum(CHAT_REJECT_REASONS);
+export type ChatRejectReason = z.infer<typeof ChatRejectReasonSchema>;
+
 /** 내 말풍선. 앱이 먼저 그린 말풍선과 clientMessageId로 맞춘다. */
 export const UserMessageSchema = z.object({
   type: z.literal("user"),
   text: z.string(),
   clientMessageId: z.string().min(1).optional(),
   via: z.literal("interject").optional(),
+  /** 사람이 멈추기를 눌러 이 말의 답이 멈췄다 (DR-94, 기록에서만 채워진다): 다시 열어도 내 말풍선 아래 "멈췄어요". 앱의 60초 포기(giveUp)는 남기지 않는다. */
+  stopped: z.literal(true).optional(),
   /** 이 말에 붙은 사진 (기록에서만 채워진다. 보낼 때는 `POST /chat/messages`의 photoIds). `url: null` = 보관 기간이 지남. */
   photos: z.array(ChatPhotoViewSchema).min(1).max(CHAT_PHOTO_MAX_PER_MESSAGE).optional(),
 });

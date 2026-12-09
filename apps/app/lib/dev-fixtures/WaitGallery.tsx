@@ -39,6 +39,10 @@ export function WaitGallery({ name }: { name: string }) {
         <Bubble from="me" text="혼자, 서울역. SRT 남은 자리 있어?" speakerLabel={home.speakerMe} />
         <SendNote kind="failed" label={chatWait.failedLabel} retryLabel={chatWait.retryLabel} onRetry={noop} />
       </View>
+      <View style={styles.block}>
+        <Bubble from="me" text="아주 긴 말" speakerLabel={home.speakerMe} />
+        <SendNote kind="fix" label={chatWait.rejectReasonTemplates.too_long.replace("{max}", "2,000")} fixLabel={chatWait.fixLabel} onFix={noop} />
+      </View>
     </ScrollView>
   );
 }
