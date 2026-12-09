@@ -50,16 +50,17 @@ export async function resetDemoPeers(pool: pg.Pool): Promise<DemoResetResult> {
     const ids = [...DEMO_USER_IDS];
     const errandIds = (await client.query<{ id: string }>("select id from errands where user_id = any($1::uuid[])", [ids])).rows.map((r) => r.id);
     const deals = (
-      await client.query<{ id: string; status: string; listing_id: string; want_id: string; seller_errand_id: string; buyer_errand_id: string }>(
-        "select id, status, listing_id, want_id, seller_errand_id, buyer_errand_id from deals where seller_errand_id = any($1::uuid[]) or buyer_errand_id = any($1::uuid[])",
+      await client.query<{ id: string; status: string; listing_id: string; want_id: string; seller_errand_id: string; buyer_errand_id: string; chain_marks: boolean }>(
+        "select id, status, listing_id, want_id, seller_errand_id, buyer_errand_id, (escrow_tx is not null or late_payment_at is not null or open_unknown_at is not null) as chain_marks from deals where seller_errand_id = any($1::uuid[]) or buyer_errand_id = any($1::uuid[])",
         [errandIds],
       )
     ).rows;
-    const blocked = deals.filter((d) => !RESETTABLE_DEAL_STATUSES.includes(d.status));
-    if (blocked.length > 0) throw new Error("에스크로가 시작된 데모 거래가 있어 지우지 않는다 (" + blocked.map((d) => d.status).join(", ") + ")");
+    // 상태 이름만 보지 않는다: 에스크로 열기를 보냈거나(escrow_tx), 결과를 몰랐거나(open_unknown_at), 늦은 결제가 있었던(late_payment_at) 거래는 체인에 돈이 있을 수 있다
+    const blocked = deals.filter((d) => !RESETTABLE_DEAL_STATUSES.includes(d.status) || d.chain_marks);
+    if (blocked.length > 0) throw new Error("에스크로가 시작됐거나 체인 흔적이 있는 데모 거래가 있어 지우지 않는다 (" + blocked.map((d) => d.status + (d.chain_marks ? "+체인 흔적" : "")).join(", ") + ")");
     const demoErrands = new Set(errandIds);
 
-    // 1. 데모와 거래하던 진짜 사용자의 쪽을 거래 없던 상태로
+    // 1. 데모와 거래하던 진짜 사용자의 쪽을 거래 없던 상태로. 이 명령은 서버와 다른 프로세스라 심부름 바뀜 사건(SSE)을 내지 못한다: 앱은 다음에 읽을 때(탭 이동, 당겨서 새로고침) 바뀐 것을 본다
     let reopened = 0;
     for (const d of deals.filter((x) => REOPENABLE_DEAL_STATUSES.includes(x.status))) {
       for (const side of ["seller", "buyer"] as const) {

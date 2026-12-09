@@ -1,13 +1,13 @@
 import { getChainConfig } from "@yongi/shared";
 import pg from "pg";
-import { loadDatabaseUrl } from "../config/config";
+import { isLocalDatabaseUrl, loadDatabaseUrl } from "../config/config";
 import { resetDemoPeers, seedDemoUsers } from "./rows";
 
 /**
  * `pnpm demo:peers -- --seed | --reset` (개발 전용): DATABASE_URL이 가리키는 DB에 데모 상대 행을 만들거나 지운다 (rows.ts).
  * --seed: 데모 사용자 여섯 명(구매자 셋, 판매자 셋)만 만든다. 지갑, 키, 파우치 계정은 없다. 매물과 구하기는 DEMO_PEERS=1로 뜬 서버가 만든다.
  * --reset: 데모 사용자와 그들의 매물, 구하기, 이야기, 거래만 지운다. 진짜 사용자의 행은 지우지 않는다.
- * 운영(NODE_ENV=production)이나 메인넷 설정에서는 돌지 않는다.
+ * 운영(NODE_ENV=production), 메인넷 설정, 원격 DB에서는 돌지 않는다.
  */
 function fail(message: string): never {
   console.error(message);
@@ -25,6 +25,7 @@ try {
 } catch (e) {
   fail(e instanceof Error ? e.message : String(e));
 }
+if (!isLocalDatabaseUrl(url)) fail("데모 상대는 이 컴퓨터의 DB(127.0.0.1, localhost)에서만 돈다: DATABASE_URL이 원격이다");
 const target = new URL(url);
 console.log(`demo:peers ${mode}: DB ${target.hostname}:${target.port || "5432"}${target.pathname}`);
 const pool = new pg.Pool({ connectionString: url, max: 1 });

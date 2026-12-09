@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { assertEscrowKeyAllowed, assertMockKeysAllowed, ConfigError, loadConfig, resolveDemoPeers } from "./config";
+import { assertEscrowKeyAllowed, assertMockKeysAllowed, ConfigError, isLocalDatabaseUrl, loadConfig, resolveDemoPeers } from "./config";
 import { ENV_NAMES } from "./env";
 
 const GOOD = {
@@ -266,11 +266,23 @@ describe("중고 설정 (사진 저장소, 에스크로 운영자 키)", () => {
     });
 
     it("메인넷 설정에서는 켤 수 없다. 1 말고는 허용 값이 아니다", () => {
-      expect(() => resolveDemoPeers(true, undefined, "mainnet")).toThrow(ConfigError);
-      expect(() => resolveDemoPeers(true, undefined, "preview")).toThrow(ConfigError);
-      expect(resolveDemoPeers(true, undefined, "testnet")).toBe(true);
-      expect(resolveDemoPeers(false, "production", "mainnet")).toBe(false);
+      const local = "postgres://u:p@127.0.0.1:54330/db";
+      expect(() => resolveDemoPeers(true, undefined, "mainnet", local)).toThrow(ConfigError);
+      expect(() => resolveDemoPeers(true, undefined, "preview", local)).toThrow(ConfigError);
+      expect(resolveDemoPeers(true, undefined, "testnet", local)).toBe(true);
+      expect(resolveDemoPeers(false, "production", "mainnet", "postgres://u:p@db.example.com/x")).toBe(false);
       expect(() => loadConfig({ ...GOOD, DEMO_PEERS: "true" })).toThrow(/DEMO_PEERS/);
+    });
+
+    it("DATABASE_URL이 원격이면 NODE_ENV가 비어 있어도 켤 수 없다 (NODE_ENV는 아무도 정하지 않는다). 127.0.0.1, localhost, ::1만 로컬이다", () => {
+      expect(() => loadConfig({ ...GOOD, DEMO_PEERS: "1", DATABASE_URL: "postgres://u:p@db.internal.example.com:5432/yongi" })).toThrow(/DEMO_PEERS/);
+      expect(() => loadConfig({ ...GOOD, DEMO_PEERS: "1", DATABASE_URL: "postgres://u:p@127.0.0.1.evil.example/yongi" })).toThrow(/DEMO_PEERS/);
+      expect(loadConfig({ ...GOOD, DEMO_PEERS: "1", DATABASE_URL: "postgres://u:p@localhost:54330/yongi" }).demoPeers).toBe(true);
+      expect(loadConfig({ ...GOOD, DEMO_PEERS: "1", DATABASE_URL: "postgres://u:p@[::1]:5432/yongi" }).demoPeers).toBe(true);
+      // 켜 달라고 하지 않으면 원격이어도 상관없다 (운영 서버)
+      expect(loadConfig({ ...GOOD, DATABASE_URL: "postgres://u:p@db.internal.example.com:5432/yongi" }).demoPeers).toBe(false);
+      expect(["postgres://u:p@127.0.0.1/db", "postgres://u:p@localhost/db"].every(isLocalDatabaseUrl)).toBe(true);
+      expect(["postgres://u:p@10.0.0.5/db", "not a url", ""].some(isLocalDatabaseUrl)).toBe(false);
     });
   });
 });

@@ -64,13 +64,14 @@ describe("데모 상대 (개발 전용)", () => {
     const cards = { cards: new CardsService(new ConsentService(new ConsentRepository(t.db), testConfig(), { nowMs: () => T0 }, jobs.jobs), users, { nowMs: () => T0 }) };
     const repo = new MarketRepository(t.db);
     const config = testConfig({ demoPeers });
-    const clock = { nowMs: () => T0 };
+    const time = { now: T0 };
+    const clock = { nowMs: () => time.now };
     const market = new MarketService(errands, cards.cards, users, fc.chain, fakeNotifications().notifications, jobs.jobs, peer, repo, config, clock, emitter, escrow, new FakePhotoStore());
     market.onModuleInit();
     const turns: PeerTurnEvent[] = [];
     emitter.on(EVENTS.peerTurn, (e: PeerTurnEvent) => turns.push(e));
     const driver = new DemoPeersDriver(market, repo, errands, users, jobs.jobs, config, clock);
-    return { market, errands, peer, repo, jobs, escrow, driver, turns, emitter, users };
+    return { market, errands, peer, repo, jobs, escrow, driver, turns, emitter, users, time };
   }
   type World = Awaited<ReturnType<typeof makeWorld>>;
 
@@ -96,7 +97,7 @@ describe("데모 상대 (개발 전용)", () => {
       expect(w.jobs.handlers.has(DEMO_PEERS_JOB)).toBe(false);
       await w.driver.onErrandChanged({ errandId: real.errandId, userId: real.userId, from: "awaiting_confirm", to: "waiting_external", eventType: "market_opened", substep: "listed" });
       expect(w.jobs.enqueued.filter((j) => j.name === DEMO_PEERS_JOB)).toHaveLength(0);
-      expect(await w.driver.tick()).toEqual({ listings: 0, wants: 0 });
+      expect(await w.driver.tick()).toEqual({ listings: 0, wants: 0, refreshed: 0 });
       expect(await count("select count(*)::int as n from listings where user_id = any($1::uuid[])", [[...DEMO_USER_IDS]])).toBe(0);
       expect(await count("select count(*)::int as n from errands where user_id = any($1::uuid[])", [[...DEMO_USER_IDS]])).toBe(0);
       await resetDemoPeers(t.pool);
@@ -119,14 +120,14 @@ describe("데모 상대 (개발 전용)", () => {
       const w = await makeWorld(true);
       await seedDemoUsers(t.pool);
       expect(await w.repo.latestAreaOutside(DEMO_USER_IDS)).toBeUndefined();
-      expect(await w.driver.tick()).toEqual({ listings: 0, wants: 0 });
+      expect(await w.driver.tick()).toEqual({ listings: 0, wants: 0, refreshed: 0 });
       expect(await count("select count(*)::int as n from errands")).toBe(0);
     });
 
     it("seed를 안 한 DB에서는 아무것도 하지 않는다 (사용자 행이 없으면 건너뛴다)", async () => {
       const w = await makeWorld(true);
       await realListing(w, "스윙칩");
-      expect(await w.driver.tick()).toEqual({ listings: 0, wants: 0 });
+      expect(await w.driver.tick()).toEqual({ listings: 0, wants: 0, refreshed: 0 });
       expect(await count("select count(*)::int as n from wants")).toBe(0);
     });
   });
@@ -199,6 +200,22 @@ describe("데모 상대 (개발 전용)", () => {
       expect(await resetDemoPeers(t.pool)).toMatchObject({ users: 0, errands: 0, deals: 0, listings: 0 });
     });
 
+    it("거래 상태가 matched여도 에스크로 열기를 보낸 흔적(escrow_tx, open_unknown_at, late_payment_at)이 있으면 지우지 않는다", async () => {
+      for (const column of ["escrow_tx = '0xabc'", "open_unknown_at = now()", "late_payment_at = now()"]) {
+        const w = await makeWorld(true);
+        await resetDemoPeers(t.pool);
+        await seedDemoUsers(t.pool);
+        await realListing(w, "흔적 물건 " + column.slice(0, 4));
+        await w.driver.tick();
+        await w.market.runMatch();
+        await t.pool.query(`update deals set ${column} where buyer_errand_id in (select id from errands where user_id = any($1::uuid[]))`, [[...DEMO_USER_IDS]]);
+        await expect(resetDemoPeers(t.pool), column).rejects.toThrow(/체인 흔적/);
+        expect(await count("select count(*)::int as n from users where id = any($1::uuid[])", [[...DEMO_USER_IDS]])).toBe(6);
+        await t.pool.query("update deals set escrow_tx = null, open_unknown_at = null, late_payment_at = null, status = 'failed'");
+        await resetDemoPeers(t.pool);
+      }
+    });
+
     it("에스크로가 시작된 데모 거래가 있으면 아무것도 지우지 않고 던진다", async () => {
       const w = await makeWorld(true);
       await resetDemoPeers(t.pool);
@@ -221,8 +238,8 @@ describe("데모 상대 (개발 전용)", () => {
       await seedDemoUsers(t.pool);
       const mine = await realListing(w, "스윙칩");
       const first = await w.driver.tick();
-      expect(first).toEqual({ listings: 3, wants: 3 });
-      expect(await w.driver.tick()).toEqual({ listings: 0, wants: 0 }); // 멱등
+      expect(first).toEqual({ listings: 3, wants: 3, refreshed: 0 });
+      expect(await w.driver.tick()).toEqual({ listings: 0, wants: 0, refreshed: 0 }); // 멱등
       // 구매자 데모의 구하기: 내 매물 제목, 내 동네, 서로 다른 최고가 (한계 가격은 암호화되어 있다)
       const wants = (await t.pool.query("select user_id, summary, area, status, ceiling_enc from wants where user_id = any($1::uuid[]) order by created_at", [[...DEMO_BUYER_IDS]])).rows;
       expect(wants).toHaveLength(3);
@@ -301,6 +318,56 @@ describe("데모 상대 (개발 전용)", () => {
       expect(w.escrow.attempts).toBe(0);
       expect(w.jobs.enqueued.filter((j) => j.name === JOBS.match).length).toBeGreaterThan(0);
       await resetDemoPeers(t.pool);
+    });
+
+    it("데모끼리는 짝이 되지 않는다: 같은 동네에 겹치는 낱말(프로)이 있어도 데모 구매자의 구하기는 데모 판매자 매물과 거래를 만들지 않는다", async () => {
+      const w = await makeWorld(true);
+      await seedDemoUsers(t.pool);
+      await realListing(w, "스윙칩", "합정");
+      await w.driver.tick(); // 데모 판매자 매물 셋(에어팟 프로 2세대 ...)과 구매자 구하기 (제목 스윙칩)
+      // 데모 구매자가 "에어팟 프로"를 구한다 (데모 판매자 매물과 낱말, 동네가 겹친다)
+      const b = DEMO_BUYERS[0]?.id as string;
+      const errandId = await insertErrand(t.db, b, { kind: "buy", status: "awaiting_confirm" });
+      await w.market.createWantDraft(b, errandId, { summary: "에어팟 프로", conditions: [], ceilingAokrw: won(140_000), area: "합정", category: "" });
+      await w.market.open(errandId);
+      await w.market.runMatch();
+      expect(await count("select count(*)::int as n from deals where buyer_errand_id = $1", [errandId])).toBe(0);
+      // 같은 구하기가 진짜 사용자의 것이면 짝이 된다 (진짜와 데모만 짝이 된다)
+      const me = await insertUser(t.db, { yongiName: "내용이", species: "flower" });
+      const myErrand = await insertErrand(t.db, me, { kind: "buy", status: "awaiting_confirm" });
+      await w.market.createWantDraft(me, myErrand, { summary: "에어팟 프로", conditions: [], ceilingAokrw: won(140_000), area: "합정", category: "" });
+      await w.market.open(myErrand);
+      await w.market.runMatch();
+      expect(await count("select count(*)::int as n from deals where buyer_errand_id = $1", [myErrand])).toBe(1);
+    });
+
+    it("구매자 데모는 진짜 매물마다 구하기를 하나씩 건다 (두 번째 매물에도 구매자가 붙고, 다시 돌아도 늘지 않는다)", async () => {
+      const w = await makeWorld(true);
+      await seedDemoUsers(t.pool);
+      await realListing(w, "스윙칩");
+      expect(await w.driver.tick()).toMatchObject({ wants: 3 });
+      w.time.now += 60_000;
+      await realListing(w, "카메라 렌즈");
+      expect(await w.driver.tick()).toMatchObject({ wants: 3 });
+      expect(await w.driver.tick()).toMatchObject({ wants: 0 });
+      const rows = (await t.pool.query("select summary, count(*)::int as n from wants where user_id = any($1::uuid[]) group by summary order by summary", [[...DEMO_BUYER_IDS]])).rows;
+      expect(rows).toEqual([{ summary: "스윙칩", n: 3 }, { summary: "카메라 렌즈", n: 3 }]);
+    });
+
+    it("데모 판매자 매물의 만날 시각이 지나가면 새로 준다 (거래 제안이 시각이 없어 접히지 않게). 멀쩡하면 건드리지 않는다", async () => {
+      const w = await makeWorld(true);
+      await seedDemoUsers(t.pool);
+      await realListing(w, "스윙칩");
+      await w.driver.tick();
+      expect(await w.driver.tick()).toMatchObject({ refreshed: 0 });
+      const slotsOf = async (): Promise<string[]> => (await t.pool.query("select slots_json from listings where user_id = $1", [DEMO_SELLER_IDS[0]])).rows[0].slots_json as string[];
+      const first = await slotsOf();
+      w.time.now += 3 * 24 * 3_600_000; // 사흘 뒤: 처음의 두 시각이 모두 지났다
+      expect(await w.driver.tick()).toMatchObject({ refreshed: 3 });
+      const fresh = await slotsOf();
+      expect(fresh).not.toEqual(first);
+      expect(fresh).toEqual(demoSlots(w.time.now));
+      expect(await w.driver.tick()).toMatchObject({ refreshed: 0 });
     });
   });
 });

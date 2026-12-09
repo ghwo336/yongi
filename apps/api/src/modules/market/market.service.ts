@@ -29,6 +29,7 @@ import type { PeerSide } from "./market-peer-facts";
 import { UsersService } from "../users/users.service";
 import { ESCROW_PORT, EscrowUnknownError } from "./escrow-port";
 import type { EscrowCall, EscrowPort } from "./escrow-port";
+import { isDemoUserId } from "../../demo-peers/roster";
 import { PEER_SYSTEM_LINES, PUSH, STUCK_FUNDED_LINE, type PushCopy } from "./market-copy";
 import { mentionsAmount } from "./amount-mentions";
 import { priceFor } from "./market-pricing";
@@ -590,6 +591,7 @@ export class MarketService implements OnModuleInit {
       const wantTokens = new Set(tokens(want.summary));
       for (const listing of listed) {
         if (listing.userId === want.userId) continue;
+        if (isDemoUserId(want.userId) && isDemoUserId(listing.userId)) continue; // 개발 데모 상대끼리는 짝이 되지 않는다 (진짜 사용자와 데모 상대만)
         if (!this.fits(want, listing, wantTokens)) continue;
         if (await this.peer.isBlocked(want.userId, listing.userId)) continue;
         // 한 번 시도한 짝(접힌 것 포함)은 다시 맞추지 않는다. 한 매물이 하루에 시도하는 거래 수도 제한한다.
