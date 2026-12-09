@@ -3,7 +3,7 @@ import { FactLineSchema } from "../domain/fact-line";
 import { ICON_NAMES } from "../domain/icons";
 import { SignInstructionSchema } from "../events/sign";
 import { Hex32Schema } from "../hex";
-import { MarketCardPartSchema } from "./market";
+import { MarketCardPartSchema, MarketFoldSchema, MarketItemKeySchema } from "./market";
 
 export const IconNameSchema = z.enum(ICON_NAMES);
 
@@ -185,6 +185,9 @@ export const ConfirmCardSchema = z
     /** 주문 확인 카드(pay)에서만 (DR-70): 글자 버튼. 누르면 OrderDetail 시트(`GET /errands/:id/order-options`), 담으면 같은 카드의 값이 바뀐다. */
     editOptions: z.object({ label: z.string() }).optional(),
     market: MarketCardPartSchema.optional(),
+    /** 중고 카드 접기 (DR-98): 물건 키와 접힌 줄 글. 중고 카드에만, 둘 다 옛 앱 호환으로 선택. 접힌 줄 제목은 `market.title`이 쓰인다 */
+    itemKey: MarketItemKeySchema.optional(),
+    fold: MarketFoldSchema.optional(),
     /**
      * 취소 시트(action cancel)에서만: 환불 기한이 지나 돌려받는 돈이 없는 모양 (CancelLate, DR-41). 참이면 `title`은 시트 제목, `say`는 그 아래 설명 글,
      * `lines`는 못 돌려받는 돈 줄이다 (용이 칩과 환불 방패 글은 없다). 금액은 서버가 견적에서 써 보낸다. 그래도 취소는 같은 취소 길(확인 토큰)로만 간다.

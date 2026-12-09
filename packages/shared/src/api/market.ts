@@ -91,6 +91,21 @@ export const DealViewSchema = z.object({
 });
 export type DealView = z.infer<typeof DealViewSchema>;
 
+/**
+ * 대화 속 중고 카드 접기 (DR-98, 2026-12-09e DECISIONS 1절 10번). 중고 카드 사건(확인 카드, 진행 카드)에 실리는 접힌 줄 글.
+ * 글은 서버가 쓴다 (금액, 날짜는 사실 그대로: "올렸어요 · 95,000원"). tone은 팔았어요, 샀어요만 good, 없으면 muted.
+ * 확인 카드에서는 그 카드가 아직 그 물건의 마지막 사건인데 더는 눌릴 수 없을 때(시간이 지남, 끝난 카드) 그리는 줄이고,
+ * 진행 카드(live_card)에서는 그 사건이 곧 그 물건의 지금 줄이다. 앱은 `itemKey`마다 마지막 사건 하나만 그린다.
+ */
+export const MarketFoldSchema = z.object({
+  status: z.string().min(1),
+  tone: z.enum(["muted", "good"]).optional(),
+});
+export type MarketFold = z.infer<typeof MarketFoldSchema>;
+
+/** 물건 키: 판매 쪽은 매물 id, 구매 쪽은 구함 id (한 물건에 대화 줄 하나, DR-98). 옛 서버의 사건에는 없다. */
+export const MarketItemKeySchema = z.string().min(1);
+
 /** 중고 확인 카드의 덧붙임 (ConfirmCard.market). */
 export const MarketCardPartSchema = z.object({
   /** 매물 초안: 사진 줄과 사진 더하기 칸. */
