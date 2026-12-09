@@ -10,5 +10,6 @@ export * from "./money";
 export * from "./call";
 export * from "./perms";
 export * from "./market";
+export * from "./peer";
 export * from "./notes";
 export * from "./web";
