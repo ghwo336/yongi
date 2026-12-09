@@ -165,4 +165,11 @@ describe("대화 속 중고 카드 접기 (ChatMarketFold, DR-98)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "에어팟 프로 2세대, 건넸어요, 3일 뒤 들어와요" })).toBeTruthy());
     expect(screen.queryByRole("button", { name: "건넸어" })).toBeNull();
   });
+
+  it("눌릴 수 있는 사는 쪽 결제 카드는 뒤에 온 이야기 줄이 가리지 않는다 (결제 서명 취소, 막힘, DR-103)", async () => {
+    const pay: ConfirmCard = { ...draft, say: "이걸로 살까용?", primary: { label: "이걸로 살래", action: { do: "confirm" } }, secondary: { label: "안 살래", action: { do: "decline" } }, itemKey: "w1", fold: { status: "지난 확인", deal: true }, market: { title: "에어팟 프로 2세대" } };
+    await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", { type: "confirm_card", card: pay }), item("e02", fold({ itemKey: "w1", fold: { status: "찾는 중" } }))] });
+    await waitFor(() => expect(screen.getByRole("button", { name: /이걸로 살래/ })).toBeTruthy());
+    expect(screen.queryByTestId("card-fold")).toBeNull();
+  });
 });

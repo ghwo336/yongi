@@ -23,7 +23,7 @@ export type FoldLine = {
 export type FoldDecision = { mode: "hide" } | { mode: "big" } | { mode: "fold"; line: FoldLine };
 
 /** `talk`: 이야기 중 줄(진행 카드가 waiting이고 이야기 화면이 있다). `deal`: 거래가 살아 있는 단계 줄 (서버 fold.deal) */
-type Part = { index: number; itemKey: string; line: FoldLine; fromLive: boolean; big: boolean; talk: boolean; deal: boolean };
+type Part = { index: number; itemKey: string; line: FoldLine; fromLive: boolean; big: boolean; talk: boolean; deal: boolean; /** 지금 눌릴 수 있는 확인 카드 (살아 있고 버튼이 있다) */ pending?: boolean };
 
 function partOf(state: ChatState, item: ChatItem, index: number): Part | undefined {
   if (item.kind === "user") return undefined;
@@ -64,6 +64,7 @@ function partOf(state: ChatState, item: ChatItem, index: number): Part | undefin
       itemKey: card.itemKey,
       fromLive: false,
       // 정산 끝 카드는 별점을 매기기 전(살아 있음)까지 크게 둔다. 별점은 서버가 기억한다: 매기면(`myRating`) 서버가 같은 물건의 줄을 보내 바로 접히고, 3일이 지나도 안 매기면 서버가 줄 끝에 "별점 남기기"를 붙여 접는다 (DR-103)
+      pending: life === "live" && card.primary !== undefined && card.fold.deal === true,
       big: life === "used" ? card.primary !== undefined : life === "live" && (card.primary !== undefined || (card.market?.rateFor !== undefined && card.market.myRating === undefined)),
       talk: false,
       deal: card.fold.deal === true,
@@ -96,6 +97,12 @@ export function planMarketFolds(state: ChatState): Map<number, FoldDecision> {
     const list0 = byKey.get(part.itemKey);
     const lastOther = list0?.filter((p) => !p.talk).at(-1);
     if (part.talk && lastOther?.deal === true) {
+      plan.set(index, { mode: "hide" });
+      return;
+    }
+    // 지금 눌릴 수 있는 확인 카드는 뒤에 온 진행 줄(거래 줄이 아닌 것)이 가리지 않는다 (DR-103): 결제 서명을 취소하거나 막혀서 카드가 다시 눌리게 돌아와도 보인다.
+    // 그 카드 자신의 결과 줄(눌린 뒤 `used`, 결제가 확인된 뒤의 `deal` 줄, 시간이 지나 `expired`)만 카드를 줄로 접는다
+    if (lastOther?.pending === true && part.fromLive && !part.deal) {
       plan.set(index, { mode: "hide" });
       return;
     }

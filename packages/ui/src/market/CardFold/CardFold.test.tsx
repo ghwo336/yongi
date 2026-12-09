@@ -1,4 +1,4 @@
-import { render, screen, userEvent } from "@testing-library/react-native";
+import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
 import { HIDDEN } from "../../testing";
 import { color } from "../../tokens";
 import { CardFold } from "./CardFold";
@@ -58,5 +58,13 @@ describe("CardFold", () => {
   test("긴 제목은 한 줄 말줄임", async () => {
     await render(<CardFold {...base} title="에어팟 프로 2세대 맥세이프 충전 케이스 포함 풀박스 거의 새것" />);
     expect(screen.getByText(/맥세이프/).props.numberOfLines).toBe(1);
+  });
+
+  test("사진을 못 읽으면(주소 만료) tag 아이콘 상자로 바뀐다", async () => {
+    const photo = { uri: "https://img.test/expired.jpg" };
+    await render(<CardFold {...base} photo={photo} />);
+    await fireEvent(screen.getByTestId("card-fold-photo", HIDDEN), "error");
+    expect(screen.queryByTestId("card-fold-photo", HIDDEN)).toBeNull();
+    expect(screen.getByTestId("card-fold-photo-box", HIDDEN)).toBeTruthy();
   });
 });

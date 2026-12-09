@@ -1904,13 +1904,50 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(seller?.thumb?.id).toBe(w.photo?.id);
       const buyer = published.find((p) => p.userId === w.buyerUser)?.event.live;
       expect(buyer).toMatchObject({ big: true, itemKey: w.want.id });
-      expect(buyer?.actions).toBeUndefined(); // 판매자가 건네기 전에는 버튼이 없다
+      expect(buyer?.actions?.map((a) => a.label)).toEqual(["받았어", "못 받았어"]); // 만나는 날 0시부터 두 버튼 (건네기 전 못 받았어는 서버가 표시만 한다)
+      expect(buyer?.checks?.map((c) => c.text)).toEqual(["돈 맡겨 둠 (마루 체인)", "받으면 알려 주세요"]);
       // 건넨 뒤나 다른 상태에서는 다시 보내지 않는다
       published.length = 0;
       await w.market.handed(w.sellerUser, deal.id);
       published.length = 0;
       await w.jobs.run(JOBS.dealDay, { dealId: deal.id });
       expect(published).toEqual([]);
+    });
+
+    it("결제 서명 단계(consent_used)에서는 사기로 했어요 줄을 보내지 않는다: 취소, 막힘으로 카드가 되돌아와도 가려지지 않는다 (DR-103)", async () => {
+      const w = await agreed();
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      await w.errands.applyEvent(w.buyErrand, { type: "consent_used", source: "user" });
+      expect(folds(published, w.buyerUser)).toEqual([]);
+      await w.errands.applyEvent(w.buyErrand, { type: "failed", source: "user", code: "VALIDATION" }); // 서명 취소
+      expect(folds(published, w.buyerUser)).toEqual([]);
+    });
+
+    it("거래 날 카드는 보내기 직전의 거래 상태로 고른다: 그 사이 건넸어가 눌렸으면 판매자 카드는 없고 사는 쪽은 건넨 줄과 두 버튼 (DR-103)", async () => {
+      const w = await funded();
+      const deal = await w.dealOf();
+      const stale = await (w.market as unknown as { ctx(d: typeof deal): Promise<unknown> }).ctx(deal); // funded로 읽어 둔 값
+      await w.market.handed(w.sellerUser, deal.id);
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      const day = (w.market as unknown as { publishDealDay(c: unknown, s: "seller" | "buyer"): Promise<void> }).publishDealDay.bind(w.market);
+      await day(stale, "seller");
+      expect(published).toEqual([]);
+      await day(stale, "buyer");
+      const buyer = published.find((p) => p.userId === w.buyerUser)?.event.live;
+      expect(buyer?.checks?.map((c) => c.text)).toEqual(["돈 맡겨 둠 (마루 체인)", "판매자가 건넸어요", "받으면 알려 주세요"]);
+      expect(buyer?.actions?.map((a) => a.label)).toEqual(["받았어", "못 받았어"]);
+    });
+
+    it("대화 기록의 매물 사진 주소는 읽을 때 새로 서명한다 (진행 카드 thumb, 확인 카드 사진, DR-103)", async () => {
+      const w = await makeWorld();
+      const fresh = (await w.market.mine(w.sellerUser)).listings[0]?.photos[0];
+      const stale = { id: fresh?.id as string, url: "https://old.test/expired", w: 1, h: 1 };
+      const live = await w.market.resignPhotoUrls({ type: "live_card", live: { errandId: "e", state: "done", icon: "tag", title: "t", thumb: stale } } as never);
+      expect((live as { live: { thumb: { url: string } } }).live.thumb.url).toBe(fresh?.url);
+      const card = await w.market.resignPhotoUrls({ type: "confirm_card", card: { errandId: "e", market: { photos: [stale] } } } as never);
+      expect((card as { card: { market: { photos: Array<{ url: string }> } } }).card.market.photos[0]?.url).toBe(fresh?.url);
     });
 
     it("별점은 서버가 기억한다: 매기면 바로 줄이 되고, 3일 안에 안 매기면 줄 끝에 별점 남기기 (DR-103)", async () => {
@@ -1928,8 +1965,9 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect((await w.market.getDeal(w.buyerUser, deal.id)).rateFor).toBe("꽃용이와 거래는 어땠어요?");
       published.length = 0;
       await w.market.rate(w.buyerUser, deal.id, 5);
-      await w.market.rate(w.buyerUser, deal.id, 4); // 두 번째는 줄을 다시 보내지 않는다
-      expect(folds(published, w.buyerUser)).toEqual(["샀어요 · " + formatWon(won(MIDDLE_WON))]);
+      await w.market.rate(w.buyerUser, deal.id, 4); // 이미 매겼어도 같은 줄을 다시 보낸다 (카드가 크게 굳지 않게)
+      const bought = "샀어요 · " + formatWon(won(MIDDLE_WON));
+      expect(folds(published, w.buyerUser)).toEqual([bought, bought]);
       expect((await w.market.getDeal(w.buyerUser, deal.id)).myRating).toBe(5);
       published.length = 0;
       await w.jobs.run(JOBS.rateNudge, { dealId: deal.id });

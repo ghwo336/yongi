@@ -294,7 +294,7 @@ export type DealDayData = {
  * 거래 날 큰 카드 (DR-103, 보드 DevAnswers1209f "거래 날 큰 카드: 판매자", DealHandoff): 만나는 날 0시부터 눌릴 때까지 크게 둔다 (`big`).
  * 판매자: 머리 "오늘 {시각}, {곳}", 단계 "돈 맡겨 둠 (마루 체인)" 끝, "만나서 건네면 눌러 주세요" 지금, 버튼 "건넸어", 맨 아래 방패 줄.
  * 판매자의 "못 만났어"는 서버에 그 동작이 없어 버튼을 싣지 않는다 (돈이 움직이는 동작을 만들지 않는다. 보고).
- * 사는 쪽: 판매자가 건넨 뒤에만 "받았어", "못 받았어" 버튼. 앞에는 버튼 없이 "판매자가 건넸어요" 기다림 줄.
+ * 사는 쪽: 만나는 날 0시부터 "받았어", "못 받았어" 버튼 둘. 서버가 건넨 뒤에야 받았어를 받고, 건네기 전 못 받았어는 표시만 해 두었다가 건넨 직후 이의로 잇는다 (escrow.md).
  * 이 카드의 버튼은 서버의 거래 동작(handed, received, not_received)을 부르는 값일 뿐이고 돈을 직접 옮기지 않는다 (체인 호출은 서버가 상태를 보고 한다).
  */
 export function buildDealDayLive(errand: ErrandRecord, data: DealDayData): LiveCardView {
@@ -302,20 +302,18 @@ export function buildDealDayLive(errand: ErrandRecord, data: DealDayData): LiveC
   const head = (today ? "오늘" : formatKstDay(data.meetAtMs)) + " " + formatKstTime(data.meetAtMs) + (data.place.trim() === "" ? "" : ", " + data.place.trim());
   const seller = data.side === "seller";
   const paid = { state: "pass" as const, text: "돈 맡겨 둠 (마루 체인)" };
+  // 사는 쪽은 만나는 날 0시부터 "받았어", "못 받았어" 두 버튼이 다 있다 (DealHandoff 보드, DR-103). 판매자가 건넨 뒤에는 "판매자가 건넸어요" 줄이 더 붙는다
   const checks = seller
     ? [paid, { state: "wait" as const, text: "만나서 건네면 눌러 주세요" }]
     : data.handed === true
       ? [paid, { state: "pass" as const, text: "판매자가 건넸어요" }, { state: "wait" as const, text: "받으면 알려 주세요" }]
-      : [paid, { state: "wait" as const, text: "판매자가 건네면 알려 드려요" }, { state: "todo" as const, text: "받으면 알려 주세요" }];
-  const actions =
-    seller
-      ? [{ label: "건넸어", action: { do: "market" as const, op: "handed" as const, dealId: data.dealId } }]
-      : data.handed === true
-        ? [
-            { label: "받았어", action: { do: "market" as const, op: "received" as const, dealId: data.dealId } },
-            { label: "못 받았어", action: { do: "market" as const, op: "not_received" as const, dealId: data.dealId } },
-          ]
-        : [];
+      : [paid, { state: "wait" as const, text: "받으면 알려 주세요" }];
+  const actions = seller
+    ? [{ label: "건넸어", action: { do: "market" as const, op: "handed" as const, dealId: data.dealId } }]
+    : [
+        { label: "받았어", action: { do: "market" as const, op: "received" as const, dealId: data.dealId } },
+        { label: "못 받았어", action: { do: "market" as const, op: "not_received" as const, dealId: data.dealId } },
+      ];
   return {
     errandId: errand.id,
     state: "waiting",
@@ -324,7 +322,7 @@ export function buildDealDayLive(errand: ErrandRecord, data: DealDayData): LiveC
     sub: data.title + ", " + formatWon(data.priceAokrw),
     market: { dealId: data.dealId, statusLabel: seller && today ? "오늘" : "진행 중" },
     checks,
-    ...(actions.length === 0 ? {} : { actions }),
+    actions,
     ...(seller ? { foot: "건네고 3일이 지나면 돈이 들어와요" } : {}),
     itemKey: data.itemKey,
     // 큰 카드가 줄로 접힐 때의 글 (같은 물건의 다음 사건이 오기 전까지만 쓰이는 값)

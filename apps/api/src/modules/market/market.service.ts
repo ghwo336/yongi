@@ -241,6 +241,26 @@ export class MarketService implements OnModuleInit {
     return out;
   }
 
+  /**
+   * 저장된 대화 사건 속 매물 사진 주소를 새로 서명한다 (DR-103): 서명 주소는 5분만 살아 있어 기록에 저장된 것은 곧 못 쓴다.
+   * 진행 카드의 `thumb`, 확인 카드의 `market.thumb`와 `market.photos`가 대상이고 사진 id로 다시 읽는다. 사진을 지웠거나 저장소가 없으면 그 값은 그대로 둔다 (앱이 이미지 실패를 아이콘 상자로 받는다).
+   */
+  async resignPhotoUrls<T extends { type: string }>(stored: T): Promise<T> {
+    const event = stored as unknown as ChatEvent;
+    const live = event.type === "live_card" ? event.live : undefined;
+    const card = event.type === "confirm_card" ? event.card : undefined;
+    const refs: PhotoRef[] = [...(live?.thumb === undefined ? [] : [live.thumb]), ...(card?.market?.thumb === undefined ? [] : [card.market.thumb]), ...(card?.market?.photos ?? [])];
+    if (refs.length === 0 || this.photos === null) return stored;
+    const fresh = new Map((await this.photoRefs(refs.map((r) => r.id))).map((r) => [r.id, r]));
+    const swap = (r: PhotoRef): PhotoRef => fresh.get(r.id) ?? r;
+    if (live?.thumb !== undefined) return { ...stored, live: { ...live, thumb: swap(live.thumb) } };
+    if (card?.market !== undefined) {
+      const m = card.market;
+      return { ...stored, card: { ...card, market: { ...m, ...(m.thumb === undefined ? {} : { thumb: swap(m.thumb) }), ...(m.photos === undefined ? {} : { photos: m.photos.map(swap) }) } } };
+    }
+    return stored;
+  }
+
   private listingStatus(s: string): ListingView["status"] {
     return (["draft", "listed", "matched", "sold", "withdrawn"].includes(s) ? s : "draft") as ListingView["status"];
   }
@@ -1058,27 +1078,20 @@ export class MarketService implements OnModuleInit {
   /** 구매자 결제가 판정되어 심부름이 `paid`가 되면 에스크로를 연다 (errand.changed). 접힌 거래에 들어온 결제는 환불 길로 보낸다. */
   @OnEvent(EVENTS.errandChanged)
   async onErrandChanged(event: ErrandChangedEvent): Promise<void> {
-    if (event.eventType === "consent_used") return await this.onBuyerAgreed(event.errandId);
     if (event.eventType !== "paid") return;
     try {
       const deal = await this.repo.dealByBuyerErrand(event.errandId);
       if (deal === undefined) return;
-      if (deal.status === "seller_agreed") await this.fund(deal.id);
-      else if (deal.status === "failed") await this.handleLatePayment(await this.ctx(deal));
+      if (deal.status === "seller_agreed") {
+        // 결제가 확인된 뒤에만 큰 결제 카드가 "사기로 했어요 · 언제" 줄이 된다 (DR-103). 서명 단계(consent_used)는 취소, 막힘, 다시 누름이 있어 카드를 가리지 않는다
+        if (deal.meetAt !== null) {
+          const ctx = await this.ctx(deal);
+          await this.publishFold(ctx.buyer, this.itemOf(ctx, "buyer", foldBuyerAgreed(deal.meetAt.getTime())));
+        }
+        await this.fund(deal.id);
+      } else if (deal.status === "failed") await this.handleLatePayment(await this.ctx(deal));
     } catch (error) {
       this.alert("결제 뒤 처리 실패 errand=" + event.errandId + ": " + (error instanceof Error ? error.message : String(error)));
-    }
-  }
-
-  /** 사는 쪽이 "이걸로 살래"를 누르면(결제 서명 단계) 큰 확인 카드가 "사기로 했어요 · 언제" 줄이 된다 (DR-103). 중고 구매자 결제 카드가 아니면 아무것도 하지 않는다. */
-  private async onBuyerAgreed(errandId: string): Promise<void> {
-    try {
-      const deal = await this.repo.dealByBuyerErrand(errandId);
-      if (deal === undefined || deal.status !== "seller_agreed" || deal.meetAt === null) return;
-      const ctx = await this.ctx(deal);
-      await this.publishFold(ctx.buyer, this.itemOf(ctx, "buyer", foldBuyerAgreed(deal.meetAt.getTime())));
-    } catch (error) {
-      this.logger.warn("사기로 했어요 줄 실패 errand=" + errandId + ": " + (error instanceof Error ? error.message : String(error)));
     }
   }
 
@@ -1296,7 +1309,7 @@ export class MarketService implements OnModuleInit {
     const moved = await this.repo.transition(ctx.deal.id, ["funded"], { status: "handed", handedAt: new Date(now) });
     if (moved === undefined) return;
     await this.publishFold(ctx.seller, this.itemOf(ctx, "seller", foldDeal(FOLD_TEXT.handedSeller)));
-    await this.publishDealDay(ctx, "buyer", true); // 구매자는 받았어요를 누를 차례라 큰 카드가 온다 (DR-103)
+    await this.publishDealDay(ctx, "buyer"); // 구매자는 받았어요를 누를 차례라 큰 카드가 온다 (DR-103)
     await this.push(ctx.buyer.userId, "deal_handed", "deal:" + ctx.deal.id + ":handed", PUSH.handed(), ctx.buyer.id);
     await this.jobs.enqueue(JOBS.autoReceive, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(now + AUTO_RECEIVE_MS));
     // "못 받았어"가 먼저 와 있었으면 건넸어 직후 이의로 이어진다
@@ -1376,9 +1389,10 @@ export class MarketService implements OnModuleInit {
     if (ctx.deal.status !== "released") throw new AppError("VALIDATION", "정산이 끝난 거래만 별점을 줄 수 있다");
     const toUserId = ctx.seller.userId === userId ? ctx.buyer.userId : ctx.buyer.userId === userId ? ctx.seller.userId : null;
     if (toUserId === null) throw new AppError("NOT_FOUND", "거래가 없다");
-    const inserted = await this.repo.insertRating({ dealId, fromUserId: userId, toUserId, stars });
-    // 별점은 서버가 기억한다 (DR-103): 매기면 정산 끝 카드가 바로 "팔았어요 · 금액" 한 줄로 접힌다 (줄 끝 "별점 남기기"도 없어진다). 두 번째 누름은 줄을 다시 보내지 않는다
-    if (inserted && ctx.deal.price !== null) {
+    await this.repo.insertRating({ dealId, fromUserId: userId, toUserId, stars });
+    // 별점은 서버가 기억한다 (DR-103): 매기면 정산 끝 카드가 바로 "팔았어요 · 금액" 한 줄로 접힌다 (줄 끝 "별점 남기기"도 없어진다).
+    // 이미 매긴 거래를 다시 눌러도 같은 줄을 다시 보낸다 (같은 줄이라 앱이 하나로 그린다): 카드가 크게 남은 채 굳지 않게 한다
+    if (ctx.deal.price !== null) {
       const side: Side = ctx.seller.userId === userId ? "seller" : "buyer";
       await this.publishFold(side === "seller" ? ctx.seller : ctx.buyer, this.itemOf(ctx, side, foldDone(side, ctx.deal.price)));
     }
@@ -1393,13 +1407,22 @@ export class MarketService implements OnModuleInit {
     const deal = await this.repo.deal(dealId);
     if (deal === undefined || deal.status !== "funded") return;
     const ctx = await this.ctx(deal);
-    await this.publishDealDay(ctx, "seller", false);
-    await this.publishDealDay(ctx, "buyer", false);
+    await this.publishDealDay(ctx, "seller");
+    await this.publishDealDay(ctx, "buyer");
   }
 
-  private async publishDealDay(ctx: Ctx, side: Side, handed: boolean): Promise<void> {
+  /**
+   * 보내기 직전에 거래를 다시 읽고 그 순간의 상태로 카드를 고른다 (그 사이 건넸어가 눌렸을 수 있다): funded면 판매자 "건넸어" 카드, 사는 쪽 카드(받았어, 못 받았어).
+   * handed면 사는 쪽 카드(건넨 줄 포함)만, 판매자 카드는 없다. 그 밖의 상태에서는 아무것도 보내지 않는다 (옛 카드가 새 줄을 덮지 않게).
+   */
+  private async publishDealDay(base: Ctx, side: Side): Promise<void> {
     try {
-      if (ctx.deal.meetAt === null || ctx.deal.price === null) return;
+      const deal = await this.repo.deal(base.deal.id);
+      if (deal === undefined || deal.meetAt === null || deal.price === null) return;
+      const handed = deal.status === "handed";
+      if (deal.status !== "funded" && !handed) return;
+      if (handed && side === "seller") return;
+      const ctx = { ...base, deal };
       const errand = await this.mustErrand(side === "seller" ? ctx.seller.id : ctx.buyer.id);
       const thumb = (await this.photoRefs((ctx.listing.photoIds as string[]).slice(0, 1)))[0];
       const live = this.cards.dealDayLive(errand, {
@@ -1407,16 +1430,16 @@ export class MarketService implements OnModuleInit {
         itemKey: side === "seller" ? ctx.listing.id : ctx.want.id,
         dealId: ctx.deal.id,
         title: ctx.listing.title,
-        priceAokrw: ctx.deal.price,
-        place: ctx.deal.place ?? ctx.listing.area,
-        meetAtMs: ctx.deal.meetAt.getTime(),
+        priceAokrw: deal.price,
+        place: deal.place ?? ctx.listing.area,
+        meetAtMs: deal.meetAt.getTime(),
         nowMs: this.clock.nowMs(),
         ...(handed ? { handed } : {}),
         ...(thumb === undefined ? {} : { thumb }),
       });
       this.publish(errand.userId, { type: "live_card", live });
     } catch (error) {
-      this.logger.warn("거래 날 카드 실패 deal=" + ctx.deal.id + ": " + (error instanceof Error ? error.message : String(error)));
+      this.logger.warn("거래 날 카드 실패 deal=" + base.deal.id + ": " + (error instanceof Error ? error.message : String(error)));
     }
   }
 
@@ -1517,7 +1540,8 @@ export class MarketService implements OnModuleInit {
       const receiptUrl = txHash === undefined ? undefined : explorer.tx(txHash);
       for (const [side, errand, other] of [["seller", ctx.seller, ctx.buyer], ["buyer", ctx.buyer, ctx.seller]] as const) {
         const peer = await this.peer.peerView(other.userId, "market");
-        const card = this.cards.dealDoneCard(await this.mustErrand(errand.id), { itemKey: side === "seller" ? ctx.listing.id : ctx.want.id, side, dealId: ctx.deal.id, title: ctx.listing.title, priceAokrw: price, peerName: peer.yongiName, ...(receiptUrl === undefined ? {} : { receiptUrl }) });
+        const myRating = await this.repo.ratingFrom(ctx.deal.id, errand.userId);
+        const card = this.cards.dealDoneCard(await this.mustErrand(errand.id), { itemKey: side === "seller" ? ctx.listing.id : ctx.want.id, side, dealId: ctx.deal.id, title: ctx.listing.title, priceAokrw: price, peerName: peer.yongiName, ...(receiptUrl === undefined ? {} : { receiptUrl }), ...(myRating === undefined ? {} : { myRating }) });
         this.publish(errand.userId, { type: "confirm_card", card });
       }
     } catch (error) {

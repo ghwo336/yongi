@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Image, View } from "react-native";
 import type { ImageSourcePropType } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
@@ -35,6 +35,9 @@ export type CardFoldProps = {
  */
 export function CardFold({ title, status, tone = "muted", live, photo, accessibilityLabel, onPress, pressed }: CardFoldProps) {
   const reduced = useReducedMotion();
+  // 사진 주소가 만료되었거나 못 읽으면 tag 아이콘 상자로 (서명 주소는 짧게 산다, DR-103). 새 주소가 오면 다시 시도
+  const [failedPhoto, setFailedPhoto] = useState<ImageSourcePropType | undefined>(undefined);
+  const photoFailed = photo !== undefined && failedPhoto === photo;
   const opacity = useSharedValue(1);
   const shown = useRef(status);
   useEffect(() => {
@@ -48,7 +51,7 @@ export function CardFold({ title, status, tone = "muted", live, photo, accessibi
   return (
     <PressableRow testID="card-fold" accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} style={styles.row} {...(pressed === true ? { held: true } : {})}>
       <View testID="card-fold-photo-box" accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={styles.photo}>
-        {photo !== undefined ? <Image testID="card-fold-photo" source={photo} style={styles.image} /> : <Icon name="tag" size={size.icon[5]} color="chevron" />}
+        {photo !== undefined && !photoFailed ? <Image testID="card-fold-photo" source={photo} style={styles.image} onError={() => setFailedPhoto(photo)} /> : <Icon name="tag" size={size.icon[5]} color="chevron" />}
       </View>
       <View style={styles.texts}>
         <Text numberOfLines={1} style={styles.title}>
