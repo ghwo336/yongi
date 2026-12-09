@@ -100,6 +100,11 @@ export type DealView = z.infer<typeof DealViewSchema>;
 export const MarketFoldSchema = z.object({
   status: z.string().min(1),
   tone: z.enum(["muted", "good"]).optional(),
+  /**
+   * 거래가 살아 있는 단계의 줄(성사 확인, 팔기로, 돈 맡김, 건넴, 확인 중, 환불, 끝)이면 true. 이야기 중 줄은 이 단계 줄 뒤에 늦게 와도 그 줄을 대신하지 못한다 (앱이 그린다).
+   * 안 팔기로, 지난 확인, 이야기 끝처럼 거래가 접힌 줄에는 없다 (물건이 다시 열려 새 이야기가 올 수 있다).
+   */
+  deal: z.literal(true).optional(),
 });
 export type MarketFold = z.infer<typeof MarketFoldSchema>;
 

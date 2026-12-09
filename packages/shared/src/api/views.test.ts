@@ -138,6 +138,12 @@ describe("중고 카드 접기 (DR-98)", () => {
     expect(roundTrip(LiveCardViewSchema, folded)).toEqual(folded);
   });
 
+  it("fold.deal은 true만 (거래가 살아 있는 단계 줄)", () => {
+    const base = { errandId: "e1", state: "done" as const, icon: "tag" as const, title: "에어팟", itemKey: "l1" };
+    expect(roundTrip(LiveCardViewSchema, { ...base, fold: { status: "팔기로 했어요", deal: true as const } }).fold).toEqual({ status: "팔기로 했어요", deal: true });
+    expect(LiveCardViewSchema.safeParse({ ...base, fold: { status: "x", deal: false } }).success).toBe(false);
+  });
+
   it("fold.status는 비면 안 되고 tone은 muted나 good만", () => {
     const base = { errandId: "e1", state: "done" as const, icon: "tag" as const, title: "에어팟" };
     expect(LiveCardViewSchema.safeParse({ ...base, itemKey: "l1", fold: { status: "" } }).success).toBe(false);
