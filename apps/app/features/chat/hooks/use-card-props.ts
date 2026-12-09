@@ -36,7 +36,7 @@ export function useCardProps(itemKey: string, card: ConfirmCard, extra: { shared
   const secondary = button("secondary");
   // 주문 카드의 글자 버튼 (DR-70): 옵션 시트를 연다. 서버를 부르는 일이 진행 중이거나 끊김이면 못 누른다 (시트가 서버를 읽는다)
   const textButton =
-    card.editOptions !== undefined && life.life === "live"
+    card.editOptions !== undefined && card.hasOptions !== false && life.life === "live"
       ? {
           label: card.editOptions.label,
           disabled: !online || life.otherBusy || life.busyButton !== undefined,

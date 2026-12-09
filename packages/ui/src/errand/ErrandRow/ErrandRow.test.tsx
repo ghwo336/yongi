@@ -28,6 +28,14 @@ describe("ErrandRow", () => {
     await render(<ErrandRow icon="order" title="김밥 두 줄" sub="s" amount="9,000원" amountTag="환불됨" status={{ label: "취소됨", tone: "muted" }} onPress={() => undefined} />);
     expect(screen.getByTestId("errand-amount-tag")).toHaveStyle({ fontSize: 12, color: color.good, backgroundColor: color.goodTint, borderRadius: 8 });
     expect(screen.getByText("9,000원")).toHaveStyle({ color: color.muted, textDecorationLine: "line-through" });
-    expect(screen.getByRole("button", { name: "김밥 두 줄, 9,000원, 환불됨, 취소됨" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "김밥 두 줄, 9,000원, 환불됨" })).toBeTruthy();
+    expect(screen.queryByText("취소됨")).toBeNull(); // DR-100: 환불됨이면 취소됨은 뺀다
+  });
+
+  test("돈이 나가지 않고 취소만 됐으면 금액 없이 muted 취소됨 하나 (DR-100)", async () => {
+    await render(<ErrandRow icon="order" title="김밥 두 줄" sub="s" status={{ label: "취소됨", tone: "muted" }} onPress={() => undefined} />);
+    expect(screen.getAllByText("취소됨")).toHaveLength(1);
+    expect(screen.queryByTestId("errand-amount-tag")).toBeNull();
+    expect(screen.getByRole("button", { name: "김밥 두 줄, 취소됨" })).toBeTruthy();
   });
 });

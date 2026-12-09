@@ -16,9 +16,9 @@ export const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: GAP },
   cell: { width: CELL, height: CELL, borderRadius: radius.iconBox, backgroundColor: color.surface, overflow: "hidden", alignItems: "center", justifyContent: "center" },
   image: { width: CELL, height: CELL },
-  /** MoreStates: 올리는 중과 실패 칸은 흰 바탕 (올리는 중은 테두리 1 line, 실패는 1.5 danger) */
-  /** 올리는 중 칸 (DevAnswers1209d): 바탕 photoWait(#EEF0F2), 테두리 없음 */
+  /** 올리는 중 칸 (09d 보드, DR-101): 바탕 photoWait(#EEF0F2), 테두리 없음. MoreStates의 흰 바탕 선은 버렸다 */
   uploading: { backgroundColor: color.photoWait },
+  /** 실패 칸: 흰 바탕, 테두리 1.5 danger */
   failed: { backgroundColor: color.bg, borderWidth: 1.5, borderColor: color.danger },
   add: { width: CELL, height: CELL, borderRadius: radius.iconBox, borderWidth: 1.5, borderStyle: "dashed", borderColor: color.switchOff, alignItems: "center", justifyContent: "center" },
   /** DR-89 사진 0장 안내: 12, 줄 높이 17, 두 줄 사이 2. 첫 줄 600 ink, 둘째 줄 muted */

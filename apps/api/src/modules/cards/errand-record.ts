@@ -53,6 +53,8 @@ export const StoredQuoteSchema = z.object({
    */
   searchOfferRef: z.string().min(1).optional(),
   quoteParams: z.record(z.string(), z.unknown()).optional(),
+  /** 주문 메뉴에 고를 옵션이 있는지 (DR-101). 초안 때 연결의 후보에서 적는다. 없으면(옛 심부름) 있는 것으로 본다. 카드의 hasOptions가 된다 */
+  hasOptions: z.boolean().optional(),
   /** 구독 시작 카드의 계획. 있으면 이 심부름은 결제가 아니라 구독 시작 카드(한도 서명)다. */
   subscriptionPlan: SubscriptionPlanSchema.optional(),
   /** 구독 회차 심부름의 소속. */

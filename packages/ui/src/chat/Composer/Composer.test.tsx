@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
+import { fontFamilyFor } from "../../Text";
 import { color, motion, species } from "../../tokens";
 import { Text, TextInput } from "react-native";
 import { HIDDEN } from "../../testing";
@@ -244,6 +245,50 @@ describe("Composer", () => {
       await rerender(<Composer {...base} value="점심" />);
       await fireEvent(screen.getByRole("button", { name: "보내기" }), "pressIn");
       expect(screen.getByRole("button", { name: "보내기" })).toHaveStyle(scaled);
+    });
+  });
+
+  describe("상대 물음에 답하는 중 띠 (DR-102)", () => {
+    const replyTo = { label: "별용이에게 답하는 중", emphasis: "별용이", cancelLabel: "답하기 취소", onCancel: jest.fn() };
+
+    beforeEach(() => jest.clearAllMocks());
+
+    test("replyTo가 없으면 띠가 없다", async () => {
+      await render(<Composer {...base} value="" />);
+      expect(screen.queryByTestId("composer-reply-band")).toBeNull();
+    });
+
+    test("입력칸 맨 위 회색(surface) 34, reply 아이콘 14 muted, 글 12 muted (이름만 굵게 ink), 안쪽 0 8 0 16, 사이 6", async () => {
+      await render(<Composer {...base} value="" replyTo={replyTo} />);
+      const band = screen.getByTestId("composer-reply-band");
+      expect(band).toHaveStyle({ height: 34, backgroundColor: color.surface, paddingLeft: 16, paddingRight: 8, gap: 6 });
+      expect(screen.getByTestId("icon-reply", HIDDEN).props.width).toBe(14);
+      expect(screen.getByTestId("icon-reply", HIDDEN).props.stroke).toBe(color.muted);
+      expect(screen.getByText("별용이")).toHaveStyle({ fontFamily: fontFamilyFor("700"), color: color.ink });
+      expect(screen.getByLabelText("별용이에게 답하는 중")).toBeTruthy();
+      // 띠가 입력 줄보다 먼저다
+      const shell = screen.getByTestId("composer");
+      expect(shell.children[0]).toBe(band);
+    });
+
+    test("띠가 있으면 입력 줄 높이 52, 위 두 모서리는 바깥 모서리 26에서 테두리 1을 뺀 25", async () => {
+      await render(<Composer {...base} value="" replyTo={replyTo} />);
+      expect(screen.getByTestId("composer-row")).toHaveStyle({ height: 52 });
+      expect(screen.getByTestId("composer-reply-band")).toHaveStyle({ borderTopLeftRadius: 25, borderTopRightRadius: 25 });
+    });
+
+    test("x는 취소만 부르고 눌림 영역이 44 이상이다", async () => {
+      await render(<Composer {...base} value="쓰던 글" replyTo={replyTo} />);
+      const cancel = screen.getByRole("button", { name: "답하기 취소" });
+      expect(cancel.props.hitSlop).toEqual({ top: 5, bottom: 5, left: 10, right: 10 });
+      await userEvent.press(cancel);
+      expect(replyTo.onCancel).toHaveBeenCalledTimes(1);
+      expect(screen.getByDisplayValue("쓰던 글")).toBeTruthy();
+    });
+
+    test("강조할 이름이 없으면 글 전체가 그대로", async () => {
+      await render(<Composer {...base} value="" replyTo={{ ...replyTo, emphasis: undefined }} />);
+      expect(screen.getByText("별용이에게 답하는 중")).toBeTruthy();
     });
   });
 });

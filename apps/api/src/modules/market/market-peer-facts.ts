@@ -31,6 +31,8 @@ export const PEER_COPY = {
     seller: { live: "중고 · 파는 중", deal: "중고 · 팔았음" },
     buyer: { live: "중고 · 사는 중", deal: "중고 · 샀음" },
     off: "중고 · 안 맞음",
+    /** 환불로 끝난 거래 (DR-101): 파는 쪽, 사는 쪽 같은 글 */
+    refunded: "중고 · 환불됨",
   },
   tag: {
     seller: { live: "중고 · 내가 파는 중", deal: "중고 · 내가 팔았음" },
@@ -47,6 +49,7 @@ const isOff = (status: PeerThreadStatus): boolean => status === "mismatch" || st
 const isDealt = (status: PeerThreadStatus): boolean => status === "sold" || status === "bought";
 
 export function kindLabelOf(side: PeerSide, status: PeerThreadStatus): string {
+  if (status === "refunded") return PEER_COPY.kind.refunded;
   return isOff(status) ? PEER_COPY.kind.off : isDealt(status) ? PEER_COPY.kind[side].deal : PEER_COPY.kind[side].live;
 }
 

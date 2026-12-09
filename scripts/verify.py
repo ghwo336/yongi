@@ -103,6 +103,8 @@ def rule_r0(root: Path) -> List[Violation]:
     for rel in sorted(set(indexed_files(root)) | set(staged)):
         if rel == "docs" or rel.startswith("docs/"):
             found.append(("R0", rel, 0, "docs/는 git에 넣지 않는다 (CLAUDE.md 절대 규칙 -1)"))
+        if rel.endswith(("-E", "~", ".orig", ".bak")):
+            found.append(("R0", rel, 0, "편집기, sed 백업 파일(-E, ~, .orig, .bak)은 git에 넣지 않는다"))
     gitignore = root / ".gitignore"
     text = gitignore.read_text(encoding="utf-8") if gitignore.is_file() else ""
     lines = [ln.strip() for ln in text.splitlines()]
@@ -645,9 +647,8 @@ R3_ALLOWED_TOOLS = {
     "draft_listing",
     "draft_want",
     "peer_answer",
-    # 2026-12-09: 판매자 용이가 판매자에게 묻기(용이끼리 차례만), 판매자 답 잇기(열린 물음이 있는 사용자 차례만). 글만 쓴다
+    # 2026-12-09: 판매자 용이가 판매자에게 묻기(용이끼리 차례만). 글만 쓴다. 판매자의 답은 도구가 아니라 replyTo로 서버가 전한다 (DR-102)
     "peer_ask_owner",
-    "peer_relay_answer",
     # Y-33 (2026-12-08): 쓰기 확인 카드만 띄운다 (쓰기 실행 도구는 목록에 없다)
     "propose_write",
 }

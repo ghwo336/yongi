@@ -87,7 +87,7 @@ export function ErrandListContainer() {
         icon={errand.icon}
         title={errand.title}
         sub={errand.sub}
-        {...(errand.amount !== undefined ? { amount: errand.amount } : {})}
+        {...(errand.amount !== undefined && !(errand.status === "cancelled" && errand.amountTag === undefined) ? { amount: errand.amount } : {})}
         status={errand.statusTag}
         struck={errand.struck}
         {...(errand.amountTag !== undefined ? { amountTag: errand.amountTag.label } : {})}

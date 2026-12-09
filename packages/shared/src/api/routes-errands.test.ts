@@ -56,6 +56,8 @@ describe("대화와 심부름 요청", () => {
     const body = { text: "점심 시켜 줘", clientMessageId: "cm1", contextErrandId: "e1" };
     expect(roundTrip(ChatMessageBodySchema, body)).toEqual(body);
     expect(ChatMessageBodySchema.safeParse({ text: "", clientMessageId: "x" }).success).toBe(false);
+    expect(ChatMessageBodySchema.parse({ text: "네", clientMessageId: "x", replyTo: "deal-1.1" }).replyTo).toBe("deal-1.1");
+    expect(ChatMessageBodySchema.safeParse({ text: "네", clientMessageId: "x", replyTo: "" }).success).toBe(false);
   });
   it("answer: optionId 또는 text", () => {
     expect(roundTrip(AnswerBodySchema, { optionId: "a" })).toEqual({ optionId: "a" });
@@ -82,6 +84,9 @@ describe("대화와 심부름 요청", () => {
     expect("sse" in ERRAND_ROUTES.chatStream.response).toBe(true);
     const history = { messages: [{ eventId: "1", atMs: 1, event: { type: "user" as const, text: "안녕" } }], nextCursor: "c" };
     expect(roundTrip(ERRAND_ROUTES.chatHistory.response.schema, history)).toEqual(history);
+    // 모르는 사건 하나가 기록 전체를 깨지 않는다 (그 원소만 버린다)
+    const mixed = { messages: [history.messages[0], { eventId: "2", atMs: 2, event: { type: "from_the_future", x: 1 } }, { nonsense: true }] };
+    expect(ERRAND_ROUTES.chatHistory.response.schema.parse(mixed).messages).toEqual(history.messages);
   });
   it("권한 경로의 serviceId는 ServiceId 열거형만 (global, pause 불가)", () => {
     const params = ERRAND_ROUTES.permsGet.params;

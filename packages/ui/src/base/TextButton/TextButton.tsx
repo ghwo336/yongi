@@ -15,7 +15,7 @@ export type TextButtonProps = {
   busy?: boolean;
   disabled?: boolean;
   hitSlop?: number;
-  /** compact: 카드 안에서 쓰는 작은 모양 (높이 40, 글 13). 터치 영역은 hitSlop으로 44를 채운다. */
+  /** compact: 카드 안에서 쓰는 작은 모양 (높이 36, 글 13/600). 터치 영역은 hitSlop으로 44를 채운다. */
   size?: "md" | "compact";
 };
 

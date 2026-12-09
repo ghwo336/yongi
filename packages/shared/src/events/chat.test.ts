@@ -169,3 +169,27 @@ describe("chatTextLength: 코드 포인트로 센다", () => {
     expect(isChatTextTooLong("😀".repeat(CHAT_TEXT_MAX_CHARS + 1))).toBe(true);
   });
 });
+
+describe("상대 물음 인용 카드 (peer_question, DR-102)", () => {
+  const quote: ChatEvent = { type: "peer_question", questionId: "deal-1.1733700000000", peerName: "별용이", peerSpecies: "star", itemTitle: "에어팟 프로 2세대", text: "혹시 정품 영수증도 같이 주실 수 있나요?" };
+
+  it("저장되는 사건이고 기록에도 실린다", () => {
+    expect(roundTrip(ChatEventSchema, quote)).toEqual(quote);
+    expect(roundTrip(StoredChatEventSchema, quote as never)).toEqual(quote);
+    const item: ChatHistoryItem = { eventId: "e1", atMs: 1, event: quote as ChatHistoryItem["event"] };
+    expect(roundTrip(ChatHistoryItemSchema, item)).toEqual(item);
+  });
+
+  it("글은 300자까지, 이름과 questionId는 비어 있을 수 없다", () => {
+    expect(ChatEventSchema.safeParse({ ...quote, text: "가".repeat(300) }).success).toBe(true);
+    expect(ChatEventSchema.safeParse({ ...quote, text: "가".repeat(301) }).success).toBe(false);
+    expect(ChatEventSchema.safeParse({ ...quote, peerName: "" }).success).toBe(false);
+    expect(ChatEventSchema.safeParse({ ...quote, questionId: "" }).success).toBe(false);
+    expect(ChatEventSchema.safeParse({ ...quote, peerSpecies: "cat" }).success).toBe(false);
+  });
+
+  it("내 답 말풍선은 replyTo를 가질 수 있다 (기록에서 인용 카드의 전했어요를 다시 그린다)", () => {
+    expect(UserMessageSchema.parse({ type: "user", text: "네", replyTo: "deal-1.1" }).replyTo).toBe("deal-1.1");
+    expect(UserMessageSchema.safeParse({ type: "user", text: "네", replyTo: "" }).success).toBe(false);
+  });
+});

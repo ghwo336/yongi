@@ -20,7 +20,7 @@ export function peerAskOwnerTool(deps: ToolDeps) {
         return { result: { error: "NOT_IN_PEER_TURN", message: "지금 이 이야기의 차례가 아니다" } };
       }
       const outcome = await deps.market.askOwner(ctx.peer.dealId, args.question);
-      if (outcome === "unavailable") return { result: { ok: false, error: "OWNER_UNAVAILABLE", message: "지금은 판매자에게 물을 수 없다. peer_answer로 모른다고 답한다" } };
+      if (outcome === "unavailable") return { result: { ok: false, error: "OWNER_UNAVAILABLE", message: "지금은 판매자에게 물을 수 없다. peer_answer로 \"그건 확인하지 못했어요\"라고 답한다" } };
       // 확인 중 줄은 구매자 용이의 차례를 열지 않는다 (질문 세 번 한도를 쓰지 않는다): 판매자의 답이 전해질 때만 구매자 차례가 열린다
       await deps.market.answer(ctx.peer.dealId, outcome === "asked" ? PEER_HOLDING_LINE : PEER_STILL_CHECKING_LINE, { turn: false });
       ctx.peer.asked = true;

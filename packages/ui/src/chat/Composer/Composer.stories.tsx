@@ -77,3 +77,12 @@ export const SendDisabled: Story = {
 
 /** 멈추기 (DR-90): 용이가 답을 쓰는 동안 입력이 비어 있으면 마이크 자리가 멈추기 */
 export const WithStop: Story = { args: { stop: { label: "멈추기", onPress: noop } } };
+
+/** 상대 물음에 답하는 중 띠 (DR-102, AskSellerQuote 보드): 입력칸 맨 위 회색 34, x로 취소 */
+export const WithReplyTo: Story = {
+  args: { attach, value: "네, 정품이고 영수증도 있어요", replyTo: { label: "별용이에게 답하는 중", emphasis: "별용이", cancelLabel: "답하기 취소", onCancel: noop } },
+};
+/** 답하는 중 띠 + 빈 칸 */
+export const WithReplyToEmpty: Story = {
+  args: { attach, replyTo: { label: "별용이에게 답하는 중", emphasis: "별용이", cancelLabel: "답하기 취소", onCancel: noop } },
+};

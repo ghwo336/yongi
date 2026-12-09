@@ -74,11 +74,12 @@ export function peerSummaryText(peer: PeerSummary): string {
   return peer.yongiName + ", 거래 " + String(peer.deals) + "번" + stars;
 }
 
-export type SellDraftData = { photos: PhotoRef[]; title: string; body: string; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slotsLabel: string; fromChatPhotos?: number };
+export type SellDraftData = { photos: PhotoRef[]; title: string; body: string; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slotsLabel: string; fromChatPhotos?: number; /** 고쳐 다시 쓴 초안 (DR-101): 용이 말이 "고쳐서 다시 썼어용"으로 바뀐다 */ revised?: boolean };
 export type WantDraftData = { summary: string; conditions: string[]; ceilingAokrw: bigint; area: string };
 
-/** 매물 초안 용이 말 (DR-89, 서버 고정 글): 사진 없음, 대화 사진에서, 사진을 올려 둔 경우. */
-export function sellDraftSay(data: Pick<SellDraftData, "photos" | "fromChatPhotos">): string {
+/** 매물 초안 용이 말 (DR-89, DR-101, 서버 고정 글): 고쳐 다시 쓴 경우, 사진 없음, 대화 사진에서, 사진을 올려 둔 경우. */
+export function sellDraftSay(data: Pick<SellDraftData, "photos" | "fromChatPhotos" | "revised">): string {
+  if (data.revised === true) return "고쳐서 다시 썼어용. 이대로 올릴까용?";
   if (data.photos.length === 0) return "글은 제가 썼어용. 사진만 넣어 주면 바로 올릴 수 있어용.";
   if ((data.fromChatPhotos ?? 0) > 0) return "보내 준 사진으로 글을 썼어용. 이대로 올릴까용?";
   return "사진 고마워용. 글은 제가 썼어용. 이대로 올릴까용?";

@@ -184,6 +184,8 @@ export const ConfirmCardSchema = z
     mockNote: z.string().optional(),
     /** 주문 확인 카드(pay)에서만 (DR-70): 글자 버튼. 누르면 OrderDetail 시트(`GET /errands/:id/order-options`), 담으면 같은 카드의 값이 바뀐다. */
     editOptions: z.object({ label: z.string() }).optional(),
+    /** 주문 확인 카드(pay)에서만 (DR-101): 그 메뉴에 고를 옵션이 있는지. 거짓이면 앱은 "옵션 바꾸기"를 숨긴다. 없으면(옛 카드) 있는 것으로 본다. */
+    hasOptions: z.boolean().optional(),
     market: MarketCardPartSchema.optional(),
     /** 중고 카드 접기 (DR-98): 물건 키와 접힌 줄 글. 중고 카드에만, 둘 다 옛 앱 호환으로 선택. 접힌 줄 제목은 `market.title`이 쓰인다 */
     itemKey: MarketItemKeySchema.optional(),

@@ -2,19 +2,23 @@ import { useEffect, useRef } from "react";
 import type { ComponentRef, ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
-import { TextInput } from "../../Text";
+import { Text, TextInput } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { useYongiTheme } from "../../base/theme";
 import { PressableScale } from "../../press";
-import { color, opacity } from "../../tokens";
+import { color, opacity, radius } from "../../tokens";
 import {
   ATTACH_HIT_SLOP,
   ATTACH_ICON,
+  BAND_CANCEL_HIT_SLOP,
+  BAND_CANCEL_ICON,
+  BAND_ICON,
   CROSSFADE_MS,
   ICON,
   MIC_HIT_SLOP,
   SEND_HIT_SLOP,
   SEND_STROKE,
+  TOP_RADIUS,
   styles,
 } from "./Composer.styles";
 
@@ -44,7 +48,36 @@ export type ComposerProps = {
    * 값이 바뀔 때마다 한 번 초점을 준다 (처음 그릴 때 값은 무시한다: 이미 지난 신호로 키보드가 열리지 않게). 쓰는 쪽이 요청마다 하나씩 늘린다.
    */
   focusSignal?: number;
+  /**
+   * 상대 물음에 답하는 중 띠 (DR-102, 입력칸 맨 위: 회색 바탕 34, reply 아이콘 14 + "별용이에게 답하는 중" + 오른쪽 x). 있으면 이 입력칸의 말이 상대에게 간다.
+   * `label`은 띠 글 전체, `emphasis`는 그 안에서 굵게 그릴 이름 ("별용이", 없으면 굵은 곳 없음). x(`onCancel`)는 띠만 닫는다 (쓰던 글은 그대로).
+   */
+  replyTo?: { label: string; emphasis?: string; cancelLabel: string; onCancel: () => void };
 };
+
+/** 답하는 중 띠. 바깥 모서리에 맞춰 위쪽 두 모서리만 둥글다 (바깥 테두리 1을 뺀 값) */
+function ReplyBand({ label, emphasis, cancelLabel, onCancel, corner }: NonNullable<ComposerProps["replyTo"]> & { corner: number }) {
+  const at = emphasis === undefined ? -1 : label.indexOf(emphasis);
+  return (
+    <View testID="composer-reply-band" accessible accessibilityLabel={label} style={[styles.band, { borderTopLeftRadius: corner, borderTopRightRadius: corner }]}>
+      <Icon name="reply" size={BAND_ICON} color="muted" />
+      <Text style={styles.bandText}>
+        {at < 0 ? (
+          label
+        ) : (
+          <>
+            {label.slice(0, at)}
+            <Text style={styles.bandEmphasis}>{emphasis}</Text>
+            {label.slice(at + (emphasis?.length ?? 0))}
+          </>
+        )}
+      </Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={cancelLabel} onPress={onCancel} hitSlop={BAND_CANCEL_HIT_SLOP} style={({ pressed }) => [styles.bandCancel, pressed ? { opacity: opacity.pressed } : null]}>
+        <Icon name="close" size={BAND_CANCEL_ICON} color="muted" />
+      </Pressable>
+    </View>
+  );
+}
 
 /** 보이지 않는 쪽 버튼은 읽기와 눌림에서 빠진다 */
 function hiddenWhen(hidden: boolean) {
@@ -55,7 +88,7 @@ function hiddenWhen(hidden: boolean) {
  * 입력창. 글이 없으면 검정 마이크 버튼, 있으면 꽃색 보내기 버튼이 그 자리에 선다. 키보드 return도 보내기.
  * 마이크는 Q-13 전까지 입력칸에 초점만 준다 (기기 받아쓰기). 보내기 막힘(submitBlocked)은 모양 그대로 두고 보내지 않는다.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sendLabel, submitBlocked, attach, top, hasAttachments, sendDisabled, stop, focusSignal }: ComposerProps) {
+export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sendLabel, submitBlocked, attach, top, hasAttachments, sendDisabled, stop, focusSignal, replyTo }: ComposerProps) {
   const theme = useYongiTheme();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const handledFocus = useRef(0); // 0에서 시작: 마운트 전에 이미 올라간 신호도 놓치지 않는다
@@ -83,9 +116,10 @@ export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sen
     if (!typing || submitBlocked || sendDisabled) return;
     onSubmit();
   };
-  const extras = Boolean(attach) || Boolean(top);
+  const extras = Boolean(attach) || Boolean(top) || Boolean(replyTo);
   return (
     <View testID="composer" style={[styles.shell, top ? styles.shellTop : null]}>
+      {replyTo !== undefined ? <ReplyBand {...replyTo} corner={(top ? TOP_RADIUS : radius.input) - 1} /> : null}
       {top}
       <View testID="composer-row" style={[styles.row, extras ? styles.rowExtras : null, attach ? styles.rowAttach : typing ? styles.rowTyping : styles.rowEmpty]}>
         {attach ? (

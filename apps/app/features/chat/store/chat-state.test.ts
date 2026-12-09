@@ -1,5 +1,5 @@
 import type { ChatHistoryItem, StoredChatEvent } from "@yongi/shared";
-import { cardLife, chatReducer, emptyChatState } from "./chat-state";
+import { answeredQuestionIds, cardLife, chatReducer, emptyChatState } from "./chat-state";
 import type { ChatState } from "./chat-state";
 
 const say = (messageId: string, text: string): StoredChatEvent => ({ type: "say", messageId, text });
@@ -300,5 +300,45 @@ describe("같은 카드의 값 바꾸기 (cardReplace, DR-70 주문 옵션 담�
     state = chatReducer(state, { type: "cardReplace", card: card("o1", "9,500원", "t2") });
     expect(state.cards[key]).toBeUndefined();
     expect(state.signCancelled["o1"]).toBeUndefined();
+  });
+});
+
+describe("상대 물음에 하는 답 (replyTo, DR-102)", () => {
+  const sent = (state: ChatState, replyTo?: string): ChatState => chatReducer(state, { type: "userSent", clientMessageId: "c1", text: "네", ...(replyTo !== undefined ? { replyTo } : {}) });
+
+  it("보내는 중에는 답한 것으로 세지 않고, 전해지면(sentOk) 센다", () => {
+    let state = sent(emptyChatState, "q1");
+    expect(answeredQuestionIds(state).size).toBe(0);
+    state = chatReducer(state, { type: "sentOk", clientMessageId: "c1" });
+    expect([...answeredQuestionIds(state)]).toEqual(["q1"]);
+  });
+
+  it("실패(받지 못함, 닫힌 물음)한 말은 답한 것이 아니다. 같은 키로 다시 보내면 줄이 지워진다", () => {
+    let state = chatReducer(sent(emptyChatState, "q1"), { type: "replyFailed", clientMessageId: "c1" });
+    expect(answeredQuestionIds(state).size).toBe(0);
+    state = chatReducer(state, { type: "replyClosed", clientMessageId: "c1" });
+    expect(state.items[0]).toMatchObject({ note: "closed", pending: false });
+    expect(answeredQuestionIds(state).size).toBe(0);
+    state = sent(chatReducer(state, { type: "replyFailed", clientMessageId: "c1" }), "q1");
+    expect(state.items[0]).toMatchObject({ pending: true });
+    expect(state.items[0]).not.toHaveProperty("note");
+  });
+
+  it("기록에서 온 내 말의 replyTo도 센다 (다시 열어도 남는다). replyTo 없는 말은 세지 않는다", () => {
+    const state = chatReducer(emptyChatState, {
+      type: "history",
+      messages: [
+        { eventId: "00000000-0000-7000-8000-000000000001", atMs: 1, event: { type: "user", text: "네", replyTo: "q1" } },
+        { eventId: "00000000-0000-7000-8000-000000000002", atMs: 2, event: { type: "user", text: "그냥 말" } },
+      ],
+    });
+    expect([...answeredQuestionIds(state)]).toEqual(["q1"]);
+  });
+
+  it("내가 먼저 그린 말풍선이 기록과 합쳐져도 replyTo가 남는다", () => {
+    let state = chatReducer(sent(emptyChatState, "q1"), { type: "sentOk", clientMessageId: "c1" });
+    state = chatReducer(state, { type: "history", messages: [{ eventId: "00000000-0000-7000-8000-000000000001", atMs: 1, event: { type: "user", text: "네", clientMessageId: "c1", replyTo: "q1" } }] });
+    expect(state.items).toHaveLength(1);
+    expect([...answeredQuestionIds(state)]).toEqual(["q1"]);
   });
 });
