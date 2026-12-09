@@ -1,3 +1,4 @@
+import { idleMarket } from "../../../test/agent-market";
 import { Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { WriteCard } from "@yongi/shared";
@@ -65,7 +66,7 @@ describe("propose_write 도구 (카드만: 모델은 쓰지 못한다)", () => {
     } as unknown as CalendarService;
     writes = new WritesService(new WritesRepository(t.db), new ConsentService(new ConsentRepository(t.db), testConfig(), clock, jobs), calendar, new EventEmitter2(), clock);
     for (const tool of buildAgentTools({ connectors: forbid("connectors"), calendar, errands: forbid("errands"), errandActions: forbid("errand-actions"), calls: forbid("calls"), market: forbid("market"), chatPhotos: {} as never, subscriptions: forbid("subscriptions"), writes, cards: forbid("cards"), users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 })) registry.register(tool);
-    return new AgentService(forbid("connectors"), forbid("errands"), forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), forbid("cards"), clock, testConfig(), registry, llm, new EventEmitter2());
+    return new AgentService(forbid("connectors"), forbid("errands"), forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), idleMarket(), forbid("peer"), forbid("cards"), clock, testConfig(), registry, llm, new EventEmitter2());
   }
   const rows = async () => (await t.pool.query("select state, action from writes where user_id = $1", [userId])).rows;
 

@@ -21,6 +21,9 @@ export const AGENT_TOOL_NAMES = [
   "draft_listing",
   "draft_want",
   "peer_answer",
+  // 2026-12-09: 판매자 용이가 모르는 것을 판매자에게 묻고(peer_ask_owner, 용이끼리 차례만), 판매자의 답을 이야기로 잇는다(peer_relay_answer, 열린 물음이 있는 사용자 차례만). 글만 쓰고 돈, 전화 없음
+  "peer_ask_owner",
+  "peer_relay_answer",
   // Y-33 (2026-12-08): 쓰기 확인 카드만 띄운다. 쓰기 직접 실행은 허용 목록에 없다
   "propose_write",
 ] as const;

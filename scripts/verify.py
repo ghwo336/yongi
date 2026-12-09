@@ -645,6 +645,9 @@ R3_ALLOWED_TOOLS = {
     "draft_listing",
     "draft_want",
     "peer_answer",
+    # 2026-12-09: 판매자 용이가 판매자에게 묻기(용이끼리 차례만), 판매자 답 잇기(열린 물음이 있는 사용자 차례만). 글만 쓴다
+    "peer_ask_owner",
+    "peer_relay_answer",
     # Y-33 (2026-12-08): 쓰기 확인 카드만 띄운다 (쓰기 실행 도구는 목록에 없다)
     "propose_write",
 }

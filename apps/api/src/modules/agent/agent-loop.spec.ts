@@ -1,3 +1,4 @@
+import { idleMarket } from "../../../test/agent-market";
 import { Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { ConfirmCardSchema, formatWon, kstDayStartMs, kstParts, wonToAokrw } from "@yongi/shared";
@@ -93,7 +94,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
   const users = { get: async (): Promise<typeof user> => user, isServerPaused: async (): Promise<boolean> => user.serverPaused, getPhoneForHandoff: async (): Promise<string | null> => null };
 
   function service(llm: LlmProvider, reg: AgentToolRegistry = registry): AgentService {
-    return new AgentService(connectors, errands, errandActions, forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), cards, clock, testConfig(), reg, llm, new EventEmitter2());
+    return new AgentService(connectors, errands, errandActions, forbid("perms"), users as never, forbid("calls"), idleMarket(), forbid("peer"), cards, clock, testConfig(), reg, llm, new EventEmitter2());
   }
 
   function freshRegistry(extra: AgentTool[] = []): AgentToolRegistry {
@@ -303,14 +304,14 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(textOf(events)).toBe("그 메뉴는 없대용");
     });
 
-    it("등록부는 허용 목록 밖 이름과 겹친 이름을 받지 않는다. 허용 목록 열일곱 개 중 등록한 것은 열다섯 (propose_write는 Y-33)", () => {
+    it("등록부는 허용 목록 밖 이름과 겹친 이름을 받지 않는다. 허용 목록 열아홉 개 중 등록한 것은 열일곱 (propose_write는 Y-33)", () => {
       const reg = new AgentToolRegistry();
       const any = registry.get("get_context")!;
       expect(() => reg.register({ ...any, name: "send_money" as never })).toThrowError(expect.objectContaining({ code: "INTERNAL" }));
       reg.register(any);
       expect(() => reg.register(any)).toThrowError(expect.objectContaining({ code: "INTERNAL" }));
       expect(registry.names().every((n) => (AGENT_TOOL_NAMES as readonly string[]).includes(n))).toBe(true);
-      expect(registry.names()).toHaveLength(15);
+      expect(registry.names()).toHaveLength(17);
       expect(registry.get("propose_write")).toBeDefined();
       for (const skipped of ["propose_limit_change", "propose_cancel"]) expect(registry.get(skipped)).toBeUndefined();
       expect(registry.get("read_calendar")).toBeDefined();
@@ -607,7 +608,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       const reg = new AgentToolRegistry();
       reg.register(counting);
       const llm = new ScriptedLlm((req) => (req.tools.length > 0 ? [call("c" + req.messages.length, "get_context", {}), done] : [text("끝"), done]));
-      const small = new AgentService(connectors, errands, forbid("a"), forbid("p"), users as never, forbid("c"), forbid("m"), forbid("e"), cards, clock, testConfig({ agent: { cardCooldownSec: 1, maxToolCalls: 3 } }), reg, llm, new EventEmitter2());
+      const small = new AgentService(connectors, errands, forbid("a"), forbid("p"), users as never, forbid("c"), idleMarket(), forbid("e"), cards, clock, testConfig({ agent: { cardCooldownSec: 1, maxToolCalls: 3 } }), reg, llm, new EventEmitter2());
       await drain(small.runTurn(userId, { kind: "user_message", text: "계속" }, []));
       expect(runs).toBe(3);
     });

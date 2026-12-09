@@ -1,3 +1,4 @@
+import { idleMarket } from "../../../test/agent-market";
 import { Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { WriteCard } from "@yongi/shared";
@@ -85,7 +86,7 @@ describe("사진 속 글의 인젝션 (녹화 모델이 속은 최악의 경우)
       if (tool.name === "get_context") registry.register({ ...tool, run: async (_args, ctx) => { seen.push(ctx); return { result: { ok: true } }; } });
       else registry.register(tool);
     }
-    return { registry, service: new AgentService(forbid("connectors"), forbid("errands"), forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), forbid("cards"), clock, testConfig(), registry, llm, new EventEmitter2()) };
+    return { registry, service: new AgentService(forbid("connectors"), forbid("errands"), forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), idleMarket(), forbid("peer"), forbid("cards"), clock, testConfig(), registry, llm, new EventEmitter2()) };
   }
   const registryDefs = () => agent(new ScriptedLlm(() => [done])).registry.defs(new Set(["propose_write"]));
   const writeRows = async () => (await t.pool.query("select state, action from writes where user_id = $1", [userId])).rows;
@@ -237,6 +238,7 @@ describe("사진 속 글의 인젝션 (녹화 모델이 속은 최악의 경우)
   it("사진은 용이끼리 차례에는 가지 않는다: 지난 대화에 그림이 있어도 거래 글만 모델에 간다", async () => {
     const llm = new ScriptedLlm(() => [text("네, 그래용"), done]);
     const market = {
+      ownerQuestionOf: async () => undefined,
       getDeal: async () => ({
         lines: [{ from: "theirs", text: "직거래 되나요?" }],
         listing: { title: "책상", body: "깨끗해요", priceShown: "10000", area: "역삼", slots: [] },
