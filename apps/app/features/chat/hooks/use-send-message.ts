@@ -25,6 +25,20 @@ const RESENDABLE_MAX = 20;
 /** 답이 이 시간 동안 사건(token, activity, 저장된 사건) 하나 없이 조용하면 끊고 못 받음으로 본다 (DR-90, SSE 연결 유지 주석은 세지 않는다: 프레임으로 오지 않는다) */
 export const REPLY_SILENCE_MS = 60_000;
 
+/** 멈추기 요청이 이 시간 안에 닿지 않으면 기다리지 않고 새 말을 보낸다 (네트워크가 멎어도 내 말풍선과 보내기가 막히지 않게) */
+export const STOP_TIMEOUT_MS = 3_000;
+const UNCONFIRMED_STOP_MAX = 20;
+
+/**
+ * 서버에 닿았는지 모르는 멈추기 (실패, 시간 초과, 60초 포기). 다음에 새 말을 보내기 전에 한 번 더 보낸다 (멱등):
+ * 서버는 멈추기를 받지 못한 앞의 답을 쓰는 중이면 새 말을 거절하기(409) 때문이다. giveUp은 사람이 멈춘 것이 아니라 앱이 포기한 것이다.
+ * 한계: 멈추기가 끝내 닿지 못하고 서버가 답을 끝내면 그 답은 /chat/stream 기록으로 와서 "멈췄어요" 줄 아래에 보통 답으로 보인다
+ * (서버가 저장한 진짜 답이고, 사건에 어느 말의 답인지 적혀 있지 않아 앱이 가려내지 못한다).
+ */
+const unconfirmedStops = new Map<string, { giveUp: boolean }>();
+/** 보내는 중인 멈추기 (새 말은 이것이 끝나기를 3초까지 기다린다) */
+const stopping = new Map<string, Promise<boolean>>();
+
 /** 지금 답을 쓰는 중인 요청 하나 (멈추기가 이것을 끊는다) */
 type Active = { clientMessageId: string; controller: AbortController; stopped: boolean };
 
@@ -37,6 +51,8 @@ let active: Active | undefined;
 export function resetSendMessageState(): void {
   lastNetworkFailure = undefined;
   resendable.clear();
+  unconfirmedStops.clear();
+  stopping.clear();
   active = undefined;
 }
 
@@ -62,36 +78,84 @@ export function useSendMessage() {
     };
   }, []);
 
-  /** 멈추기: 화면은 바로 멈춤으로, 서버에는 멈추기를 보낸다 (닿지 않아도 이 화면은 멈춘 채다). */
+  /** 멈추기를 서버에 보낸다 (3초 안에 닿지 않으면 포기하고 "닿았는지 모름"으로 기억한다). 닿았으면 참 */
+  const sendStop = useCallback(
+    (clientMessageId: string, giveUp: boolean): Promise<boolean> => {
+      const existing = stopping.get(clientMessageId);
+      if (existing !== undefined) return existing;
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error("stop timeout"));
+        }, STOP_TIMEOUT_MS);
+      });
+      const request = api.call(API_ROUTES.chatStop, { params: { clientMessageId }, ...(giveUp ? { query: { giveUp: "1" as const } } : {}), signal: controller.signal });
+      const attempt = Promise.race([request, timeout])
+        .then(() => {
+          unconfirmedStops.delete(clientMessageId);
+          return true;
+        })
+        .catch(() => {
+          unconfirmedStops.delete(clientMessageId);
+          unconfirmedStops.set(clientMessageId, { giveUp });
+          while (unconfirmedStops.size > UNCONFIRMED_STOP_MAX) unconfirmedStops.delete(unconfirmedStops.keys().next().value as string);
+          return false;
+        })
+        .finally(() => {
+          if (timer !== undefined) clearTimeout(timer);
+          stopping.delete(clientMessageId);
+        });
+      request.catch(() => undefined); // 시간 초과 뒤에 늦게 실패해도 처리되지 않은 거절이 되지 않게
+      stopping.set(clientMessageId, attempt);
+      return attempt;
+    },
+    [api],
+  );
+
+  /** 지금 쓰는 답을 이 화면에서 바로 멈춘다 (서버에 닿았는지와 상관없이 "멈췄어요"가 되고 쓰던 연결은 끊긴다) */
+  const haltLocally = useCallback(
+    (current: Active): void => {
+      current.stopped = true;
+      dispatch({ type: "replyStopped", clientMessageId: current.clientMessageId });
+      current.controller.abort();
+    },
+    [dispatch],
+  );
+
+  /** 멈추기: 화면은 바로 멈춤으로, 서버에는 멈추기를 보낸다 (닿지 못해도 이 화면은 멈춘 채다). */
   const stop = useCallback(async (): Promise<void> => {
     const current = active;
     if (current === undefined || current.stopped) return;
-    current.stopped = true;
-    dispatch({ type: "replyStopped", clientMessageId: current.clientMessageId });
-    try {
-      await api.call(API_ROUTES.chatStop, { params: { clientMessageId: current.clientMessageId } });
-    } catch {
-      // 서버에 닿지 못해도 이 화면은 멈췄다 (서버가 답을 끝내면 기록으로 온다)
-    } finally {
-      current.controller.abort();
-    }
-  }, [api, dispatch]);
+    haltLocally(current);
+    await sendStop(current.clientMessageId, false);
+  }, [haltLocally, sendStop]);
 
   const run = useCallback(
     async (clientMessageId: string, text: string, photos?: SendPhotos): Promise<boolean> => {
-      // 앞의 답을 쓰는 중이면 먼저 멈춘다 (서버는 멈춘 답이 닫히기를 기다려 새 말을 처리한다)
-      if (active !== undefined && !active.stopped) await stop();
+      // 앞의 답을 쓰는 중이면 이 화면에서 바로 멈춘다 (서버는 멈춘 답이 닫히기를 기다려 새 말을 처리한다). 서버에 닿았는지는 아래에서 짧게만 기다린다
+      const halted = active !== undefined && !active.stopped ? active : undefined;
+      if (halted !== undefined) haltLocally(halted);
       resendable.set(clientMessageId, { text, photos });
       while (resendable.size > RESENDABLE_MAX) resendable.delete(resendable.keys().next().value as string);
       dispatch({ type: "userSent", clientMessageId, text, atMs: Date.now(), ...(photos !== undefined ? { photos: photos.view } : {}) });
       // 보내자마자 기다림 점 (지연 없음). 지금 하는 일 한 줄은 컨테이너가 0.6초 뒤에 띄운다
       dispatch({ type: "replyStart", clientMessageId, ...(photos !== undefined && photos.ids.length > 0 ? { photo: true } : {}) });
+      // 내 말풍선을 먼저 그린 뒤에 앞 답의 멈추기가 서버에 닿기를 기다린다 (최대 3초, 닿지 않아도 보낸다). 앞서 닿았는지 모르는 멈추기도 한 번 더 보낸다
+      // (그렇지 않으면 서버가 아직 앞의 답을 쓰는 중으로 보고 새 말을 거절한다). 이 말 자신의 키는 멈추기를 다시 보내지 않고 진행 중인 것만 기다린다
+      const toStop = new Map<string, boolean>();
+      if (halted !== undefined) toStop.set(halted.clientMessageId, false);
+      for (const [id, entry] of unconfirmedStops) if (id !== clientMessageId && !toStop.has(id)) toStop.set(id, entry.giveUp);
+      unconfirmedStops.delete(clientMessageId);
+      await Promise.all([...[...toStop].map(([id, giveUp]) => sendStop(id, giveUp)), ...(stopping.has(clientMessageId) ? [stopping.get(clientMessageId)] : [])]);
       const batcher = createTokenBatcher((chunk) => dispatch({ type: "draftToken", text: chunk }));
       const controller = new AbortController();
       const mine: Active = { clientMessageId, controller, stopped: false };
       active = mine;
       let silence: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
+      let serverError: string | undefined;
       const armSilence = (): void => {
         if (silence !== undefined) clearTimeout(silence);
         silence = setTimeout(() => {
@@ -114,6 +178,17 @@ export function useSendMessage() {
         if (mine.stopped && (event.type === "token" || event.type === "activity" || event.type === "done" || event.type === "say")) return;
         if (event.type === "token") return batcher.push(event.text);
         if (event.type === "activity") return dispatch({ type: "replyActivity", kind: event.kind });
+        // 서버가 첫 프레임 뒤의 실패를 알렸다 (error 사건, 저장하지 않는다): 연결이 곧 닫힌다. 코드는 남기고 같은 "답을 받지 못했어요"
+        if (event.type === "error") {
+          serverError = event.code;
+          return;
+        }
+        if (event.type === "done" && event.stopped === true) {
+          // 사람이 멈추지 않았는데 서버가 멈춘 답으로 끝냈다 (다른 곳에서 멈춤): 멈춤으로 보인다
+          batcher.cancel();
+          dispatch({ type: "draftClear" });
+          return dispatch({ type: "replyStopped", clientMessageId });
+        }
         if (event.type === "done") {
           batcher.flushNow();
           dispatch({ type: "draftClear" });
@@ -140,6 +215,12 @@ export function useSendMessage() {
         });
         armSilence();
         await sse({ ...request, signal: controller.signal }, onFrame);
+        if (serverError !== undefined) {
+          batcher.cancel();
+          dispatch({ type: "draftClear" });
+          dispatch({ type: "replyFailed", clientMessageId, code: serverError });
+          return false;
+        }
         if (contextErrandId !== undefined && useDraftStore.getState().contextErrandId === contextErrandId) useDraftStore.getState().setContextErrandId(undefined);
         batcher.flushNow();
         dispatch({ type: "draftClear" });
@@ -159,6 +240,8 @@ export function useSendMessage() {
           api.notifyAuthRequired();
           return false;
         }
+        // 60초 조용함: 서버는 아직 쓰고 있을 수 있다. 쓰는 걸 멈추라고 알린다 (giveUp: 사람이 멈춘 게 아니라서 같은 키로 다시 보내면 다시 답한다). 닿지 않으면 다음 새 말 전에 다시 보낸다
+        if (timedOut) void sendStop(clientMessageId, true);
         // 60초 조용함이나 보내기 실패: 내 말풍선 아래 "답을 받지 못했어요 · 다시 보내기" (같은 clientMessageId, 글을 입력칸에 되돌리지 않는다)
         dispatch({ type: "replyFailed", clientMessageId });
         const serverAnswered = error instanceof SseHttpError || error instanceof AppError;
@@ -170,7 +253,7 @@ export function useSendMessage() {
         if (active === mine) active = undefined;
       }
     },
-    [api, sse, dispatch, stop],
+    [api, sse, dispatch, haltLocally, sendStop],
   );
 
   const send = useCallback(

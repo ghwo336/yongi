@@ -202,6 +202,13 @@ describe("답 쓰는 중 상태 (reply, DR-90)", () => {
     expect(state.items.some((i) => i.kind === "event")).toBe(true);
   });
 
+  it("서버가 error 사건으로 알린 코드는 줄에 남는다 (다시 보내면 지워진다)", () => {
+    const state = chatReducer(started(), { type: "replyFailed", clientMessageId: "c1", code: "SERVICE_UNAVAILABLE" });
+    expect(state.items[0]).toMatchObject({ note: "failed", noteCode: "SERVICE_UNAVAILABLE" });
+    const again = chatReducer(chatReducer(state, { type: "userSent", clientMessageId: "c1", text: "말" }), { type: "replyStart", clientMessageId: "c1" });
+    expect(again.items[0]).not.toHaveProperty("noteCode");
+  });
+
   it("못 받음: failed 줄, 같은 말을 다시 보내면(replyStart) 줄이 지워진다", () => {
     let state = chatReducer(started(), { type: "replyFailed", clientMessageId: "c1" });
     expect(state.items[0]).toMatchObject({ note: "failed", pending: false, failed: false });

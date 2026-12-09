@@ -10,7 +10,7 @@ import type { SseFrame, SseRequest, SseTransport } from "../../../lib/sse";
 import { meReply } from "../../../testing/mock-api";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { useOnlineStore } from "../../net/use-online";
-import { REPLY_SILENCE_MS, resetSendMessageState } from "../hooks/use-send-message";
+import { REPLY_SILENCE_MS, STOP_TIMEOUT_MS, resetSendMessageState } from "../hooks/use-send-message";
 import { WORK_LINE_DELAY_MS, WORK_LINE_HOLD_MS, WORK_LINE_SLOW_MS } from "../hooks/use-work-line";
 import { chatReducer, emptyChatState } from "../store/chat-state";
 import { useDraftStore } from "../store/draft-store";
@@ -372,5 +372,96 @@ describe("ChatSendFailed: 60초 못 받음", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "다시 보내기" })).toBeTruthy());
     await act(async () => useOnlineStore.setState({ online: false }));
     expect(screen.getByRole("button", { name: "다시 보내기" })).toBeDisabled();
+  });
+});
+
+describe("멈추기가 닿지 않을 때 (DR-90 리뷰 반영)", () => {
+  const stopRequests = (app: { mockApi: { requests: { key: string; query: Record<string, string> }[] } }) => app.mockApi.requests.filter((r) => r.key.endsWith("/stop"));
+
+  it("앞 답의 멈추기 요청이 멎어도 새 말풍선은 바로 그려지고, 3초 뒤에는 멈추기 결과와 상관없이 보낸다", async () => {
+    const open = openPost();
+    const { app, posts } = await renderWait(open.script);
+    await send("첫 말");
+    const first = idOf(posts[0]!);
+    app.mockApi.on("POST /api/chat/messages/" + first + "/stop", () => new Promise<never>(() => undefined)); // 응답이 영영 없다
+    await send("둘째 말");
+    await waitFor(() => expect(screen.getByText("둘째 말")).toBeTruthy()); // 말풍선이 먼저
+    expect(screen.getByText("멈췄어요")).toBeTruthy(); // 앞 답은 이 화면에서 바로 멈췄다
+    expect(posts).toHaveLength(1); // 멈추기를 짧게 기다리는 중
+    await advance(STOP_TIMEOUT_MS + 100);
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(idOf(posts[1]!)).not.toBe(first);
+  });
+
+  it("멈추기가 실패하면 다음 새 말을 보내기 전에 같은 멈추기를 한 번 더 보낸다 (서버가 앞 답을 쓰는 중으로 보고 거절하지 않게)", async () => {
+    const open = openPost();
+    const { app, posts } = await renderWait(open.script);
+    await send("첫 말");
+    const first = idOf(posts[0]!);
+    let stopCalls = 0;
+    app.mockApi.on("POST /api/chat/messages/" + first + "/stop", () => {
+      stopCalls += 1;
+      return stopCalls === 1 ? { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } : { status: 204 };
+    });
+    await fireEvent.press(screen.getByRole("button", { name: "멈추기" }));
+    await waitFor(() => expect(screen.getByText("멈췄어요")).toBeTruthy());
+    await waitFor(() => expect(stopCalls).toBe(1));
+    await send("새 말");
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(stopCalls).toBe(2); // 새 POST 전에 한 번 더 (사람이 보낸 새 말 한 번에 한 번만)
+    await advance(10_000);
+    expect(stopCalls).toBe(2);
+  });
+
+  it("60초 못 받음: 서버에도 멈추기(giveUp)를 보내고, 닿지 못했으면 다음 새 말 전에 다시 보낸다. 다시 보내기는 같은 키다", async () => {
+    const open = openPost();
+    let calls = 0;
+    const { app, posts } = await renderWait((request, onFrame) => {
+      calls += 1;
+      return calls === 1 ? open.script(request, onFrame) : Promise.resolve();
+    });
+    await send("조용한 말");
+    const first = idOf(posts[0]!);
+    let stopCalls = 0;
+    app.mockApi.on("POST /api/chat/messages/" + first + "/stop", () => {
+      stopCalls += 1;
+      return stopCalls === 1 ? { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } : { status: 204 };
+    });
+    await advance(REPLY_SILENCE_MS + 100);
+    await waitFor(() => expect(screen.getByText("답을 받지 못했어요")).toBeTruthy());
+    await waitFor(() => expect(stopCalls).toBe(1));
+    expect(stopRequests(app)[0]?.query).toEqual({ giveUp: "1" }); // 사람이 멈춘 게 아니라 앱이 포기한 것
+    // 다른 새 말: 닿지 못한 멈추기를 먼저 다시 보낸다, 그 말은 막히지 않고 간다 (보호 장치가 풀려 있다)
+    await send("다른 말");
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(stopCalls).toBe(2);
+    expect(idOf(posts[1]!)).not.toBe(first);
+    expect(stopRequests(app)[1]?.query).toEqual({ giveUp: "1" });
+  });
+
+  it("서버가 error 사건을 보내면 '답을 받지 못했어요 · 다시 보내기'를 띄우고 점과 글은 지운다 (연결이 곧 닫힌다)", async () => {
+    const open = openPost();
+    await renderWait(open.script);
+    await send("실패할 말");
+    await act(async () => open.frame(data({ type: "activity", kind: "search" })));
+    await act(async () => {
+      open.frame(data({ type: "error", code: "SERVICE_UNAVAILABLE" }));
+      open.finish();
+    });
+    await waitFor(() => expect(screen.getByText("답을 받지 못했어요")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "다시 보내기" })).toBeTruthy();
+    expect(screen.queryByTestId("bubble-waiting")).toBeNull();
+    expect(screen.getByRole("button", { name: "말로 시키기" })).toBeTruthy();
+  });
+
+  it("사람이 멈추지 않았는데 서버가 done stopped로 끝내면 '멈췄어요'로 보인다 (조용히 사라지지 않는다)", async () => {
+    const open = openPost();
+    await renderWait(open.script);
+    await send("x");
+    await act(async () => {
+      open.frame(data({ type: "done", stopped: true }));
+      open.finish();
+    });
+    await waitFor(() => expect(screen.getByText("멈췄어요")).toBeTruthy());
   });
 });

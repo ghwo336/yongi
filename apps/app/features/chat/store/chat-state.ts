@@ -10,7 +10,7 @@ export type ChatItemPhoto = ChatPhotoView;
  * 보낼 때 마지막으로 받은 eventId(anchor) 바로 뒤에 둔다: 그 뒤에 온 용이 말이 내 말풍선 앞으로 끼어들지 않는다.
  */
 export type ChatItem =
-  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; /** 답 쪽 줄 (DR-90): 멈췄어요, 답을 받지 못했어요 · 다시 보내기. 보내기 실패(failed)와 따로다 (끼어들기, 고르는 줄은 이 줄이 없다) */ note?: "stopped" | "failed"; anchor?: string; interjected?: true; /** 보낸 때 (크게 보기의 "보낸 때") */ atMs?: number; photos?: ChatItemPhoto[] }
+  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; /** 답 쪽 줄 (DR-90): 멈췄어요, 답을 받지 못했어요 · 다시 보내기. 보내기 실패(failed)와 따로다 (끼어들기, 고르는 줄은 이 줄이 없다) */ note?: "stopped" | "failed"; /** 서버가 error 사건으로 알린 실패 코드 (보이지 않는다, 진단용) */ noteCode?: string; anchor?: string; interjected?: true; /** 보낸 때 (크게 보기의 "보낸 때") */ atMs?: number; photos?: ChatItemPhoto[] }
   /** `latestEventId`: 같은 자리에서 바뀐 진행 카드(live_card)가 마지막으로 받은 사건 (순서는 처음 eventId, 멱등은 둘 다) */
   | { kind: "event"; key: string; eventId: string; latestEventId?: string; event: StoredChatEvent }
   /** 버튼 응답(`blocked`, `new_card`)으로 앱이 대화에 넣은 카드. 같은 카드가 스트림이나 기록으로 오면 그것으로 바뀐다 */
@@ -88,7 +88,7 @@ export type ChatAction =
   /** 멈췄다: 쓰던 글은 지우고 내 말풍선 아래 "멈췄어요". 이미 띄운 카드는 그대로 */
   | { type: "replyStopped"; clientMessageId: string }
   /** 답을 받지 못했다 (60초 사건 없음, 네트워크 실패): 내 말풍선 아래 "답을 받지 못했어요 · 다시 보내기" */
-  | { type: "replyFailed"; clientMessageId: string }
+  | { type: "replyFailed"; clientMessageId: string; /** 서버가 error 사건으로 알린 코드 */ code?: string }
   | { type: "draftToken"; text: string }
   | { type: "draftClear" }
   /** 버튼을 눌렀다. busy가 참이면 이 버튼이 진행 중 (다른 버튼은 비활성) */
@@ -273,7 +273,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "replyStart": {
       const items = state.items.map((item) => {
         if (item.kind !== "user" || item.clientMessageId !== action.clientMessageId || item.note === undefined) return item;
-        const { note: _note, ...rest } = item;
+        const { note: _note, noteCode: _code, ...rest } = item;
         return rest;
       });
       return { ...state, items, draft: "", reply: { clientMessageId: action.clientMessageId, ...(action.photo === true ? { activity: "photo" as const } : {}), seq: 0 } };
@@ -291,7 +291,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "replyFailed": {
       const note = action.type === "replyStopped" ? ("stopped" as const) : ("failed" as const);
       // 내 말이 서버에 저장돼 확정된 뒤여도(eventId가 있다) 줄은 그 말 아래에 붙는다
-      const items = state.items.map((item) => (item.kind === "user" && item.clientMessageId === action.clientMessageId ? { ...item, pending: false, failed: false, note } : item));
+      const items = state.items.map((item) => (item.kind === "user" && item.clientMessageId === action.clientMessageId ? { ...item, pending: false, failed: false, note, ...(action.type === "replyFailed" && action.code !== undefined ? { noteCode: action.code } : {}) } : item));
       const { reply, ...rest } = state;
       const own = reply?.clientMessageId === action.clientMessageId;
       return { ...(own ? rest : state), items, draft: own ? "" : state.draft };
