@@ -28,6 +28,18 @@ describe("ListGroup", () => {
     expect(group.props.accessibilityRole).toBe("list");
   });
 
+  test("나눔 줄은 안쪽 16에서 시작해 16에서 끝난다 (DR-96)", async () => {
+    await render(
+      <ListGroup>
+        <Text>가</Text>
+        <Text>나</Text>
+      </ListGroup>,
+    );
+    expect(screen.getByTestId("list-group")).toHaveStyle({ paddingHorizontal: 16 });
+    expect(screen.getByTestId("list-group-separator")).toHaveStyle({ height: 1, backgroundColor: color.line });
+    expect(screen.getByTestId("list-group-separator")).not.toHaveStyle({ marginHorizontal: 16 });
+  });
+
   describe("눌림 덮개 모서리 (DR-92)", () => {
     const rows = (count: number) => (
       <ListGroup>

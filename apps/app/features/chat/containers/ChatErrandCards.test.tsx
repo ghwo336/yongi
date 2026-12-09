@@ -43,14 +43,25 @@ describe("AskCard (DR-38)", () => {
     await waitFor(() => expect(screen.getAllByText("역삼 숯불가").length).toBeGreaterThan(1)); // 내 말풍선
   });
 
-  it("이미 답했으면(뒤에 내 말이 있다) 줄은 눌리지 않는다", async () => {
+  it("이미 답했으면(뒤에 내 말이 있다) 줄은 없어지고 체크 + 고른 답 한 줄만 남는다 (DR-72 씀 모양, 투명도 0.5 아님)", async () => {
     const { requests } = await renderChatHarness(<ChatThreadContainer />, {
       history: [item("e01", { type: "say", messageId: "m1", text: "어디가 좋아용?" }), item("e02", ask), item("e03", { type: "user", text: "강남 화로" })],
     });
-    await waitFor(() => expect(screen.getByRole("button", { name: "역삼 숯불가" })).toBeTruthy());
-    expect(screen.getByRole("button", { name: "역삼 숯불가" }).props.accessibilityState?.disabled).toBe(true);
-    await fireEvent.press(screen.getByRole("button", { name: "역삼 숯불가" }));
+    await waitFor(() => expect(screen.getByTestId("ask-card-result")).toBeTruthy());
+    expect(screen.getByTestId("ask-card-result").props.accessibilityLabel).toBe("강남 화로");
+    expect(screen.getByTestId("icon-check", { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "역삼 숯불가" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "강남 화로, 강남역 3번 출구 2분 · ★ 4.6" })).toBeNull();
     expect(requests.filter((r) => r.method === "POST")).toHaveLength(0);
+  });
+
+  it("선택지가 아닌 말이 이어졌으면 \"답하지 않았어요\" muted, 체크 없음 (DR-72)", async () => {
+    await renderChatHarness(<ChatThreadContainer />, {
+      history: [item("e01", { type: "say", messageId: "m1", text: "어디가 좋아용?" }), item("e02", ask), item("e03", { type: "user", text: "그냥 아무 데나" })],
+    });
+    await waitFor(() => expect(screen.getByText("답하지 않았어요")).toBeTruthy());
+    expect(screen.getByText("답하지 않았어요")).toHaveStyle({ color: "#5D6660" });
+    expect(screen.queryByTestId("icon-check", { includeHiddenElements: true })).toBeNull();
   });
 
   it("끊기면 눌리지 않는다", async () => {

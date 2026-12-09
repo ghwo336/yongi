@@ -1,3 +1,4 @@
+import { Text } from "react-native";
 import { render, screen, userEvent } from "@testing-library/react-native";
 import { color, size } from "../../tokens";
 import { BlockButton } from "./BlockButton";
@@ -21,11 +22,11 @@ describe("BlockButton", () => {
     expect(onPress).not.toHaveBeenCalled();
   });
 
-  test("md 52, sheet 54", async () => {
+  test("md와 sheet 모두 높이 54, 모서리 27 (DR-66)", async () => {
     await render(<BlockButton label="가" onPress={() => undefined} />);
-    expect(button()).toHaveStyle({ height: size.blockHeight, borderRadius: 26 });
+    expect(button()).toHaveStyle({ height: 54, borderRadius: 27 });
     await render(<BlockButton label="나" size="sheet" onPress={() => undefined} />);
-    expect(screen.getByRole("button", { name: "나" })).toHaveStyle({ height: size.blockSheetHeight });
+    expect(screen.getByRole("button", { name: "나" })).toHaveStyle({ height: size.blockSheetHeight, borderRadius: 27 });
   });
 
   test("주는 검정, 위험은 빨강", async () => {
@@ -49,5 +50,11 @@ describe("BlockButton", () => {
     expect(screen.getByRole("button", { name: "주문하기" })).toHaveStyle({ shadowOpacity: 1 });
     await rerender(<BlockButton label="주문하기" disabled onPress={() => undefined} />);
     expect(screen.getByRole("button", { name: "주문하기" })).toHaveStyle({ shadowOpacity: 0, backgroundColor: color.surface });
+  });
+
+  test("leading 그림은 글 왼쪽에 놓이고 버튼 이름은 글만", async () => {
+    await render(<BlockButton label="복사했어요" leading={<Text testID="lead">v</Text>} onPress={() => undefined} />);
+    expect(screen.getByTestId("lead")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "복사했어요" })).toBeTruthy();
   });
 });

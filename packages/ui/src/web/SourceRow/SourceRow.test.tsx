@@ -12,6 +12,11 @@ describe("SourceRow", () => {
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
+  test("덮개는 네모다: 혼자 둥근 줄이 아니라 시트 안 줄 (DR-96)", async () => {
+    await render(<SourceRow title="가" host="a.kr" seen="오후 5:20에 봄" onPress={() => undefined} />);
+    expect(screen.getByTestId("press-overlay")).toHaveStyle({ borderTopLeftRadius: 0, borderBottomRightRadius: 0 });
+  });
+
   test("흰 상자 36 모서리 10, 지구 아이콘, 오른쪽 바깥 링크 아이콘", async () => {
     await render(<SourceRow title="가" host="a.kr" seen="오후 5:20에 봄" onPress={() => undefined} />);
     expect(screen.getByTestId("source-row-box")).toHaveStyle({ width: 36, height: 36, borderRadius: 10, backgroundColor: color.bg });

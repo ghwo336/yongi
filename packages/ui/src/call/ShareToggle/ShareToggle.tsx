@@ -2,8 +2,7 @@ import { Pressable, View } from "react-native";
 import { Text } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { useYongiTheme } from "../../base/theme";
-import { size } from "../../tokens";
-import { ROW_SLOP, styles } from "./ShareToggle.styles";
+import { CHECK, CHECK_STROKE, ROW_SLOP, styles } from "./ShareToggle.styles";
 
 export type ShareToggleProps = {
   label: string;
@@ -27,7 +26,7 @@ export function ShareToggle({ label, value, onChange }: ShareToggleProps) {
         testID="share-box"
         style={[styles.box, value ? { backgroundColor: theme.accent, borderColor: theme.accent } : null]}
       >
-        {value ? <Icon name="check" size={size.icon[1]} color="bg" strokeWidth={2.2} /> : null}
+        {value ? <Icon name="check" size={CHECK} color="bg" strokeWidth={CHECK_STROKE} /> : null}
       </View>
       <Text style={styles.label}>{label}</Text>
     </Pressable>

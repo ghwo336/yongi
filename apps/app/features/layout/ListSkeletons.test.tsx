@@ -38,6 +38,7 @@ describe("뼈대 값은 보드 정본 (DR-92)", () => {
       ...Array.from({ length: 4 }, () => [[70, 11, 6], [90, 11, 6]]).flat(),
       ["100%", 54, 27],
     ]);
+    expect(screen.getByTestId("detail-skeleton-panel").parent).toHaveStyle({ paddingHorizontal: 20 });
     expect(screen.getByTestId("detail-skeleton-panel")).toHaveStyle({ backgroundColor: color.surface, borderRadius: radius.card });
   });
 });

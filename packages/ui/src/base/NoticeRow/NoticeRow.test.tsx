@@ -15,6 +15,11 @@ describe("NoticeRow", () => {
     expect(screen.getByText("기기 설정에서 알림이 꺼져 있어요")).toBeTruthy();
   });
 
+  test("글 15 (DR-71)", async () => {
+    await render(<NoticeRow text="안내" actionLabel="설정 열기" onAction={() => {}} />);
+    expect(screen.getByText("안내")).toHaveStyle({ fontSize: 15 });
+  });
+
   test("버튼을 누르면 onAction", async () => {
     const onAction = jest.fn();
     await render(<NoticeRow text="안내" actionLabel="설정 열기" onAction={onAction} />);

@@ -147,7 +147,7 @@ const styles = StyleSheet.create({
   marketRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 },
   serviceList: { paddingTop: 8, paddingHorizontal: 20, gap: 16 },
   serviceGroup: { gap: 2 },
-  /** 상세 (보드: 옆 18 위 8, 머리 사이 10 위 18 아래 14, 판 안쪽 10 / 14 줄 위아래 6, 버튼 위 14) */
+  /** 상세 (DR-96: 옆 20이 정본, 보드의 18은 틀렸다. 위 8, 머리 사이 10 위 18 아래 14, 판 안쪽 10 / 14 줄 위아래 6, 버튼 위 14) */
   detail: { paddingTop: 8, paddingHorizontal: 20 },
   detailHead: { alignItems: "center", gap: 10, paddingTop: 18, paddingBottom: 14 },
   detailPanel: { backgroundColor: color.surface, borderRadius: radius.card, paddingVertical: 10, paddingHorizontal: 14 },

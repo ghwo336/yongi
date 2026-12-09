@@ -1,3 +1,4 @@
+import { AccessibilityInfo } from "react-native";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type { WalletView } from "@yongi/shared";
 import { createTestApp, renderWithApp } from "../../../testing/render";
@@ -132,17 +133,48 @@ describe("테스트 돈 받기 (TopUp)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "50,000원 받기" })).toBeDisabled());
   });
 
-  it("미리 보기(faucet)가 없으면 TopUpEmpty: 안내, 전체 주소, 복사 아이콘과 큰 버튼이 둘 다 주소를 복사한다", async () => {
+  it("미리 보기(faucet)가 없으면 TopUpEmpty: 안내, 전체 주소, 큰 버튼 하나만 읽히고 둘 다 주소를 복사한다 (DR-69)", async () => {
     const { faucet: _faucet, ...mainnet } = view;
     const { app } = await renderIt(<TopUpContainer />, { body: mainnet });
     await waitFor(() => expect(screen.getByText(ADDRESS)).toBeTruthy());
     for (const text of ["지금은 테스트 돈을\n받을 수 없어요", "내 지갑 주소"]) expect(screen.getByText(text)).toBeTruthy();
     expect(screen.queryByText("테스트 돈 받기")).toBeNull();
-    const buttons = screen.getAllByRole("button", { name: "주소 복사" });
-    expect(buttons).toHaveLength(2);
-    for (const button of buttons) await fireEvent.press(button);
+    expect(screen.queryByText(/알려 주세요/)).toBeNull();
+    // 작은 복사 아이콘은 화면 읽기에서 숨긴다: 읽히는 버튼은 큰 버튼 하나 ("주소 복사하기")
+    expect(screen.getAllByRole("button", { name: "주소 복사하기" })).toHaveLength(1);
+    const small = screen.getByTestId("topup-copy-icon", { includeHiddenElements: true });
+    expect(small.props.accessibilityElementsHidden).toBe(true);
+    await fireEvent.press(screen.getByRole("button", { name: "주소 복사하기" }));
+    await fireEvent.press(small);
     expect(app.clipboard.copy).toHaveBeenCalledTimes(2);
     expect(app.clipboard.copy).toHaveBeenCalledWith(ADDRESS);
+  });
+
+  it("TopUpEmpty 복사: 1.5초 동안 큰 버튼이 체크 + 복사했어요, 그 뒤 원래 글. 읽어 주기는 한 번, 진동은 그대로 (DR-69)", async () => {
+    jest.useFakeTimers();
+    const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
+    try {
+      const { faucet: _faucet, ...mainnet } = view;
+      const { app } = await renderIt(<TopUpContainer />, { body: mainnet });
+      await act(async () => jest.advanceTimersByTimeAsync(0));
+      await waitFor(() => expect(screen.getByRole("button", { name: "주소 복사하기" })).toBeTruthy());
+      announce.mockClear();
+      await fireEvent.press(screen.getByRole("button", { name: "주소 복사하기" }));
+      expect(app.clipboard.copy).toHaveBeenCalledWith(ADDRESS);
+      expect(app.haptics.selection).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "복사했어요" })).toBeTruthy();
+      expect(screen.getByTestId("icon-check", { includeHiddenElements: true })).toBeTruthy();
+      const spoken = () => announce.mock.calls.filter(([text]) => text === "복사했어요").length;
+      expect(spoken()).toBe(1);
+      await act(async () => jest.advanceTimersByTimeAsync(1400));
+      expect(screen.getByRole("button", { name: "복사했어요" })).toBeTruthy();
+      await act(async () => jest.advanceTimersByTimeAsync(200));
+      expect(screen.getByRole("button", { name: "주소 복사하기" })).toBeTruthy();
+      expect(spoken()).toBe(1);
+    } finally {
+      announce.mockRestore();
+      jest.useRealTimers();
+    }
   });
 
   it("받기를 눌렀더니 SERVICE_UNAVAILABLE이면 TopUpEmpty로 바뀐다 (다시 보내지 않는다)", async () => {

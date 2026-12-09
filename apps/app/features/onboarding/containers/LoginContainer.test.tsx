@@ -33,7 +33,8 @@ describe("LoginContainer", () => {
     expect(screen.getByRole("header")).toHaveTextContent("연결을 기다리는 중이에요");
     expect(screen.getByText(/인터넷이 돌아오면 파우치 로그인을/)).toBeTruthy();
     expect(screen.queryByText("파우치에서 로그인해 주세요")).toBeNull();
-    expect(screen.getByTestId("offline-band")).toHaveStyle({ backgroundColor: "#1E2320" });
+    expect(screen.getByTestId("banner")).toHaveStyle({ backgroundColor: "#1E2320", height: 40 });
+    expect(screen.getByText("연결이 끊겼어요")).toHaveStyle({ fontSize: 13 });
     await fireEvent.press(screen.getByRole("button", { name: "다시 시도" }));
     await waitFor(() => expect(app.pouchi.calls.login).toBe(2));
   });

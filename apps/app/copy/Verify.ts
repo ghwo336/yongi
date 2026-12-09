@@ -22,11 +22,8 @@ export const verifyForm = {
   noticeTitle: "이름, 전화번호, 생년월일을 마루 KYC 서버로 보내요",
   noticeDesc: "인증이 끝나면 ‘인증됨’이라는 결과만 마루 체인에 남아요. 입력한 정보는 남지 않아요.",
   cta: "인증 요청 보내기",
-  /**
-   * 전화번호 글만 VerifyFormError 보드에 있다. 이름과 생년월일은 같은 패턴(1.5px danger 테두리 + danger 안내, 틀린 칸만, 2026-12-07 DR-57 결정)이지만
-   * 글은 보드에 없어 전화번호 글에 맞춘 임시 문구다 (디자인 확인 요청: 이름, 생년월일 오류 글).
-   */
-  errors: { name: "이름을 올바르게 입력해 주세요", phone: "전화번호 형식이 올바르지 않아요", birth: "생년월일 형식이 올바르지 않아요" },
+  /** 오류 글 (DR-68, 2026-12-09d DECISIONS 8절로 확정). 틀린 칸만 1.5px danger 테두리 + danger 안내 (DR-57) */
+  errors: { name: "이름을 다시 확인해 주세요", phone: "전화번호 형식이 올바르지 않아요", birth: "생년월일 8자리로 입력해 주세요 (예: 19900101)" },
 } as const;
 
 /** VerifyWait 보드 */
@@ -68,9 +65,9 @@ export const verifyServerError = {
   cta: "다시 시도",
 } as const;
 
-/** VerifyChainUnconfirmed 보드 (2026-12-07, DR-57): 휴대폰 승인은 끝났지만 체인에서 아직 확인 안 됨 */
+/** VerifyChainUnconfirmed 보드 (2026-12-07, DR-57): 휴대폰 승인은 끝났지만 체인에서 아직 확인 안 됨. 자동으로 다시 보지 않으므로 글은 사람이 누르라고 한다 (DR-68) */
 export const verifyChainUnconfirmed = {
   title: "인증을 아직 확인하지 못했어요",
-  desc: "휴대폰 승인은 끝났지만 마루 체인에서 아직 확인되지 않았어요. 잠시 뒤 다시 확인할게요.",
+  desc: "아직 확인되지 않았어요. 잠시 뒤 다시 확인을 눌러 주세요.",
   cta: "다시 확인",
 } as const;

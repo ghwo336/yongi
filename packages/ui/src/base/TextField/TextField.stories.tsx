@@ -12,8 +12,8 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
-/** 초점: 테두리 1.5 ink + 흰 바탕 (시안 ComponentStates) */
-export const Focused: Story = {};
+/** 초점 (DR-66): 테두리 1.5 ink + 흰 바탕, 그림자 없음. 글 16 */
+export const Focused: Story = { args: { autoFocus: true } };
 /** 날짜 고르기 (시안에 고르는 모양이 없어 글 칸과 같다. 디자인 요청 대상) */
 export const DatePick: Story = { args: { label: "끝나는 날", value: "12월 7일까지", kind: "date" } };
 export const WithError: Story = {

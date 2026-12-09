@@ -96,10 +96,10 @@ export const ServiceRows: Story = {
   ),
 };
 
-/** SkeletonStates 보드 (DR-92): 상세 첫 불러오기 (공통. 위 아이콘 56 모서리 16, 제목 160 x 16, 부제 110 x 11, 회색 판 모서리 20 안 70 x 11 / 90 x 11 네 줄, 아래 버튼 자리 54) */
+/** SkeletonStates 보드 (DR-92): 상세 첫 불러오기 (공통. 옆 20 (DR-96), 위 아이콘 56 모서리 16, 제목 160 x 16, 부제 110 x 11, 회색 판 모서리 20 안 70 x 11 / 90 x 11 네 줄, 아래 버튼 자리 54) */
 export const Detail: Story = {
   render: () => (
-    <View testID="skeleton-detail">
+    <View testID="skeleton-detail" style={{ paddingHorizontal: 20 }}>
       <View style={{ alignItems: "center", gap: 10, paddingTop: 18, paddingBottom: 14 }}>
         <Skeleton width={56} height={56} radius={16} />
         <Skeleton width={160} height={16} />

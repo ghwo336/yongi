@@ -206,8 +206,9 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
       else rows.push({ key: item.key, node: <PausedLiveCardContainer paused={paused} /> });
     } else {
       // 질문 아래 선택지 줄은 그 뒤에 내 말이 오면 이미 답한 것이다 (눌리지 않는다)
-      const answered = state.items.slice(index + 1).some((later) => later.kind === "user");
-      const node = eventNode(item.key, item.event, yongiName, item.key === revealKey, answered, view.flashKey);
+      const answer = state.items.slice(index + 1).find((later) => later.kind === "user");
+      const answered = answer !== undefined;
+      const node = eventNode(item.key, item.event, yongiName, item.key === revealKey, answered, view.flashKey, answer?.kind === "user" ? answer.text : undefined);
       if (node) rows.push({ key: item.key, node });
     }
   }
@@ -221,7 +222,7 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
   return rows.reverse();
 }
 
-function eventNode(key: string, event: StoredChatEvent, yongiName: string, reveal = false, answered = false, flashKey?: string): ReactNode {
+function eventNode(key: string, event: StoredChatEvent, yongiName: string, reveal = false, answered = false, flashKey?: string, answerText?: string): ReactNode {
   switch (event.type) {
     case "say":
       return <Bubble from="yongi" text={event.text} speakerLabel={yongiName} {...(reveal ? { reveal: true } : {})} />;
@@ -243,7 +244,7 @@ function eventNode(key: string, event: StoredChatEvent, yongiName: string, revea
     case "rating":
       return <RatingContainer itemKey={key} rating={event} />;
     case "ask_card":
-      return <AskCardContainer options={event.options} answered={answered} />;
+      return <AskCardContainer options={event.options} answered={answered} {...(answerText !== undefined ? { answerText } : {})} />;
     case "write_card":
       return <WriteCardContainer itemKey={key} card={event.card} />;
     case "connect_card":

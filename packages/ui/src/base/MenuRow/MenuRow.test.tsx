@@ -30,6 +30,11 @@ describe("MenuRow", () => {
     expect(onPress).not.toHaveBeenCalled();
   });
 
+  test("줄 높이 56 (DR-66, MeNew 보드)", async () => {
+    await render(<MenuRow icon="wallet" label="지갑" onPress={() => undefined} />);
+    expect(screen.getByRole("button", { name: "지갑" })).toHaveStyle({ minHeight: 56 });
+  });
+
   test("아이콘 20, 꺾쇠 16은 토큰 크기", async () => {
     await render(<MenuRow icon="wallet" label="지갑" onPress={() => undefined} />);
     expect(screen.getByTestId("icon-wallet", HIDDEN).props.width).toBe(size.icon[4]);

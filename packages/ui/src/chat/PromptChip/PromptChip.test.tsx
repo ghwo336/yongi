@@ -17,6 +17,12 @@ describe("PromptChip", () => {
     expect(screen.getByTestId("icon-order", HIDDEN)).toBeTruthy();
   });
 
+  test("Home 꼴만 (DR-66): 아이콘 상자형, 안쪽 10 / 14 / 10 / 10, 그림자 없음", async () => {
+    await render(<PromptChip icon="order" text="점심" onPress={() => undefined} />);
+    expect(screen.getByRole("button")).toHaveStyle({ paddingVertical: 10, paddingLeft: 10, paddingRight: 14, gap: 12 });
+    expect(screen.getByRole("button")).not.toHaveStyle({ shadowOpacity: 1 });
+  });
+
   test("모서리는 토큰 panel", async () => {
     await render(<PromptChip icon="order" text="점심" onPress={() => undefined} />);
     expect(screen.getByRole("button")).toHaveStyle({ borderRadius: radius.panel });
