@@ -7,6 +7,8 @@ import { fill } from "../../../lib/fill";
 import { useDraftStore } from "../../chat/store/draft-store";
 import { DetailSkeleton } from "../../layout/ListSkeletons";
 import { ReadState } from "../../layout/ReadState";
+import { RatePart } from "../../chat/containers/MarketParts";
+import { useMarketMine } from "../../market/hooks/use-market";
 import { useMe } from "../../me/hooks/use-me";
 import { useErrand } from "../hooks/use-errands";
 import { GoodKvRow, ReceiptLink } from "./DetailRefundParts";
@@ -80,6 +82,7 @@ export function ErrandDetailContainer({ id }: { id: string }) {
                   </View>
                 </View>
               ) : null}
+              {data.errand.kind === "sell" || data.errand.kind === "buy" ? <DealRateRow errandId={id} /> : null}
             </ScrollView>
             <View style={styles.actions}>
               {data.cancellable ? (
@@ -98,6 +101,17 @@ export function ErrandDetailContainer({ id }: { id: string }) {
       </ReadState>
     </View>
   );
+}
+
+/**
+ * 내 중고 거래 상세의 별점 줄 (DR-103): 정산이 끝난 거래면 정산 끝 카드와 같은 별점 물음. 거기서도 매길 수 있고, 준 별점은 서버가 기억해 채워 보인다.
+ * 시안 보드에 이 줄의 자리와 모양이 없어 기존 RatePart를 판 아래에 그대로 둔 임시다 (디자인 요청 대기).
+ */
+function DealRateRow({ errandId }: { errandId: string }) {
+  const mine = useMarketMine();
+  const deal = mine.data?.deals.find((d) => d.errandId === errandId && d.status === "released");
+  if (deal?.rateFor === undefined) return null;
+  return <RatePart key={deal.id + ":" + String(deal.myRating ?? 0)} dealId={deal.id} question={deal.rateFor} {...(deal.myRating !== undefined ? { myRating: deal.myRating } : {})} />;
 }
 
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 Detail 값 그대로).

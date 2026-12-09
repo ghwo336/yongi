@@ -13,10 +13,7 @@ export const PHOTO = 36;
 export const PHOTO_RADIUS = 10;
 export const DOT = 6;
 export const CHEVRON = 16;
-/** 제목과 상태 사이 1 (시안 값, 간격 척도에 없다) */
-export const TEXT_GAP = 1;
-/** 상태 글이 바뀔 때 크로스페이드 (motion.md "접힌 줄 글 바뀜", DR-98) */
-export const STATUS_FADE_MS = 150;
+/** 상태 글이 바뀔 때 크로스페이드는 `motion.fold.swapMs` (DR-103, 토큰) */
 
 export const styles = StyleSheet.create({
   row: {
@@ -33,7 +30,7 @@ export const styles = StyleSheet.create({
   },
   photo: { width: PHOTO, height: PHOTO, borderRadius: PHOTO_RADIUS, backgroundColor: color.photoWait, overflow: "hidden", alignItems: "center", justifyContent: "center", flexShrink: 0 },
   image: { width: PHOTO, height: PHOTO },
-  texts: { flexGrow: 1, flexShrink: 1, minWidth: 0, gap: TEXT_GAP },
+  texts: { flexGrow: 1, flexShrink: 1, minWidth: 0 }, // 제목과 상태 사이 간격은 없다 (DR-103, 글 줄 높이로 충분)
   title: { fontSize: fontSize.sub, fontWeight: weight.semibold, color: color.ink },
   statusRow: { flexDirection: "row", alignItems: "center", gap: s4 },
   status: { flexShrink: 1, fontSize: fontSize.small, lineHeight: 17, color: color.muted },

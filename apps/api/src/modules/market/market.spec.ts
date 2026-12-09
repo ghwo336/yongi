@@ -19,7 +19,7 @@ import { PeerService } from "../peer/peer.service";
 import type { UsersService } from "../users/users.service";
 import { MARKET_ESCROW_ABI } from "../chain/abi";
 import { encodeEscrowCall } from "./escrow-port";
-import { AUTO_RECEIVE_MS, CONFIRM_WINDOW_MS, FUND_MARGIN_MS, HOLD_MS, JOBS, MAX_DEALS_PER_LISTING_PER_DAY, MAX_DRAFTS_PER_DAY, MAX_PHOTOS_PER_HOUR, MIN_LEAD_MS, MarketService, ORPHAN_PHOTO_AFTER_MS, REFUND_UNOPENED_AFTER_MS, SHIP_GRACE_MS, ownerQuestionId } from "./market.service";
+import { AUTO_RECEIVE_MS, CONFIRM_WINDOW_MS, FUND_MARGIN_MS, HOLD_MS, JOBS, MAX_DEALS_PER_LISTING_PER_DAY, MAX_DRAFTS_PER_DAY, MAX_PHOTOS_PER_HOUR, MIN_LEAD_MS, MarketService, ORPHAN_PHOTO_AFTER_MS, RATE_NUDGE_MS, REFUND_UNOPENED_AFTER_MS, SHIP_GRACE_MS, ownerQuestionId } from "./market.service";
 import { DEMO_SELLER_IDS } from "../../demo-peers/roster";
 import { MarketRepository } from "./market.repository";
 import { marketQuoteHash } from "./market-terms";
@@ -1806,8 +1806,8 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
 
   // ------------------------------------------------------------ 대화 속 접힌 줄 (DR-98)
   describe("대화 속 접힌 줄 (DR-98)", () => {
-    type Pub = { userId: string; event: { type: string; live?: { errandId: string; state: string; title: string; itemKey?: string; fold?: { status: string; tone?: string } } } };
-    const folds = (published: Pub[], userId: string): string[] => published.filter((p) => p.userId === userId && p.event.type === "live_card" && p.event.live?.fold !== undefined).map((p) => p.event.live?.fold?.status as string);
+    type Pub = { userId: string; event: { type: string; live?: { errandId: string; state: string; title: string; sub?: string; itemKey?: string; fold?: { status: string; tone?: string }; thumb?: { id: string }; big?: true; foot?: string; checks?: Array<{ state: string; text: string }>; actions?: Array<{ label: string; action: { op?: string } }>; market?: { statusLabel: string } } } };
+    const folds = (published: Pub[], userId: string): string[] => published.filter((p) => p.userId === userId && p.event.type === "live_card" && p.event.live?.fold !== undefined && p.event.live.big !== true).map((p) => p.event.live?.fold?.status as string);
     type CardPub = { userId: string; event: { type: string; card?: { itemKey?: string; fold?: { status: string; tone?: string }; market?: { title?: string } } } };
     const cardOf = (published: CardPub[], userId: string) => published.find((p) => p.userId === userId && p.event.type === "confirm_card")?.event.card;
 
@@ -1852,17 +1852,130 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       await w.payBuyer();
       const funded = "돈 맡겼어요 · 12월 4일(금) 합정";
       expect(folds(published, w.sellerUser)).toEqual([funded]);
-      expect(folds(published, w.buyerUser)).toEqual([funded]);
+      expect(folds(published, w.buyerUser)).toEqual(["사기로 했어요 · 12월 4일(금) 오후 7:00", funded]); // 살래를 누른 뒤, 돈 맡긴 뒤 (DR-103)
       published.length = 0;
       await w.market.handed(w.sellerUser, deal.id);
       expect(folds(published, w.sellerUser)).toEqual(["건넸어요 · 3일 뒤 들어와요"]);
-      expect(folds(published, w.buyerUser)).toEqual([]); // 구매자는 받았어요를 누를 차례
+      expect(folds(published, w.buyerUser)).toEqual([]); // 구매자는 줄이 아니라 큰 카드 (받았어)
+      expect(published.find((p) => p.userId === w.buyerUser && p.event.live?.big === true)?.event.live?.actions?.map((a) => a.label)).toEqual(["받았어", "못 받았어"]);
+      published.length = 0;
       await w.market.received(w.buyerUser, deal.id);
+      expect(folds(published, w.buyerUser)).toEqual(["샀어요 · " + formatWon(won(MIDDLE_WON))]); // 받았어 뒤 바로 접힌다 (DR-103)
+      expect(published.find((p) => p.userId === w.buyerUser)?.event.live?.fold?.tone).toBe("good");
       w.setNow(T0 + HOLD_MS);
       published.length = 0;
       await w.jobs.run(JOBS.release, { dealId: deal.id });
       expect(cardOf(published as unknown as CardPub[], w.sellerUser)).toMatchObject({ itemKey: w.listing.id, fold: { status: "팔았어요 · " + formatWon(won(MIDDLE_WON)), tone: "good", deal: true }, title: "에어팟 프로 2세대" });
       expect(cardOf(published as unknown as CardPub[], w.buyerUser)).toMatchObject({ itemKey: w.want.id, fold: { status: "샀어요 · " + formatWon(won(MIDDLE_WON)), tone: "good" } });
+    });
+
+    it("내렸어요, 그만 찾기로 했어요, 그리고 매물 줄에는 매물 사진 한 장이 같이 간다 (DR-103)", async () => {
+      const w = await makeWorld({ open: false });
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      await w.market.open(w.sellErrand);
+      await w.market.open(w.buyErrand);
+      const sellLine = published.find((p) => p.userId === w.sellerUser)?.event.live;
+      const wantLine = published.find((p) => p.userId === w.buyerUser)?.event.live;
+      expect(sellLine?.thumb?.id).toBe(w.photo?.id); // 같은 물건은 같은 그림
+      expect(wantLine?.thumb).toBeUndefined(); // 구함은 사진이 없다 (tag 아이콘 상자)
+      published.length = 0;
+      await w.market.withdrawListing(w.sellerUser, w.listing.id);
+      await w.market.withdrawWant(w.buyerUser, w.want.id);
+      expect(folds(published, w.sellerUser)).toEqual(["내렸어요"]);
+      expect(folds(published, w.buyerUser)).toEqual(["그만 찾기로 했어요"]);
+      expect(published.find((p) => p.userId === w.sellerUser)?.event.live?.thumb?.id).toBe(w.photo?.id);
+    });
+
+    it("만나는 날 0시(KST)에 판매자 큰 카드(건넸어)와 사는 쪽 기다림 카드를 보낸다 (돈 맡겨 둔 거래만, DR-103)", async () => {
+      const w = await funded();
+      const deal = await w.dealOf();
+      const job = w.jobs.enqueued.find((j) => j.name === JOBS.dealDay);
+      expect(job?.runAt?.getTime()).toBe(Date.UTC(2026, 11, 3, 15, 0, 0)); // 12월 4일 0시 KST (T0 이후라 그대로)
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      w.setNow(Date.UTC(2026, 11, 3, 15, 0, 5));
+      await w.jobs.run(JOBS.dealDay, { dealId: deal.id });
+      const seller = published.find((p) => p.userId === w.sellerUser)?.event.live;
+      expect(seller).toMatchObject({ big: true, state: "waiting", title: "오늘 오후 7:00, 합정", itemKey: w.listing.id, foot: "건네고 3일이 지나면 돈이 들어와요", market: { statusLabel: "오늘" } });
+      expect(seller?.sub).toBe("에어팟 프로 2세대, " + formatWon(won(MIDDLE_WON)));
+      expect(seller?.checks).toEqual([{ state: "pass", text: "돈 맡겨 둠 (마루 체인)" }, { state: "wait", text: "만나서 건네면 눌러 주세요" }]);
+      expect(seller?.actions).toEqual([{ label: "건넸어", action: { do: "market", op: "handed", dealId: deal.id } }]); // "못 만났어"는 서버 동작이 없어 싣지 않는다
+      expect(seller?.thumb?.id).toBe(w.photo?.id);
+      const buyer = published.find((p) => p.userId === w.buyerUser)?.event.live;
+      expect(buyer).toMatchObject({ big: true, itemKey: w.want.id });
+      expect(buyer?.actions?.map((a) => a.label)).toEqual(["받았어", "못 받았어"]); // 만나는 날 0시부터 두 버튼 (건네기 전 못 받았어는 서버가 표시만 한다)
+      expect(buyer?.checks?.map((c) => c.text)).toEqual(["돈 맡겨 둠 (마루 체인)", "받으면 알려 주세요"]);
+      // 건넨 뒤나 다른 상태에서는 다시 보내지 않는다
+      published.length = 0;
+      await w.market.handed(w.sellerUser, deal.id);
+      published.length = 0;
+      await w.jobs.run(JOBS.dealDay, { dealId: deal.id });
+      expect(published).toEqual([]);
+    });
+
+    it("결제 서명 단계(consent_used)에서는 사기로 했어요 줄을 보내지 않는다: 취소, 막힘으로 카드가 되돌아와도 가려지지 않는다 (DR-103)", async () => {
+      const w = await agreed();
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      await w.errands.applyEvent(w.buyErrand, { type: "consent_used", source: "user" });
+      expect(folds(published, w.buyerUser)).toEqual([]);
+      await w.errands.applyEvent(w.buyErrand, { type: "failed", source: "user", code: "VALIDATION" }); // 서명 취소
+      expect(folds(published, w.buyerUser)).toEqual([]);
+    });
+
+    it("거래 날 카드는 보내기 직전의 거래 상태로 고른다: 그 사이 건넸어가 눌렸으면 판매자 카드는 없고 사는 쪽은 건넨 줄과 두 버튼 (DR-103)", async () => {
+      const w = await funded();
+      const deal = await w.dealOf();
+      const stale = await (w.market as unknown as { ctx(d: typeof deal): Promise<unknown> }).ctx(deal); // funded로 읽어 둔 값
+      await w.market.handed(w.sellerUser, deal.id);
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      const day = (w.market as unknown as { publishDealDay(c: unknown, s: "seller" | "buyer"): Promise<void> }).publishDealDay.bind(w.market);
+      await day(stale, "seller");
+      expect(published).toEqual([]);
+      await day(stale, "buyer");
+      const buyer = published.find((p) => p.userId === w.buyerUser)?.event.live;
+      expect(buyer?.checks?.map((c) => c.text)).toEqual(["돈 맡겨 둠 (마루 체인)", "판매자가 건넸어요", "받으면 알려 주세요"]);
+      expect(buyer?.actions?.map((a) => a.label)).toEqual(["받았어", "못 받았어"]);
+    });
+
+    it("대화 기록의 매물 사진 주소는 읽을 때 새로 서명한다 (진행 카드 thumb, 확인 카드 사진, DR-103)", async () => {
+      const w = await makeWorld();
+      const fresh = (await w.market.mine(w.sellerUser)).listings[0]?.photos[0];
+      const stale = { id: fresh?.id as string, url: "https://old.test/expired", w: 1, h: 1 };
+      const live = await w.market.resignPhotoUrls({ type: "live_card", live: { errandId: "e", state: "done", icon: "tag", title: "t", thumb: stale } } as never);
+      expect((live as { live: { thumb: { url: string } } }).live.thumb.url).toBe(fresh?.url);
+      const card = await w.market.resignPhotoUrls({ type: "confirm_card", card: { errandId: "e", market: { photos: [stale] } } } as never);
+      expect((card as { card: { market: { photos: Array<{ url: string }> } } }).card.market.photos[0]?.url).toBe(fresh?.url);
+    });
+
+    it("별점은 서버가 기억한다: 매기면 바로 줄이 되고, 3일 안에 안 매기면 줄 끝에 별점 남기기 (DR-103)", async () => {
+      const w = await funded();
+      const deal = await w.dealOf();
+      await w.market.handed(w.sellerUser, deal.id);
+      await w.market.received(w.buyerUser, deal.id);
+      w.setNow(T0 + HOLD_MS);
+      const published: Pub[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
+      await w.jobs.run(JOBS.release, { dealId: deal.id });
+      const nudge = w.jobs.enqueued.find((j) => j.name === JOBS.rateNudge);
+      expect(nudge?.runAt?.getTime()).toBe(T0 + HOLD_MS + RATE_NUDGE_MS);
+      expect((await w.market.getDeal(w.buyerUser, deal.id)).myRating).toBeUndefined();
+      expect((await w.market.getDeal(w.buyerUser, deal.id)).rateFor).toBe("꽃용이와 거래는 어땠어요?");
+      published.length = 0;
+      await w.market.rate(w.buyerUser, deal.id, 5);
+      await w.market.rate(w.buyerUser, deal.id, 4); // 이미 매겼어도 같은 줄을 다시 보낸다 (카드가 크게 굳지 않게)
+      const bought = "샀어요 · " + formatWon(won(MIDDLE_WON));
+      expect(folds(published, w.buyerUser)).toEqual([bought, bought]);
+      expect((await w.market.getDeal(w.buyerUser, deal.id)).myRating).toBe(5);
+      published.length = 0;
+      await w.jobs.run(JOBS.rateNudge, { dealId: deal.id });
+      expect(folds(published, w.buyerUser)).toEqual([]); // 이미 매겼다
+      expect(folds(published, w.sellerUser)).toEqual(["팔았어요 · " + formatWon(won(MIDDLE_WON)) + " · 별점 남기기"]);
+      published.length = 0;
+      await w.market.rate(w.sellerUser, deal.id, 3);
+      expect(folds(published, w.sellerUser)).toEqual(["팔았어요 · " + formatWon(won(MIDDLE_WON))]); // 상세에서 매겨도 같은 줄 (남기기가 없어진다)
     });
 
     it("안 팔래는 판매 쪽 줄이 \"안 팔기로 했어요\", 구매 쪽 안 살래는 \"안 사기로 했어요\", 확인 시간이 지나면 확인하던 쪽이 \"지난 확인\"", async () => {

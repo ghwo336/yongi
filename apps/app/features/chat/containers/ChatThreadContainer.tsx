@@ -202,7 +202,8 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
     if (decision?.mode === "hide") continue;
     if (decision?.mode === "fold") {
       if (paused?.errandId === decision.line.errandId) pausedPlaced = true; // 접힌 줄이 이 심부름의 자리다 (끊김 카드를 따로 붙이지 않는다)
-      rows.push({ key: item.key, node: <MarketFoldRow big={false}><MarketFoldContainer line={decision.line} announce={folds.fresh.has(item.key)} /></MarketFoldRow> });
+      // 줄의 행 key는 크게 있던 카드의 key와 다르다: 카드가 시간이 지나 같은 자리에서 줄이 돼도 카드 행이 빠지며 늘 같은 접힘 움직임이 난다 (DR-103)
+      rows.push({ key: item.key + ":fold", node: <MarketFoldRow big={false}><MarketFoldContainer line={decision.line} announce={folds.fresh.has(item.key)} /></MarketFoldRow> });
       continue;
     }
     if (item.kind === "user") {

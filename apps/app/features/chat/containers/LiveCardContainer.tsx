@@ -53,7 +53,8 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
   const user = me.data?.user;
   const market = live.market;
   // 상대 용이 종은 진행 카드에 실려 온다 (DR-88). 옛 카드에는 없어 그때만 거래에서 읽고, 그것도 없으면 내 종으로 둔다
-  const deal = useDeal(market?.peerSpecies === undefined ? market?.dealId : undefined);
+  // 거래 날 큰 카드(`big`, DR-103)는 말 그림이 없어 거래를 읽지 않는다
+  const deal = useDeal(market?.peerSpecies === undefined && market?.lines !== undefined ? market.dealId : undefined);
   const theirsSpecies = market?.peerSpecies ?? deal.data?.peer.species ?? user?.species;
   const checks = live.checks ?? [];
   const transcript = (live.transcript ?? []).slice(-TRANSCRIPT_LINES);
@@ -67,7 +68,7 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
   const threadId = market?.threadId;
   // 끝난 통화 요약 (CallDone 보드): 줄만 있고 맨 아래에 글자 버튼이 붙는 판
   const summary = lines.length > 0 && checks.length === 0 && transcript.length === 0 && market === undefined;
-  const inside = frozen || transcript.length + checks.length + lines.length + actions.length + (market?.lines !== undefined ? 1 : 0) > 0;
+  const inside = frozen || transcript.length + checks.length + lines.length + actions.length + (live.foot !== undefined ? 1 : 0) + (market?.lines !== undefined ? 1 : 0) > 0;
 
   const lifeOf = (button: string) => cardLife(state, keyOf(button));
   const inactive = (action: CardAction, button: string): boolean => {
@@ -144,6 +145,12 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
               );
             })
           )}
+          {live.foot !== undefined ? (
+            // 거래 날 큰 카드 맨 아래 방패 줄 (DevAnswers1209f 판매자 타일: 글 12 muted, 옆 4)
+            <View style={styles.foot}>
+              <FactNote icon="shield" tone="muted" size={12} text={live.foot} />
+            </View>
+          ) : null}
         </View>
       ) : null}
     </LiveCard>
@@ -185,6 +192,7 @@ const styles = StyleSheet.create({
   note: { alignSelf: "flex-start", paddingHorizontal: 14 },
   inside: { backgroundColor: color.bg, borderRadius: radius.cardInner, padding: 10, gap: 6 },
   insideMarket: { gap: 8 },
+  foot: { paddingHorizontal: 4 },
   insideSummary: { paddingTop: 12, paddingHorizontal: 14, paddingBottom: 0, gap: 4 },
   lines: { gap: 8 },
   summaryLines: { gap: 8, paddingTop: 2, paddingHorizontal: 4 },

@@ -61,6 +61,33 @@ async function renderIt(ui: React.ReactElement, handler: MockHandler, extra: Rec
   return { app, ...view };
 }
 
+describe("내 중고 거래 상세의 별점 줄 (DR-103)", () => {
+  const sold = { ...errand, kind: "sell", icon: "tag", title: "에어팟 프로 2세대", detail: { ...errand.detail, condition: undefined } };
+  const listing = { id: "l1", errandId: "e1", title: "에어팟 프로 2세대", body: "b", photos: [], priceShown: "95000" + "0".repeat(18), area: "합정", slots: [], status: "sold" };
+  const base = { id: "d1", role: "seller", status: "released", listing, peerRef: "pr9", errandId: "e1", peer: { yongiName: "별용이", species: "star", reputation: { deals: 1, stars: null, noShows: 0, verified: true } }, lines: [] };
+  const deal = (extra: object) => ({ ...base, rateFor: "별용이와 거래는 어땠어요?", ...extra });
+
+  it("정산이 끝난 거래면 별점 물음 줄, 거기서 매기면 서버로 보낸다", async () => {
+    const app = await renderIt(<ErrandDetailContainer id="e1" />, { body: { errand: sold, cancellable: false } }, { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [deal({})] } }, "POST /api/market/deals/d1/rate": { status: 204 } });
+    await waitFor(() => expect(screen.getByText("별용이와 거래는 어땠어요?")).toBeTruthy());
+    await act(async () => {
+      await fireEvent.press(screen.getByRole("radio", { name: "별 4개" }));
+    });
+    expect(app.app.mockApi.count("POST /api/market/deals/d1/rate")).toBe(1);
+  });
+
+  it("이미 준 별점은 채워 보이고 다시 매기지 않는다", async () => {
+    await renderIt(<ErrandDetailContainer id="e1" />, { body: { errand: sold, cancellable: false } }, { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [deal({ myRating: 5 })] } } });
+    await waitFor(() => expect(screen.getByRole("radio", { name: "별 5개" })).toBeDisabled());
+  });
+
+  it("정산 전 거래나 중고가 아닌 심부름에는 별점 줄이 없다", async () => {
+    await renderIt(<ErrandDetailContainer id="e1" />, { body: { errand: sold, cancellable: false } }, { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [{ ...base, status: "funded" }] } } });
+    await waitFor(() => expect(screen.getByText("에어팟 프로 2세대")).toBeTruthy());
+    expect(screen.queryByText(/거래는 어땠어요/)).toBeNull();
+  });
+});
+
 describe("상세 (Detail)", () => {
   it("보드 글 그대로: 뒤로, 제목, 부제, 단계와 시각, 보증금, 취소 조건, 영수증 줄, 버튼 둘", async () => {
     await renderIt(<ErrandDetailContainer id="e1" />, { body: { errand, receipt, cancellable: true } });

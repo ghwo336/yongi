@@ -163,6 +163,11 @@ export const motion = {
     inMs: 100,
     outMs: 150,
   },
+  fold: {
+    fadeMs: 100,
+    swapMs: 150,
+    heightMs: 200,
+  },
   skeleton: {
     from: 0.5,
     to: 1,

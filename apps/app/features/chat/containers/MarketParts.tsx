@@ -101,14 +101,14 @@ export function HoldPart({ hold }: { hold: { startedAtMs: number; endsAtMs: numb
 }
 
 /**
- * 별점 물음 (DealDone, 판 밖). 물음 글은 서버가 조사까지 맞춰 쓴 것 그대로, 거래는 `market.dealId`. 누른 별까지 바로 채우고 바로 보낸다 (확인 버튼 없음). 실패하면 빈 별로 돌아간다.
+ * 별점 물음 (DealDone, 판 밖, 내 중고 거래 상세의 별점 줄). 물음 글은 서버가 조사까지 맞춰 쓴 것 그대로, 거래는 `dealId`. 누른 별까지 바로 채우고 바로 보낸다 (확인 버튼 없음). 실패하면 빈 별로 돌아간다.
+ * 별점은 서버가 기억한다 (DR-103): 이미 준 별점(`myRating`)이면 그 별을 채워 보이고 다시 매기지 않는다. 정산 끝 카드가 접히는 것은 서버가 보내는 줄이 한다 (앱이 따로 기억하지 않는다).
  */
-export function RatePart({ card, question, onRated }: { card: ConfirmCard; question: string; /** 별점이 서버에 닿았다 (정산 끝 카드가 한 줄로 접힌다, DR-98) */ onRated?: () => void }) {
+export function RatePart({ dealId, question, myRating }: { dealId: string | undefined; question: string; myRating?: number }) {
   const deal = useDealAction();
   const online = useOnline();
-  const [value, setValue] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
+  const [value, setValue] = useState<0 | 1 | 2 | 3 | 4 | 5>(myRating === undefined ? 0 : (myRating as 1 | 2 | 3 | 4 | 5));
   const sending = useRef(false);
-  const dealId = card.market?.dealId; // 서버가 거래를 정해 준다 (구매자도 같다, Y-25)
   return (
     <View style={styles.rate}>
       <Text style={styles.rateText}>{question}</Text>
@@ -122,7 +122,6 @@ export function RatePart({ card, question, onRated }: { card: ConfirmCard; quest
           setValue(stars); // 누른 별까지 바로 채운다
           deal
             .rate(dealId, stars)
-            .then(() => onRated?.())
             .catch(() => setValue(0)) // 실패하면 빈 별로 돌아간다 (실패 알림은 보드에 없다, 보고)
             .finally(() => {
               sending.current = false;

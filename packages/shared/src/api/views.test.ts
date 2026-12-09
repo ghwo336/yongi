@@ -13,6 +13,7 @@ import {
   SuggestionViewSchema,
   WalletViewSchema,
 } from "./views";
+import { MarketCardPartSchema } from "./market";
 
 function roundTrip<T>(schema: { parse(v: unknown): T }, value: T): T {
   return schema.parse(JSON.parse(JSON.stringify(value)));
@@ -149,5 +150,22 @@ describe("중고 카드 접기 (DR-98)", () => {
     expect(LiveCardViewSchema.safeParse({ ...base, itemKey: "l1", fold: { status: "" } }).success).toBe(false);
     expect(LiveCardViewSchema.safeParse({ ...base, itemKey: "l1", fold: { status: "올렸어요", tone: "danger" } }).success).toBe(false);
     expect(LiveCardViewSchema.safeParse({ ...base, itemKey: "", fold: { status: "올렸어요" } }).success).toBe(false);
+  });
+});
+
+describe("중고 카드 접기 후속 (DR-103)", () => {
+  const base = { errandId: "e1", state: "waiting" as const, icon: "tag" as const, title: "오늘 오후 7:00, 합정역", itemKey: "l1", fold: { status: "돈 맡겼어요 · 12월 11일(목) 합정역", deal: true as const } };
+
+  it("LiveCardView는 thumb, big, foot을 왕복한다 (없어도 된다)", () => {
+    expect(roundTrip(LiveCardViewSchema, base)).toEqual(base);
+    const full = { ...base, thumb: { id: "p1", url: "https://x/p1", w: 3, h: 4 }, big: true as const, foot: "건네고 3일이 지나면 돈이 들어와요" };
+    expect(roundTrip(LiveCardViewSchema, full)).toEqual(full);
+    expect(LiveCardViewSchema.safeParse({ ...base, big: false }).success).toBe(false);
+  });
+
+  it("myRating은 1에서 5까지 (카드와 거래)", () => {
+    expect(MarketCardPartSchema.safeParse({ myRating: 5 }).success).toBe(true);
+    expect(MarketCardPartSchema.safeParse({ myRating: 0 }).success).toBe(false);
+    expect(MarketCardPartSchema.safeParse({ myRating: 6 }).success).toBe(false);
   });
 });

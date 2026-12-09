@@ -115,14 +115,61 @@ describe("대화 속 중고 카드 접기 (ChatMarketFold, DR-98)", () => {
     expect(screen.queryByTestId("card-fold")).toBeNull();
   });
 
-  it("정산 끝 카드는 별점을 매기면 한 줄로 접힌다", async () => {
-    const done: ConfirmCard = { errandId: "e1", action: "none", variant: "result", say: "거래가 끝났어용!", lines: [], notes: [], title: "에어팟 프로 2세대", itemKey: "l1", fold: { status: "샀어요 · 85,000원", tone: "good", deal: true }, market: { dealId: "d1", rateFor: "별용이와 거래는 어땠어요?" } };
-    await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", { type: "confirm_card", card: done })], handlers: { "POST /api/market/deals/d1/rate": { status: 204 } } });
+  const doneCard: ConfirmCard = { errandId: "e1", action: "none", variant: "result", say: "거래가 끝났어용!", lines: [], notes: [], title: "에어팟 프로 2세대", itemKey: "l1", fold: { status: "샀어요 · 85,000원", tone: "good", deal: true }, market: { dealId: "d1", rateFor: "별용이와 거래는 어땠어요?" } };
+
+  it("정산 끝 카드는 별점을 보내도 앱이 따로 접지 않는다 (서버가 줄을 보내면 접힌다, DR-103)", async () => {
+    const view = await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", { type: "confirm_card", card: doneCard })], handlers: { "POST /api/market/deals/d1/rate": { status: 204 } } });
     await waitFor(() => expect(screen.getByRole("radio", { name: "별 5개" })).not.toBeDisabled());
     expect(screen.queryByTestId("card-fold")).toBeNull();
     await act(async () => {
       await fireEvent.press(screen.getByRole("radio", { name: "별 5개" }));
     });
+    expect(screen.queryByTestId("card-fold")).toBeNull();
+    await view.push(fold({ fold: { status: "샀어요 · 85,000원", tone: "good", deal: true } }), "e02");
     await waitFor(() => expect(screen.getByRole("button", { name: "에어팟 프로 2세대, 샀어요, 85,000원" })).toBeTruthy());
+    expect(screen.queryByRole("radio", { name: "별 5개" })).toBeNull();
+  });
+
+  it("이미 별점을 준 정산 끝 카드(myRating)는 크게 남지 않고 한 줄이다", async () => {
+    const rated: ConfirmCard = { ...doneCard, market: { dealId: "d1", rateFor: "별용이와 거래는 어땠어요?", myRating: 4 } };
+    await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", { type: "confirm_card", card: rated })] });
+    await waitFor(() => expect(screen.getByRole("button", { name: "에어팟 프로 2세대, 샀어요, 85,000원" })).toBeTruthy());
+    expect(screen.queryByRole("radio", { name: "별 5개" })).toBeNull();
+  });
+
+  it("3일 안에 안 매기면 줄 끝에 별점 남기기, 줄에는 매물 사진 한 장이 같이 온다", async () => {
+    await renderChatHarness(<ChatThreadContainer />, {
+      history: [item("e01", { type: "confirm_card", card: doneCard }), item("e02", fold({ fold: { status: "샀어요 · 85,000원 · 별점 남기기", tone: "good", deal: true }, thumb: { id: "p1", url: "https://img.test/p1.jpg", w: 100, h: 100 } }))],
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "에어팟 프로 2세대, 샀어요, 85,000원, 별점 남기기" })).toBeTruthy());
+    expect(screen.getByTestId("card-fold-photo", { includeHiddenElements: true })).toBeTruthy();
+  });
+
+  it("거래 날 큰 카드(big)는 줄로 접히지 않고, 같은 물건의 다음 줄이 오면 줄로 접힌다 (DR-103)", async () => {
+    const day = fold({
+      state: "waiting",
+      title: "오늘 오후 7:00, 합정",
+      sub: "에어팟 프로 2세대, 85,000원",
+      big: true,
+      foot: "건네고 3일이 지나면 돈이 들어와요",
+      fold: { status: "돈 맡겼어요 · 12월 11일(목) 합정", deal: true },
+      market: { dealId: "d1", statusLabel: "오늘" },
+      checks: [{ state: "pass", text: "돈 맡겨 둠 (마루 체인)" }, { state: "wait", text: "만나서 건네면 눌러 주세요" }],
+      actions: [{ label: "건넸어", action: { do: "market", op: "handed", dealId: "d1" } }],
+    });
+    const view = await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", day)] });
+    await waitFor(() => expect(screen.getByRole("button", { name: "건넸어" })).toBeTruthy());
+    expect(screen.getByText("건네고 3일이 지나면 돈이 들어와요")).toBeTruthy();
+    expect(screen.queryByTestId("card-fold")).toBeNull();
+    await view.push(fold({ fold: { status: "건넸어요 · 3일 뒤 들어와요", deal: true } }), "e02");
+    await waitFor(() => expect(screen.getByRole("button", { name: "에어팟 프로 2세대, 건넸어요, 3일 뒤 들어와요" })).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "건넸어" })).toBeNull();
+  });
+
+  it("눌릴 수 있는 사는 쪽 결제 카드는 뒤에 온 이야기 줄이 가리지 않는다 (결제 서명 취소, 막힘, DR-103)", async () => {
+    const pay: ConfirmCard = { ...draft, say: "이걸로 살까용?", primary: { label: "이걸로 살래", action: { do: "confirm" } }, secondary: { label: "안 살래", action: { do: "decline" } }, itemKey: "w1", fold: { status: "지난 확인", deal: true }, market: { title: "에어팟 프로 2세대" } };
+    await renderChatHarness(<ChatThreadContainer />, { history: [item("e01", { type: "confirm_card", card: pay }), item("e02", fold({ itemKey: "w1", fold: { status: "찾는 중" } }))] });
+    await waitFor(() => expect(screen.getByRole("button", { name: /이걸로 살래/ })).toBeTruthy());
+    expect(screen.queryByTestId("card-fold")).toBeNull();
   });
 });

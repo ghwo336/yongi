@@ -103,6 +103,8 @@ def rule_r0(root: Path) -> List[Violation]:
     for rel in sorted(set(indexed_files(root)) | set(staged)):
         if rel == "docs" or rel.startswith("docs/"):
             found.append(("R0", rel, 0, "docs/는 git에 넣지 않는다 (CLAUDE.md 절대 규칙 -1)"))
+        if rel.endswith(("-E", "~", ".orig", ".bak")):
+            found.append(("R0", rel, 0, "편집기, sed 백업 파일(-E, ~, .orig, .bak)은 git에 넣지 않는다"))
     gitignore = root / ".gitignore"
     text = gitignore.read_text(encoding="utf-8") if gitignore.is_file() else ""
     lines = [ln.strip() for ln in text.splitlines()]

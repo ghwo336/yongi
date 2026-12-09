@@ -11,7 +11,7 @@ import { useCardAction } from "../hooks/use-card-action";
 import { useCardProps } from "../hooks/use-card-props";
 import { hasPendingIdempotencyKey } from "../../../lib/idempotency";
 import { confirmOperation } from "../../errands/hooks/use-errand-actions";
-import { chatKey, useChatDispatch, useChatState } from "../hooks/use-chat-state";
+import { chatKey, useChatState } from "../hooks/use-chat-state";
 import { cardLife, emptyChatState } from "../store/chat-state";
 import { cardBody, cardNote } from "./CardBody";
 import { ConditionChips, HoldPart, RatePart, ReceiptButton, usePhotoStrip, verifiedMark } from "./MarketParts";
@@ -23,7 +23,6 @@ import { ConditionChips, HoldPart, RatePart, ReceiptButton, usePhotoStrip, verif
 export function CardView({ itemKey, card, suggestionId }: { itemKey: string; card: ConfirmCard; suggestionId?: string }) {
   const online = useOnline();
   const state = useChatState() ?? emptyChatState;
-  const dispatch = useChatDispatch();
   const life = cardLife(state, itemKey);
   const run = useCardAction(card.errandId);
   const router = useRouter();
@@ -99,7 +98,7 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
   const note =
     outside || part?.rateFor !== undefined ? (
       <>
-        {part?.rateFor !== undefined ? <RatePart card={card} question={part.rateFor} onRated={() => dispatch({ type: "pressEnd", key: itemKey, outcome: "used" })} /> : null}
+        {part?.rateFor !== undefined ? <RatePart dealId={part.dealId} question={part.rateFor} {...(part.myRating !== undefined ? { myRating: part.myRating } : {})} /> : null}
         {outside}
       </>
     ) : undefined;

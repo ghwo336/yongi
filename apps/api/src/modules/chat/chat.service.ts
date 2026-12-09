@@ -113,7 +113,7 @@ export class ChatService {
     const out: ChatHistoryItem[] = [];
     for (const item of items) {
       if (item.event.type === "user" && item.event.photos !== undefined) out.push({ ...item, event: { ...item.event, photos: await this.photos.viewsOf(userId, item.event.photos) } });
-      else out.push(item);
+      else out.push({ ...item, event: await this.market.resignPhotoUrls(item.event) }); // 매물 사진 주소는 5분짜리라 읽을 때마다 새로 서명한다 (DR-103)
     }
     return out;
   }
@@ -450,7 +450,7 @@ export class ChatService {
     const items: StreamItem[] = [];
     for (const row of rows) {
       if (row.role !== "yongi") continue;
-      items.push({ eventId: row.id, event: ChatEventSchema.parse(row.contentJson) });
+      items.push({ eventId: row.id, event: await this.market.resignPhotoUrls(ChatEventSchema.parse(row.contentJson)) });
     }
     return items;
   }
