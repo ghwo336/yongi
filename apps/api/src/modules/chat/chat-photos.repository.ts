@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@yongi/shared";
 import type { UserMessage } from "@yongi/shared";
-import { and, eq, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { chatMessages, chatPhotos } from "../../db/schema";
@@ -89,6 +89,36 @@ export class ChatPhotosRepository {
         .where(and(inArray(chatPhotos.id, [...photoIds]), isNull(chatPhotos.messageId), eq(chatPhotos.userId, chat.userId)));
       return inserted;
     });
+  }
+
+  /**
+   * 중고 매물 사진으로 복사할 수 있는 사진: 내 것, 사용자 말에 붙어 있고, 그 말을 보낸 지 maxAgeMs 안이고, 보관 기간 안이고, 아직 복사하지 않은 것.
+   * 가장 최근에 보낸 말의 사진이 앞에 오고, 같은 말 안에서는 올린 순서다.
+   */
+  async eligibleForMarket(userId: string, nowMs: number, maxAgeMs: number): Promise<ChatPhotoRow[]> {
+    const rows = await this.db
+      .select({ photo: chatPhotos })
+      .from(chatPhotos)
+      .innerJoin(chatMessages, eq(chatMessages.id, chatPhotos.messageId))
+      .where(
+        and(
+          eq(chatPhotos.userId, userId),
+          isNotNull(chatPhotos.messageId),
+          isNull(chatPhotos.marketPhotoId),
+          gt(chatPhotos.expiresAt, new Date(nowMs)),
+          eq(chatMessages.userId, userId),
+          eq(chatMessages.role, "user"),
+          gte(chatMessages.createdAt, new Date(nowMs - maxAgeMs)),
+        ),
+      )
+      .orderBy(desc(chatMessages.createdAt), asc(chatPhotos.createdAt), asc(chatPhotos.id));
+    return rows.map((r) => r.photo);
+  }
+
+  /** 복사했다고 표시한다 (아직 표시 없는 사진만: 이미 표시됐으면 false). */
+  async markCopied(id: string, marketPhotoId: string): Promise<boolean> {
+    const rows = await this.db.update(chatPhotos).set({ marketPhotoId }).where(and(eq(chatPhotos.id, id), isNull(chatPhotos.marketPhotoId))).returning({ id: chatPhotos.id });
+    return rows.length > 0;
   }
 
   async expired(nowMs: number, limit: number): Promise<ChatPhotoRow[]> {

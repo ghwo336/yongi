@@ -40,8 +40,8 @@ function findCycle(graph: Graph): string[] | null {
 }
 
 describe("모듈 그래프 상수", () => {
-  it("모듈 29개, 모든 의존은 그래프 안의 모듈이고 자기 자신을 가리키지 않는다", () => {
-    expect(MODULE_NAMES).toHaveLength(29);
+  it("모듈 30개, 모든 의존은 그래프 안의 모듈이고 자기 자신을 가리키지 않는다", () => {
+    expect(MODULE_NAMES).toHaveLength(30);
     for (const [name, deps] of Object.entries(MODULE_GRAPH as Graph)) {
       for (const dep of deps) {
         expect(MODULE_NAMES as readonly string[], name + " -> " + dep).toContain(dep);
@@ -84,7 +84,7 @@ describe("실제 Nest 주입과 비교 (앱 모듈 전체가 뜬다)", () => {
   // 전역으로 연결되는 기능 모듈 (auth는 SESSION_VERIFIER를 전역으로 내보낸다)
   const globalFeature = new Set<string>(["auth"]);
 
-  it("모듈 클래스 29개가 모두 올라왔고 이름이 그래프와 같다", () => {
+  it("모듈 클래스 30개가 모두 올라왔고 이름이 그래프와 같다", () => {
     expect(FEATURE_MODULES.map((m) => m.name).sort()).toEqual([...classNames.keys()].sort());
     const container = moduleRef.get(ModulesContainer, { strict: false });
     const loaded = [...container.values()].map((m) => m.metatype?.name ?? "").filter((n) => classNames.has(n));

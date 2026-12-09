@@ -80,7 +80,7 @@ describe("사진 속 글의 인젝션 (녹화 모델이 속은 최악의 경우)
       createEvent: async (...a: unknown[]): Promise<CalendarCreating> => { cal.created.push(a); return { status: "created" }; },
     } as unknown as CalendarService;
     writes = new WritesService(new WritesRepository(t.db), new ConsentService(new ConsentRepository(t.db), testConfig(), clock, jobs), calendar, new EventEmitter2(), clock);
-    for (const tool of buildAgentTools({ connectors: forbid("connectors"), calendar, errands: forbid("errands"), errandActions: forbid("errand-actions"), calls: forbid("calls"), market: forbid("market"), subscriptions: forbid("subscriptions"), writes, cards: forbid("cards"), users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 })) {
+    for (const tool of buildAgentTools({ connectors: forbid("connectors"), calendar, errands: forbid("errands"), errandActions: forbid("errand-actions"), calls: forbid("calls"), market: forbid("market"), chatPhotos: {} as never, subscriptions: forbid("subscriptions"), writes, cards: forbid("cards"), users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 })) {
       // get_context는 ctx(사용자 말, 사진 여부)를 기록만 하는 껍데기로 바꾼다 (같은 이름, 같은 입력 스키마)
       if (tool.name === "get_context") registry.register({ ...tool, run: async (_args, ctx) => { seen.push(ctx); return { result: { ok: true } }; } });
       else registry.register(tool);
@@ -243,7 +243,7 @@ describe("사진 속 글의 인젝션 (녹화 모델이 속은 최악의 경우)
       }),
     };
     const registry = new AgentToolRegistry();
-    for (const tool of buildAgentTools({ connectors: forbid("c"), calendar: forbid("cal"), errands: forbid("e"), errandActions: forbid("ea"), calls: forbid("calls"), market: forbid("m"), subscriptions: forbid("s"), writes: forbid("w"), cards: forbid("cards"), users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 })) registry.register(tool);
+    for (const tool of buildAgentTools({ connectors: forbid("c"), calendar: forbid("cal"), errands: forbid("e"), errandActions: forbid("ea"), calls: forbid("calls"), market: forbid("m"), chatPhotos: {} as never, subscriptions: forbid("s"), writes: forbid("w"), cards: forbid("cards"), users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 })) registry.register(tool);
     const service = new AgentService(forbid("connectors"), forbid("errands"), forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), market as never, forbid("peer"), forbid("cards"), clock, testConfig(), registry, llm, new EventEmitter2());
     await drain(service.runTurn(userId, { kind: "peer_turn", side: "seller", threadId: "th", dealId: "d" }, [{ role: "user", content: "사진 줄", images: [image("photo-old")] }]));
     expect(llm.requests).toHaveLength(1);

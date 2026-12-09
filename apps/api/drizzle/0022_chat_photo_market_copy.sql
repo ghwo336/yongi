@@ -1,0 +1,1 @@
+ALTER TABLE "chat_photos" ADD COLUMN "market_photo_id" uuid;

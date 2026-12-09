@@ -64,7 +64,7 @@ describe("propose_write 도구 (카드만: 모델은 쓰지 못한다)", () => {
       createEvent: async (...a: unknown[]): Promise<CalendarCreating> => { cal.created.push(a); return { status: "created" }; },
     } as unknown as CalendarService;
     writes = new WritesService(new WritesRepository(t.db), new ConsentService(new ConsentRepository(t.db), testConfig(), clock, jobs), calendar, new EventEmitter2(), clock);
-    for (const tool of buildAgentTools({ connectors: forbid("connectors"), calendar, errands: forbid("errands"), errandActions: forbid("errand-actions"), calls: forbid("calls"), market: forbid("market"), subscriptions: forbid("subscriptions"), writes, cards: forbid("cards"), users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 })) registry.register(tool);
+    for (const tool of buildAgentTools({ connectors: forbid("connectors"), calendar, errands: forbid("errands"), errandActions: forbid("errand-actions"), calls: forbid("calls"), market: forbid("market"), chatPhotos: {} as never, subscriptions: forbid("subscriptions"), writes, cards: forbid("cards"), users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 })) registry.register(tool);
     return new AgentService(forbid("connectors"), forbid("errands"), forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), forbid("cards"), clock, testConfig(), registry, llm, new EventEmitter2());
   }
   const rows = async () => (await t.pool.query("select state, action from writes where user_id = $1", [userId])).rows;
@@ -95,7 +95,7 @@ describe("propose_write 도구 (카드만: 모델은 쓰지 못한다)", () => {
 
   it("모델에 보이는 입력 스키마에 금액 계열 칸이 없고 strict다", () => {
     const registry = new AgentToolRegistry();
-    for (const tool of buildAgentTools({ connectors: forbid("c"), calendar: forbid("cal"), errands: forbid("e"), errandActions: forbid("ea"), calls: forbid("calls"), market: forbid("m"), subscriptions: forbid("s"), writes: forbid("w"), cards: forbid("cards"), users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 })) registry.register(tool);
+    for (const tool of buildAgentTools({ connectors: forbid("c"), calendar: forbid("cal"), errands: forbid("e"), errandActions: forbid("ea"), calls: forbid("calls"), market: forbid("m"), chatPhotos: {} as never, subscriptions: forbid("s"), writes: forbid("w"), cards: forbid("cards"), users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 })) registry.register(tool);
     const def = registry.defs(new Set(["propose_write"]))[0];
     expect(def?.name).toBe("propose_write");
     const schema = JSON.stringify(def?.inputSchema);

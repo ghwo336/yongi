@@ -34,6 +34,8 @@ export const chatPhotos = pgTable(
     h: integer("h").notNull(),
     /** 이 사진을 보낸 사용자 말 (chat_messages.id). null = 올리기만 하고 아직 안 보낸 것. */
     messageId: uuid("message_id"),
+    /** 이 사진을 중고 매물 사진으로 복사했으면 그 사본(market_photos.id). 같은 사진을 두 번 복사하지 않는 표시다 (외래 키 없음: 사본은 중고 규칙으로 따로 산다, 이 사진이 지워져도 사본은 남는다). */
+    marketPhotoId: uuid("market_photo_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     /** 이 시각이 지나면 지운다: 안 보낸 것은 올린 뒤 24시간, 보낸 것은 보낸 뒤 30일 (chat.photoCleanup). */
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

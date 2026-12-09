@@ -155,6 +155,13 @@
       "when": 1796703446742,
       "tag": "0021_curious_forge",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796724672892,
+      "tag": "0022_chat_photo_market_copy",
+      "breakpoints": true
     }
   ]
 }

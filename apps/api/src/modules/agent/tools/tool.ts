@@ -1,6 +1,7 @@
 import type { AskOption, ConfirmCard, ConnectCard, WriteCard } from "@yongi/shared";
 import { z } from "zod";
 import type { Clock } from "../../../common/clock";
+import type { ChatPhotosService } from "../../chat/chat-photos.service";
 import type { MarketService } from "../../market/market.service";
 import type { CallsService } from "../../calls/calls.service";
 import type { CardsService } from "../../cards/cards.service";
@@ -59,6 +60,8 @@ export type ToolDeps = {
   errandActions: ErrandActionsService;
   calls: CallsService;
   market: MarketService;
+  /** draft_listing: 대화로 보낸 사진을 매물 사진으로 복사한다 (읽기와 복사만, 돈과 무관). */
+  chatPhotos: Pick<ChatPhotosService, "eligibleForMarket" | "copyToMarket">;
   subscriptions: SubscriptionsService;
   /** propose_write: 쓰기 확인 카드 만들기만 (서비스에 쓰는 길은 이 자리에 없다) */
   writes: Pick<WritesService, "propose">;

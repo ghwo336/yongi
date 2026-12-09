@@ -1,6 +1,6 @@
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Logger } from "@nestjs/common";
-import { wonToAokrw } from "@yongi/shared";
+import { AppError, wonToAokrw } from "@yongi/shared";
 import type { ConfirmCard } from "@yongi/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testConfig } from "../../../test/config";
@@ -106,6 +106,23 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     isDealBlocked: vi.fn(async (_deal: string) => false),
     mine: vi.fn(),
     unusedPhotoIds: vi.fn(async () => ["p1"]),
+    uploadPhoto: vi.fn(async (_u: string, _bytes: Uint8Array) => ({ id: "m-" + ++copied })),
+  };
+  let copied = 0;
+  // 대화 사진 복사 자리: 서비스의 규칙(자격, 표시)은 chat-photos.spec이 실제 DB로 본다. 여기는 도구가 id를 고르고 복사 길을 부르는지만 본다.
+  const chatPhotos = {
+    eligibleForMarket: vi.fn(async (_u: string): Promise<string[]> => []),
+    copyToMarket: vi.fn(async (_u: string, ids: readonly string[], importPhoto: (b: Uint8Array) => Promise<{ id: string }>): Promise<string[]> => {
+      const out: string[] = [];
+      for (const _id of ids) {
+        try {
+          out.push((await importPhoto(new Uint8Array([1]))).id);
+        } catch {
+          break;
+        }
+      }
+      return out;
+    }),
   };
 
   beforeAll(async () => {
@@ -120,7 +137,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     const consent = new ConsentService(new ConsentRepository(t.db), testConfig(), clock, jobs);
     cards = new CardsService(consent, users as never, clock);
     const errandActions = new ErrandActionsService(errands, cards, consent, {} as never, {} as never, connectors, users as never, {} as never, { register: vi.fn(), enqueue: vi.fn() } as never, {} as never, events, clock);
-    deps = { connectors, calendar: {} as never, errands, errandActions, calls: {} as never, market: market as never, subscriptions: {} as never, writes: {} as never, cards, users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 };
+    deps = { connectors, calendar: {} as never, errands, errandActions, calls: {} as never, market: market as never, chatPhotos: chatPhotos as never, subscriptions: {} as never, writes: {} as never, cards, users: users as never, clock, limits: unknownLimits, cardCooldownMs: 30_000 };
     registry = new AgentToolRegistry();
     for (const tool of buildAgentTools(deps)) registry.register(tool);
     // 매물, 구하기 초안 카드는 market이 cards로 만든다 (이 시험은 market을 가짜로 두고 실제 카드 만들기를 쓴다)
@@ -145,6 +162,10 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     market.getDeal.mockReset();
     market.mine.mockReset();
     market.unusedPhotoIds.mockReset().mockResolvedValue(["p1"]);
+    copied = 0;
+    market.uploadPhoto.mockReset().mockImplementation(async () => ({ id: "m-" + ++copied }));
+    chatPhotos.eligibleForMarket.mockReset().mockResolvedValue([]);
+    chatPhotos.copyToMarket.mockClear();
     await t.pool.query("delete from consents where user_id = $1", [userId]);
     await t.pool.query("delete from errand_events where errand_id in (select id from errands where user_id = $1)", [userId]);
     await t.pool.query("delete from errands where user_id = $1", [userId]);
@@ -196,6 +217,52 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     expect(cardsOf(out)).toHaveLength(0);
     expect(results(none)[0]).toContain("NEEDS_PHOTO");
     expect(market.createListingDraft).not.toHaveBeenCalled();
+  });
+
+  it("draft_listing 대화 사진: 안 쓴 중고 사진이 없어도 대화로 보낸 사진을 매물 사진으로 복사해 쓴다. 모델이 준 id는 대화 사진 id여도 받고, 모르는 id는 버린다", async () => {
+    market.unusedPhotoIds.mockResolvedValue([]);
+    chatPhotos.eligibleForMarket.mockResolvedValue(["c1", "c2"]);
+    const text8 = { kind: "user_message", text: "아이폰 팔아 줘. 8만 원 밑으로는 안 팔아" } as const;
+    const all = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, photoIds: undefined }), done], [text("ok"), done]] }]);
+    const out = await drain(service(all as unknown as LlmProvider).runTurn(userId, text8, []));
+    expect(cardsOf(out)).toHaveLength(1);
+    expect(chatPhotos.copyToMarket).toHaveBeenCalledWith(userId, ["c1", "c2"], expect.any(Function));
+    expect(market.uploadPhoto).toHaveBeenCalledTimes(2);
+    expect(market.createListingDraft).toHaveBeenLastCalledWith(userId, expect.any(String), expect.objectContaining({ photoIds: ["m-1", "m-2"] }));
+    // 모델이 id를 줬을 때: 내 대화 사진 id만 복사하고 남의 사진, 지어낸 id는 버린다
+    market.createListingDraft.mockClear();
+    const some = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, photoIds: ["c2", "남의-대화-사진", "지어낸-id"] }), done], [text("ok"), done]] }]);
+    await drain(service(some as unknown as LlmProvider).runTurn(userId, text8, []));
+    expect(chatPhotos.copyToMarket).toHaveBeenLastCalledWith(userId, ["c2"], expect.any(Function));
+    expect(market.createListingDraft).toHaveBeenLastCalledWith(userId, expect.any(String), expect.objectContaining({ photoIds: ["m-3"] }));
+  });
+
+  it("draft_listing 대화 사진: 중고 사진과 합쳐 10장까지, 안 쓴 중고 사진이 먼저다. 중고 한도에 걸리면 거기서 멈추고 가진 것으로 만든다. 하나도 못 얻으면 NEEDS_PHOTO", async () => {
+    market.unusedPhotoIds.mockResolvedValue(["u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8"]);
+    chatPhotos.eligibleForMarket.mockResolvedValue(["c1", "c2", "c3", "c4"]);
+    const text8 = { kind: "user_message", text: "아이폰 팔아 줘. 8만 원 밑으로는 안 팔아" } as const;
+    const full = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, photoIds: undefined }), done], [text("ok"), done]] }]);
+    await drain(service(full as unknown as LlmProvider).runTurn(userId, text8, []));
+    expect(chatPhotos.copyToMarket).toHaveBeenCalledWith(userId, ["c1", "c2"], expect.any(Function));
+    const used = (market.createListingDraft.mock.calls.at(-1)?.[2] as { photoIds: string[] }).photoIds;
+    expect(used).toEqual(["u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8", "m-1", "m-2"]);
+    // 중고 한도: 첫 사진에서 거절
+    market.createListingDraft.mockClear();
+    market.unusedPhotoIds.mockResolvedValue(["u1"]);
+    market.uploadPhoto.mockRejectedValue(new AppError("MARKET_PHOTO_INVALID", "한 시간에 올릴 수 있는 사진 수를 넘었다"));
+    const limited = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, photoIds: undefined }), done], [text("ok"), done]] }]);
+    await drain(service(limited as unknown as LlmProvider).runTurn(userId, text8, []));
+    expect(market.createListingDraft).toHaveBeenLastCalledWith(userId, expect.any(String), expect.objectContaining({ photoIds: ["u1"] }));
+    // 가진 것이 없고 복사도 막히면 NEEDS_PHOTO (사진 버튼으로 보내 달라고)
+    market.createListingDraft.mockClear();
+    market.unusedPhotoIds.mockResolvedValue([]);
+    const none = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, photoIds: undefined }), done], [text("사진을 보내 주세용"), done]] }]);
+    await drain(service(none as unknown as LlmProvider).runTurn(userId, text8, []));
+    expect(market.createListingDraft).not.toHaveBeenCalled();
+    const msg = results(none)[0] ?? "";
+    expect(msg).toContain("NEEDS_PHOTO");
+    expect(msg).toContain("대화의 사진 버튼");
+    expect(msg).not.toMatch(/[\u2013\u2014]/);
   });
 
   it("draft_listing 시각: 한국 시간 ISO 글자만 받아 +09:00 시각으로 바꿔 넘긴다. 자연어와 지난 시각은 거절한다", async () => {

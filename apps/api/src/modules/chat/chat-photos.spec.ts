@@ -11,6 +11,9 @@ import type { TestApp } from "../../../test/harness";
 import { fakeJobs } from "../../../test/market-kit";
 import { authUser, fakeSessionModule } from "../../../test/session";
 import { EVENTS } from "../../common/events";
+import { uuidv7 } from "../../common/ids";
+import { cleanPhoto } from "../market/photo-image";
+import { AppError } from "@yongi/shared";
 import { DbModule } from "../../db/db.module";
 import { LLM_PROVIDER } from "../agent/llm/llm-provider";
 import type { LlmChunk, LlmProvider, LlmRequest } from "../agent/llm/llm-provider";
@@ -424,6 +427,105 @@ describe("대화 사진 (실제 Postgres, 가짜 사진 저장소, 가짜 모델
       const service = new ChatPhotosService(new ChatPhotosRepository(t.db), null, { nowMs: () => Date.now() }, fakeJobs().jobs);
       await expect(service.upload(me, await realJpeg(50, 50))).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("PHOTO_STORE") });
       expect(await service.imagesFor(me, ["0190a2b2-0000-7000-8000-000000000000"])).toEqual([]);
+    });
+  });
+  describe("중고 매물 사진으로 복사 (Y-35, draft_listing)", () => {
+    let service: ChatPhotosService;
+    let local: MemoryChatStore;
+    const NOW = Date.now();
+    const hoursAgo = (h: number): Date => new Date(NOW - h * 3_600_000);
+    let seq = 0;
+    /** 사진 한 장을 직접 넣는다. messageAt이 null이면 말에 안 붙인 사진, role로 말 종류를 정한다. */
+    const seed = async (userId: string, o: { messageAt: Date | null; role?: string; marketPhotoId?: string; expiresInH?: number }): Promise<string> => {
+      const id = uuidv7(NOW + ++seq);
+      const key = chatPhotoKey(userId, id);
+      local.objects.set(key, { bytes: await realJpeg(64 + seq, 48), contentType: "image/jpeg" });
+      let messageId: string | null = null;
+      if (o.messageAt !== null) {
+        messageId = uuidv7(NOW + 1000 + seq);
+        await t.pool.query("insert into chat_messages (id, user_id, role, content_json, created_at) values ($1, $2, $3, '{}'::jsonb, $4)", [messageId, userId, o.role ?? "user", o.messageAt]);
+      }
+      await t.pool.query(
+        "insert into chat_photos (id, user_id, object_key, w, h, message_id, market_photo_id, created_at, expires_at) values ($1, $2, $3, 64, 48, $4, $5, $6, $7)",
+        [id, userId, key, messageId, o.marketPhotoId ?? null, o.messageAt ?? new Date(NOW), new Date(NOW + (o.expiresInH ?? 700) * 3_600_000)],
+      );
+      return id;
+    };
+    const importer = (made: string[]) => async (bytes: Uint8Array): Promise<{ id: string }> => {
+      cleanPhoto(bytes); // 중고 사진 검사를 그대로 지난다 (대화 사진 JPEG가 통과해야 한다)
+      const id = uuidv7(NOW + 5000 + made.length);
+      made.push(id);
+      return { id };
+    };
+
+    beforeAll(() => {
+      local = new MemoryChatStore();
+      service = new ChatPhotosService(new ChatPhotosRepository(t.db), local, { nowMs: () => NOW }, fakeJobs().jobs);
+    });
+
+    it("보낸 지 24시간 안의 내 사진만 후보다: 남의 사진, 24시간 지난 말의 사진, 안 보낸 사진, 사용자 말이 아닌 것은 빠진다. 가장 최근 말의 사진이 앞이다", async () => {
+      const user = await insertUser(t.db);
+      const stranger = await insertUser(t.db);
+      const older = await seed(user, { messageAt: hoursAgo(5) });
+      const recent1 = await seed(user, { messageAt: hoursAgo(1) });
+      await seed(user, { messageAt: hoursAgo(25) });
+      await seed(user, { messageAt: null });
+      await seed(user, { messageAt: hoursAgo(1), role: "agent" });
+      await seed(stranger, { messageAt: hoursAgo(1) });
+      await seed(user, { messageAt: hoursAgo(2), expiresInH: -1 });
+      expect(await service.eligibleForMarket(user)).toEqual([recent1, older]);
+    });
+
+    it("복사하면 중고 사진 id가 표시되고 같은 사진은 두 번 복사되지 않는다. 남의 사진 id, 모르는 id는 복사하지 않는다", async () => {
+      const user = await insertUser(t.db);
+      const stranger = await insertUser(t.db);
+      const mine = await seed(user, { messageAt: hoursAgo(1) });
+      const theirs = await seed(stranger, { messageAt: hoursAgo(1) });
+      const made: string[] = [];
+      const got = await service.copyToMarket(user, [mine, theirs, "0190a2b2-0000-7000-8000-000000000000"], importer(made));
+      expect(got).toEqual(made);
+      expect(made).toHaveLength(1);
+      expect((await t.pool.query("select market_photo_id from chat_photos where id = $1", [mine])).rows[0]).toEqual({ market_photo_id: made[0] });
+      expect((await t.pool.query("select market_photo_id from chat_photos where id = $1", [theirs])).rows[0]).toEqual({ market_photo_id: null });
+      expect(await service.eligibleForMarket(user)).toEqual([]);
+      expect(await service.copyToMarket(user, [mine], importer(made))).toEqual([]);
+      expect(made).toHaveLength(1);
+    });
+
+    it("중고 쪽이 거절하면(한도 등) 거기서 멈추고 그 전까지 복사한 것만 돌려준다. 못 복사한 사진은 표시가 없어 다음에 다시 후보다", async () => {
+      const user = await insertUser(t.db);
+      const a = await seed(user, { messageAt: hoursAgo(1) });
+      const b = await seed(user, { messageAt: hoursAgo(1) });
+      const c = await seed(user, { messageAt: hoursAgo(1) });
+      let calls = 0;
+      const limited = async (bytes: Uint8Array): Promise<{ id: string }> => {
+        cleanPhoto(bytes);
+        calls += 1;
+        if (calls >= 2) throw new AppError("MARKET_PHOTO_INVALID", "한 시간에 올릴 수 있는 사진 수를 넘었다");
+        return { id: uuidv7(NOW + 9000) };
+      };
+      expect(await service.copyToMarket(user, [a, b, c], limited)).toHaveLength(1);
+      expect(calls).toBe(2);
+      expect(await service.eligibleForMarket(user)).toEqual([b, c]);
+    });
+
+    it("대화 사진을 지워도 중고 사본 표시는 따로다: cleanExpired와 계정 삭제는 복사한 행에도 그대로 돌고, 중고 사진 자리(market/)는 건드리지 않는다", async () => {
+      const user = await insertUser(t.db);
+      const copied = await seed(user, { messageAt: hoursAgo(1), marketPhotoId: uuidv7(NOW + 7000) });
+      const copiedOld = await seed(user, { messageAt: hoursAgo(1), marketPhotoId: uuidv7(NOW + 7001), expiresInH: -1 });
+      local.objects.set("market/keep.jpg", { bytes: Buffer.from([1]), contentType: "image/jpeg" });
+      expect(await service.cleanExpired()).toBeGreaterThanOrEqual(1);
+      expect((await t.pool.query("select 1 from chat_photos where id = $1", [copiedOld])).rowCount).toBe(0);
+      expect((await t.pool.query("select 1 from chat_photos where id = $1", [copied])).rowCount).toBe(1);
+      await service.onAccountDeleted({ userId: user } as never);
+      expect((await t.pool.query("select 1 from chat_photos where user_id = $1", [user])).rowCount).toBe(0);
+      expect(local.objects.has("market/keep.jpg")).toBe(true);
+    });
+
+    it("저장소 설정이 없으면 후보도 복사도 없다", async () => {
+      const none = new ChatPhotosService(new ChatPhotosRepository(t.db), null, { nowMs: () => NOW }, fakeJobs().jobs);
+      expect(await none.eligibleForMarket(me)).toEqual([]);
+      expect(await none.copyToMarket(me, ["x"], async () => ({ id: "y" }))).toEqual([]);
     });
   });
 });

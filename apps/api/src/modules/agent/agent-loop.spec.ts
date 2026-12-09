@@ -98,7 +98,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
 
   function freshRegistry(extra: AgentTool[] = []): AgentToolRegistry {
     const reg = new AgentToolRegistry();
-    for (const tool of buildAgentTools({ connectors, calendar, errands, errandActions, calls, market: forbid("market"), subscriptions: forbid("subscriptions"), writes: forbid("writes"), cards, users: users as never, clock, limits: unknownLimits, cardCooldownMs: PAY_CARD_COOLDOWN_MS })) reg.register(tool);
+    for (const tool of buildAgentTools({ connectors, calendar, errands, errandActions, calls, market: forbid("market"), chatPhotos: {} as never, subscriptions: forbid("subscriptions"), writes: forbid("writes"), cards, users: users as never, clock, limits: unknownLimits, cardCooldownMs: PAY_CARD_COOLDOWN_MS })) reg.register(tool);
     for (const tool of extra) reg.register(tool);
     return reg;
   }

@@ -28,6 +28,8 @@ export const CHAT_PHOTOS_PER_DAY = 100;
 export const CHAT_PHOTO_UNATTACHED_TTL_MS = 24 * 3_600_000;
 /** 보낸 사진은 보낸 뒤 이 시간 안에 지운다 (30일). */
 export const CHAT_PHOTO_SENT_TTL_MS = 30 * 24 * 3_600_000;
+/** 매물 사진으로 복사할 수 있는 기간: 사진을 보낸 말이 이 시간 안이어야 한다 (24시간). */
+export const CHAT_PHOTO_MARKET_WINDOW_MS = 24 * 3_600_000;
 /** 지우기 작업 한 번에 다루는 최대 장수 (남으면 다음 시간 작업이 이어서). */
 const CLEANUP_BATCH = 500;
 /** 사진 저장소 안 대화 사진 자리 (`chat/{userId}/{photoId}.jpg`). 중고 사진(`market/`)과 접두사가 다르다. */
@@ -125,6 +127,44 @@ export class ChatPhotosService {
       }
     }
     return out;
+  }
+
+  /**
+   * 중고 매물 사진으로 쓸 수 있는 대화 사진 id (draft_listing이 부른다): 내 것, 사용자 말에 붙어 있고, 보낸 지 24시간 안이고, 아직 복사하지 않은 것. 가장 최근에 보낸 말의 사진이 앞이다.
+   * 사진 저장소 설정이 없으면 복사할 수 없으니 빈 목록이다.
+   */
+  async eligibleForMarket(userId: string): Promise<string[]> {
+    if (this.store === null) return [];
+    return (await this.repo.eligibleForMarket(userId, this.clock.nowMs(), CHAT_PHOTO_MARKET_WINDOW_MS)).map((r) => r.id);
+  }
+
+  /**
+   * 고른 대화 사진을 중고 사진으로 복사한다 (서버 안에서, 저장소 바이트를 `importPhoto`(중고 사진 올리기 길)에 그대로 넘긴다). 새 중고 사진 id를 ids 순서대로 돌려준다.
+   * 이미 복사했거나 내 것이 아니거나 24시간이 지난 사진은 건너뛴다. `importPhoto`가 AppError로 거절하면(중고 한도, 사진 검사) 거기서 멈추고 지금까지 복사한 것만 돌려준다.
+   * 복사한 사진은 중고 규칙을 따른다: 이 대화 사진이 지워져도 사본은 남는다.
+   */
+  async copyToMarket(userId: string, ids: readonly string[], importPhoto: (bytes: Uint8Array) => Promise<{ id: string }>): Promise<string[]> {
+    if (this.store === null || ids.length === 0) return [];
+    const allowed = new Map((await this.repo.eligibleForMarket(userId, this.clock.nowMs(), CHAT_PHOTO_MARKET_WINDOW_MS)).map((r) => [r.id, r]));
+    const copied: string[] = [];
+    for (const id of ids) {
+      const row = allowed.get(id);
+      if (row === undefined) continue;
+      try {
+        const bytes = await this.store.get(row.objectKey);
+        if (bytes === null) continue;
+        const market = await importPhoto(bytes);
+        // 같은 사진을 두 요청이 동시에 복사했으면 표시가 하나만 남는다 (남는 사본은 중고 고아 사진 지우기가 치운다)
+        if (await this.repo.markCopied(id, market.id)) copied.push(market.id);
+      } catch (error) {
+        if (error instanceof AppError) {
+          this.logger.warn("대화 사진을 매물 사진으로 복사하다 멈췄다 photoId=" + id + " code=" + error.code);
+          break;
+        }
+        this.logger.warn("대화 사진을 읽지 못했다 photoId=" + id);
+      }
+    }
+    return copied;
   }
 
   /** 보관 기간이 지난 사진을 저장소와 DB에서 지운다 (보낸 것 30일, 안 보낸 것 24시간). 지운 수를 돌려준다. 저장소 삭제가 실패한 행은 남겨 다음 작업이 다시 지운다. */
