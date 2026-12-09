@@ -23,7 +23,7 @@ import { LLM_PROVIDER } from "./llm/llm-provider";
 import { PHOTO_PLACEHOLDER_RE } from "./llm/llm-provider";
 import type { LlmImage, LlmMessage, LlmProvider, LlmToolCall } from "./llm/llm-provider";
 import { DashFilter } from "./output-filter";
-import { buildPeerBuyerPrompt, buildPeerSellerPrompt, PEER_BUYER_DONE, PEER_BUYER_MAX_QUESTIONS } from "./prompts/peer.ko";
+import { buildOwnerQuestionNote, buildPeerBuyerPrompt, buildPeerSellerPrompt, PEER_BUYER_DONE, PEER_BUYER_MAX_QUESTIONS } from "./prompts/peer.ko";
 import { buildSystemPrompt } from "./prompts/system.ko";
 import { AgentToolRegistry } from "./tools/registry";
 import { activityOfTool } from "./tools/tool-activity";
@@ -31,6 +31,8 @@ import { activityOfTool } from "./tools/tool-activity";
 /** 에이전트 차례를 여는 이유 (agent-runtime.md "확장 지점"). 지금은 사용자 말 하나. 사건 trigger는 뒤 단계가 더한다. */
 /** `images`: 이 말에 붙은 사용자 사진 (Y-35, 서버 사본만). 사용자 말의 차례에만 간다. */
 /** 끝난 거래: 용이끼리 이야기를 더 잇지 않는다 */
+/** 용이끼리 차례에서만 쓰는 도구 (사용자 말의 차례에는 주지 않는다) */
+const PEER_ONLY_TOOLS: ReadonlySet<string> = new Set(["peer_answer", "peer_ask_owner"]);
 const PEER_CLOSED_DEAL: ReadonlySet<string> = new Set(["failed", "released", "refunded"]);
 
 export type AgentTrigger = { kind: "user_message"; text: string; images?: readonly LlmImage[] } | { kind: "peer_turn"; side: "seller" | "buyer"; threadId: string; dealId: string };
@@ -151,16 +153,25 @@ export class AgentService {
       const turns: LlmMessage[] = deal.lines.filter((l) => l.from !== "system").map((l) => ({ role: l.from === "theirs" ? ("user" as const) : ("assistant" as const), content: l.text }));
       // 마지막이 상대의 말이 아니면 답할 것이 없다
       if (turns.at(-1)?.role !== "user") return;
-      system = buildPeerSellerPrompt(user.yongiName ?? "용이", { title: deal.listing.title, body: deal.listing.body, priceShown: formatWon(BigInt(deal.listing.priceShown)), area: deal.listing.area, slots: deal.listing.slots, threadId: trigger.threadId });
+      // 판매자에게 이미 물어 답을 기다리는 물음이 있으면 또 묻지 않는다 (한 거래에 하나): 그 도구는 이번 차례에 주지 않는다
+      const openOwnerQuestion = await this.market.ownerQuestionOf(trigger.dealId);
+      system = buildPeerSellerPrompt(user.yongiName ?? "용이", { title: deal.listing.title, body: deal.listing.body, priceShown: formatWon(BigInt(deal.listing.priceShown)), area: deal.listing.area, slots: deal.listing.slots, threadId: trigger.threadId, ...(openOwnerQuestion === undefined ? {} : { openOwnerQuestion }) });
       messages = turns;
-      allowed = new Set(["peer_answer"]);
-      peer = { threadId: trigger.threadId, dealId: trigger.dealId };
+      allowed = new Set(openOwnerQuestion === undefined ? ["peer_answer", "peer_ask_owner"] : ["peer_answer"]);
+      peer = { threadId: trigger.threadId, dealId: trigger.dealId }; // 차례마다 새 객체 (도구가 asked를 켠다)
       }
     } else {
       system = buildSystemPrompt({ yongiName: user.yongiName, species: user.species as "forest" | "water" | "flower" | "star" | null });
+      // 판매자 용이가 이 사용자에게 물어 둔 물음이 열려 있을 때만 답 잇기 도구를 주고, 물음을 모델에 알린다 (구매자 글이라 wrapData로 감싼다)
+      // 읽지 못해도 사용자 말의 차례는 평소대로 돈다 (물음이 없는 것으로 본다)
+      const openQuestions = await this.market.openOwnerQuestions(userId).catch((e: unknown) => {
+        this.logger.warn("열린 판매자 물음을 못 읽었다 " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
+        return [];
+      });
+      if (openQuestions.length > 0) system += "\n" + buildOwnerQuestionNote(openQuestions);
       messages = [...history, { role: "user", content: trigger.text, ...(trigger.images === undefined || trigger.images.length === 0 ? {} : { images: trigger.images }) }];
       // 용이끼리 차례에서만 쓰는 도구는 사용자 말의 차례에 주지 않는다
-      allowed = new Set(this.registry.names().filter((n) => n !== "peer_answer"));
+      allowed = new Set(this.registry.names().filter((n) => !PEER_ONLY_TOOLS.has(n) && (n !== "peer_relay_answer" || openQuestions.length > 0)));
     }
     // 사진은 사용자 말의 차례에서만 모델에 간다. 용이끼리 차례(위 두 갈래)의 입력은 거래 글뿐이라 사진이 들어올 길이 없고, 여기서 한 번 더 확인한다 (Y-35)
     if (trigger.kind !== "user_message" && messages.some((m) => m.images !== undefined)) throw new AppError("INTERNAL", "사진은 사용자 말의 차례에만 간다");

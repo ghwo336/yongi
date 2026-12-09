@@ -1,3 +1,4 @@
+import { idleMarket } from "../../../test/agent-market";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Logger } from "@nestjs/common";
 import type { Candidate } from "@yongi/connectors";
@@ -93,7 +94,7 @@ describe("예약 흐름: 후보 카드, 고르기, 전화로 확인, 자리 없�
   });
 
   const service = (llm: LlmProvider): AgentService =>
-    new AgentService(connectors, errands, {} as never, {} as never, users as never, {} as never, {} as never, {} as never, deps.cards, clock, testConfig(), registry, llm, events);
+    new AgentService(connectors, errands, {} as never, {} as never, users as never, {} as never, idleMarket(), {} as never, deps.cards, clock, testConfig(), registry, llm, events);
   const registrar = { get deps(): ToolDeps { return deps; } };
   const followUps = (llm: LlmProvider = new RecordedLlmProvider([])): AgentFollowUps => new AgentFollowUps(registrar as never, service(llm), events);
   const cardsOf = (es: AgentTurnEvent[]): ConfirmCard[] => es.flatMap((e) => (e.type === "card" ? [e.card] : []));

@@ -169,6 +169,13 @@
       "when": 1796792412385,
       "tag": "0023_market_fail_reason",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796815484272,
+      "tag": "0024_market_owner_question",
+      "breakpoints": true
     }
   ]
 }

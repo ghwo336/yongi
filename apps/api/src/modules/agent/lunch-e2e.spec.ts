@@ -1,3 +1,4 @@
+import { idleMarket } from "../../../test/agent-market";
 import { Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { ConfirmCardSchema, errandRefToBytes32, onchainServiceId } from "@yongi/shared";
@@ -119,7 +120,7 @@ describe("점심 시켜 줘 끝까지 (실제 Postgres, 녹화 모델, 목 파�
         ],
       },
     ]);
-    const agent = new AgentService(connectors, errands, {} as never, {} as never, users as never, {} as never, {} as never, {} as never, cards, clock, testConfig(), registry, llm as unknown as LlmProvider, new EventEmitter2());
+    const agent = new AgentService(connectors, errands, {} as never, {} as never, users as never, {} as never, idleMarket(), {} as never, cards, clock, testConfig(), registry, llm as unknown as LlmProvider, new EventEmitter2());
 
     // 1. 대화: 카드가 나온다
     const turn: AgentTurnEvent[] = [];

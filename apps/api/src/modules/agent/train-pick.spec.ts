@@ -1,3 +1,4 @@
+import { idleMarket } from "../../../test/agent-market";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Logger } from "@nestjs/common";
 import { ConfirmCardSchema, OptionDetailSchema } from "@yongi/shared";
@@ -89,7 +90,7 @@ describe("열차 흐름: 후보 카드(TrainPick), 고르기, 좌석 등급과 �
   });
 
   const service = (llm: LlmProvider): AgentService =>
-    new AgentService(connectors, errands, {} as never, {} as never, users as never, {} as never, {} as never, {} as never, deps.cards, clock, testConfig(), registry, llm, events);
+    new AgentService(connectors, errands, {} as never, {} as never, users as never, {} as never, idleMarket(), {} as never, deps.cards, clock, testConfig(), registry, llm, events);
   const cardsOf = (es: AgentTurnEvent[]): ConfirmCard[] => es.flatMap((e) => (e.type === "card" ? [e.card] : []));
   const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 25));
   const toolResults = (llm: RecordedLlmProvider): string[] => (llm.requests.at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => m.content);

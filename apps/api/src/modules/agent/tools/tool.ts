@@ -22,8 +22,8 @@ export type ToolContext = {
   userTexts: readonly string[];
   /** 이 차례의 모델 입력에 사용자 사진이 들어 있다 (Y-35). 서버가 정한다: 모델이 넘긴 값이 아니다. 쓰기 카드의 출처 줄에 쓴다. 사진에서 읽은 글은 userTexts에 들어가지 않는다. */
   hasPhotos?: boolean;
-  /** 용이끼리 차례일 때만: 그 이야기와 거래 (peer_answer가 이 이야기에만 쓰인다). */
-  peer?: { threadId: string; dealId: string };
+  /** 용이끼리 차례일 때만: 그 이야기와 거래 (peer_answer, peer_ask_owner가 이 이야기에만 쓰인다). */
+  peer?: { threadId: string; dealId: string; /** 이 차례에 판매자에게 이미 물었다 (peer_ask_owner가 켠다: 같은 차례에 확인 중 줄을 두 번 적지 않는다). 차례마다 새 객체다. */ asked?: boolean };
 };
 
 /**

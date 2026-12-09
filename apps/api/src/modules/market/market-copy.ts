@@ -66,3 +66,9 @@ export const PEER_SYSTEM_LINES = {
   agreed: "값과 약속을 맞췄어요",
   expired: "기한이 지났어요",
 } as const;
+
+/**
+ * 판매자 대화에 싣는 용이 물음 말풍선 (판매 심부름에 묶는다). 고정 글과 판매자 자기 매물 제목뿐이다: 구매자가 쓴 물음 글은 넣지 않는다 (푸시 본문에만 있다).
+ * 이 말풍선은 대화 기록으로 저장되어 다음 차례의 모델 입력에 용이 말로 되돌아간다. 물음 글이 거기 들어가면 거르지 않은 구매자 글이 모델에 그대로 가는 길이 된다.
+ */
+export const OWNER_ASK_BUBBLE = (listingTitle: string): string => listingTitle.replace(/[\r\n\t<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40) + " 거래에서 구매자 용이가 물어본 게 있어용. 알림에서 물음을 보고 답해 주면 전할게용.";
