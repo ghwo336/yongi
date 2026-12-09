@@ -103,7 +103,7 @@ export function HoldPart({ hold }: { hold: { startedAtMs: number; endsAtMs: numb
 /**
  * 별점 물음 (DealDone, 판 밖). 물음 글은 서버가 조사까지 맞춰 쓴 것 그대로, 거래는 `market.dealId`. 누른 별까지 바로 채우고 바로 보낸다 (확인 버튼 없음). 실패하면 빈 별로 돌아간다.
  */
-export function RatePart({ card, question }: { card: ConfirmCard; question: string }) {
+export function RatePart({ card, question, onRated }: { card: ConfirmCard; question: string; /** 별점이 서버에 닿았다 (정산 끝 카드가 한 줄로 접힌다, DR-98) */ onRated?: () => void }) {
   const deal = useDealAction();
   const online = useOnline();
   const [value, setValue] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
@@ -122,6 +122,7 @@ export function RatePart({ card, question }: { card: ConfirmCard; question: stri
           setValue(stars); // 누른 별까지 바로 채운다
           deal
             .rate(dealId, stars)
+            .then(() => onRated?.())
             .catch(() => setValue(0)) // 실패하면 빈 별로 돌아간다 (실패 알림은 보드에 없다, 보고)
             .finally(() => {
               sending.current = false;

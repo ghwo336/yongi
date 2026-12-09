@@ -21,7 +21,11 @@ export function foldLabel(line: Pick<FoldLine, "title" | "status">): string {
 export function MarketFoldContainer({ line, announce }: { line: FoldLine; announce: boolean }) {
   const router = useRouter();
   useEffect(() => {
-    if (announce) void AccessibilityInfo.announceForAccessibility(line.status);
+    if (announce) {
+      // 이미 읽는 말을 끊지 않고 이어서 읽는다 (queue). 없는 플랫폼은 그냥 읽기
+      if (typeof AccessibilityInfo.announceForAccessibilityWithOptions === "function") AccessibilityInfo.announceForAccessibilityWithOptions(line.status, { queue: true });
+      else AccessibilityInfo.announceForAccessibility(line.status);
+    }
     // 한 번만 읽는다: 줄이 처음 나타난 순간
   }, []);
   return (

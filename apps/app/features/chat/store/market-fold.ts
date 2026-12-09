@@ -22,7 +22,8 @@ export type FoldLine = {
 
 export type FoldDecision = { mode: "hide" } | { mode: "big" } | { mode: "fold"; line: FoldLine };
 
-type Part = { index: number; itemKey: string; line: FoldLine; fromLive: boolean; big: boolean };
+/** `talk`: 이야기 중 줄(진행 카드가 waiting이고 이야기 화면이 있다). `deal`: 거래가 살아 있는 단계 줄 (서버 fold.deal) */
+type Part = { index: number; itemKey: string; line: FoldLine; fromLive: boolean; big: boolean; talk: boolean; deal: boolean };
 
 function partOf(state: ChatState, item: ChatItem, index: number): Part | undefined {
   if (item.kind === "user") return undefined;
@@ -30,18 +31,22 @@ function partOf(state: ChatState, item: ChatItem, index: number): Part | undefin
   if (event.type === "live_card") {
     const { live } = event;
     if (live.itemKey === undefined || live.fold === undefined) return undefined;
+    const talk = live.state === "waiting" && live.market?.threadId !== undefined && live.market.ended === undefined;
     return {
       index,
       itemKey: live.itemKey,
       fromLive: true,
       big: false,
+      talk,
+      deal: live.fold.deal === true,
       line: {
         // 이야기 카드는 제목이 "별용이와 이야기 중"이고 물건 제목은 sub다. 접힌 줄만 싣는 진행 카드는 title이 물건 제목이다
         title: live.sub ?? live.title,
         status: live.fold.status,
         tone: live.fold.tone ?? "muted",
         live: live.state === "waiting",
-        ...(live.market?.threadId !== undefined ? { threadId: live.market.threadId } : {}),
+        // 이야기 중 줄만 이야기 화면으로 간다. 끝난 이야기 줄과 거래 줄은 이 심부름 상세로 간다 (DR-98)
+        ...(talk && live.market?.threadId !== undefined ? { threadId: live.market.threadId } : {}),
         errandId: live.errandId,
       },
     };
@@ -56,7 +61,10 @@ function partOf(state: ChatState, item: ChatItem, index: number): Part | undefin
       index,
       itemKey: card.itemKey,
       fromLive: false,
-      big: life === "used" || (life === "live" && card.primary !== undefined),
+      // 정산 끝 카드는 별점을 매기기 전(살아 있음)까지 크게 둔다: 별점이 대화 카드에만 있다 (임시, 디자인 요청 대기). 매기면 줄로 접힌다
+      big: life === "used" ? card.primary !== undefined : life === "live" && (card.primary !== undefined || card.market?.rateFor !== undefined),
+      talk: false,
+      deal: card.fold.deal === true,
       line: {
         title: card.market?.title ?? card.offer?.title ?? card.title ?? "",
         status: card.fold.status,
@@ -78,14 +86,21 @@ const sameLine = (a: Part, b: Part): boolean => a.fromLive && b.fromLive && a.li
  */
 export function planMarketFolds(state: ChatState): Map<number, FoldDecision> {
   const byKey = new Map<string, Part[]>();
+  const plan = new Map<number, FoldDecision>();
   state.items.forEach((item, index) => {
     const part = partOf(state, item, index);
     if (part === undefined) return;
+    // 이야기 중 줄은 거래 단계 줄(성사 확인 카드, 팔기로, 돈 맡김 ...) 뒤에 늦게 와도 그 줄을 가리거나 되돌리지 않는다. 이야기 줄은 이야기 줄만 바꾼다
+    const list0 = byKey.get(part.itemKey);
+    const lastOther = list0?.filter((p) => !p.talk).at(-1);
+    if (part.talk && lastOther?.deal === true) {
+      plan.set(index, { mode: "hide" });
+      return;
+    }
     const list = byKey.get(part.itemKey);
     if (list === undefined) byKey.set(part.itemKey, [part]);
     else list.push(part);
   });
-  const plan = new Map<number, FoldDecision>();
   for (const parts of byKey.values()) {
     const last = parts[parts.length - 1];
     if (last === undefined) continue;

@@ -40,9 +40,39 @@ describe("중고 카드 접기 계획 (DR-98)", () => {
     expect(planMarketFolds(state).get(0)).toMatchObject({ mode: "fold", line: { status: "지난 초안", photoUrl: "https://img.test/p.jpg" } });
   });
 
-  it("버튼이 없는 카드(정산 끝)는 살아 있어도 줄이고 good 톤이 간다", () => {
-    const done = card({ action: "none", variant: "result", itemKey: "l1", fold: { status: "팔았어요 · 85,000원", tone: "good" }, market: { title: "에어팟 프로 2세대", dealId: "d1" } });
-    expect(planMarketFolds(build(confirm(done))).get(0)).toMatchObject({ mode: "fold", line: { status: "팔았어요 · 85,000원", tone: "good" } });
+  it("정산 끝 카드는 별점을 매기기 전까지 크게, 매기면 줄 (good 톤)", () => {
+    const done = card({ action: "none", variant: "result", title: "에어팟 프로 2세대", itemKey: "l1", fold: { status: "팔았어요 · 85,000원", tone: "good", deal: true }, market: { dealId: "d1", rateFor: "별용이와 거래는 어땠어요?" } });
+    let state = build(confirm(done));
+    expect(modes(state)).toEqual(["big"]);
+    state = chatReducer(state, { type: "pressEnd", key: state.items[0]?.key as string, outcome: "used" });
+    expect(planMarketFolds(state).get(0)).toMatchObject({ mode: "fold", line: { title: "에어팟 프로 2세대", status: "팔았어요 · 85,000원", tone: "good" } });
+  });
+
+  it("별점 물음이 없는 끝 카드(환불로 끝남 등)와 버튼 없는 카드는 살아 있어도 줄", () => {
+    const done = card({ action: "none", variant: "result", title: "에어팟", itemKey: "l1", fold: { status: "환불됐어요" }, market: { dealId: "d1" } });
+    expect(planMarketFolds(build(confirm(done))).get(0)).toMatchObject({ mode: "fold", line: { status: "환불됐어요" } });
+  });
+
+  it("이야기 중 줄은 성사 확인 카드를 가리지 않고, 늦게 와도 거래 줄을 되돌리지 않는다 (앞 줄이면 이야기가 대신한다)", () => {
+    const dealCard = card({ itemKey: "l1", fold: { status: "지난 확인", deal: true }, offer: { title: "에어팟 프로 2세대", icon: "tag" }, primary: { label: "이대로 팔래", action: { do: "confirm" } }, consentToken: "t2", expiresAtMs: 1 });
+    // 성사 제안 카드(크게) 뒤에 늦은 이야기 줄
+    expect(modes(build(confirm(dealCard), talk()))).toEqual(["big", "hide"]);
+    // 팔기로 했어요 줄 뒤에 늦은 이야기 줄
+    const agreed = live({ itemKey: "l1", fold: { status: "팔기로 했어요 · 12월 11일(목) 오후 7:00", deal: true } });
+    expect(modes(build(agreed, talk()))).toEqual(["fold", "hide"]);
+    // 올렸어요(거래 아님) 뒤의 이야기 줄은 그 줄을 대신한다
+    expect(modes(build(listed, talk()))).toEqual(["hide", "fold"]);
+    // 거래가 접힌 줄(안 팔기로) 뒤에 물건이 다시 열려 온 새 이야기도 보인다
+    const declined = live({ itemKey: "l1", fold: { status: "안 팔기로 했어요" } });
+    expect(modes(build(agreed, declined, talk()))).toEqual(["hide", "hide", "fold"]);
+    // 카드의 제목은 offer.title에서
+    expect(planMarketFolds(build(confirm({ ...dealCard, primary: undefined }))).get(0)).toMatchObject({ line: { title: "에어팟 프로 2세대" } });
+  });
+
+  it("끝난 이야기 줄은 심부름 상세로, 이야기 중 줄만 이야기 화면으로 간다", () => {
+    const ended = live({ itemKey: "l1", title: "별용이와 이야기 끝", sub: "에어팟 프로 2세대", fold: { status: "별용이와 이야기 끝 · 안 맞았어요" }, market: { dealId: "d1", threadId: "t1", statusLabel: "끝남", ended: { reason: "mismatch", text: "x" } } });
+    expect((planMarketFolds(build(ended)).get(0) as { line: { threadId?: string } }).line.threadId).toBeUndefined();
+    expect((planMarketFolds(build(talk())).get(0) as { line: { threadId?: string } }).line.threadId).toBe("t1");
   });
 
   it("다른 물건의 줄은 서로 빼지 않는다. 키가 없는 카드는 건드리지 않는다", () => {
