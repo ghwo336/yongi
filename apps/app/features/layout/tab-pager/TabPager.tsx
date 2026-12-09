@@ -30,6 +30,7 @@ export function TabPager({ count, children }: { count: number; children: ReactNo
   const startX = useSharedValue(0);
   const startY = useSharedValue(0);
   const anchor = useSharedValue(0);
+  const swiped = useRef(false);
   const flags = useRef<TabSwipeFlags>({ ...INITIAL_FLAGS });
   const current = useRef<{ index: number; go: (index: number) => void }>({ index: 0, go: () => undefined });
   const segments = useSegments() as string[];
@@ -65,7 +66,10 @@ export function TabPager({ count, children }: { count: number; children: ReactNo
 
   const commit = useCallback((target: number) => {
     setFlag({ settling: false });
-    if (target !== current.current.index) current.current.go(target);
+    if (target !== current.current.index) {
+      swiped.current = true;
+      current.current.go(target);
+    }
   }, [setFlag]);
   const settleEnd = useCallback(() => setFlag({ settling: false }), [setFlag]);
   const markSettling = useCallback(() => setFlag({ settling: true }), [setFlag]);
@@ -124,12 +128,13 @@ export function TabPager({ count, children }: { count: number; children: ReactNo
       width,
       currentIndex,
       zoneTouch,
+      swiped,
       setMomentum: (on) => setFlag({ momentum: on }),
       register: (next) => {
         current.current = next;
       },
     }),
-    [position, width, currentIndex, zoneTouch, setFlag],
+    [position, width, currentIndex, zoneTouch, swiped, setFlag],
   );
 
   // 끝 탭에서 더 밀 때 드러나는 자리는 surface 바탕

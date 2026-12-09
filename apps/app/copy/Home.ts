@@ -17,6 +17,8 @@ export const home = {
   /** Bubble speakerLabel (내 말풍선) */
   speakerMe: "나",
   tabLabels: { chat: "대화", errands: "심부름 내역", peers: "용이끼리", perms: "내 권한", me: "나" },
+  /** iOS는 tablist 안 칸의 "n번째"를 스스로 읽지 않아(RN 역할 tablist에 트레이트 없음) 칸 값으로 읽어 준다. 예: "5개 중 2번째" */
+  tabPosition: (position: number, count: number): string => String(count) + "개 중 " + String(position) + "번째",
   /** 용이끼리 칸 점 (DR-88): 내 확인 필요가 있을 때 칸을 읽는 글 */
   peersBadgeLabel: "용이끼리, 확인할 것 있음",
 } as const;

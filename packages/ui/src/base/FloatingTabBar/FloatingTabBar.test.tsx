@@ -34,6 +34,17 @@ describe("FloatingTabBar", () => {
     expect(screen.getAllByRole("tab").map((tab) => tab.props.accessibilityLabel)).toEqual(["대화", "심부름 내역", "용이끼리", "내 권한", "나"]);
   });
 
+  test("positionLabel을 주면 iOS는 칸마다 자리를 접근성 값으로 읽는다 (5개 중 n번째)", async () => {
+    await render(<FloatingTabBar active="errands" onSelect={() => undefined} labels={labels} positionLabel={(n, total) => String(total) + "개 중 " + String(n) + "번째"} />);
+    const values = screen.getAllByRole("tab").map((tab) => tab.props.accessibilityValue?.text);
+    expect(values).toEqual(["5개 중 1번째", "5개 중 2번째", "5개 중 3번째", "5개 중 4번째", "5개 중 5번째"]);
+  });
+
+  test("positionLabel이 없으면 칸에 자리 글이 없다", async () => {
+    await render(<FloatingTabBar active="chat" onSelect={() => undefined} labels={labels} />);
+    expect(screen.getAllByRole("tab").every((tab) => tab.props.accessibilityValue?.text === undefined)).toBe(true);
+  });
+
   test("점은 badge 칸에만 있고 그 칸을 확인할 것 있음으로 읽는다", async () => {
     await render(<FloatingTabBar active="chat" onSelect={() => undefined} labels={labels} badge="peers" badgeLabel="용이끼리, 확인할 것 있음" />);
     expect(screen.getAllByTestId("tab-badge")).toHaveLength(1);
