@@ -58,7 +58,7 @@ describe("PeerThreadRow", () => {
   });
 
   test("거래 중, 확인 중, 안 맞았어요, 이야기가 끝났어요는 회색 600 글 (체크도 꽃색도 없다, DR-93)", async () => {
-    for (const [status, label] of [["trading", "거래 중"], ["checking", "확인 중"], ["mismatch", "안 맞았어요"], ["closed", "이야기가 끝났어요"]] as const) {
+    for (const [status, label] of [["trading", "거래 중"], ["checking", "확인 중"], ["mismatch", "안 맞았어요"], ["closed", "이야기가 끝났어요"], ["refunded", "환불됐어요"]] as const) {
       const view = await render(<PeerThreadRow {...base} status={status} statusLabel={label} />);
       expect(screen.getByText(label)).toHaveStyle({ color: color.muted, fontSize: 12, fontFamily: fontFamilyFor("600") });
       expect(screen.queryByTestId("icon-check", { hidden: true })).toBeNull();
@@ -70,7 +70,7 @@ describe("PeerThreadRow", () => {
 
   test("꽃색은 내 확인 필요에만 쓴다 (나머지 일곱 꼬리표에는 꽃색 글이 없다)", async () => {
     const accent = "#B03A64";
-    for (const status of ["talking", "trading", "checking", "sold", "bought", "mismatch", "closed"] as const) {
+    for (const status of ["talking", "trading", "checking", "sold", "bought", "mismatch", "closed", "refunded"] as const) {
       const view = await render(<PeerThreadRow {...base} status={status} statusLabel="꼬리표" />);
       expect(screen.getByText("꼬리표")).not.toHaveStyle({ color: accent });
       await view.unmount();

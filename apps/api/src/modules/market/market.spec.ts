@@ -167,12 +167,45 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const e2 = await insertErrand(t.db, w.sellerUser, { kind: "sell", status: "awaiting_confirm" });
       const base = { title: "x", body: "", photoIds: [w.photo?.id as string], priceShownAokrw: won(10_000), floorAokrw: won(9_000), area: "", slots: [], category: "z" };
       await expect(w.market.createListingDraft(w.sellerUser, e2, { ...base, floorAokrw: won(11_000) })).rejects.toMatchObject({ code: "VALIDATION" });
-      await expect(w.market.createListingDraft(w.sellerUser, e2, { ...base, photoIds: [] })).rejects.toMatchObject({ code: "MARKET_PHOTO_INVALID" });
+      await expect(w.market.createListingDraft(w.sellerUser, e2, { ...base, photoIds: ["없는-사진"] })).rejects.toMatchObject({ code: "MARKET_PHOTO_INVALID" });
       await expect(w.market.createListingDraft(w.buyerUser, e2, base)).rejects.toMatchObject({ code: "FORBIDDEN" });
       const other = await insertUser(t.db);
       const e3 = await insertErrand(t.db, other, { kind: "sell", status: "awaiting_confirm" });
       await expect(w.market.createListingDraft(other, e3, base)).rejects.toMatchObject({ code: "MARKET_PHOTO_INVALID" }); // 남의 사진
       await expect(w.market.createListingDraft(w.sellerUser, w.buyErrand, base)).rejects.toMatchObject({ code: "FORBIDDEN" }); // 판매 심부름이 아님
+    });
+
+    it("사진 0장 초안 (DR-89): 만들 수 있고 카드는 사진 칸이 빈 채로 나오고, 올리기는 MARKET_PHOTO_REQUIRED(토큰 전에), 카드에서 올린 사진을 더하면 열린다", async () => {
+      const w = await makeWorld({ open: false });
+      const e = await insertErrand(t.db, w.sellerUser, { kind: "sell", status: "awaiting_confirm" });
+      const listing = await w.market.createListingDraft(w.sellerUser, e, { title: "사진 없는 매물", body: "", photoIds: [], priceShownAokrw: won(10_000), floorAokrw: won(9_000), area: "합정", slots: [SLOT], category: "z" });
+      const card = await w.market.draftCard(e);
+      expect(card.market).toMatchObject({ photos: [], canAddPhoto: true });
+      expect(card.market?.fromChatPhotos).toBeUndefined();
+      expect(card.say).toBe("글은 제가 썼어용. 사진만 넣어 주면 바로 올릴 수 있어용.");
+      await expect(w.market.photosToOpen(e, undefined)).rejects.toMatchObject({ code: "MARKET_PHOTO_REQUIRED" });
+      await expect(w.market.photosToOpen(e, [])).rejects.toMatchObject({ code: "MARKET_PHOTO_REQUIRED" });
+      await expect(w.market.open(e)).rejects.toMatchObject({ code: "MARKET_PHOTO_REQUIRED" });
+      await expect(w.market.confirmPeer(e)).rejects.toMatchObject({ code: "MARKET_PHOTO_REQUIRED" });
+      expect((await t.pool.query("select status from listings where id = $1", [listing.id])).rows[0].status).toBe("draft");
+      // 남의 사진은 받지 않는다
+      const theirs = await w.market.uploadPhoto(w.buyerUser, jpegWithGps());
+      await expect(w.market.photosToOpen(e, [theirs.id])).rejects.toMatchObject({ code: "MARKET_PHOTO_INVALID" });
+      const mine = await w.market.uploadPhoto(w.sellerUser, jpegWithGps());
+      expect(await w.market.photosToOpen(e, [mine.id, mine.id])).toEqual([mine.id]);
+      await w.market.confirmPeer(e, [mine.id]);
+      const row = (await t.pool.query("select status, photo_ids from listings where id = $1", [listing.id])).rows[0];
+      expect(row.status).toBe("listed");
+      expect(row.photo_ids).toEqual([mine.id]);
+      await t.pool.query("delete from market_photos where id = any($1)", [[theirs.id]]);
+    });
+
+    it("대화 사진에서 만든 초안 카드는 fromChatPhotos와 보내 준 사진 말을 담는다 (DR-89)", async () => {
+      const w = await makeWorld({ open: false });
+      const card = await w.market.draftCard(w.sellErrand, { fromChatPhotos: 2 });
+      expect(card.market?.fromChatPhotos).toBe(2);
+      expect(card.say).toBe("보내 준 사진으로 글을 썼어용. 이대로 올릴까용?");
+      expect((await w.market.draftCard(w.sellErrand)).say).toBe("사진 고마워용. 글은 제가 썼어용. 이대로 올릴까용?");
     });
 
     it("한계 가격은 암호화해 저장한다 (DB에 평문이 없다)", async () => {
@@ -330,6 +363,40 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "deal_confirm")).toMatchObject({ title: "팔래요?", body: "에어팟 프로 2세대 " + formatWon(won(MIDDLE_WON)) + "에 거래가 맞았어요. 2시간 안에 정해 주세요." });
       const timeout = w.jobs.enqueued.find((j) => j.name === JOBS.confirmTimeout);
       expect(timeout?.runAt?.getTime()).toBe(T0 + CONFIRM_WINDOW_MS);
+    });
+
+    it("끝남 카드 (DR-95): 이대로 팔래를 누르면 양쪽 이야기 카드가 agreed로, 거래가 접히면 가격은 mismatch, 그만, 기한은 closed로 접힌다 (같은 errandId, 점과 마지막 말 없음)", async () => {
+      const w = await matched();
+      const deal = await w.dealOf();
+      const thread = await w.peer.threadByRef("market", deal.id);
+      const published: { userId: string; event: { type: string; live?: { errandId: string; title: string; state: string; doneText?: string; market?: Record<string, unknown> } } }[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: (typeof published)[number]) => published.push(e));
+      await w.market.agree(w.sellErrand);
+      const ended = published.filter((p) => p.event.type === "live_card");
+      expect(ended.map((p) => p.userId).sort()).toEqual([w.buyerUser, w.sellerUser].sort());
+      const buyer = ended.find((p) => p.userId === w.buyerUser)?.event.live;
+      expect(buyer).toMatchObject({ errandId: w.buyErrand, state: "done", title: "꽃용이와 이야기 끝", doneText: "끝남", market: { dealId: deal.id, threadId: thread?.id, statusLabel: "끝남", peerSpecies: "flower", ended: { reason: "agreed", text: "가격이 맞아 거래 카드로 넘어갔어요" } } });
+      expect(buyer?.market?.lines).toBeUndefined();
+      expect(ended.find((p) => p.userId === w.sellerUser)?.event.live).toMatchObject({ errandId: w.sellErrand, title: "별용이와 이야기 끝" });
+      expect(dump(ended)).not.toMatch(new RegExp(String(FLOOR_WON) + "|" + String(CEILING_WON)));
+      // 접힌 뒤에는 이야기 줄이 더 적혀도 진행 카드를 다시 내지 않는다
+      published.length = 0;
+      await w.market.publishTalk(thread?.id as string);
+      expect(published).toEqual([]);
+    });
+
+    it("끝남 카드: 가격이 안 맞아 접히면 mismatch, 안 팔래는 closed", async () => {
+      const w = await makeWorld({ highest: 70_000 });
+      const published: { event: { type: string; live?: { market?: { ended?: { reason: string; text: string } } } } }[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: (typeof published)[number]) => published.push(e));
+      await w.market.runMatch();
+      const mismatch = published.filter((p) => p.event.type === "live_card").map((p) => p.event.live?.market?.ended);
+      expect(mismatch).toEqual([{ reason: "mismatch", text: "가격이 안 맞아 이야기를 마쳤어요" }, { reason: "mismatch", text: "가격이 안 맞아 이야기를 마쳤어요" }]);
+      const w2 = await matched();
+      const published2: typeof published = [];
+      w2.emitter.on(EVENTS.chatPublish, (e: (typeof published)[number]) => published2.push(e));
+      await w2.market.decline(w2.sellErrand);
+      expect(published2.filter((p) => p.event.type === "live_card").map((p) => p.event.live?.market?.ended?.reason)).toEqual(["closed", "closed"]);
     });
 
     it("가운데 값이 공개 가격을 넘으면 공개 가격까지", async () => {
@@ -635,6 +702,21 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       await w2.market.handed(w2.sellerUser, id2);
       await w2.market.notReceived(w2.buyerUser, id2);
       expect((await w2.dealOf()).status).toBe("disputed");
+    });
+
+    it("환불로 끝난 거래는 끝남 탭의 환불됐어요 (closed로 묶지 않는다, DR-97)", async () => {
+      const w = await funded();
+      const id = (await w.dealOf()).id;
+      w.setNow(SLOT_MS + SHIP_GRACE_MS + 1000);
+      await w.jobs.run(JOBS.shipBy, { dealId: id });
+      expect((await w.dealOf()).status).toBe("refunded");
+      for (const [user, errand] of [[w.sellerUser, w.sellErrand], [w.buyerUser, w.buyErrand]] as const) {
+        expect((await w.peer.listThreads(user, "live", undefined)).threads.filter((x) => x.errandId === errand)).toEqual([]);
+        const done = (await w.peer.listThreads(user, "done", undefined)).threads.filter((x) => x.errandId === errand);
+        expect(done).toMatchObject([{ status: "refunded" }]);
+        const detail = await w.peer.threadDetail(user, (done[0] as { id: string }).id);
+        expect(detail.summary.lines.at(-1)).toEqual({ label: "상태", value: "환불됐어요" });
+      }
     });
 
     it("노쇼: 건넬 기한(약속 + 1시간)이 지났는데 건넸어가 없으면 누구나 부르는 환불, 판매자에게 노쇼 기록", async () => {
@@ -1228,6 +1310,9 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect((await t.pool.query("select status from wants where id = $1", [w.want.id])).rows[0].status).toBe("withdrawn");
       expect((await w.state(w.buyErrand))?.status).toBe("waiting_external"); // 환불 확정까지 기다린다
       expect(w.jobs.enqueued.some((j) => j.name === JOBS.refundUnopened)).toBe(true);
+      // 건넬 기한을 못 지켜 접힌 것은 값이나 조건이 안 맞은 것(mismatch)이 아니라 이야기가 끝났어요(closed, DR-97)
+      expect((await w.dealOf()).failReason).toBe("deadline");
+      expect((await w.peer.listThreads(w.sellerUser, "done", undefined)).threads.filter((x) => x.errandId === w.sellErrand)).toMatchObject([{ status: "closed" }]);
     });
 
     it("약속 시각은 지금부터 확인 2시간 + 결제 2시간 + 1시간 뒤여야 한다", async () => {

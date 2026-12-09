@@ -114,6 +114,29 @@ export const OptionDetailSchema = z.discriminatedUnion("kind", [
     ),
     chosen: z.string().min(1).optional(),
   }),
+  /**
+   * 주문 옵션 시트 (OrderDetail 보드, DR-70): 확인 카드의 "옵션 바꾸기"로 열린다. `baseAokrw`는 메뉴 값(수량 곱)이고, 옵션마다 `amountAokrw`(한 번 더해지는 값, 10진 정수 문자열)가 있다.
+   * 버튼 글의 합계는 앱이 이 값들을 `bigint`로 더해 보인다 (보여 주는 값일 뿐이다): 돈을 정하는 것은 "담기" 뒤 서버의 새 견적이다. 시트는 결제하지 않는다.
+   */
+  z.object({
+    kind: z.literal("order"),
+    title: z.string(),
+    sub: z.string().optional(),
+    rows: z.array(FactLineSchema),
+    baseAokrw: z.string().regex(/^(0|[1-9][0-9]*)$/),
+    options: z.array(
+      z.object({
+        id: z.string().min(1),
+        label: z.string(),
+        /** 값 글 ("+1,000원") */
+        price: z.string(),
+        amountAokrw: z.string().regex(/^(0|[1-9][0-9]*)$/),
+        /** 지금 카드에 담긴 옵션 */
+        checked: z.boolean(),
+        available: z.boolean(),
+      }),
+    ),
+  }),
 ]);
 export type OptionDetail = z.infer<typeof OptionDetailSchema>;
 
@@ -159,6 +182,8 @@ export const ConfirmCardSchema = z
       )
       .optional(),
     mockNote: z.string().optional(),
+    /** 주문 확인 카드(pay)에서만 (DR-70): 글자 버튼. 누르면 OrderDetail 시트(`GET /errands/:id/order-options`), 담으면 같은 카드의 값이 바뀐다. */
+    editOptions: z.object({ label: z.string() }).optional(),
     market: MarketCardPartSchema.optional(),
     /**
      * 취소 시트(action cancel)에서만: 환불 기한이 지나 돌려받는 돈이 없는 모양 (CancelLate, DR-41). 참이면 `title`은 시트 제목, `say`는 그 아래 설명 글,

@@ -15,5 +15,7 @@ export const styles = StyleSheet.create({
   price: { fontSize: fontSize.body, fontWeight: weight.bold, color: color.ink },
   note: { fontSize: fontSize.small, color: color.muted },
   onInk: { color: color.bg },
+  circleOff: { borderColor: color.chevron },
+  soldOutText: { color: color.chevron },
   mutedText: { color: color.muted },
 });

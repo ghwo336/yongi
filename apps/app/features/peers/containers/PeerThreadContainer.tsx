@@ -1,5 +1,5 @@
 import { Icon, PeerMessage, PeerSummary, PeerTalkBar, color, fontFamily, fontFamilyFor, fontSize, makeTheme, YongiAvatar } from "@yongi/ui";
-import { isPeerDone, withParticle } from "@yongi/shared";
+import { formatKstDay, isPeerDone, kstParts, withParticle } from "@yongi/shared";
 import type { PeerMessageView, PeerThreadDetail, Species } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useContext, useRef } from "react";
@@ -17,6 +17,11 @@ import { usePeerThread } from "../hooks/use-peers";
 
 /** 끝난 이야기: 말하기 띠도 확인 판도 없다 (상태가 거래했어요, 이야기가 끝났어요) */
 const isDone = (status: PeerThreadDetail["thread"]["status"]) => isPeerDone(status);
+
+/** 끝난 이야기 맨 아래 줄의 날짜 (DR-97): 짧은 꼴 "12월 3일(수)", 해가 다르면 연도 포함 */
+export function endedDate(updatedAtMs: number, nowMs: number = Date.now()): string {
+  return formatKstDay(updatedAtMs, { withYear: kstParts(updatedAtMs).year !== kstParts(nowMs).year });
+}
 
 type Item =
   | { key: string; kind: "day"; text: string }
@@ -137,7 +142,7 @@ export function PeerThreadContainer({ threadId }: { threadId: string }) {
               </Animated.View>
             );
           })}
-          {done ? <Text style={styles.ended}>{fill(copy.endedTemplate, { date: data.thread.dateLabel })}</Text> : null}
+          {done ? <Text style={styles.ended}>{fill(copy.endedTemplates[data.thread.status as keyof typeof copy.endedTemplates], { date: endedDate(data.thread.updatedAtMs) })}</Text> : null}
         </ScrollView>
         {done ? null : (
           <PeerTalkBar

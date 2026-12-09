@@ -11,12 +11,12 @@ import type { Clock } from "../../common/clock";
 import { EVENTS } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { JOB_CHAIN_LOG } from "../../common/job-names";
-import type { ChatPublishEvent, ErrandAnsweredEvent, ErrandConfirmedEvent, PermsChangedEvent, WalletFundedEvent } from "../../common/events";
+import type { ChatPublishEvent, ChatReplaceCardEvent, ErrandAnsweredEvent, ErrandConfirmedEvent, PermsChangedEvent, WalletFundedEvent } from "../../common/events";
 import { CallsService } from "../calls/calls.service";
 import { ASK_ANSWER_WINDOW_MS, RefundCallService } from "../calls/refund-call.service";
 import { AgentsService } from "../agents/agents.service";
 import { CardsService } from "../cards/cards.service";
-import { reserveDetail, trainDetail } from "../cards/option-detail";
+import { orderDetail, reserveDetail, trainDetail } from "../cards/option-detail";
 import { ReservePickContextSchema, StoredQuoteSchema, TrainPickContextSchema, SubscriptionPlanSchema } from "../cards/errand-record";
 import type { ErrandRecord, StoredQuote, SubscriptionPlan } from "../cards/errand-record";
 import { WEEK_SEC, planLastRoundMs } from "../cards/subscription-cards";
@@ -318,7 +318,7 @@ export class ErrandActionsService implements OnModuleInit {
    * 한 번에 한 쪽만 이기게 하는 것은 토큰 행 잠금 하나뿐이다. 대신 사전 검사에서 막히거나 서버가 실패해도 토큰은 쓰였으므로, 같은 토큰으로 다시 누르면 검사를 처음부터 다시 한다
    * (`replayConfirm`: 쓴 토큰이 검사를 건너뛰는 길은 없다). 막힘은 `resume`으로, 만료는 새 카드로 새 토큰을 받는다.
    */
-  async confirm(userId: string, errandId: string, body: { consentToken: string }): Promise<ConfirmResponse> {
+  async confirm(userId: string, errandId: string, body: { consentToken: string; photoIds?: string[] }): Promise<ConfirmResponse> {
     const errand = await this.errands.get(userId, errandId);
     // 전화는 calls가 확인 토큰 검사, 상태 사건, 막힘 카드, 미뤄 걸기까지 맡는다: 결과를 그대로 돌려준다 (여기서 consent_used를 적용하지 않는다)
     if (errand.kind === "call_shop" || errand.kind === "call_refund") return this.calls.confirmAndStart(userId, errandId, body);
@@ -401,7 +401,11 @@ export class ErrandActionsService implements OnModuleInit {
       return this.blocked(errand, pre.code, pre.blockedContext);
     }
     // 서명 지시: 심부름은 running.signing
-    await this.toRunning(errand);
+    // 견적 해시 조건: 눌린 사이 견적이 바뀌었으면(옵션 바꾸기, 새 카드) 옛 견적으로 서명을 열지 않고 지금 심부름으로 새 카드를 낸다
+    if (!(await this.toRunning(errand, { quoteHash: stored.quoteHash }))) {
+      const current = await this.mustGet(errand.id);
+      return this.freshCard(current, this.payableQuote(current), null, "expired");
+    }
     return { next: "sign", step: await this.signStep(errand, stored, pay, wallet) };
   }
 
@@ -749,8 +753,10 @@ export class ErrandActionsService implements OnModuleInit {
   }
 
   /** 서명 지시로 넘어가는 사건 (`consent_used`): 확인 기다림, 또는 실패한 카드를 다시 누름. 이미 running이면 그대로. */
-  private async toRunning(errand: ErrandRecord): Promise<void> {
-    if (errand.status === "awaiting_confirm" || errand.status === "failed") await this.errands.applyEvent(errand.id, { type: "consent_used", source: "user", substep: "signing" });
+  private async toRunning(errand: ErrandRecord, guard?: { quoteHash: string }): Promise<boolean> {
+    if (errand.status !== "awaiting_confirm" && errand.status !== "failed") return true;
+    const { applied } = await this.errands.applyEvent(errand.id, { type: "consent_used", source: "user", substep: "signing" }, guard);
+    return applied;
   }
 
   // ---------------------------------------------------------------- 서명 결과 (판정)
@@ -1419,18 +1425,94 @@ export class ErrandActionsService implements OnModuleInit {
   }
 
   /**
+   * 주문 옵션 시트 글 (`GET /errands/:id/order-options`, OrderDetail 보드, DR-70). 확인을 기다리는 주문 카드만: 지금 카드에 담긴 옵션이 체크돼 있고,
+   * 옵션과 값은 연결이 지금 알려 준 것이다. 읽기만 한다 (돈과 상태는 건드리지 않는다).
+   */
+  async orderOptionDetail(userId: string, errandId: string): Promise<OptionDetail> {
+    const { stored, params } = await this.editableOrder(userId, errandId);
+    const getOffer = (this.connectors as Partial<Pick<ConnectorsService, "getOffer">>).getOffer;
+    if (getOffer === undefined) throw new AppError("SERVICE_UNAVAILABLE", "연결 모듈에 getOffer가 아직 없다");
+    const offer = await getOffer.call(this.connectors, userId, params.serviceId as never, stored.searchOfferRef ?? stored.offerRef ?? "");
+    const menuLine = stored.lines[0];
+    const baseAokrw = menuLine === undefined ? (offer.priceAokrw ?? 0n) * BigInt(params.qty) : BigInt(menuLine.amountAokrw);
+    return orderDetail({ offer, baseAokrw, checkedIds: params.optionIds });
+  }
+
+  /** 확인을 기다리는 주문 심부름과 그 견적 입력 (옵션을 읽고 바꾸는 길이 함께 쓴다). 아니면 VALIDATION. */
+  private async editableOrder(userId: string, errandId: string): Promise<{ errand: ErrandRecord; stored: StoredQuote; params: { serviceId: string; qty: number; optionIds: string[] } }> {
+    const errand = await this.errands.get(userId, errandId);
+    if (errand.kind !== "order") throw new AppError("VALIDATION", "주문 카드만 옵션을 바꿀 수 있다");
+    if (errand.status !== "awaiting_confirm") throw new AppError("VALIDATION", "지금은 옵션을 바꿀 수 없다 (" + errand.status + ")");
+    const stored = this.payableQuote(errand);
+    const q = stored.quoteParams;
+    const qty = q?.["qty"];
+    const ids = q?.["optionIds"];
+    if (q?.["kind"] !== "order" || typeof qty !== "number" || !Array.isArray(ids) || ids.some((x) => typeof x !== "string")) throw new AppError("VALIDATION", "옵션을 바꿀 수 없는 주문이다");
+    return { errand, stored, params: { serviceId: errand.serviceId ?? "", qty, optionIds: ids as string[] } };
+  }
+
+  /**
+   * 옵션을 바꿔 담는다 (`POST /errands/:id/order-options`, DR-70). 새 카드가 아니라 같은 카드의 값이 바뀐다: 서버가 새 옵션으로 견적을 다시 받아 심부름의 견적과 금액을 바꾸고,
+   * 확인 토큰을 새로 낸다. 확인 토큰은 카드에 보인 값(금액, 견적 해시, 줄)에 묶여 있어서(cards.payloadHash) 옛 토큰으로는 바뀐 금액을 결제할 수 없다.
+   * 순서: 새 견적 받기(실패하면 아무것도 안 바뀐다) -> 한 트랜잭션(심부름 행 잠금, 견적 해시 확인, 살아 있는 토큰 만료, 가장 최근 토큰이 쓰였으면 거절하고 되돌림, 견적 바꾸기) -> 새 토큰과 카드.
+   * 동시에 두 번 바꾸면 늦은 쪽은 견적 해시가 달라 거절된다. 눌림과 겹치면 만료가 누르는 토큰의 행 잠금에서 기다려서, 눌림이 끝난 뒤 쓴 것으로 보인다. 돈은 나가지 않는다.
+   */
+  async reviseOrder(userId: string, errandId: string, optionIds: readonly string[]): Promise<{ card: ConfirmCard }> {
+    if (await this.users.isServerPaused(userId)) throw new AppError("SERVICE_UNAVAILABLE", "서버 멈춤이라 카드를 바꾸지 않는다");
+    const { errand, stored, params } = await this.editableOrder(userId, errandId);
+    const ids = [...new Set(optionIds)];
+    const getOffer = (this.connectors as Partial<Pick<ConnectorsService, "getOffer">>).getOffer;
+    if (getOffer === undefined) throw new AppError("SERVICE_UNAVAILABLE", "연결 모듈에 getOffer가 아직 없다");
+    const offerRef = stored.searchOfferRef ?? stored.offerRef ?? "";
+    const offer = await getOffer.call(this.connectors, userId, params.serviceId as never, offerRef);
+    if (!offer.available) throw new AppError("OFFER_SOLD_OUT", "자리나 재고가 없다");
+    for (const id of ids) {
+      const option = (offer.options ?? []).find((o) => o.id === id);
+      if (option === undefined) throw new AppError("VALIDATION", "그 메뉴에 없는 옵션이다", { field: "optionIds" });
+      if (!option.available) throw new AppError("OFFER_SOLD_OUT", "그 옵션은 매진이다");
+    }
+    const quoteParams = { kind: "order", qty: params.qty, optionIds: ids };
+    const fresh = await this.connectorCalls().quote(userId, params.serviceId, offerRef, quoteParams);
+    if (fresh.amountAokrw <= 0n) throw new AppError("VALIDATION", "0원은 결제할 수 없다", { field: "amountAokrw" });
+    const next: StoredQuote = {
+      ...stored,
+      amountAokrw: fresh.amountAokrw.toString(10),
+      offerRef: fresh.offerRef,
+      searchOfferRef: offerRef,
+      quoteHash: fresh.quoteHash,
+      quoteParams,
+      expiresAtMs: fresh.expiresAtMs,
+      lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(10), amountAokrw: l.amountAokrw.toString(10) })),
+    };
+    const result = await this.errands.reviseQuote({
+      errandId: errand.id,
+      expectedQuoteHash: stored.quoteHash,
+      quote: next,
+      amountAokrw: fresh.amountAokrw,
+      pressedIn: (row, tx) => this.consent.expirePayAndLatestUsed(tx, errand.id, this.cards.payloadHash(row, "pay")),
+    });
+    if (result === "stale") throw new AppError("VALIDATION", "카드가 그새 바뀌었다. 다시 열어 보라");
+    if (result === "pressed") throw new AppError("VALIDATION", "이미 확인을 눌러서 옵션을 바꿀 수 없다");
+    const card = await this.issueCard(errand.id);
+    await this.events.emitAsync(EVENTS.chatReplaceCard, { userId, card } satisfies ChatReplaceCardEvent);
+    return { card };
+  }
+
+  /**
    * 돈 없는 확인 (action peer): 매물 올리기, 구하기 걸기, "이대로 팔래". 토큰은 `cards.peerPayloadHash(심부름, market.peerRef)`에 묶여 있다.
    * 같은 토큰을 다시 누르면 첫 결과(done)를 다시 준다. 돈도 전화도 없다.
    */
-  private async confirmPeer(errand: ErrandRecord, body: { consentToken: string }): Promise<ConfirmResponse> {
+  private async confirmPeer(errand: ErrandRecord, body: { consentToken: string; photoIds?: string[] }): Promise<ConfirmResponse> {
     const ref = await this.market.peerRef(errand.id);
+    // 사진 검사는 토큰을 쓰기 전에: 0장이면 토큰이 남아 사진을 넣은 뒤 같은 카드로 다시 누를 수 있다 (DR-89)
+    const photoIds = await this.market.photosToOpen(errand.id, body.photoIds);
     try {
       await this.consent.consume(body.consentToken, { userId: errand.userId, errandId: errand.id, payloadHash: this.cards.peerPayloadHash(errand, ref), action: "peer" });
     } catch (e) {
       if (e instanceof AppError && e.code === "CONSENT_USED") return { next: "done" };
       throw e;
     }
-    await this.market.confirmPeer(errand.id);
+    await this.market.confirmPeer(errand.id, photoIds);
     return { next: "done" };
   }
 

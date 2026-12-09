@@ -4,6 +4,7 @@ import { BlockButton, ChoiceRow, KvRow, Panel, Sheet, SlotChip, color, fontFamil
 import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
+import { order } from "../../../copy/Order";
 import { SheetReadState } from "../../layout/SheetReadState";
 import { useOnline } from "../../net/use-online";
 import { optionDetailKey, useOptionDetail } from "../../errands/hooks/use-option-detail";
@@ -52,7 +53,8 @@ export function OptionDetailSheetContainer({ errandId, optionId, cardKey, label 
     }
   };
 
-  const data = detail.data;
+  // 주문 옵션 시트는 다른 길이다 (OrderDetailSheetContainer): 이 시트는 식당과 열차만
+  const data = detail.data?.kind === "order" ? undefined : detail.data;
   return (
     <Sheet onClose={close}>
       <SheetReadState query={detail} hasData={data !== undefined}>
@@ -62,7 +64,7 @@ export function OptionDetailSheetContainer({ errandId, optionId, cardKey, label 
   );
 }
 
-function Body({ data, picked, onPick, busy, disabled, onSubmit }: { data: OptionDetail; picked: string | undefined; onPick: (id: string) => void; busy: boolean; disabled: boolean; onSubmit: (action: CardAction) => void }) {
+function Body({ data, picked, onPick, busy, disabled, onSubmit }: { data: Exclude<OptionDetail, { kind: "order" }>; picked: string | undefined; onPick: (id: string) => void; busy: boolean; disabled: boolean; onSubmit: (action: CardAction) => void }) {
   const chosen = data.kind === "train" ? data.choices.find((c) => c.id === (picked ?? data.chosen)) : data.slots?.find((c) => c.id === (picked ?? data.chosen));
   const button = data.kind === "reserve" ? (chosen?.button ?? data.button) : chosen?.button;
   return (
@@ -96,7 +98,7 @@ function Body({ data, picked, onPick, busy, disabled, onSubmit }: { data: Option
       {data.kind === "train" ? (
         <View accessibilityRole="radiogroup" style={styles.choices}>
           {data.choices.map((choice) => (
-            <ChoiceRow key={choice.id} label={choice.label} price={choice.price} {...(choice.note !== undefined ? { note: choice.note } : {})} selected={choice.id === chosen?.id} disabled={!choice.available || busy} onPress={() => onPick(choice.id)} />
+            <ChoiceRow key={choice.id} label={choice.label} price={choice.price} {...(choice.note !== undefined ? { note: choice.note } : {})} selected={choice.id === chosen?.id} disabled={busy} {...(!choice.available ? { soldOut: order.soldOut } : {})} onPress={() => onPick(choice.id)} />
           ))}
         </View>
       ) : null}

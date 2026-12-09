@@ -41,10 +41,14 @@ export const ChatHistoryQuerySchema = z.object({
 export const ErrandTabSchema = z.enum(["all", "running", "done", "failed"]);
 export const ErrandsQuerySchema = z.object({ tab: ErrandTabSchema.optional(), cursor: z.string().min(1).optional() });
 
+export const OrderOptionsBodySchema = z.object({ optionIds: z.array(z.string().min(1).max(80)).max(10) });
+
 export const ConfirmBodySchema = z.object({
   consentToken: z.string().min(1),
   /** 환불 전화: 말해도 되는 정보 키 (ConfirmCard.shareable[].key). */
   shared: z.array(z.string()).optional(),
+  /** 매물 초안 "올려 줘": 카드에서 올린 사진 id (`POST /market/photos`). 서버가 초안의 사진에 더한다. 합쳐서 0장이면 `MARKET_PHOTO_REQUIRED` (토큰은 쓰이지 않는다, DR-89). */
+  photoIds: z.array(z.string().min(1)).max(10).optional(),
 });
 
 /** 결제와 전화의 유일한 입구의 응답. blocked는 항상 card를 같이 준다 (스트림을 기다리지 않는다). */
@@ -186,6 +190,16 @@ export const ERRAND_ROUTES = {
   errandsOptionDetail: {
     server: "api", method: "GET", path: "/errands/:id/options/:optionId", auth: "session", params: OptionParamsSchema,
     response: json(OptionDetailSchema),
+  },
+  /** 주문 옵션 시트 글 (DR-70): 확인을 기다리는 주문 카드만. 읽기만 한다. */
+  errandsOrderOptions: {
+    server: "api", method: "GET", path: "/errands/:id/order-options", auth: "session", params: IdParamsSchema,
+    response: json(OptionDetailSchema),
+  },
+  /** 옵션을 바꿔 담는다 (DR-70): 서버가 새 견적을 받아 같은 카드의 값과 확인 토큰을 새로 낸다 (옛 토큰은 죽는다). 돈은 나가지 않는다. */
+  errandsOrderOptionsSet: {
+    server: "api", method: "POST", path: "/errands/:id/order-options", auth: "session", params: IdParamsSchema,
+    body: OrderOptionsBodySchema, response: json(z.object({ card: ConfirmCardSchema })),
   },
   permsGet: { server: "api", method: "GET", path: "/perms/:serviceId", auth: "session", params: ServiceParamsSchema, response: json(ServicePermSchema) },
   permsList: { server: "api", method: "GET", path: "/perms", auth: "session", response: json(PermsViewSchema) },

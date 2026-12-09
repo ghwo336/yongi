@@ -36,11 +36,11 @@ export function useConfirm() {
   const { api } = useServices();
   const keyed = useKeyed();
   return useCallback(
-    (input: { errandId: string; consentToken: string; shared?: string[] }): Promise<ConfirmResult> =>
+    (input: { errandId: string; consentToken: string; shared?: string[]; photoIds?: string[] }): Promise<ConfirmResult> =>
       keyed(confirmOperation(input.errandId, input.consentToken), (key) =>
         api.call(API_ROUTES.errandsConfirm, {
           params: { id: input.errandId },
-          body: { consentToken: input.consentToken, ...(input.shared ? { shared: input.shared } : {}) },
+          body: { consentToken: input.consentToken, ...(input.shared ? { shared: input.shared } : {}), ...(input.photoIds ? { photoIds: input.photoIds } : {}) },
           idempotencyKey: key,
         }),
       ),
@@ -86,6 +86,15 @@ export function useDecline() {
 export function useResume() {
   const { api } = useServices();
   return useCallback((errandId: string) => api.call(API_ROUTES.errandsResume, { params: { id: errandId } }), [api]);
+}
+
+/**
+ * `POST /errands/:id/order-options` (주문 옵션 담기, DR-70): 서버가 새 견적으로 같은 카드의 값과 확인 토큰을 새로 낸다. 돈은 나가지 않는다.
+ * 자동으로 다시 하지 않는다 (사람이 다시 담는다). 응답의 카드를 대화에서 같은 자리에 넣는 것은 쓰는 쪽이 한다.
+ */
+export function useSetOrderOptions() {
+  const { api } = useServices();
+  return useCallback((errandId: string, optionIds: string[]) => api.call(API_ROUTES.errandsOrderOptionsSet, { params: { id: errandId }, body: { optionIds } }), [api]);
 }
 
 /** `POST /errands/:id/rate` */

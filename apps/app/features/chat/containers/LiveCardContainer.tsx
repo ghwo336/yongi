@@ -62,7 +62,8 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
   const peerLines = market?.lines ?? [];
   // 짧은 카드 (MainPeerCard, DR-88): 마지막 말 한 줄만. 전체 이야기는 "이야기 보기"로 이야기 화면에서 본다 (앞의 말 접기와 가격 안내 줄은 없어졌다)
   const lastPeer = peerLines.filter((line) => line.from !== "system").slice(-1);
-  const shownPeer = lastPeer;
+  const ended = market?.ended; // 끝난 이야기 접힌 카드 (DR-95): 점과 마지막 말을 지운다
+  const shownPeer = ended !== undefined ? [] : lastPeer;
   const threadId = market?.threadId;
   // 끝난 통화 요약 (CallDone 보드): 줄만 있고 맨 아래에 글자 버튼이 붙는 판
   const summary = lines.length > 0 && checks.length === 0 && transcript.length === 0 && market === undefined;
@@ -85,7 +86,8 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
       {...(frozen ? { tag: offlineCopy.liveTag } : {})}
       {...(live.doneText !== undefined ? { doneLabel: live.doneText } : {})}
       onPress={() => router.push({ pathname: "/errands/[id]", params: { id: live.errandId } })}
-      {...(threadId !== undefined && market?.lines !== undefined ? { footerAction: { label: marketCopy.openThread, onPress: () => router.push({ pathname: "/peer/[threadId]", params: { threadId } }) } } : {})}
+      {...(ended !== undefined ? { ended: { text: ended.text, good: ended.reason === "agreed" } } : {})}
+      {...(threadId !== undefined && (market?.lines !== undefined || ended !== undefined) ? { footerAction: { label: marketCopy.openThread, onPress: () => router.push({ pathname: "/peer/[threadId]", params: { threadId } }) } } : {})}
     >
       {inside ? (
         <View style={[styles.inside, summary ? styles.insideSummary : market !== undefined ? styles.insideMarket : null]}>

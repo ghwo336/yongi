@@ -1,6 +1,6 @@
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Logger, Module } from "@nestjs/common";
-import { API_ROUTES, errandRefToBytes32 } from "@yongi/shared";
+import { API_ROUTES, AppError, errandRefToBytes32 } from "@yongi/shared";
 import type { Address, ChatEvent } from "@yongi/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testConfig } from "../../../test/config";
@@ -41,7 +41,7 @@ describe("중고 연결: peer 확인, 거절, 구매자 결제 (HTTP, 실제 Pos
   let errands: ErrandsService;
   let cards: CardsService;
   let svc: ErrandActionsService;
-  const market = { peerRef: vi.fn(), confirmPeer: vi.fn(), decline: vi.fn() };
+  const market = { peerRef: vi.fn(), photosToOpen: vi.fn(), confirmPeer: vi.fn(), decline: vi.fn() };
   const connectors = { quote: vi.fn(), place: vi.fn(), status: vi.fn(), cancel: vi.fn(), refundUnplaced: vi.fn(), hold: vi.fn() };
   const payment = {
     preflight: vi.fn(),
@@ -84,6 +84,7 @@ describe("중고 연결: peer 확인, 거절, 구매자 결제 (HTTP, 실제 Pos
     published.length = 0;
     changed.length = 0;
     for (const fn of [...Object.values(market), ...Object.values(connectors), ...Object.values(payment)]) fn.mockReset();
+    market.photosToOpen.mockResolvedValue(undefined);
     market.confirmPeer.mockResolvedValue(undefined);
     market.decline.mockResolvedValue(undefined);
     jobs.enqueue.mockClear();
@@ -105,7 +106,7 @@ describe("중고 연결: peer 확인, 거절, 구매자 결제 (HTTP, 실제 Pos
     const { e, token } = await peerDraft("buy");
     const res = await callRoute(app, API_ROUTES.errandsConfirm, { token: "tok", params: { id: e.id }, body: { consentToken: token } });
     expect(res.data).toEqual({ next: "done" });
-    expect(market.confirmPeer).toHaveBeenCalledWith(e.id);
+    expect(market.confirmPeer).toHaveBeenCalledWith(e.id, undefined);
     expect(market.peerRef).toHaveBeenCalledWith(e.id);
     const again = await callRoute(app, API_ROUTES.errandsConfirm, { token: "tok", params: { id: e.id }, body: { consentToken: token } });
     expect(again.data).toEqual({ next: "done" });
@@ -114,6 +115,20 @@ describe("중고 연결: peer 확인, 거절, 구매자 결제 (HTTP, 실제 Pos
     expect((await confirm(second.e.id, "엉뚱한 토큰")).status).toBeGreaterThanOrEqual(400);
     expect((await confirm(second.e.id, token)).status).toBeGreaterThanOrEqual(400);
     expect(market.confirmPeer).toHaveBeenCalledTimes(1);
+  });
+
+  it("매물 올리기에 사진이 0장이면 MARKET_PHOTO_REQUIRED로 거절하고 토큰은 쓰이지 않는다. 사진 id를 실어 같은 토큰으로 다시 누르면 열린다 (DR-89)", async () => {
+    const { e, token } = await peerDraft("sell");
+    market.photosToOpen.mockRejectedValueOnce(new AppError("MARKET_PHOTO_REQUIRED", "사진이 한 장 이상 있어야 올릴 수 있다"));
+    const no = await confirm(e.id, token);
+    expect(no.status).toBe(409);
+    expect(JSON.stringify(no.json)).toContain("MARKET_PHOTO_REQUIRED");
+    expect(market.confirmPeer).not.toHaveBeenCalled();
+    market.photosToOpen.mockResolvedValueOnce(["p1"]);
+    const ok = await callRoute(app, API_ROUTES.errandsConfirm, { token: "tok", params: { id: e.id }, body: { consentToken: token, photoIds: ["p1"] } });
+    expect(ok.data).toEqual({ next: "done" });
+    expect(market.photosToOpen).toHaveBeenLastCalledWith(e.id, ["p1"]);
+    expect(market.confirmPeer).toHaveBeenCalledWith(e.id, ["p1"]);
   });
 
   it("peer 토큰의 내용 참조가 바뀌면(성사 제안이 와서 거래 id로) 같은 토큰은 맞지 않는다", async () => {

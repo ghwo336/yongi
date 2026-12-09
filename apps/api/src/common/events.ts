@@ -1,4 +1,4 @@
-import type { CallEvent, ChatEvent } from "@yongi/shared";
+import type { CallEvent, ChatEvent, ConfirmCard } from "@yongi/shared";
 import type { SubscriptionPlan } from "../modules/cards/errand-record";
 
 /**
@@ -10,6 +10,8 @@ export const EVENTS = {
   errandChanged: "errand.changed",
   /** 사용자에게 가는 대화 사건 (chat이 저장하고 스트림에 보낸다). errand-actions처럼 chat을 import할 수 없는 모듈이 쓴다. */
   chatPublish: "chat.publish",
+  /** 이미 저장된 확인 카드를 같은 자리에서 새 값으로 바꾼다 (주문 옵션 바꾸기, DR-70). 새 사건을 만들지 않는다. chat이 받는다. */
+  chatReplaceCard: "chat.replaceCard",
   /** 사용자가 직접 한 말을 그 사용자의 대화에 저장한다 (통화 중 끼어들기). chat이 받는다. */
   chatUserMessage: "chat.userMessage",
   /** 브리지가 보낸 통화 사건 하나를 저장한 뒤 알린다 (받는 쪽이 있으면 쓴다). */
@@ -30,6 +32,9 @@ export const EVENTS = {
 
 /** 대화 사건 하나를 그 사용자의 대화에 싣는다 (chat이 받아 저장하고 스트림에 보낸다). */
 export type ChatPublishEvent = { userId: string; event: ChatEvent };
+
+/** 그 심부름의 가장 최근 확인 카드 사건을 `card`로 바꾼다. */
+export type ChatReplaceCardEvent = { userId: string; card: ConfirmCard };
 
 /** 통화 중 끼어들기 같은, 사용자 말 저장 요청. */
 export type ChatUserMessageEvent = { userId: string; message: { type: "user"; text: string; clientMessageId?: string; via?: "interject" } };

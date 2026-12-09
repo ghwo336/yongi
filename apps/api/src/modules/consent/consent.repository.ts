@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db, DbTx } from "../../db/db.module";
 import { consents, errands } from "../../db/schema";
@@ -62,6 +62,26 @@ export class ConsentRepository {
       .update(consents)
       .set({ expiresAt: now })
       .where(and(eq(consents.writeId, writeId), isNull(consents.usedAt), gt(consents.expiresAt, now)));
+  }
+
+  /**
+   * 호출자의 트랜잭션 안에서(심부름 행을 이미 잠근 채로): 살아 있는 pay 토큰을 만료시키고(누르고 있는 토큰이 있으면 그 행 잠금에서 기다린다, 끝난 뒤 쓴 것으로 보인다),
+   * 이 내용(해시)의 가장 최근 pay 토큰이 이미 쓰였는지 돌려준다. 쓴 뒤 다시 낸 새 토큰이 가장 최근이면 false.
+   * "가장 최근"은 id(uuidv7, 시간순)로 본다: 발급은 심부름 행을 잠그고 하고, 이 검사도 같은 잠금 안이라 둘이 겹치지 않는다
+   * (id는 잠그기 전에 만들어지지만, 겹친 두 발급 중 뒤 것이 먼저 들어가도 둘 다 안 쓴 토큰이라 결과가 같다).
+   */
+  async expirePayAndLatestUsed(tx: DbTx, errandId: string, payloadHash: string, now: Date): Promise<boolean> {
+    await tx
+      .update(consents)
+      .set({ expiresAt: now })
+      .where(and(eq(consents.errandId, errandId), eq(consents.action, "pay"), isNull(consents.usedAt), gt(consents.expiresAt, now)));
+    const [latest] = await tx
+      .select({ usedAt: consents.usedAt })
+      .from(consents)
+      .where(and(eq(consents.errandId, errandId), eq(consents.action, "pay"), eq(consents.payloadHash, payloadHash)))
+      .orderBy(desc(consents.id))
+      .limit(1);
+    return latest !== undefined && latest.usedAt !== null;
   }
 
   /** 아직 안 쓰고 안 지난 토큰이 있나 (카드가 아직 살아 있나). */

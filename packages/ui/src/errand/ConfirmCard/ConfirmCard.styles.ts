@@ -31,5 +31,8 @@ export const styles = StyleSheet.create({
   slot: { flexGrow: 1, flexBasis: "auto" },
   result: { flexDirection: "row", alignItems: "center", gap: s6 },
   resultLabel: { fontSize: fontSize.sub2, color: color.muted, fontWeight: weight.regular },
+  /** DR-89: 버튼 아래 가운데 12 muted */
+  textButton: { alignItems: "center" },
+  buttonNote: { alignSelf: "center", fontSize: fontSize.small, lineHeight: lineHeight.tight, color: color.muted, textAlign: "center" },
   signCancel: { fontSize: fontSize.small, lineHeight: lineHeight.tight, color: color.muted, paddingHorizontal: s2 },
 });

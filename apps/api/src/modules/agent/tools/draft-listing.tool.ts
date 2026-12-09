@@ -41,6 +41,7 @@ export function draftListingTool(deps: ToolDeps) {
       const revising = same?.state === "draft" ? same : undefined;
       // 사진은 사용자가 직접 올렸거나 대화로 보낸 것에서만 고른다 (모델이 준 id는 그 안에 있을 때만 받는다). 고치는 초안은 가진 사진을 그대로 쓴다
       const photoIds: string[] = [];
+      let fromChat = 0;
       if (revising === undefined) {
         const unused = await deps.market.unusedPhotoIds(ctx.userId);
         const wanted = args.photoIds === undefined ? undefined : new Set(args.photoIds);
@@ -50,9 +51,11 @@ export function draftListingTool(deps: ToolDeps) {
         if (room > 0) {
           const eligible = await deps.chatPhotos.eligibleForMarket(ctx.userId);
           const chosen = (wanted === undefined ? eligible : eligible.filter((id) => wanted.has(id))).slice(0, room);
-          photoIds.push(...(await deps.chatPhotos.copyToMarket(ctx.userId, chosen, (bytes) => deps.market.uploadPhoto(ctx.userId, bytes))));
+          const copied = await deps.chatPhotos.copyToMarket(ctx.userId, chosen, (bytes) => deps.market.uploadPhoto(ctx.userId, bytes));
+          photoIds.push(...copied);
+          fromChat = copied.length;
         }
-        if (photoIds.length === 0) return { result: { error: "NEEDS_PHOTO", message: "쓸 사진이 없다 (올린 사진이 없거나 이미 다른 매물에 썼고, 대화로 보낸 사진도 없다). 대화의 사진 버튼으로 매물 사진을 보내 달라고 사용자에게 말한다" } };
+        // 사진이 없어도 카드는 낸다 (DR-89): 사용자가 카드에서 사진을 넣으면 "올려 줘"가 켜진다
       }
       const slots = args.slots.map((s) => s.replace(" ", "T") + ":00+09:00");
       if (slots.some((s) => !Number.isFinite(Date.parse(s)))) return { result: { error: "BAD_ARGUMENTS", fields: ["slots"], message: "시각이 맞지 않는다. 한국 시간 YYYY-MM-DDTHH:mm로" } };
@@ -89,8 +92,8 @@ export function draftListingTool(deps: ToolDeps) {
         throw e;
       }
       await deps.errands.applyEvent(errand.id, { type: "card_issued", source: "server" });
-      const card = await deps.market.draftCard(errand.id);
-      return { result: { ok: true, errandId: errand.id, status: "awaiting_confirm", message: "매물 초안 카드를 띄웠다. 사용자가 올려 줘를 눌러야 매물이 열린다. 최저가는 말하지 않는다. 카드가 떴다고 한 줄로 알린다." }, card };
+      const card = await deps.market.draftCard(errand.id, { fromChatPhotos: fromChat });
+      return { result: { ok: true, errandId: errand.id, status: "awaiting_confirm", ...(photoIds.length === 0 ? { noPhotos: true } : {}), message: "매물 초안 카드를 띄웠다." + (photoIds.length === 0 ? " 사진이 아직 없어서 사용자가 카드에서 사진을 넣어야 올려 줘가 켜진다고 알린다." : "") + " 사용자가 올려 줘를 눌러야 매물이 열린다. 최저가는 말하지 않는다. 카드가 떴다고 한 줄로 알린다." }, card };
     },
   });
 }

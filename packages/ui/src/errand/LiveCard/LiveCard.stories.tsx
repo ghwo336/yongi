@@ -99,3 +99,12 @@ export const PeerShort: Story = {
     footerAction: { label: "이야기 보기", onPress: () => undefined },
   },
 };
+
+/** 용이끼리 카드 끝남 접힌 모양 (DR-95, DevAnswers1209d): 합의 (체크 good) */
+export const PeerEndedAgreed: Story = {
+  args: { state: "done", icon: "tag", title: "별용이와 이야기 끝", sub: "에어팟 프로 2세대", doneLabel: "끝남", children: undefined, ended: { text: "가격이 맞아 거래 카드로 넘어갔어요", good: true }, footerAction: { label: "이야기 보기", onPress: () => undefined } },
+};
+/** 안 맞음 (체크 없음) */
+export const PeerEndedMismatch: Story = {
+  args: { state: "done", icon: "tag", title: "별용이와 이야기 끝", sub: "에어팟 프로 2세대", doneLabel: "끝남", children: undefined, ended: { text: "가격이 안 맞아 이야기를 마쳤어요" }, footerAction: { label: "이야기 보기", onPress: () => undefined } },
+};

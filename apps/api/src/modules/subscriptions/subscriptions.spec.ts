@@ -210,7 +210,7 @@ describe("구독 (실제 Postgres, 실제 구독 연결과 목 모듈, 가짜 �
     ConfirmCardSchema.parse(d.card);
     expect(d.card).toMatchObject({ action: "limit", primary: { label: "정하고 시작" }, secondary: { label: "다음에", action: { do: "decline" } } });
     expect(d.card.say).toBe("매주 월요일 아침 8시에 아메리카노를 시킬게용. 결제 전에는 매번 물어볼게용.");
-    expect(d.card.lines.map((l) => [l.label, l.value])).toEqual([["언제", "매주 월요일 8시"], ["한 번에", p.amountAokrw === (4_500n * WON).toString() ? "4,500원" : expect.any(String)], ["기간", "12월 28일까지"]]);
+    expect(d.card.lines.map((l) => [l.label, l.value])).toEqual([["언제", "매주 월요일 8시"], ["한 번에", p.amountAokrw === (4_500n * WON).toString() ? "4,500원" : expect.any(String)], ["기간", "12월 28일(월)까지"]]);
     expect(d.card.notes).toEqual([{ icon: "shield", text: "끝나면 저절로 멈추고 더 안 나가요", chain: true }]);
   });
 
@@ -269,8 +269,8 @@ describe("구독 (실제 Postgres, 실제 구독 연결과 목 모듈, 가짜 �
     if (card?.type !== "confirm_card") throw new Error("회차 카드가 없다");
     expect(card.card.say).toBe("이번 주 아메리카노 4,500원 결제할까용?".replace("4,500원", card.card.lines[1]?.value ?? ""));
     expect(card.card.lines.map((l) => l.label)).toEqual(["언제", "한 번에", "다음 회차"]);
-    expect(card.card.lines[0]?.value).toBe("12월 7일(월) 아침 8시");
-    expect(card.card.lines[2]?.value).toBe("12월 14일");
+    expect(card.card.lines[0]?.value).toBe("12월 7일(월) 오전 8:00");
+    expect(card.card.lines[2]?.value).toBe("12월 14일(월)");
     expect(card.card).toMatchObject({ action: "pay", primary: { label: "결제해" }, secondary: { label: "이번 주는 건너뛸래", action: { do: "decline" } } });
     // 푸시, 건너뛰기 작업
     expect(pushes).toEqual([{ kind: "confirm_needed", key: sub.id + ":1", body: card.card.say, title: "꽃용이" }]);

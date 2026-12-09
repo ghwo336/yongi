@@ -1,5 +1,5 @@
 import type { ChatEvent, ConfirmCard, LiveCardView } from "@yongi/shared";
-import { formatKstDate, formatWon, formatWonShort, withParticle } from "@yongi/shared";
+import { formatKstDayTime, formatWon, formatWonShort, withParticle } from "@yongi/shared";
 import { KIND_ICON } from "./errand-record";
 import { reservationWhenText } from "./reserve-cards";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
@@ -77,7 +77,7 @@ export function buildLiveCard(errand: ErrandRecord, quote: StoredQuote, mode: Li
   if (mode === "confirmed") {
     const when = quote.quoteParams?.["startAtMs"];
     const party = quote.quoteParams?.["partySize"];
-    const lines = [{ label: "보증금", value: amount, tone: "strong" as const }, ...(quote.refundDeadlineMs === undefined || quote.refundDeadlineMs <= 0 ? [] : [{ label: "취소 기한", value: formatKstDate(quote.refundDeadlineMs) + "까지", tone: "strong" as const }])];
+    const lines = [{ label: "보증금", value: amount, tone: "strong" as const }, ...(quote.refundDeadlineMs === undefined || quote.refundDeadlineMs <= 0 ? [] : [{ label: "취소 기한", value: formatKstDayTime(quote.refundDeadlineMs) + "까지", tone: "strong" as const }])];
     const sub = typeof when === "number" && typeof party === "number" ? reservationWhenText(when) + " · " + String(party) + "명" : undefined;
     return { errandId: errand.id, state: "confirmed", icon: base.icon, title: shopNameOf(quote), ...(sub === undefined ? {} : { sub }), tag: { label: "예약 됨", tone: "good" }, lines };
   }

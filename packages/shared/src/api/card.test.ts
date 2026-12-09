@@ -174,7 +174,7 @@ describe("OptionDetailSchema (DR-63 세부 시트)", () => {
   it("식당: 줄과 버튼 하나", () => {
     const detail = { kind: "reserve" as const, title: "강남 화로", rows: [{ label: "보증금", value: "20,000원" }], button: { label: "이 가게로 정하기", action: { do: "pick" as const, optionId: "o1", text: "강남 화로로 해 줘" } } };
     expect(OptionDetailSchema.parse(detail)).toEqual(detail);
-    expect(OptionDetailSchema.safeParse({ ...detail, kind: "order" }).success).toBe(false);
+    expect(OptionDetailSchema.safeParse({ ...detail, kind: "order" }).success).toBe(false); // 주문에는 baseAokrw와 options가 있어야 한다
   });
   it("식당: 시간대마다 pick 버튼(slot, 길이 제한)과 처음 고른 시간대", () => {
     const slot = { do: "pick" as const, optionId: "o1", text: "강남 화로 7:00로 해 줘", slot: "19:00" };
@@ -189,5 +189,31 @@ describe("OptionDetailSchema (DR-63 세부 시트)", () => {
     expect(OptionDetailSchema.safeParse({ ...detail, slots: [{ id: "가".repeat(21), label: "7:00", button: detail.slots[0]?.button }] }).success).toBe(false);
     expect(CardActionSchema.safeParse({ ...slot, slot: "" }).success).toBe(false);
     expect(CardActionSchema.safeParse({ ...slot, slot: "가".repeat(21) }).success).toBe(false);
+  });
+});
+
+describe("OptionDetailSchema 주문 시트 (DR-70)", () => {
+  const detail = {
+    kind: "order" as const, title: "제육덮밥", sub: "9,000원", rows: [], baseAokrw: "9000000000000000000000",
+    options: [
+      { id: "extra", label: "곱빼기", price: "+1,000원", amountAokrw: "1000000000000000000000", checked: true, available: true },
+      { id: "egg", label: "계란후라이", price: "+1,000원", amountAokrw: "1000000000000000000000", checked: false, available: true },
+    ],
+  };
+  it("값은 10진 정수 문자열이고 JSON 왕복이 같다", () => {
+    expect(OptionDetailSchema.parse(JSON.parse(JSON.stringify(detail)))).toEqual(detail);
+    expect(OptionDetailSchema.safeParse({ ...detail, baseAokrw: "9000.5" }).success).toBe(false);
+    expect(OptionDetailSchema.safeParse({ ...detail, baseAokrw: "-1" }).success).toBe(false);
+    expect(OptionDetailSchema.safeParse({ ...detail, options: [{ ...detail.options[0], amountAokrw: "01" }] }).success).toBe(false);
+    expect(OptionDetailSchema.safeParse({ ...detail, options: [{ ...detail.options[0], id: "" }] }).success).toBe(false);
+  });
+});
+
+describe("주문 옵션 바꾸기 길 (DR-70)", () => {
+  it("확인 카드의 글자 버튼 editOptions는 있어도 없어도 된다", () => {
+    const base = { errandId: "e1", action: "pay" as const, variant: "pay" as const, say: "담을까용?", lines: [], notes: [], consentToken: "t", expiresAtMs: 1 };
+    expect(ConfirmCardSchema.safeParse(base).success).toBe(true);
+    expect(ConfirmCardSchema.parse({ ...base, editOptions: { label: "옵션 바꾸기" } }).editOptions).toEqual({ label: "옵션 바꾸기" });
+    expect(ConfirmCardSchema.safeParse({ ...base, editOptions: {} }).success).toBe(false);
   });
 });

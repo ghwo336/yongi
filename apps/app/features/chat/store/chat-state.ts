@@ -101,6 +101,8 @@ export type ChatAction =
   | { type: "pressEnd"; key: string; outcome: "used" | "expired" | "live" | "keep" }
   /** 응답으로 받은 카드를 대화에 넣는다 */
   | { type: "localCard"; event: StoredChatEvent }
+  /** 같은 카드의 값이 바뀌었다 (주문 옵션 담기, DR-70): 그 심부름의 가장 최근 확인 카드를 같은 자리에서 새 카드로 바꾼다. 쓴 카드는 안 바꾼다(지나서 닫힌 카드는 바꾼다: 새 토큰이 왔으니 다시 산다), 새 카드를 쌓지 않는다 */
+  | { type: "cardReplace"; card: Extract<StoredChatEvent, { type: "confirm_card" }>["card"] }
   /** 서명 창에서 돌아왔다: 취소면 그 심부름 카드가 살아 있고 한 줄, 끝났으면 누른 카드가 씀 */
   | { type: "signCancelled"; errandId: string }
   | { type: "signDone"; errandId: string }
@@ -262,6 +264,22 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const key = "local:" + String(state.localSeq + 1);
       const item: ChatItem = { kind: "local", key, event: action.event, ...(state.lastEventId !== undefined ? { anchor: state.lastEventId } : {}) };
       return { ...state, localSeq: state.localSeq + 1, items: normalize([...state.items, item]) };
+    }
+    case "cardReplace": {
+      const errandId = action.card.errandId;
+      let at = -1;
+      state.items.forEach((item, index) => {
+        if (item.kind !== "user" && item.event.type === "confirm_card" && item.event.card.errandId === errandId) at = index;
+      });
+      const target = state.items[at];
+      if (target === undefined || target.kind === "user" || cardLife(state, target.key).life === "used") return state;
+      const items = state.items.map((item, index) => (index === at && item.kind !== "user" ? { ...item, event: { type: "confirm_card" as const, card: action.card } } : item));
+      // 새 값의 카드이므로 옛 눌림 기록과 서명 취소 표시는 지운다 (새 확인 토큰이 왔다)
+      const cards = { ...state.cards };
+      delete cards[target.key];
+      const signCancelled = { ...state.signCancelled };
+      delete signCancelled[errandId];
+      return { ...state, items, cards, signCancelled };
     }
     case "signCancelled": {
       const key = state.busy?.errandId === action.errandId ? state.busy.key : pressedCardKey(state, action.errandId);

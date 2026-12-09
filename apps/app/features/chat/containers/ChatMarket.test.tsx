@@ -90,6 +90,79 @@ describe("매물 초안과 구하기 (SellDraft, WantDraft)", () => {
     expect(app.mockApi.count("POST /api/market/photos")).toBe(1);
   });
 
+  describe("사진 없는 초안 (DR-89, SellDraftNoPhoto, SellDraftFromChat)", () => {
+    const noPhoto = card({ ...sell, say: "글은 제가 썼어용. 사진만 넣어 주면 바로 올릴 수 있어용.", market: { photos: [], canAddPhoto: true, title: "에어팟 프로 2세대", body: "정품이에요." } });
+    const REASON = "사진을 1장 넣으면 올릴 수 있어요";
+
+    it("사진 칸은 더하기 칸 하나와 안내 두 줄, 올려 줘는 꺼지고 이유 줄이 있다. 눌러도 서버를 부르지 않는다", async () => {
+      const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(noPhoto)) });
+      await waitFor(() => expect(screen.getByText("사진을 넣어 주세요")).toBeTruthy());
+      expect(screen.getByText("10장까지, 첫 사진이 대표")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "사진 넣기, 사진이 없어요" })).toBeTruthy();
+      expect(screen.getByText(REASON)).toBeTruthy();
+      const primary = screen.getByRole("button", { name: "올려 줘, " + REASON });
+      expect(primary).toBeDisabled();
+      await fireEvent.press(primary);
+      expect(app.mockApi.count("POST /api/errands/e1/confirm")).toBe(0);
+      expect(screen.getByRole("button", { name: "고칠래" })).not.toBeDisabled();
+    });
+
+    it("첫 사진이 올라가는 동안은 올리는 중 이유, 끝나면 켜지고 이유가 사라진다. 올려 줘는 올라간 사진 id를 싣는다 (같은 토큰)", async () => {
+      let release: () => void = () => undefined;
+      const { app } = await renderChatHarness(<ChatThreadContainer />, {
+        history: base(confirmEvent(noPhoto)),
+        handlers: {
+          "POST /api/market/photos": () => new Promise((resolve) => (release = () => resolve({ body: photo("p9") }))),
+          "POST /api/errands/e1/confirm": { body: { next: "done" } },
+        },
+      });
+      app.photos.pick.mockResolvedValue([{ uri: "file:///a.jpg", name: "a.jpg", type: "image/jpeg" }]);
+      await waitFor(() => expect(screen.getByRole("button", { name: "사진 넣기, 사진이 없어요" })).toBeTruthy());
+      await fireEvent.press(screen.getByRole("button", { name: "사진 넣기, 사진이 없어요" }));
+      await waitFor(() => expect(screen.getByText("사진을 올리는 중이에요")).toBeTruthy());
+      expect(app.photos.pick).toHaveBeenCalledWith(10);
+      expect(screen.queryByText("사진을 넣어 주세요")).toBeNull(); // 사진 칸이 생겨 안내 줄은 사라진다
+      expect(screen.getByRole("button", { name: /^올려 줘/ })).toBeDisabled();
+      await act(async () => release());
+      await waitFor(() => expect(screen.getByRole("button", { name: "올려 줘" })).not.toBeDisabled());
+      expect(screen.queryByText(REASON)).toBeNull();
+      await fireEvent.press(screen.getByRole("button", { name: "올려 줘" }));
+      await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm")).toBe(1));
+      expect(app.mockApi.requests.find((r) => r.key === "POST /api/errands/e1/confirm")?.body).toEqual({ consentToken: "tk", photoIds: ["p9"] });
+    });
+
+    it("실패만 있으면 실패 이유 줄을 보이고 올려 줘는 꺼진 채, 실패 칸을 누르면 다시 올린다 (자동 재시도 없음)", async () => {
+      const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(noPhoto)), handlers: { "POST /api/market/photos": { status: 400, body: { error: { code: "MARKET_PHOTO_INVALID", message: "x" } } } } });
+      app.photos.pick.mockResolvedValue([{ uri: "file:///a.jpg", name: "a.jpg", type: "image/jpeg" }]);
+      await waitFor(() => expect(screen.getByRole("button", { name: "사진 넣기, 사진이 없어요" })).toBeTruthy());
+      await fireEvent.press(screen.getByRole("button", { name: "사진 넣기, 사진이 없어요" }));
+      await waitFor(() => expect(screen.getByText("사진을 올리지 못했어요. 칸을 눌러 다시 올려 주세요")).toBeTruthy());
+      expect(screen.getByRole("button", { name: /^올려 줘/ })).toBeDisabled();
+      expect(app.mockApi.count("POST /api/market/photos")).toBe(1);
+      await fireEvent.press(screen.getAllByRole("button", { name: "사진 올리기 실패" })[0]!);
+      await waitFor(() => expect(app.mockApi.count("POST /api/market/photos")).toBe(2));
+    });
+
+    it("대화에서 가져온 사진: 사진 줄 아래 한 줄 \"대화에서 보낸 사진 2장을 넣었어요\", 올려 줘는 켜져 있다 (사진 0장 안내 없음)", async () => {
+      const fromChat = card({ ...sell, say: "보내 준 사진으로 글을 썼어용. 이대로 올릴까용?", market: { photos: [photo("p1"), photo("p2")], canAddPhoto: true, fromChatPhotos: 2, title: "에어팟 프로 2세대", body: "정품이에요." } });
+      await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(fromChat)) });
+      await waitFor(() => expect(screen.getByText("대화에서 보낸 사진 2장을 넣었어요")).toBeTruthy());
+      expect(screen.getByRole("button", { name: "올려 줘" })).not.toBeDisabled();
+      expect(screen.queryByText("사진을 넣어 주세요")).toBeNull();
+      expect(screen.queryByText(REASON)).toBeNull();
+    });
+
+    it("서버가 사진 0장 거절(MARKET_PHOTO_REQUIRED)을 주면 카드는 그대로 남는다 (자동 재시도 없음)", async () => {
+      const withPhoto = card({ ...sell });
+      const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(withPhoto)), handlers: { "POST /api/errands/e1/confirm": { status: 409, body: { error: { code: "MARKET_PHOTO_REQUIRED", message: "x" } } } } });
+      await waitFor(() => expect(screen.getByRole("button", { name: "올려 줘" })).toBeTruthy());
+      await fireEvent.press(screen.getByRole("button", { name: "올려 줘" }));
+      await waitFor(() => expect(app.mockApi.count("POST /api/errands/e1/confirm")).toBe(1));
+      await waitFor(() => expect(screen.getByRole("button", { name: "올려 줘" })).not.toBeDisabled());
+      expect(app.mockApi.count("POST /api/errands/e1/confirm")).toBe(1);
+    });
+  });
+
   const want = card({
     say: "이렇게 찾아볼게용. 걸어 둘까용?",
     lines: [{ label: "찾는 것", value: "에어팟 프로 2세대", tone: "strong" }, { label: "최고가", value: "90,000원", divider: true }, { label: "만나는 곳", value: "합정, 망원" }],
@@ -338,6 +411,27 @@ describe("용이끼리 이야기 (PeerTalk)", () => {
     expect(screen.queryByText("말 1")).toBeNull();
     expect(screen.queryByText(/앞의 말/)).toBeNull();
     expect(screen.queryByText("가격은 서로 정한 범위 안에서만 맞춰요")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "이야기 보기" }));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/peer/[threadId]", params: { threadId: "t1" } });
+  });
+
+  it.each([
+    ["agreed", "가격이 맞아 거래 카드로 넘어갔어요", true],
+    ["mismatch", "가격이 안 맞아 이야기를 마쳤어요", false],
+    ["closed", "이야기가 끝났어요", false],
+  ] as const)("끝남 접힌 모양(%s, DR-95): 끝남, 한 줄 이유, 이야기 보기만. 점과 마지막 말 없음, 체크는 합의만", async (reason, text, good) => {
+    const ended: StoredChatEvent = {
+      type: "live_card",
+      live: { errandId: "e1", state: "done", icon: "tag", title: "별용이와 이야기 끝", sub: "에어팟 프로 2세대", doneText: "끝남", market: { dealId: "d1", threadId: "t1", statusLabel: "끝남", peerName: "별용이", peerSpecies: "star", ended: { reason, text } } },
+    };
+    await renderChatHarness(<ChatThreadContainer />, { history: base(ended) });
+    await waitFor(() => expect(screen.getByText("별용이와 이야기 끝")).toBeTruthy());
+    expect(screen.getByTestId("live-card-ended-label")).toHaveTextContent("끝남");
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByTestId("peer-message")).toBeNull();
+    expect(screen.queryByTestId("pulse-dots")).toBeNull();
+    expect(screen.queryByTestId("icon-check", { hidden: true }) !== null).toBe(good);
+    expect(screen.getByRole("button", { name: /별용이와 이야기 끝/ }).props.accessibilityLabel).toContain(text);
     await fireEvent.press(screen.getByRole("button", { name: "이야기 보기" }));
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/peer/[threadId]", params: { threadId: "t1" } });
   });

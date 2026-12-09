@@ -96,6 +96,8 @@ export const MarketCardPartSchema = z.object({
   /** 매물 초안: 사진 줄과 사진 더하기 칸. */
   photos: z.array(PhotoRefSchema).optional(),
   canAddPhoto: z.boolean().optional(),
+  /** 대화에서 보낸 사진을 매물 사진으로 가져온 장수 (DR-89). 있으면 사진 줄 아래 "대화에서 보낸 사진 {n}장을 넣었어요". */
+  fromChatPhotos: z.number().int().positive().optional(),
   title: z.string().optional(),
   body: z.string().optional(),
   conditions: z.array(z.string()).optional(),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Offer } from "@yongi/connectors";
-import { durationText, reserveDetail, trainDetail } from "./option-detail";
+import { durationText, orderDetail, reserveDetail, trainDetail } from "./option-detail";
 
 describe("durationText (TrainDetail 소요)", () => {
   it("시간과 분", () => {
@@ -60,5 +60,34 @@ describe("trainDetail 버튼 값 (확인 카드와 같은 합계)", () => {
     expect(two.choices[0]?.price).toBe("70,000원");
     expect(two.choices[0]?.button.label).toBe("특실로 정하기 · 140,000원");
     expect(none.choices[0]?.button.label).toBe("특실로 정하기");
+  });
+});
+
+describe("orderDetail (OrderDetail 보드, DR-70)", () => {
+  const WON = 10n ** 18n;
+  const offer = {
+    serviceId: "order-mock", offerRef: "gimbap", title: { source: "order-mock", text: "테스트 분식집 김밥" }, priceAokrw: 3_500n * WON, available: true,
+    fields: { menuName: { source: "order-mock", text: "김밥" } },
+    options: [
+      { id: "eomuk", label: { source: "order-mock", text: "어묵" }, priceAokrw: 2_500n * WON, available: true },
+      { id: "cheese", label: { source: "order-mock", text: "치즈" }, priceAokrw: 1_000n * WON, available: false },
+      { id: "nopr", label: { source: "order-mock", text: "값 모름" }, available: true },
+    ],
+  } as unknown as Parameters<typeof orderDetail>[0]["offer"];
+
+  it("제목은 메뉴 이름, 부제는 한 개 값, 옵션은 +값 글과 체크, 값을 모르는 옵션은 뺀다", () => {
+    const d = orderDetail({ offer, baseAokrw: 7_000n * WON, checkedIds: ["eomuk"] });
+    expect(d).toEqual({
+      kind: "order", title: "김밥", sub: "3,500원", rows: [], baseAokrw: (7_000n * WON).toString(),
+      options: [
+        { id: "eomuk", label: "어묵", price: "+2,500원", amountAokrw: (2_500n * WON).toString(), checked: true, available: true },
+        { id: "cheese", label: "치즈", price: "+1,000원", amountAokrw: (1_000n * WON).toString(), checked: false, available: false },
+      ],
+    });
+  });
+
+  it("메뉴 이름 칸이 없으면 후보 제목을 쓴다", () => {
+    const bare = { ...offer, fields: {} } as typeof offer;
+    expect(orderDetail({ offer: bare, baseAokrw: 1n, checkedIds: [] })).toMatchObject({ title: "테스트 분식집 김밥" });
   });
 });

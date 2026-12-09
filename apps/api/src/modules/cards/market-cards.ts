@@ -31,15 +31,22 @@ export function peerSummaryText(peer: PeerSummary): string {
   return peer.yongiName + ", 거래 " + String(peer.deals) + "번" + stars;
 }
 
-export type SellDraftData = { photos: PhotoRef[]; title: string; body: string; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slotsLabel: string };
+export type SellDraftData = { photos: PhotoRef[]; title: string; body: string; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slotsLabel: string; fromChatPhotos?: number };
 export type WantDraftData = { summary: string; conditions: string[]; ceilingAokrw: bigint; area: string };
+
+/** 매물 초안 용이 말 (DR-89, 서버 고정 글): 사진 없음, 대화 사진에서, 사진을 올려 둔 경우. */
+export function sellDraftSay(data: Pick<SellDraftData, "photos" | "fromChatPhotos">): string {
+  if (data.photos.length === 0) return "글은 제가 썼어용. 사진만 넣어 주면 바로 올릴 수 있어용.";
+  if ((data.fromChatPhotos ?? 0) > 0) return "보내 준 사진으로 글을 썼어용. 이대로 올릴까용?";
+  return "사진 고마워용. 글은 제가 썼어용. 이대로 올릴까용?";
+}
 
 export function buildSellDraftCard(errand: ErrandRecord, data: SellDraftData, token: string, expiresAtMs: number): ConfirmCard {
   return {
     errandId: errand.id,
     action: "peer",
     variant: "pay",
-    say: "사진 고마워용. 글은 제가 썼어용. 이대로 올릴까용?",
+    say: sellDraftSay(data),
     lines: [
       { label: "보여 줄 가격", value: formatWon(data.priceShownAokrw), tone: "strong" },
       { label: "최저가", value: formatWon(data.floorAokrw) },
@@ -49,7 +56,7 @@ export function buildSellDraftCard(errand: ErrandRecord, data: SellDraftData, to
     notes: [{ icon: "lock", text: "최저가는 나만 봐요. 상대 용이에게는 안 보여요", chain: false }],
     primary: { label: "올려 줘", action: { do: "confirm" } },
     secondary: { label: "고칠래", action: { do: "focus" } },
-    market: { photos: data.photos, canAddPhoto: data.photos.length < 10, title: data.title, body: data.body },
+    market: { photos: data.photos, canAddPhoto: data.photos.length < 10, ...(data.fromChatPhotos !== undefined && data.fromChatPhotos > 0 ? { fromChatPhotos: data.fromChatPhotos } : {}), title: data.title, body: data.body },
     consentToken: token,
     expiresAtMs,
   };
@@ -136,6 +143,31 @@ export function buildPeerTalkLive(errand: ErrandRecord, data: PeerTalkData): Liv
     title: data.peerName + "와 이야기 중",
     sub: data.listingTitle,
     market: { dealId: data.dealId, ...(data.threadId === undefined ? {} : { threadId: data.threadId }), statusLabel: data.statusLabel ?? "진행 중", peerName: data.peerName, ...(data.peerSpecies === undefined ? {} : { peerSpecies: data.peerSpecies }), ...(data.peerRef === undefined ? {} : { peerRef: data.peerRef }), lines: data.lines },
+  };
+}
+
+/** 끝난 이야기 접힌 카드의 이유 글 (DR-95, 서버 고정 글) */
+export const PEER_ENDED_TEXT = {
+  agreed: "가격이 맞아 거래 카드로 넘어갔어요",
+  mismatch: "가격이 안 맞아 이야기를 마쳤어요",
+  closed: "이야기가 끝났어요",
+} as const;
+
+export type PeerEndedData = { dealId: string; peerName: string; listingTitle: string; reason: keyof typeof PEER_ENDED_TEXT; peerSpecies?: Species; threadId?: string };
+
+/**
+ * 끝난 이야기 접힌 진행 카드 (DR-95): 거래 카드가 이어받거나(agreed) 이야기가 접혔을(mismatch, closed) 때 같은 errandId로 보낸다.
+ * 앱이 그 자리에서 바꿔 점과 마지막 말을 지우고 "끝남", 한 줄 이유, "이야기 보기"만 남긴다. 줄(lines)은 싣지 않는다.
+ */
+export function buildPeerEndedLive(errand: ErrandRecord, data: PeerEndedData): LiveCardView {
+  return {
+    errandId: errand.id,
+    state: "done",
+    icon: "tag",
+    title: data.peerName + "와 이야기 끝",
+    sub: data.listingTitle,
+    doneText: "끝남",
+    market: { dealId: data.dealId, ...(data.threadId === undefined ? {} : { threadId: data.threadId }), statusLabel: "끝남", peerName: data.peerName, ...(data.peerSpecies === undefined ? {} : { peerSpecies: data.peerSpecies }), ended: { reason: data.reason, text: PEER_ENDED_TEXT[data.reason] } },
   };
 }
 

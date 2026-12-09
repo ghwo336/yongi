@@ -39,6 +39,21 @@ export class ChatRepository {
       .where(and(eq(chatMessages.userId, userId), eq(chatMessages.clientMessageId, clientMessageId), eq(chatMessages.role, "user")));
   }
 
+  /**
+   * 그 심부름의 가장 최근 확인 카드 사건(`confirm_card`) 하나를 `card`로 바꾼다 (주문 옵션 바꾸기: 같은 카드가 새 값을 갖는다, DR-70). 없으면 false.
+   * 다른 사용자의 행은 건드리지 않는다. 사건 id와 순서는 그대로다.
+   */
+  async replaceLatestCard(userId: string, errandId: string, card: unknown): Promise<boolean> {
+    const rows = await this.db.execute(sql`
+      update ${chatMessages} set content_json = ${JSON.stringify({ type: "confirm_card", card })}::jsonb
+      where id = (
+        select id from ${chatMessages}
+        where user_id = ${userId} and role = 'yongi' and content_json->>'type' = 'confirm_card' and content_json->'card'->>'errandId' = ${errandId}
+        order by id desc limit 1
+      ) returning id`);
+    return (rows.rowCount ?? 0) > 0;
+  }
+
   /** 최신 쪽부터 `limit`개 (cursor가 있으면 그 id보다 오래된 것). */
   async latest(userId: string, before: string | undefined, limit: number): Promise<ChatRow[]> {
     const conditions = [eq(chatMessages.userId, userId)];

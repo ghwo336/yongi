@@ -1,5 +1,6 @@
 import type { ConfirmCard } from "@yongi/shared";
 import { common } from "../../../copy/common";
+import { market as copy } from "../../../copy/Market";
 import { ConfirmCard as ConfirmCardView, Divider, OptionRow, ShareToggle, TrainLeg } from "@yongi/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
@@ -27,7 +28,10 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
   const router = useRouter();
   const queryClient = useQueryClient();
   const [on, setOn] = useState<Record<string, boolean>>(() => Object.fromEntries((card.shareable ?? []).map((item) => [item.key, item.on])));
+  // 중고 카드 (sell-draft.md ~ deal-done.md): 사진 줄, 남은 날, 조건 알약, 본인 인증 표시, 영수증 링크, 별점 물음. 모두 서버 글과 값 그대로
+  const strip = usePhotoStrip(card);
   const props = useCardProps(itemKey, card, {
+    ...(strip.present ? { photoIds: strip.uploadedIds } : {}),
     ...(card.shareable !== undefined ? { shared: card.shareable.filter((item) => on[item.key] === true).map((item) => item.key) } : {}),
     ...(suggestionId !== undefined ? { suggestionId } : {}),
   });
@@ -81,8 +85,6 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
     </View>
   ) : undefined;
 
-  // 중고 카드 (sell-draft.md ~ deal-done.md): 사진 줄, 남은 날, 조건 알약, 본인 인증 표시, 영수증 링크, 별점 물음. 모두 서버 글과 값 그대로
-  const strip = usePhotoStrip(card);
   const part = card.market;
   const top = part?.hold !== undefined ? <HoldPart key="m-hold" hold={part.hold} /> : undefined;
   const afterLines =
@@ -100,8 +102,15 @@ export function CardView({ itemKey, card, suggestionId }: { itemKey: string; car
         {outside}
       </>
     ) : undefined;
-  // 올리는 중인 사진이 있으면 주 버튼은 올리기가 끝날 때까지 busy
-  const view = strip.uploading && props.primary ? { ...props, primary: { ...props.primary, busy: true } } : props;
+  // 사진이 1장 이상 올라가기 전에는 "올려 줘"가 꺼지고 이유가 버튼 아래에 (DR-89). 올라간 사진이 있고 다른 사진이 올라가는 중이면 끝날 때까지 busy
+  const needsPhoto = strip.present && strip.readyCount === 0 && card.primary?.action.do === "confirm" && props.primary !== undefined;
+  const reason = strip.uploading ? copy.uploadWaiting : strip.failed ? copy.uploadFailed : copy.uploadNeedPhoto;
+  const view =
+    needsPhoto && props.primary
+      ? { ...props, primary: { ...props.primary, disabled: true, accessibilityLabel: props.primary.label + ", " + copy.uploadNeedPhoto }, buttonNote: reason }
+      : strip.uploading && props.primary
+        ? { ...props, primary: { ...props.primary, busy: true } }
+        : props;
   return (
     <ConfirmCardView {...view} {...(note ? { note } : {})} {...(strip.node ? { media: strip.node } : {})}>
       {cardBody(card, {

@@ -14,6 +14,7 @@ import { useOnlineStore } from "../../net/use-online";
 import { REPLY_SILENCE_MS, STOP_TIMEOUT_MS, resetSendMessageState } from "../hooks/use-send-message";
 import { WORK_LINE_DELAY_MS, WORK_LINE_HOLD_MS, WORK_LINE_SLOW_MS } from "../hooks/use-work-line";
 import { chatReducer, emptyChatState } from "../store/chat-state";
+import { usePhotoTrayStore } from "../store/photo-tray-store";
 import { useDraftStore } from "../store/draft-store";
 import { useScrollStore } from "../store/scroll-store";
 import { ChatHeaderContainer } from "./ChatHeaderContainer";
@@ -494,6 +495,8 @@ describe("답이 끝났다는 신호 없이 닫힌 스트림 (옛 서버, 중간
   });
 });
 
+const PHOTO_ID = "0193a000-0000-7000-8000-000000000001";
+
 describe("DR-94: 같은 결과로 거절된 말 (이유 코드), 멈춘 말 기억", () => {
   const rejectWith = (reason: string | undefined) => async (_request: SseRequest): Promise<void> => {
     throw new SseHttpError(400, { code: "VALIDATION_FAILED", ...(reason === undefined ? {} : { reason }) });
@@ -509,6 +512,21 @@ describe("DR-94: 같은 결과로 거절된 말 (이유 코드), 멈춘 말 기�
     await advance(300);
     expect(screen.queryByLabelText("나: 아주 긴 말")).toBeNull();
     expect(screen.queryByText(/말이 너무 길어요/)).toBeNull();
+  });
+
+  it("사진이 붙은 말을 고쳐 쓰면 올린 사진 참조가 미리 보기 칸에 올라간 채로 돌아온다 (다시 올리지 않는다, DR-97)", async () => {
+    const { app } = await renderWait(rejectWith("too_long"));
+    await act(async () => usePhotoTrayStore.getState().restore([{ key: 1, file: { uri: "file:///a.jpg", name: "a.jpg", type: "image/jpeg" }, state: "done", photoId: PHOTO_ID, w: 150, h: 200 }]));
+    await send("아주 긴 말");
+    await waitFor(() => expect(screen.getByRole("button", { name: "고쳐 쓰기" })).toBeTruthy());
+    expect(usePhotoTrayStore.getState().items).toHaveLength(0); // 보낸 말로 옮겨 갔다
+    await fireEvent.press(screen.getByRole("button", { name: "고쳐 쓰기" }));
+    expect(useDraftStore.getState().draft).toBe("아주 긴 말");
+    const items = usePhotoTrayStore.getState().items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ state: "done", photoId: PHOTO_ID, w: 150, h: 200 });
+    await advance(300);
+    expect(app.mockApi.count("POST /api/chat/photos")).toBe(0);
   });
 
   it("입력칸에 쓰던 글이 있으면 고쳐 쓰기는 덮어쓰지 않는다: 쓰던 글 그대로, 말풍선과 이유는 남는다", async () => {

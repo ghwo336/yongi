@@ -67,4 +67,25 @@ describe("PhotoStrip", () => {
     expect(screen.getByRole("button", { name: "사진 1, failed" })).toBeTruthy();
     announce.mockRestore();
   });
+
+  test("사진 0장 안내 두 줄: 더하기 칸 옆에 글, 눌러도 onAdd (DR-89)", async () => {
+    const onAdd = jest.fn();
+    await render(<PhotoStrip photos={[]} canAdd onAdd={onAdd} addLabel="사진 넣기, 사진이 없어요" emptyTitle="사진을 넣어 주세요" emptyHelp="10장까지, 첫 사진이 대표" photoLabel={photoLabel} />);
+    expect(screen.getByText("사진을 넣어 주세요")).toHaveStyle({ fontSize: 12, color: color.ink });
+    expect(screen.getByText("10장까지, 첫 사진이 대표")).toHaveStyle({ fontSize: 12, color: color.muted });
+    await userEvent.press(screen.getByRole("button", { name: "사진 넣기, 사진이 없어요" }));
+    expect(onAdd).toHaveBeenCalledTimes(1);
+  });
+
+  test("안내 글은 사진이 0장일 때만 (한 장이라도 있으면 없다)", async () => {
+    await render(<PhotoStrip photos={photos} canAdd emptyTitle="사진을 넣어 주세요" emptyHelp="10장까지, 첫 사진이 대표" addLabel="사진 넣기" photoLabel={photoLabel} />);
+    expect(screen.queryByText("사진을 넣어 주세요")).toBeNull();
+  });
+
+  test("출처 줄: 사진 줄 아래 image 아이콘과 12 muted 글, 한 덩어리로 읽는다 (DR-89)", async () => {
+    await render(<PhotoStrip photos={photos} source="대화에서 보낸 사진 2장을 넣었어요" addLabel="사진 넣기" photoLabel={photoLabel} />);
+    expect(screen.getByText("대화에서 보낸 사진 2장을 넣었어요")).toHaveStyle({ fontSize: 12, color: color.muted });
+    expect(screen.getByTestId("photo-source").props.accessibilityLabel).toBe("대화에서 보낸 사진 2장을 넣었어요");
+    expect(screen.getByTestId("icon-image", HIDDEN)).toBeTruthy();
+  });
 });

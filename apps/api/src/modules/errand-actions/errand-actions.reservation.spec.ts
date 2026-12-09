@@ -237,7 +237,7 @@ describe("예약 끝까지 (실제 예약 연결과 목 모듈, 가짜 체인, �
     ConfirmCardSchema.parse(d.card);
     expect(d.card.say).toBe("강남 화로에 자리 있어용. 보증금 들고 다녀올까용?");
     expect(d.card.lines).toEqual([
-      { label: "12월 8일(화) 저녁 7시, 4명", value: "" },
+      { label: "12월 8일(화) 오후 7:00, 4명", value: "" },
       { label: "보증금", value: "20,000원", tone: "strong" },
     ]);
   });
@@ -431,7 +431,7 @@ describe("예약 끝까지 (실제 예약 연결과 목 모듈, 가짜 체인, �
     ConfirmCardSchema.parse(made.card);
     expect(made.card.say).toBe("7시는 자리가 없고 7시 반은 돼용. 7시 반으로 잡을까용?");
     expect(made.card.primary?.label).toBe("7시 반으로 해");
-    expect(made.card.lines.map((l) => [l.label, l.value])).toEqual([["시간", "12월 8일(화) 저녁 7시 30분"], ["인원", "4명"], ["보증금", "20,000원"]]);
+    expect(made.card.lines.map((l) => [l.label, l.value])).toEqual([["시간", "12월 8일(화) 오후 7:30"], ["인원", "4명"], ["보증금", "20,000원"]]);
     expect(made.card.consentToken).toBeDefined();
     expect(await connectors.status(userId, "reservation-mock", made.errand.id)).toMatchObject({ substep: "held" });
     // 새 카드를 내도(만료) 같은 모양
@@ -508,7 +508,7 @@ describe("예약 끝까지 (실제 예약 연결과 목 모듈, 가짜 체인, �
     expect(options.options?.[0]?.button.action).toEqual({ do: "pick", optionId: "a", text: "강남 화로로 해 줘" });
     expect(options.secondary?.label).toBe("다른 데 찾아 줘");
     expect(() => cards.reserveOptions({ errandId: "e1", areaText: "강남역 근처", candidates: [{ id: "c", shopName: "논현 고기상회", whenText: "7시", seatText: "자리 있음", depositAokrw: 0n }] })).toThrowError(expect.objectContaining({ code: "VALIDATION" }));
-    expect(reservationWhenText(Date.UTC(2026, 11, 8, 3, 30))).toBe("12월 8일(화) 12시 30분");
-    expect(reservationWhenText(Date.UTC(2026, 11, 8, 10, 0))).toBe("12월 8일(화) 저녁 7시");
+    expect(reservationWhenText(Date.UTC(2026, 11, 8, 3, 30))).toBe("12월 8일(화) 오후 12:30");
+    expect(reservationWhenText(Date.UTC(2026, 11, 8, 10, 0))).toBe("12월 8일(화) 오후 7:00");
   });
 });

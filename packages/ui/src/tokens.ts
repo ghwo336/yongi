@@ -9,6 +9,7 @@ export const color = {
   bg: "#FFFFFF",
   danger: "#B42318",
   good: "#1E7A4C",
+  goodTint: "#E4F1EA",
   dashed: "#D5D9DE",
   switchOff: "#C9CDD2",
   chevron: "#A3A9B0",
@@ -17,6 +18,7 @@ export const color = {
   black: "#000000",
   pressOverlay: "rgba(30,35,32,0.06)",
   skeleton: "#E9EBEE",
+  photoWait: "#EEF0F2",
 } as const;
 
 export const species = {
@@ -41,6 +43,12 @@ export const species = {
 export const font = {
   family: "IBM Plex Sans KR",
   weights: [400, 500, 600, 700],
+  familyByWeight: {
+    "400": "IBM Plex Sans KR",
+    "500": "IBM Plex Sans KR 500",
+    "600": "IBM Plex Sans KR 600",
+    "700": "IBM Plex Sans KR 700",
+  },
   tabularNumbers: true,
 } as const;
 

@@ -10,13 +10,13 @@ import { PeerTemplateId, Species } from "../domain/status";
 /**
  * 이야기 상태 = 목록 줄 꼬리표 하나 (DR-93, 2026-12-09c 2절 표). "거래했어요" 하나로 묶지 않는다.
  * 진행 중 탭: talking 이야기 중, needs_you 내 확인 필요 (꽃색은 이것만), trading 거래 중 (돈 맡김, 건넴, 받음), checking 확인 중 (문제 신고).
- * 끝남 탭: sold 팔았어요 / bought 샀어요 (내가 판 쪽, 산 쪽), mismatch 안 맞았어요 (값이나 조건이 안 맞음), closed 이야기가 끝났어요 (기한 지남, 한쪽이 그만).
+ * 끝남 탭: sold 팔았어요 / bought 샀어요 (내가 판 쪽, 산 쪽), mismatch 안 맞았어요 (값이나 조건이 안 맞음), closed 이야기가 끝났어요 (기한 지남, 한쪽이 그만), refunded 환불됐어요 (환불로 끝난 거래, DR-97).
  */
-export const PeerThreadStatusSchema = z.enum(["talking", "needs_you", "trading", "checking", "sold", "bought", "mismatch", "closed"]);
+export const PeerThreadStatusSchema = z.enum(["talking", "needs_you", "trading", "checking", "sold", "bought", "mismatch", "closed", "refunded"]);
 export type PeerThreadStatus = z.infer<typeof PeerThreadStatusSchema>;
 
 /** 끝남 탭에 가는 상태. 나머지는 진행 중 탭. */
-export const PEER_DONE_STATUSES = ["sold", "bought", "mismatch", "closed"] as const satisfies readonly PeerThreadStatus[];
+export const PEER_DONE_STATUSES = ["sold", "bought", "mismatch", "closed", "refunded"] as const satisfies readonly PeerThreadStatus[];
 export function isPeerDone(status: PeerThreadStatus): boolean {
   return (PEER_DONE_STATUSES as readonly string[]).includes(status);
 }

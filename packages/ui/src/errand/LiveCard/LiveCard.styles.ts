@@ -29,6 +29,12 @@ export const ACTION_ICON = 16;
 export const styles = StyleSheet.create({
   shell: { alignSelf: "stretch", gap: s6, padding: s6, borderRadius: radius.card, backgroundColor: color.surface },
   shellDone: { paddingBottom: s10 },
+  /** DR-95 접힌 끝남: 사이 2 (DevAnswers1209d 보드) */
+  shellEnded: { gap: 2 },
+  endedLabel: { fontSize: fontSize.small, color: color.muted, fontWeight: weight.regular },
+  /** 머리 아래 한 줄 이유: 13 muted, 안쪽 위 2 / 옆 10 / 아래 6, 아이콘과 글 사이 6 */
+  endedNote: { flexDirection: "row", alignItems: "center", gap: s6, paddingTop: 2, paddingHorizontal: s10, paddingBottom: s6 },
+  endedNoteText: { fontSize: fontSize.sub2, color: color.muted, flexShrink: 1 },
   head: { flexDirection: "row", alignItems: "center", gap: s10, paddingTop: s8, paddingHorizontal: s10, paddingBottom: s4 },
   box: { alignItems: "center", justifyContent: "center", flexShrink: 0, backgroundColor: color.bg },
   texts: { flexGrow: 1, flexShrink: 1, gap: 1 },
@@ -41,6 +47,7 @@ export const styles = StyleSheet.create({
   inlineNoteText: { fontSize: fontSize.sub2, color: color.muted },
   action: { alignSelf: "center", height: ACTION_HEIGHT, flexDirection: "row", alignItems: "center", gap: s6 },
   footerAction: { height: ACTION_HEIGHT, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: s4 },
+  footerActionEnded: { height: 36 },
   footerActionLabel: { fontSize: fontSize.sub, fontWeight: weight.semibold, color: color.ink },
   actionLabel: { fontSize: fontSize.sub, fontWeight: weight.semibold, color: color.muted },
   inlineNote: {

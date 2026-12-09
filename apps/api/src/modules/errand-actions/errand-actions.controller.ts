@@ -62,6 +62,20 @@ export class ErrandActionsController {
     return this.actions.optionDetail(user.userId, params.id, params.optionId);
   }
 
+  @Api(API_ROUTES.errandsOrderOptions)
+  orderOptions(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.errandsOrderOptions) params: { id: string }): Promise<OptionDetail> {
+    return this.actions.orderOptionDetail(user.userId, params.id);
+  }
+
+  @Api(API_ROUTES.errandsOrderOptionsSet)
+  setOrderOptions(
+    @CurrentUser() user: AuthUser,
+    @RouteParams(API_ROUTES.errandsOrderOptionsSet) params: { id: string },
+    @RouteBody(API_ROUTES.errandsOrderOptionsSet) body: { optionIds: string[] },
+  ): Promise<{ card: ConfirmCard }> {
+    return this.actions.reviseOrder(user.userId, params.id, body.optionIds);
+  }
+
   @Api(API_ROUTES.errandsResume)
   resume(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.errandsResume) params: { id: string }): Promise<{ next: "new_card"; card: ConfirmCard }> {
     return this.actions.resume(user.userId, params.id);

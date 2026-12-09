@@ -89,6 +89,17 @@ export const Closed: Story = {
     statusLabel: "이야기가 끝났어요",
   },
 };
+/** 환불로 끝난 거래 (DR-97): "환불됐어요" muted */
+export const Refunded: Story = {
+  args: {
+    kindLabel: "중고 · 안 맞음",
+    title: "김밥 두 줄 · 합정",
+    lastMessage: "별용이: 환불해 드렸어요.",
+    timeLabel: "12월 5일",
+    status: "refunded",
+    statusLabel: "환불됐어요",
+  },
+};
 /** 긴 마지막 말은 한 줄에서 말줄임 */
 export const LongLastMessage: Story = {
   args: { lastMessage: "별용이: 목요일 저녁 7시에 합정역 2번 출구 앞 편의점 옆에서 만나면 어떨까요? 상자와 케이블도 같이 가져올게요." },

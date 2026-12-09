@@ -108,6 +108,32 @@ const marketDraftCard = card({
   consentToken: "mtok1",
   expiresAtMs: 4102444800000,
 });
+/** 사진 없는 매물 초안 (DR-89, SellDraftNoPhoto 보드): 사진 칸이 비고 "올려 줘"가 꺼진다 */
+const sellDraftBase = {
+  lines: [
+    { tone: "strong" as const, label: "보여 줄 가격", value: "95,000원" },
+    { label: "최저가", value: "80,000원" },
+    { label: "만나는 곳", value: "합정역 근처" },
+    { label: "시간", value: "평일 19:00~21:00" },
+  ],
+  notes: [{ icon: "lock" as const, text: "최저가는 나만 봐요. 상대 용이에게는 안 보여요", chain: false }],
+  action: "peer" as const,
+  primary: { label: "올려 줘", action: { do: "confirm" as const } },
+  secondary: { label: "고칠래", action: { do: "focus" as const } },
+  consentToken: "sdtok1",
+  expiresAtMs: 4102444800000,
+};
+const SELL_BODY = "작년 3월에 산 정품이에요. 케이스에 작은 흠집이 있고, 새 이어팁을 같이 드려요.";
+const sellDraftNoPhoto = card({
+  ...sellDraftBase,
+  say: "글은 제가 썼어용. 사진만 넣어 주면 바로 올릴 수 있어용.",
+  market: { title: "에어팟 프로 2세대", body: SELL_BODY, photos: [], canAddPhoto: true } as ConfirmCard["market"],
+});
+const sellDraftFromChat = card({
+  ...sellDraftBase,
+  say: "보내 준 사진으로 글을 썼어용. 이대로 올릴까용?",
+  market: { title: "에어팟 프로 2세대", body: SELL_BODY, photos: [photoOf("menu", "mp1"), photoOf("jacket", "mp2")], canAddPhoto: true, fromChatPhotos: 2 } as ConfirmCard["market"],
+});
 const noticeCard: StoredChatEvent = {
   type: "write_card",
   card: {
@@ -222,6 +248,36 @@ function photoScenario(name: string): ChatScenario | undefined {
           item(say("매물 초안 카드를 띄웠어용. 확인하고 올려 줘를 눌러주세용.")),
         ],
       };
+    case "sell-draft-no-photo":
+      return { history: [item({ type: "user", text: "안 쓰는 에어팟 팔아 줘. 8만 원 밑으로는 안 팔래" }), item(confirm(sellDraftNoPhoto))] };
+    case "market-time-window":
+      // 시간대 있음 (DR-97): 중고 카드 "시간" 줄은 24시간 범위 "평일 10:00~18:00"
+      return { history: [item({ type: "user", text: "안 쓰는 에어팟 팔아 줘. 8만 원 밑으로는 안 팔래" }), item(confirm({ ...sellDraftFromChat, lines: sellDraftFromChat.lines.map((l) => (l.label === "시간" ? { ...l, value: "평일 10:00~18:00" } : l)) }))] };
+    case "order-card":
+    case "order-card-updated": {
+      const updated = name === "order-card-updated";
+      const total = updated ? "10,000원" : "9,000원";
+      return {
+        history: [
+          item({ type: "user", text: "점심 제육덮밥 하나" }),
+          item(
+            confirm(
+              card({
+                say: "테스트 분식집에서 " + total + "이에용. 이대로 다녀올까용?",
+                lines: [{ label: "제육덮밥", value: "9,000원" }, ...(updated ? [{ label: "곱빼기", value: "1,000원" }] : []), { label: "합계", value: total, tone: "strong", divider: true }],
+                primary: { label: "다녀와", action: { do: "confirm" } },
+                secondary: { label: "바꿀래", action: { do: "focus" } },
+                editOptions: { label: "옵션 바꾸기" },
+                consentToken: updated ? "otok2" : "otok1",
+                expiresAtMs: 4102444800000,
+              }),
+            ),
+          ),
+        ],
+      };
+    }
+    case "sell-draft-from-chat":
+      return { history: [item({ type: "user", text: "이거 팔아 줘. 8만 원 밑으로는 안 팔래", photos: [photoOf("menu", "ph1"), photoOf("jacket", "ph2")] }), item(confirm(sellDraftFromChat))] };
     case "photo-injection":
       return {
         history: [
@@ -259,6 +315,19 @@ export function chatScenario(name: string): ChatScenario {
         item({ type: "user", text: "안 쓰는 에어팟 팔아 줘" }),
         item(say("에어팟 올렸어용. 찾는 사람이 나오면 알려 드릴게용.")),
         item({ type: "live_card", live: { errandId: "e-t1", state: "waiting", icon: "tag", title: "별용이와 이야기 중", sub: "에어팟 프로 2세대", market: { dealId: "d1", statusLabel: "진행 중", peerName: "별용이", peerSpecies: "star", threadId: "t1", lines: [{ from: "theirs", text: "목요일 저녁 7시, 합정역 괜찮을까요?", at: 1 }] } } }),
+      ],
+    };
+  }
+  // MainPeerCard 끝남 접힌 모양 (DR-95, DevAnswers1209d): 이유 셋 `peer-card-ended:agreed|mismatch|closed`
+  const endedOf = /^peer-card-ended:(agreed|mismatch|closed)$/.exec(name);
+  if (endedOf) {
+    const reason = endedOf[1] as "agreed" | "mismatch" | "closed";
+    const text = { agreed: "가격이 맞아 거래 카드로 넘어갔어요", mismatch: "가격이 안 맞아 이야기를 마쳤어요", closed: "이야기가 끝났어요" }[reason];
+    return {
+      history: [
+        item({ type: "user", text: "안 쓰는 에어팟 팔아 줘" }),
+        item(say("에어팟 올렸어용. 찾는 사람이 나오면 알려 드릴게용.")),
+        item({ type: "live_card", live: { errandId: "e-t1", state: "done", icon: "tag", title: "별용이와 이야기 끝", sub: "에어팟 프로 2세대", doneText: "끝남", market: { dealId: "d1", statusLabel: "끝남", peerName: "별용이", peerSpecies: "star", threadId: "t1", ended: { reason, text } } } }),
       ],
     };
   }

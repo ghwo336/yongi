@@ -15,7 +15,8 @@ export const styles = StyleSheet.create({
   secondary: { backgroundColor: color.bg, borderWidth: 1, borderColor: color.line },
   plain: { backgroundColor: color.bg },
   dangerSoft: { backgroundColor: color.surface },
-  disabled: { backgroundColor: color.surface },
+  /** DR-89 SellDraftNoPhoto: 꺼진 버튼 바탕 #E9EBEE (회색 카드 껍데기 위에서도 보인다) */
+  disabled: { backgroundColor: color.skeleton },
   labelDisabled: { color: color.chevron },
   label: { fontWeight: weight.semibold },
   labelOnInk: { color: color.bg },

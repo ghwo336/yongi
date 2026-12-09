@@ -111,6 +111,33 @@ describe("chat (실제 Postgres, 실제 Nest)", () => {
       expect((await t.pool.query("select 1 from chat_messages where client_message_id = 'dup'")).rowCount).toBe(1);
     });
 
+    it("확인 카드 바꾸기(DR-70): 그 심부름의 가장 최근 카드 사건 하나를 같은 자리에서 바꾼다. 사건 id와 순서는 그대로, 남의 기록과 다른 심부름은 그대로", async () => {
+      const u = await insertUser(t.db);
+      const v = await insertUser(t.db);
+      const card = (errandId: string, say: string, total: string): ChatEvent => ({
+        type: "confirm_card",
+        card: { errandId, action: "pay", variant: "pay", say, lines: [{ label: "합계", value: total }], notes: [], consentToken: "tok-" + total, expiresAtMs: 4102444800000 },
+      });
+      const first = await chat.publish(u, card("e1", "처음", "7,000원"));
+      const other1 = await chat.publish(u, card("e2", "다른 심부름", "1,000원"));
+      const between = await chat.publish(u, say("사이 말"));
+      const theirs = await chat.publish(v, card("e1", "남의 카드", "5,000원"));
+      const replaced = card("e1", "바뀜", "9,500원");
+      if (replaced.type !== "confirm_card") throw new Error("카드 사건이 아니다");
+      await chat.onChatReplaceCard({ userId: u, card: replaced.card });
+      const { messages } = await chat.history(u, {});
+      expect(messages.map((m) => m.eventId)).toEqual([first.eventId, other1.eventId, between.eventId]);
+      expect(messages[0]?.event).toEqual(replaced);
+      expect(messages[1]?.event).toMatchObject({ card: { say: "다른 심부름" } });
+      expect((await chat.history(v, {})).messages.map((m) => m.eventId)).toEqual([theirs.eventId]);
+      expect((await chat.history(v, {})).messages[0]?.event).toMatchObject({ card: { say: "남의 카드" } });
+      // 카드가 없는 심부름은 아무것도 만들지 않는다
+      const none = card("e9", "없던 카드", "1원");
+      if (none.type !== "confirm_card") throw new Error("카드 사건이 아니다");
+      await chat.onChatReplaceCard({ userId: u, card: none.card });
+      expect((await chat.history(u, {})).messages).toHaveLength(3);
+    });
+
     it("남의 기록은 보이지 않는다", async () => {
       const { data } = await callRoute(app, API_ROUTES.chatHistory, { token: "tok2" });
       expect(data.messages).toEqual([]);

@@ -74,6 +74,7 @@ const MAX_SHIP_AHEAD_MS = 30 * 24 * HOUR;
 /** 거래 상태의 순서: 체인(에스크로) 상태 숫자와 같다 (0 열기 전, 1 Funded, 2 Shipped, 3 Received, 4 Disputed, 5 Released, 6 Refunded). */
 const RANK: Readonly<Record<string, number>> = { seller_agreed: 0, funded: 1, handed: 2, received: 3, disputed: 4, released: 5, refunded: 6 }; // 에스크로 open이 받는 shipBy 상한 (30일)
 const MAX_PHOTOS = 10;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** 하루에 새로 만들 수 있는 매물, 구하기 수 (한계 가격을 바꿔 가며 떠보는 길을 좁힌다, Q-43). */
 export const MAX_DRAFTS_PER_DAY = 10;
 /** 한 매물이 하루에 시도할 수 있는 거래 수. */
@@ -374,6 +375,7 @@ export class MarketService implements OnModuleInit {
     if (ids.length < min) throw new AppError("MARKET_PHOTO_INVALID", "사진이 한 장 이상 있어야 한다");
     if (ids.length > MAX_PHOTOS) throw new AppError("MARKET_PHOTO_INVALID", "사진은 10장까지다");
     if (new Set(ids).size !== ids.length) throw new AppError("MARKET_PHOTO_INVALID", "같은 사진이 두 번 있다");
+    if (ids.some((id) => !UUID.test(id))) throw new AppError("MARKET_PHOTO_INVALID", "사진 id가 맞지 않는다"); // 앱이 보낸 값이라 DB에 묻기 전에 걸러 500을 막는다
     const rows = await this.repo.photosByIds(ids);
     if (rows.length !== ids.length || rows.some((r) => r.userId !== userId)) throw new AppError("MARKET_PHOTO_INVALID", "내가 올린 사진이 아니다");
   }
@@ -429,7 +431,8 @@ export class MarketService implements OnModuleInit {
     this.assertNoContact([input.title, input.body, input.area, input.category]);
     this.assertSlots(input.slots);
     if ((await this.repo.countListingsSince(userId, new Date(this.clock.nowMs() - DAY_MS))) >= MAX_DRAFTS_PER_DAY) throw new AppError("VALIDATION", "하루에 올릴 수 있는 매물 수를 넘었다");
-    await this.assertOwnPhotos(userId, input.photoIds, 1);
+    // 사진 0장 초안도 만든다 (DR-89): 올리기(open)에서 1장 이상을 요구한다
+    await this.assertOwnPhotos(userId, input.photoIds, 0);
     return await this.repo.insertListing({
       id: uuidv7(),
       userId,
@@ -470,7 +473,7 @@ export class MarketService implements OnModuleInit {
   }
 
   /** 초안 카드 (매물 초안, 구하기). 한계 가격 줄은 본인 카드에만 있다. */
-  async draftCard(errandId: string) {
+  async draftCard(errandId: string, opts: { fromChatPhotos?: number } = {}) {
     const errand = await this.mustErrand(errandId);
     if (errand.kind === "sell") {
       const l = await this.repo.listingByErrand(errandId);
@@ -483,6 +486,7 @@ export class MarketService implements OnModuleInit {
         floorAokrw: this.unseal(l.floorEnc),
         area: l.area,
         slotsLabel: slotsLabelOf(l.slotsJson as string[]),
+        ...(opts.fromChatPhotos !== undefined && opts.fromChatPhotos > 0 ? { fromChatPhotos: opts.fromChatPhotos } : {}),
       });
     }
     const w = await this.repo.wantByErrand(errandId);
@@ -509,19 +513,42 @@ export class MarketService implements OnModuleInit {
   }
 
   /** errand-actions의 peer 확인 한 길: 판매 심부름에 성사 제안이 있으면 "이대로 팔래"(agree), 아니면 "올려 줘", "걸어 둬"(open). */
-  async confirmPeer(errandId: string): Promise<void> {
+  async confirmPeer(errandId: string, photoIds?: string[]): Promise<void> {
     const errand = await this.mustErrand(errandId);
     const deal = errand.kind === "sell" ? await this.repo.dealBySellerErrand(errandId) : undefined;
     if (deal !== undefined && deal.status === "proposed") return await this.agree(errandId);
-    await this.open(errandId);
+    await this.open(errandId, photoIds);
+  }
+
+  /**
+   * 매물 초안 "올려 줘" 앞 검사 (확인 토큰을 쓰기 전에 부른다, DR-89): 초안이 가진 사진과 카드에서 올린 사진(`extra`)을 합친 최종 목록.
+   * 합쳐서 0장이면 `MARKET_PHOTO_REQUIRED` (토큰은 그대로 남는다: 사진을 넣고 같은 카드를 다시 누른다). 내 사진이 아니거나 10장을 넘으면 `MARKET_PHOTO_INVALID`.
+   * 초안이 아닌 경우(성사 제안, 이미 열림, 구매 심부름)는 undefined: 사진을 건드리지 않는다.
+   */
+  async photosToOpen(errandId: string, extra: readonly string[] | undefined): Promise<string[] | undefined> {
+    const errand = await this.mustErrand(errandId);
+    if (errand.kind !== "sell") return undefined;
+    const deal = await this.repo.dealBySellerErrand(errandId);
+    if (deal !== undefined && deal.status === "proposed") return undefined;
+    const l = await this.repo.listingByErrand(errandId);
+    if (l === undefined || l.status !== "draft") return undefined;
+    const merged = [...new Set([...(l.photoIds as string[]), ...(extra ?? [])])];
+    if (merged.length === 0) throw new AppError("MARKET_PHOTO_REQUIRED", "사진이 한 장 이상 있어야 올릴 수 있다");
+    await this.assertOwnPhotos(l.userId, merged, 1);
+    return merged;
   }
 
   /** "올려 줘", "걸어 둬" (errand-actions의 confirm이 부른다, 돈 없음). 두 번 눌러도 같다. */
-  async open(errandId: string): Promise<void> {
+  async open(errandId: string, photoIds?: string[]): Promise<void> {
     const errand = await this.mustErrand(errandId);
     if (errand.kind === "sell") {
       const l = await this.repo.listingByErrand(errandId);
       if (l === undefined) throw new AppError("NOT_FOUND", "매물 초안이 없다");
+      if (l.status === "draft") {
+        const photos = photoIds ?? (l.photoIds as string[]);
+        if (photos.length === 0) throw new AppError("MARKET_PHOTO_REQUIRED", "사진이 한 장 이상 있어야 올릴 수 있다"); // 사진 없는 매물은 열리지 않는다 (DR-89)
+        if (photoIds !== undefined && (await this.repo.updateListing(l.id, { photoIds }, "draft")) === undefined) return; // 그 사이 열렸거나 내렸다
+      }
       if (!(await this.repo.setListingStatus(l.id, ["draft"], "listed"))) return; // 이미 열렸다
     } else if (errand.kind === "buy") {
       const w = await this.repo.wantByErrand(errandId);
@@ -735,6 +762,7 @@ export class MarketService implements OnModuleInit {
     }
     const ctx = await this.ctx(moved);
     await this.apply(ctx.seller.id, { type: "market_agreed", source: "user" });
+    await this.publishTalkEnded(ctx, "agreed"); // 거래 카드(구매자 결제 카드)가 이어받는다: 이야기 카드는 접힌다 (DR-95)
     const terms = await this.termsOf(ctx);
     const quote = {
       title: ctx.listing.title,
@@ -783,6 +811,7 @@ export class MarketService implements OnModuleInit {
     const copy = reason === "price" ? PUSH.failedPrice() : reason === "time" ? PUSH.failedTime() : reason === "expired" ? PUSH.failedExpired() : PUSH.failedDeclined();
     const line = reason === "price" ? PEER_SYSTEM_LINES.priceMismatch : reason === "time" ? PEER_SYSTEM_LINES.timeMismatch : reason === "expired" ? PEER_SYSTEM_LINES.expired : null;
     if (line !== null) await this.systemLine(ctx.deal.id, line);
+    await this.publishTalkEnded(ctx, reason === "price" ? "mismatch" : "closed");
     await this.push(ctx.seller.userId, kind, "deal:" + ctx.deal.id + ":failed:seller", copy, ctx.seller.id);
     await this.push(ctx.buyer.userId, kind, "deal:" + ctx.deal.id + ":failed:buyer", copy, ctx.buyer.id);
     await this.jobs.enqueue(JOBS.match, "reopen", {});
@@ -961,7 +990,7 @@ export class MarketService implements OnModuleInit {
 
   /** 결제는 됐는데 안전하게 열 수 없다(건넬 기한이 가깝거나 지났다): 거래를 접고 판매자 매물은 다시 열고, 돈은 열지 않은 결제 환불 길로. */
   private async failPaid(ctx: Ctx): Promise<void> {
-    const moved = await this.repo.transition(ctx.deal.id, ["seller_agreed"], { status: "failed", failReason: "time" });
+    const moved = await this.repo.transition(ctx.deal.id, ["seller_agreed"], { status: "failed", failReason: "deadline" }); // 건넬 기한을 못 지켜 접힘: 값이나 조건이 안 맞은 것(time)이 아니라 "이야기가 끝났어요"(closed, DR-97)
     if (moved === undefined) return;
     this.alert("결제 뒤 건넬 기한이 가까워 열지 않고 접는다 deal=" + ctx.deal.id);
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "listed");
@@ -1413,6 +1442,7 @@ export class MarketService implements OnModuleInit {
       const thread = await this.peer.thread(threadId);
       if (thread.template !== "market") return;
       const ctx = await this.ctx(await this.mustDeal(thread.refId));
+      // 판매자가 이대로 팔래를 누르면(seller_agreed) 거래 카드들이 이어받아 이 카드는 접힌다 (publishTalkEnded, DR-95): 그 뒤 말로 접힌 카드를 되살리지 않는다
       if (ctx.deal.status !== "matched" && ctx.deal.status !== "proposed") return;
       for (const [mine, other] of [[ctx.seller, ctx.buyer], [ctx.buyer, ctx.seller]] as const) {
         const last = (await this.peer.lines(threadId, mine.id)).filter((line) => line.from !== "system").slice(-1);
@@ -1430,6 +1460,30 @@ export class MarketService implements OnModuleInit {
       }
     } catch (error) {
       this.logger.warn("용이끼리 진행 카드 실패 thread=" + threadId + ": " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+
+  /**
+   * 용이끼리 진행 카드를 끝남 모양으로 접는다 (DR-95): 같은 errandId라 앱이 그 자리에서 바꾼다. 양쪽 대화에 보낸다.
+   * 이야기가 없는 거래(옛 행)는 건너뛴다. 실패해도 거래 흐름을 멈추지 않는다.
+   */
+  private async publishTalkEnded(ctx: Ctx, reason: "agreed" | "mismatch" | "closed"): Promise<void> {
+    try {
+      const thread = await this.peer.threadByRef("market", ctx.deal.id);
+      for (const [mine, other] of [[ctx.seller, ctx.buyer], [ctx.buyer, ctx.seller]] as const) {
+        const view = await this.peer.peerView(other.userId, "market");
+        const live = this.cards.peerEndedLive(await this.mustErrand(mine.id), {
+          dealId: ctx.deal.id,
+          ...(thread === undefined ? {} : { threadId: thread.id }),
+          peerName: view.yongiName,
+          peerSpecies: view.species,
+          listingTitle: ctx.listing.title,
+          reason,
+        });
+        this.publish(mine.userId, { type: "live_card", live });
+      }
+    } catch (error) {
+      this.logger.warn("용이끼리 끝남 카드 실패 deal=" + ctx.deal.id + ": " + (error instanceof Error ? error.message : String(error)));
     }
   }
 
