@@ -1,6 +1,7 @@
 import { StyleSheet } from "react-native";
-import { color, fontSize, radius, shadow, size } from "../../tokens";
-import { s2, s4, s6, s8, s18 } from "../../scale";
+import { color, fontSize, lineHeight, radius, shadow, size } from "../../tokens";
+import { weight } from "../../typography";
+import { s2, s4, s6, s8, s16, s18 } from "../../scale";
 
 /**
  * 시안 Home, ComposerTyping 보드: 높이 52, 모서리 26, 테두리 1 line, 그림자는 tokens.
@@ -30,7 +31,21 @@ export const CROSSFADE_MS = 100;
 /** 두 버튼이 겹쳐 서는 자리: 마이크 40 = 보내기 36 + 옆 2 + 2 */
 export const SLOT = MIC;
 
+/**
+ * 답하는 중 띠 (시안 AskSellerQuote, DevAnswers1209f 둘째 타일, DR-102): 입력칸 맨 위, 높이 34, 회색(surface) 바탕, 안쪽 0 8 0 16, 사이 6.
+ * reply 아이콘 14 muted + 글 12 muted (이름은 굵게 ink) + 오른쪽 x (close 16 muted). x는 보이는 24 x 34에 눌림 영역을 넓혀 44를 채운다.
+ */
+export const BAND_HEIGHT = 34;
+export const BAND_ICON = 14;
+export const BAND_CANCEL_ICON = 16;
+export const BAND_CANCEL_WIDTH = 24;
+export const BAND_CANCEL_HIT_SLOP = { top: (TOUCH - BAND_HEIGHT) / 2, bottom: (TOUCH - BAND_HEIGHT) / 2, left: (TOUCH - BAND_CANCEL_WIDTH) / 2, right: (TOUCH - BAND_CANCEL_WIDTH) / 2 };
+
 export const styles = StyleSheet.create({
+  band: { height: BAND_HEIGHT, flexDirection: "row", alignItems: "center", gap: s6, paddingLeft: s16, paddingRight: s8, backgroundColor: color.surface },
+  bandText: { flexGrow: 1, flexShrink: 1, fontSize: fontSize.small, lineHeight: lineHeight.tight, color: color.muted },
+  bandEmphasis: { fontWeight: weight.bold, color: color.ink },
+  bandCancel: { width: BAND_CANCEL_WIDTH, height: BAND_HEIGHT, alignItems: "center", justifyContent: "center" },
   shell: {
     borderRadius: radius.input,
     borderWidth: 1,

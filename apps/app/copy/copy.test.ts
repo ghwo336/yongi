@@ -22,6 +22,7 @@ import { serviceDisconnect, services } from "./Services";
 import { deleteAccount } from "./DeleteAccount";
 import { alerts, alertsOff } from "./Alerts";
 import { paused, pausedHalf, perms, permsEmpty } from "./Perms";
+import { peerQuote } from "./PeerQuote";
 import { pick } from "./Pick";
 import { start } from "./Start";
 import { verify, verifyExpired, verifyForm, verifyTaken, verifyWait } from "./Verify";
@@ -41,7 +42,7 @@ function strings(value: unknown): string[] {
 
 describe("copy", () => {
   it("글에 em dash, en dash가 없다 (CLAUDE.md 1)", () => {
-    for (const text of strings([common, home, login, notify, pick, start, verify, verifyForm, verifyWait, verifyTaken, verifyExpired, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, refundReceipt, offline, offlinePaid, call, callInterject, refundHandoff, deleteAccount, alerts, alertsOff, services, serviceDisconnect, me, speciesScreen, perms, permsEmpty, paused, pausedHalf, topUp, wallet, write, chatWait])) {
+    for (const text of strings([common, home, login, notify, pick, start, verify, verifyForm, verifyWait, verifyTaken, verifyExpired, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, refundReceipt, offline, offlinePaid, call, callInterject, refundHandoff, deleteAccount, alerts, alertsOff, services, serviceDisconnect, me, speciesScreen, perms, permsEmpty, paused, pausedHalf, topUp, wallet, write, chatWait, peerQuote])) {
       expect(text).not.toContain(EM);
       expect(text).not.toContain(EN);
     }
@@ -57,5 +58,9 @@ describe("copy", () => {
     expect(topUp.ctaTemplate).toContain("{amount}");
     expect(verifyWait.resendTemplate).toContain("{seconds}");
     expect(chatWait.waitingLabelTemplate).toContain("{subject}");
+    expect(peerQuote.headTemplate).toContain("{subject}");
+    expect(peerQuote.headTemplate).toContain("{item}");
+    expect(peerQuote.answeredTemplate).toContain("{name}");
+    expect(peerQuote.replyingTemplate).toContain("{name}");
   });
 });

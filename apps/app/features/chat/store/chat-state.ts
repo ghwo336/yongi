@@ -10,7 +10,7 @@ export type ChatItemPhoto = ChatPhotoView;
  * 보낼 때 마지막으로 받은 eventId(anchor) 바로 뒤에 둔다: 그 뒤에 온 용이 말이 내 말풍선 앞으로 끼어들지 않는다.
  */
 export type ChatItem =
-  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; /** 답 쪽 줄 (DR-90, DR-94): 멈췄어요, 답을 받지 못했어요 · 다시 보내기, 같은 거절(fix)이면 이유 + 고쳐 쓰기. 보내기 실패(failed)와 따로다 (끼어들기, 고르는 줄은 이 줄이 없다) */ note?: "stopped" | "failed" | "fix"; /** 서버가 error 사건으로 알린 실패 코드 (보이지 않는다, 진단용) */ noteCode?: string; /** note가 fix일 때 서버가 준 거절 이유 코드 (shared ChatRejectReason, 문구를 고른다) */ noteReason?: string; anchor?: string; interjected?: true; /** 보낸 때 (크게 보기의 "보낸 때") */ atMs?: number; photos?: ChatItemPhoto[] }
+  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; /** 답 쪽 줄 (DR-90, DR-94): 멈췄어요, 답을 받지 못했어요 · 다시 보내기, 같은 거절(fix)이면 이유 + 고쳐 쓰기. 보내기 실패(failed)와 따로다 (끼어들기, 고르는 줄은 이 줄이 없다) */ note?: "stopped" | "failed" | "fix" | "closed"; /** 서버가 error 사건으로 알린 실패 코드 (보이지 않는다, 진단용) */ noteCode?: string; /** note가 fix일 때 서버가 준 거절 이유 코드 (shared ChatRejectReason, 문구를 고른다) */ noteReason?: string; anchor?: string; interjected?: true; /** 상대 물음(`peer_question`의 questionId)에 하는 답이다 (DR-102): 그 인용 카드의 "전했어요"를 이 말로 정한다 */ replyTo?: string; /** 보낸 때 (크게 보기의 "보낸 때") */ atMs?: number; photos?: ChatItemPhoto[] }
   /** `latestEventId`: 같은 자리에서 바뀐 진행 카드(live_card)가 마지막으로 받은 사건 (순서는 처음 eventId, 멱등은 둘 다) */
   | { kind: "event"; key: string; eventId: string; latestEventId?: string; event: StoredChatEvent }
   /** 버튼 응답(`blocked`, `new_card`)으로 앱이 대화에 넣은 카드. 같은 카드가 스트림이나 기록으로 오면 그것으로 바뀐다 */
@@ -64,7 +64,7 @@ export type ChatAction =
   /** 위로 넘겨 받은 더 오래된 쪽: 합치고 커서를 옮긴다 (`nextCursor`가 없으면 끝) */
   | { type: "olderPage"; messages: ChatHistoryItem[]; nextCursor?: string }
   | { type: "event"; eventId: string; event: StoredChatEvent }
-  | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string; interjected?: boolean; atMs?: number; photos?: ChatItemPhoto[]; /** 기록에서 온 말이 사람이 멈춘 말이다 (DR-94): 내 말풍선 아래 "멈췄어요"를 다시 열어도 남긴다 */ stopped?: true }
+  | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string; interjected?: boolean; atMs?: number; photos?: ChatItemPhoto[]; replyTo?: string; /** 기록에서 온 말이 사람이 멈춘 말이다 (DR-94): 내 말풍선 아래 "멈췄어요"를 다시 열어도 남긴다 */ stopped?: true }
   /** 사진 주소를 새로 받았다 (`GET /chat/photos/:id`, 서명 10분): 그 사진이 붙은 말 모두 */
   | { type: "photoUrl"; photoId: string; url: string }
   /** 고르는 줄(`pick`)의 answer가 닿았다: 보내는 중 표시를 푼다 */
@@ -75,7 +75,9 @@ export type ChatAction =
   | { type: "removeSuggestion"; id: string }
   /** 통화 중인 용이에게 전했다 (204): 그 말풍선 아래 "전했어요" 줄 */
   | { type: "interjected"; clientMessageId: string }
-  | { type: "userSent"; clientMessageId: string; text: string; atMs?: number; photos?: ChatItemPhoto[] }
+  | { type: "userSent"; clientMessageId: string; text: string; atMs?: number; photos?: ChatItemPhoto[]; replyTo?: string }
+  /** 상대 물음에 한 답이 닫혔거나 바뀐 물음이라 전해지지 못했다 (MARKET_QUESTION_CLOSED): 내 말풍선 아래 한 줄, 다시 보내기 없음 */
+  | { type: "replyClosed"; clientMessageId: string }
   | { type: "sendFailed"; clientMessageId: string }
   /** 답을 쓰기 시작했다 (보내는 순간). 다시 보내기면 이전 줄(멈췄어요, 받지 못했어요)을 지운다 */
   | { type: "replyStart"; clientMessageId: string; /** 사진이 든 말이면 처음 하는 일이 photo (서버가 다른 일을 알리면 바뀐다) */ photo?: boolean }
@@ -186,6 +188,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           ...(action.photos !== undefined ? { photos: action.photos } : {}),
           ...(action.atMs !== undefined ? { atMs: action.atMs } : {}),
           ...(action.stopped === true ? { note: "stopped" as const } : {}),
+          ...(action.replyTo !== undefined ? { replyTo: action.replyTo } : {}),
         }),
         action.clientMessageId,
         action.interjected,
@@ -231,7 +234,11 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         // 같은 clientMessageId로 다시 보냄 (네트워크 오류 뒤): 새 말풍선 없이 그 말풍선이 다시 보내는 중이 된다
         const items = [...state.items];
         const mine = items[existing];
-        if (mine && mine.kind === "user" && mine.eventId === undefined) items[existing] = { ...mine, pending: true, failed: false };
+        if (mine && mine.kind === "user" && mine.eventId === undefined) {
+          // 상대 물음에 하는 답은 답 쓰기 시작(replyStart)이 없어서 이전 줄(받지 못했어요)을 여기서 지운다
+          const { note: _note, noteCode: _code, noteReason: _reason, ...rest } = mine;
+          items[existing] = { ...(action.replyTo !== undefined ? rest : mine), pending: true, failed: false };
+        }
         return { ...state, items };
       }
       const item: ChatItem = {
@@ -243,10 +250,16 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         failed: false,
         ...(action.atMs !== undefined ? { atMs: action.atMs } : {}),
         ...(action.photos !== undefined ? { photos: action.photos } : {}),
+        ...(action.replyTo !== undefined ? { replyTo: action.replyTo } : {}),
         ...(state.lastEventId !== undefined ? { anchor: state.lastEventId } : {}),
       };
       return { ...state, items: normalize([...state.items, item]) };
     }
+    case "replyClosed":
+      return {
+        ...state,
+        items: state.items.map((item) => (item.kind === "user" && item.clientMessageId === action.clientMessageId ? { ...item, pending: false, failed: false, note: "closed" as const } : item)),
+      };
     case "sendFailed":
       return {
         ...state,
@@ -454,7 +467,19 @@ export function cardLife(state: ChatState, key: string): CardLife {
 function historyToAction(message: ChatHistoryItem): ChatAction {
   const { event } = message;
   if (event.type === "user") {
-    return { type: "userConfirmed", eventId: message.eventId, text: event.text, ...(event.clientMessageId !== undefined ? { clientMessageId: event.clientMessageId } : {}), ...(event.via === "interject" ? { interjected: true } : {}), atMs: message.atMs, ...(event.photos !== undefined ? { photos: event.photos } : {}), ...(event.stopped === true ? { stopped: true as const } : {}) };
+    return { type: "userConfirmed", eventId: message.eventId, text: event.text, ...(event.clientMessageId !== undefined ? { clientMessageId: event.clientMessageId } : {}), ...(event.via === "interject" ? { interjected: true } : {}), atMs: message.atMs, ...(event.photos !== undefined ? { photos: event.photos } : {}), ...(event.stopped === true ? { stopped: true as const } : {}), ...(event.replyTo !== undefined ? { replyTo: event.replyTo } : {}) };
   }
   return { type: "event", eventId: message.eventId, event };
+}
+
+/**
+ * 답을 전한 상대 물음의 id들 (DR-102): 내 말 중 `replyTo`가 있고, 아직 보내는 중이 아니고 실패하지 않은(줄이 붙지 않은) 것.
+ * 인용 카드의 "답을 상대에게 전했어요"는 이것으로 정한다: 기록에서 온 말도 같으니 다시 열어도 남는다.
+ */
+export function answeredQuestionIds(state: ChatState): Set<string> {
+  const ids = new Set<string>();
+  for (const item of state.items) {
+    if (item.kind === "user" && item.replyTo !== undefined && !item.pending && !item.failed && item.note === undefined) ids.add(item.replyTo);
+  }
+  return ids;
 }

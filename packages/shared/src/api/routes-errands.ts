@@ -24,11 +24,24 @@ export const ChatMessageBodySchema = z
     text: z.string(),
     clientMessageId: z.string().min(1),
     contextErrandId: z.string().min(1).optional(),
+    /** 상대 물음(`peer_question`의 questionId)에 하는 답이다 (DR-102). 서버가 내 거래의 열린 물음인지 보고, 맞으면 걸러서 상대에게 전한다. 닫혔거나 바뀌었으면 MARKET_QUESTION_CLOSED. 모델은 이 말을 보지 않는다. */
+    replyTo: z.string().min(1).max(80).optional(),
     /** 먼저 올린 사진 (`POST /chat/photos`의 photoId). 내 사진이고 아직 어떤 말에도 안 붙은 것만 (1~4장). 같은 clientMessageId로 다시 보내면 첫 결과 그대로 (멱등). */
     photoIds: z.array(z.string().uuid()).min(1).max(CHAT_PHOTO_MAX_PER_MESSAGE).optional(),
   })
   .refine((b) => b.text.length > 0 || b.photoIds !== undefined, { message: "글이나 사진이 있어야 한다", path: ["text"] })
   .refine((b) => b.photoIds === undefined || new Set(b.photoIds).size === b.photoIds.length, { message: "같은 사진이 두 번 있다", path: ["photoIds"] });
+
+/**
+ * 기록의 원소를 하나씩 읽는다: 아는 모양이 아닌 원소(새 사건 종류를 모르는 앱)는 그 원소만 버리고 나머지를 읽는다 (한 원소 때문에 기록 전체가 실패하지 않게).
+ * 이미 배포된 옛 앱은 이 스키마가 아니라서 새 사건에 대해서는 고칠 수 없다 (서버와 앱을 같이 배포한다).
+ */
+const TolerantHistoryItems = z.array(z.unknown()).transform((items) =>
+  items.flatMap((item) => {
+    const parsed = ChatHistoryItemSchema.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  }),
+);
 
 export const ChatHistoryQuerySchema = z.object({
   /** 위로 넘길 때 더 오래된 것. */
@@ -127,7 +140,7 @@ export const ERRAND_ROUTES = {
   chatHistory: {
     server: "api", method: "GET", path: "/chat/history", auth: "session",
     query: ChatHistoryQuerySchema,
-    response: json(z.object({ messages: z.array(ChatHistoryItemSchema), nextCursor: z.string().min(1).optional() })),
+    response: json(z.object({ messages: TolerantHistoryItems, nextCursor: z.string().min(1).optional() })),
   },
   errandsList: {
     server: "api", method: "GET", path: "/errands", auth: "session",
