@@ -161,6 +161,11 @@ export class ErrandsRepository {
     return this.db.select().from(errands).where(and(inArray(errands.kind, ["call_shop", "call_refund"]), sql`${errands.quoteJson}->'call'->'share' is not null`));
   }
 
+  /** 잠근 트랜잭션 안에서 견적과 금액을 바꾼다. */
+  async replaceQuoteIn(tx: Tx, errandId: string, quote: unknown, amount: bigint | null): Promise<void> {
+    await tx.update(errands).set({ quoteJson: quote, amount, updatedAt: new Date() }).where(eq(errands.id, errandId));
+  }
+
   async replaceQuote(errandId: string, quote: unknown, amount: bigint | null): Promise<ErrandRow | undefined> {
     const [row] = await this.db.update(errands).set({ quoteJson: quote, amount, updatedAt: new Date() }).where(eq(errands.id, errandId)).returning();
     return row;

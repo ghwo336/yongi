@@ -23,7 +23,7 @@ import { WEEK_SEC, planLastRoundMs } from "../cards/subscription-cards";
 import { REFUND_LATE_TEXT, SHOP_REJECTED_RESERVATION_TEXT, SHOP_REJECTED_TEXT, shopNameOf, storeConfirmedText } from "../cards/live-card";
 import { ConnectorsService } from "../connectors/connectors.service";
 import { ConsentService } from "../consent/consent.service";
-import { ErrandsService, toRecord } from "../errands/errands.service";
+import { ErrandsService } from "../errands/errands.service";
 import { JobsService } from "../jobs/jobs.service";
 import { MarketService } from "../market/market.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -401,7 +401,11 @@ export class ErrandActionsService implements OnModuleInit {
       return this.blocked(errand, pre.code, pre.blockedContext);
     }
     // 서명 지시: 심부름은 running.signing
-    await this.toRunning(errand);
+    // 견적 해시 조건: 눌린 사이 견적이 바뀌었으면(옵션 바꾸기, 새 카드) 옛 견적으로 서명을 열지 않고 지금 심부름으로 새 카드를 낸다
+    if (!(await this.toRunning(errand, { quoteHash: stored.quoteHash }))) {
+      const current = await this.mustGet(errand.id);
+      return this.freshCard(current, this.payableQuote(current), null, "expired");
+    }
     return { next: "sign", step: await this.signStep(errand, stored, pay, wallet) };
   }
 
@@ -749,8 +753,10 @@ export class ErrandActionsService implements OnModuleInit {
   }
 
   /** 서명 지시로 넘어가는 사건 (`consent_used`): 확인 기다림, 또는 실패한 카드를 다시 누름. 이미 running이면 그대로. */
-  private async toRunning(errand: ErrandRecord): Promise<void> {
-    if (errand.status === "awaiting_confirm" || errand.status === "failed") await this.errands.applyEvent(errand.id, { type: "consent_used", source: "user", substep: "signing" });
+  private async toRunning(errand: ErrandRecord, guard?: { quoteHash: string }): Promise<boolean> {
+    if (errand.status !== "awaiting_confirm" && errand.status !== "failed") return true;
+    const { applied } = await this.errands.applyEvent(errand.id, { type: "consent_used", source: "user", substep: "signing" }, guard);
+    return applied;
   }
 
   // ---------------------------------------------------------------- 서명 결과 (판정)
@@ -1478,12 +1484,12 @@ export class ErrandActionsService implements OnModuleInit {
       expiresAtMs: fresh.expiresAtMs,
       lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(10), amountAokrw: l.amountAokrw.toString(10) })),
     };
-    const result = await this.consent.reviseQuote({
+    const result = await this.errands.reviseQuote({
       errandId: errand.id,
       expectedQuoteHash: stored.quoteHash,
-      payloadHashOf: (row) => this.cards.payloadHash(toRecord(row), "pay"),
       quote: next,
-      amount: fresh.amountAokrw,
+      amountAokrw: fresh.amountAokrw,
+      pressedIn: (row, tx) => this.consent.expirePayAndLatestUsed(tx, errand.id, this.cards.payloadHash(row, "pay")),
     });
     if (result === "stale") throw new AppError("VALIDATION", "카드가 그새 바뀌었다. 다시 열어 보라");
     if (result === "pressed") throw new AppError("VALIDATION", "이미 확인을 눌러서 옵션을 바꿀 수 없다");

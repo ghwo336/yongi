@@ -44,6 +44,9 @@ export type ErrandDetail = {
 
 const ReceiptsSchema = z.object({ pay: ReceiptSchema.optional(), refund: ReceiptSchema.optional() });
 
+/** 트랜잭션 안에서 던져 되돌리는 표지 (눌린 카드는 바꾸지 않는다). */
+class PressedSignal extends Error {}
+
 export function toRecord(row: ErrandRow): ErrandRecord {
   return {
     id: row.id,
@@ -106,10 +109,12 @@ export class ErrandsService {
    * 사건 하나를 적용한다. 이동표에 없는 (사건, 지금 상태) 짝은 예외와 로그다. 예외 하나: 표에 없는 상태에 온 체인 사건(`paid`, `refunded`)은
    * 상태를 그대로 두고 기록하고 운영 알림(로그)을 남긴다. 같은 체인 로그(txHash, logIndex)는 한 번만 적용된다.
    */
-  async applyEvent(errandId: string, rawEvent: ErrandEvent): Promise<{ errand: ErrandRecord; applied: boolean }> {
+  async applyEvent(errandId: string, rawEvent: ErrandEvent, guard?: { quoteHash: string }): Promise<{ errand: ErrandRecord; applied: boolean }> {
     const event = ErrandEventSchema.parse(rawEvent);
     const outcome = await this.repo.withLockedErrand(errandId, async (row, tx) => {
       if (row === undefined) throw new AppError("NOT_FOUND", "심부름이 없다");
+      // 견적 해시 조건: 호출자가 본 견적이 그새 바뀌었으면 이동하지 않는다 (옛 견적으로 서명 지시로 넘어가지 않게)
+      if (guard !== undefined && (row.quoteJson as { quoteHash?: unknown } | null)?.quoteHash !== guard.quoteHash) return { row, changed: null as ErrandChangedEvent | null, applied: false };
       const from = row.status as ErrandStatus;
       const prior = event.txHash !== undefined && event.logIndex !== undefined ? await this.repo.findChainEvent(tx, event.txHash, event.logIndex) : undefined;
       if (prior !== undefined) {
@@ -214,6 +219,31 @@ export class ErrandsService {
   /** 말해도 되는 정보 값이 남은 전화 심부름 (calls의 지우기 점검이 쓴다). */
   async callErrandsWithShare(): Promise<ErrandRecord[]> {
     return (await this.repo.callErrandsWithShare()).map(toRecord);
+  }
+
+  /**
+   * 확인 대기 심부름의 견적을 한 트랜잭션에서 바꾼다 (옵션 바꾸기). 심부름 행을 잠근 채로 확인 대기와 견적 해시(호출자가 본 것)를 보고 아니면 `stale`,
+   * `pressedIn`(같은 트랜잭션에서 토큰을 만료시키고 눌렸는지 본다)이 true면 아무것도 바꾸지 않고(롤백) `pressed`, 아니면 견적과 금액을 바꾼다.
+   */
+  async reviseQuote(args: {
+    errandId: string;
+    expectedQuoteHash: string;
+    quote: unknown;
+    amountAokrw: bigint;
+    pressedIn: (row: ErrandRecord, tx: Parameters<ErrandsRepository["replaceQuoteIn"]>[0]) => Promise<boolean>;
+  }): Promise<"ok" | "stale" | "pressed"> {
+    try {
+      return await this.repo.withLockedErrand(args.errandId, async (row, tx) => {
+        const hash = (row?.quoteJson as { quoteHash?: unknown } | null | undefined)?.quoteHash;
+        if (row === undefined || row.status !== "awaiting_confirm" || hash !== args.expectedQuoteHash) return "stale" as const;
+        if (await args.pressedIn(toRecord(row), tx)) throw new PressedSignal();
+        await this.repo.replaceQuoteIn(tx, args.errandId, args.quote, args.amountAokrw);
+        return "ok" as const;
+      });
+    } catch (e) {
+      if (e instanceof PressedSignal) return "pressed";
+      throw e;
+    }
   }
 
   async replaceQuote(errandId: string, quote: unknown, amountAokrw: bigint | null): Promise<ErrandRecord> {

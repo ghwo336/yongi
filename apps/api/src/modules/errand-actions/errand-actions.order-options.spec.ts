@@ -278,25 +278,75 @@ describe("주문 옵션 바꾸기 (DR-70, 실제 Postgres, 실제 연결과 목 
     }
   });
 
-  it("두 번 동시에 바꿔도 하나만 이기고, 끝난 뒤 심부름의 견적과 살아 있는 토큰의 내용이 맞는다 (S1)", async () => {
-    for (let round = 0; round < 5; round += 1) {
-      clock.now = NOW + round * 10 * 60_000;
-      const { errand } = await orderDraft();
-      const results = await Promise.allSettled([svc.reviseOrder(userId, errand.id, ["eomuk"]), svc.reviseOrder(userId, errand.id, [])]);
-      expect(results.some((r) => r.status === "fulfilled")).toBe(true);
-      const final = await errands.get(userId, errand.id);
-      const winners = results.filter((r) => r.status === "fulfilled") as Array<PromiseFulfilledResult<{ card: { consentToken?: string } }>>;
-      // 마지막으로 난 카드의 토큰 하나만 살아 있고, 그 토큰으로 누르면 심부름에 남은 값이 서명 지시로 간다
-      const last = winners[winners.length - 1]?.value.card;
-      const create = vi.spyOn(pouchi, "createSignRequest");
-      create.mockClear();
-      const live = await consent.hasLive(errand.id, "pay");
-      expect(live).toBe(true);
-      const sent = await svc.confirm(userId, errand.id, { consentToken: tokenOf(last ?? {}) }).catch(() => undefined);
-      if (sent !== undefined && sent.next === "sign") {
-        expect(JSON.stringify(create.mock.calls[0] ?? [], (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v))).toContain(final.amountAokrw?.toString() ?? "none");
+  /** 연결의 견적 호출을 gate()로 붙잡는다: 첫 호출은 계산을 끝낸 뒤 release()를 기다렸다가 결과를 돌려준다. */
+  function pauseNextQuote() {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let reached: () => void = () => undefined;
+    const arrived = new Promise<void>((r) => {
+      reached = r;
+    });
+    const original = connectors.quote.bind(connectors);
+    let first = true;
+    const spy = vi.spyOn(connectors, "quote").mockImplementation(async (...args: Parameters<ConnectorsService["quote"]>) => {
+      const result = await original(...args);
+      if (first) {
+        first = false;
+        reached();
+        await gate;
       }
-    }
+      return result;
+    });
+    return { release, arrived, restore: () => spy.mockRestore() };
+  }
+  const bigJson = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) => (typeof x === "bigint" ? x.toString() : x));
+
+  it("먼저 시작한 바꾸기가 늦게 끝나면 거절된다 (이기는 쪽은 하나). 이긴 카드의 토큰으로 누르면 서명 금액이 심부름 금액과 같다 (S1)", async () => {
+    const { errand } = await orderDraft();
+    const pause = pauseNextQuote();
+    const first = svc.reviseOrder(userId, errand.id, []).then(
+      (v) => ({ ok: true as const, v }),
+      (e: unknown) => ({ ok: false as const, e }),
+    );
+    await pause.arrived;
+    clock.now += 1000; // 견적 해시에 만료 시각이 들어 있어, 둘째 견적은 해시가 다르다
+    const second = await svc.reviseOrder(userId, errand.id, ["eomuk"]);
+    pause.release();
+    const firstResult = await first;
+    pause.restore();
+    expect(firstResult.ok).toBe(false);
+    expect((firstResult as { e: AppError }).e).toMatchObject({ code: "VALIDATION" });
+    const final = await errands.get(userId, errand.id);
+    expect(optionIdsOf(final)).toEqual(["eomuk"]);
+    const create = vi.spyOn(pouchi, "createSignRequest");
+    create.mockClear();
+    const sent = await svc.confirm(userId, errand.id, { consentToken: tokenOf(second.card) });
+    expect(sent.next).toBe("sign");
+    expect(bigJson(create.mock.calls[0] ?? [])).toContain(final.amountAokrw?.toString() ?? "none");
+  });
+
+  it("눌린 사이(견적 다시 확인 중)에 새 토큰이 나오고 옵션이 바뀌면, 누른 쪽은 옛 견적으로 서명을 열지 않고 새 카드를 받는다 (M1)", async () => {
+    const { errand, card } = await orderDraft();
+    const create = vi.spyOn(pouchi, "createSignRequest");
+    create.mockClear();
+    const pause = pauseNextQuote();
+    const pressA = svc.confirm(userId, errand.id, { consentToken: tokenOf(card) });
+    await pause.arrived; // A는 토큰을 쓴 뒤 견적을 다시 확인하는 중이고 심부름은 아직 확인 대기다
+    clock.now += 1000;
+    // 같은 내용의 새 토큰이 나온다 (옛 카드를 눌러 새 카드를 받거나 권한이 바뀌어 카드를 다시 낸 경우)
+    await (svc as unknown as { issueCard(id: string): Promise<unknown> }).issueCard(errand.id);
+    const revised = await svc.reviseOrder(userId, errand.id, ["eomuk"]);
+    pause.release();
+    const resultA = await pressA;
+    pause.restore();
+    const final = await errands.get(userId, errand.id);
+    expect(resultA.next).toBe("new_card");
+    expect(create.mock.calls.length).toBe(0);
+    expect(final.status).toBe("awaiting_confirm");
+    expect(final.amountAokrw).toBe(9_500n * WON);
+    expect(revised.card.consentToken).toBeDefined();
   });
 
   it("쓴 토큰 뒤에 다시 난 새 토큰이 있으면(지갑 허가, 잔액 부족 뒤) 바꿀 수 있다 (S2)", async () => {
@@ -305,7 +355,7 @@ describe("주문 옵션 바꾸기 (DR-70, 실제 Postgres, 실제 연결과 목 
     // 서명 단계에서 확인 대기로 돌아온 상황 (같은 내용, 쓴 토큰 하나)
     await t.db.execute(sql`update errands set status = 'awaiting_confirm' where id = ${errand.id}`);
     const before = await errands.get(userId, errand.id);
-    // 가장 최근 토큰이 쓴 것이면 거절. 거절은 토큰을 새로 만료시키지도 않는다
+    // 가장 최근 토큰이 쓴 것이면 거절 (롤백이라 만료도 없던 일)
     await expect(svc.reviseOrder(userId, errand.id, ["eomuk"])).rejects.toMatchObject({ code: "VALIDATION" });
     expect((await errands.get(userId, errand.id)).quote).toEqual(before.quote);
     // 같은 내용으로 새 카드(새 토큰)가 나가면 그 뒤에는 바꿀 수 있다

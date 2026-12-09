@@ -4,9 +4,6 @@ import { DB } from "../../db/db.module";
 import type { Db, DbTx } from "../../db/db.module";
 import { consents, errands } from "../../db/schema";
 
-/** 트랜잭션 안에서 던져 되돌리는 표지 (눌린 카드는 바꾸지 않는다). */
-class PressedSignal extends Error {}
-
 export type ConsentRow = typeof consents.$inferSelect;
 
 /** consents 쿼리만. 판단은 서비스에 (structure.md). */
@@ -68,44 +65,23 @@ export class ConsentRepository {
   }
 
   /**
-   * 결제 카드의 견적을 한 트랜잭션에서 바꾼다 (옵션 바꾸기, DR-70). 심부름 행을 잠근 채로:
-   * 1) 확인 대기가 아니거나 저장된 견적 해시가 호출자가 본 것과 다르면 `stale` (동시에 다른 바꾸기가 먼저 끝났다).
-   * 2) 살아 있는 pay 토큰을 먼저 만료시킨다 (누르고 있는 토큰이 있으면 그 행 잠금에서 기다린다, 끝난 뒤 쓴 것으로 보인다).
-   * 3) 이 내용(현재 해시)의 가장 최근 pay 토큰이 이미 쓰였으면 `pressed`로 되돌린다 (롤백이라 1)의 만료도 없던 일, 거절이 토큰을 태우지 않는다).
-   *    쓴 뒤 다시 낸 새 토큰(지갑 허가, 잔액 부족 뒤)이 가장 최근이면 막지 않는다.
-   * 4) 견적과 금액을 바꾼다.
+   * 호출자의 트랜잭션 안에서(심부름 행을 이미 잠근 채로): 살아 있는 pay 토큰을 만료시키고(누르고 있는 토큰이 있으면 그 행 잠금에서 기다린다, 끝난 뒤 쓴 것으로 보인다),
+   * 이 내용(해시)의 가장 최근 pay 토큰이 이미 쓰였는지 돌려준다. 쓴 뒤 다시 낸 새 토큰이 가장 최근이면 false.
+   * "가장 최근"은 id(uuidv7, 시간순)로 본다: 발급은 심부름 행을 잠그고 하고, 이 검사도 같은 잠금 안이라 둘이 겹치지 않는다
+   * (id는 잠그기 전에 만들어지지만, 겹친 두 발급 중 뒤 것이 먼저 들어가도 둘 다 안 쓴 토큰이라 결과가 같다).
    */
-  async reviseQuoteGuarded(args: {
-    errandId: string;
-    expectedQuoteHash: string;
-    payloadHashOf: (row: typeof errands.$inferSelect) => string;
-    quote: unknown;
-    amount: bigint;
-    now: Date;
-  }): Promise<"ok" | "stale" | "pressed"> {
-    return this.db.transaction(async (tx) => {
-      const [row] = await tx.select().from(errands).where(eq(errands.id, args.errandId)).for("update");
-      const hash = (row?.quoteJson as { quoteHash?: unknown } | null | undefined)?.quoteHash;
-      if (row === undefined || row.status !== "awaiting_confirm" || hash !== args.expectedQuoteHash) return "stale";
-      await tx
-        .update(consents)
-        .set({ expiresAt: args.now })
-        .where(and(eq(consents.errandId, args.errandId), eq(consents.action, "pay"), isNull(consents.usedAt), gt(consents.expiresAt, args.now)));
-      const [latest] = await tx
-        .select({ usedAt: consents.usedAt })
-        .from(consents)
-        .where(and(eq(consents.errandId, args.errandId), eq(consents.action, "pay"), eq(consents.payloadHash, args.payloadHashOf(row))))
-        .orderBy(desc(consents.id))
-        .limit(1);
-      if (latest?.usedAt !== null && latest !== undefined) {
-        throw new PressedSignal();
-      }
-      await tx.update(errands).set({ quoteJson: args.quote, amount: args.amount, updatedAt: new Date() }).where(eq(errands.id, args.errandId));
-      return "ok";
-    }).catch((e: unknown) => {
-      if (e instanceof PressedSignal) return "pressed" as const;
-      throw e;
-    });
+  async expirePayAndLatestUsed(tx: DbTx, errandId: string, payloadHash: string, now: Date): Promise<boolean> {
+    await tx
+      .update(consents)
+      .set({ expiresAt: now })
+      .where(and(eq(consents.errandId, errandId), eq(consents.action, "pay"), isNull(consents.usedAt), gt(consents.expiresAt, now)));
+    const [latest] = await tx
+      .select({ usedAt: consents.usedAt })
+      .from(consents)
+      .where(and(eq(consents.errandId, errandId), eq(consents.action, "pay"), eq(consents.payloadHash, payloadHash)))
+      .orderBy(desc(consents.id))
+      .limit(1);
+    return latest !== undefined && latest.usedAt !== null;
   }
 
   /** 아직 안 쓰고 안 지난 토큰이 있나 (카드가 아직 살아 있나). */
