@@ -9,6 +9,11 @@ const photos = [{ url: "https://example.invalid/a.jpg" }, { url: "https://exampl
 const photoLabel = (n: number, state: string) => (state === "ready" ? `사진 ${n}` : `사진 ${n}, ${state}`);
 
 describe("PhotoStrip", () => {
+  test("줄은 남는 높이를 먹지 않는다 (가로 ScrollView 기본 flexGrow 1이 카드 높이를 불렸다)", async () => {
+    await render(<PhotoStrip photos={photos} photoLabel={photoLabel} addLabel="사진 넣기" />);
+    expect(screen.getByTestId("photo-strip")).toHaveStyle({ flexGrow: 0 });
+  });
+
   test("눌리지 않는 칸은 image, 눌리면 button, 이름은 photoLabel", async () => {
     await render(<PhotoStrip photos={photos} photoLabel={photoLabel} addLabel="사진 넣기" />);
     expect(screen.getAllByTestId("photo-cell")).toHaveLength(2);

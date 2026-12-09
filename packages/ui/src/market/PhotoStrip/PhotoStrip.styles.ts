@@ -7,6 +7,11 @@ export const GAP = 6;
 export const PLUS = 20;
 
 export const styles = StyleSheet.create({
+  /**
+   * 가로 ScrollView는 기본이 flexGrow 1이라, 카드(세로 칸) 안에서 남는 높이를 먹어 카드 높이가 수천으로 불었다
+   * (실기기 겹침, 줄이 62인데 카드 칸이 2000 넘게 잡힘). 줄 높이는 칸 높이(62)만큼만.
+   */
+  scroll: { flexGrow: 0 },
   row: { flexDirection: "row", alignItems: "center", gap: GAP },
   cell: { width: CELL, height: CELL, borderRadius: radius.iconBox, backgroundColor: color.surface, overflow: "hidden", alignItems: "center", justifyContent: "center" },
   image: { width: CELL, height: CELL },
