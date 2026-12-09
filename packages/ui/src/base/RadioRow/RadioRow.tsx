@@ -1,5 +1,6 @@
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { Text } from "../../Text";
+import { PressableRow } from "../../press";
 import { styles } from "./RadioRow.styles";
 
 export type RadioRowProps = {
@@ -12,7 +13,7 @@ export type RadioRowProps = {
 /** 고르는 한 줄. 묶음(radiogroup)은 쓰는 쪽이 만든다. */
 export function RadioRow({ label, selected, onPress, disabled }: RadioRowProps) {
   return (
-    <Pressable
+    <PressableRow
       accessibilityRole="radio"
       accessibilityLabel={label}
       accessibilityState={{ checked: selected, disabled: Boolean(disabled) }}
@@ -24,6 +25,6 @@ export function RadioRow({ label, selected, onPress, disabled }: RadioRowProps) 
         {selected ? <View testID="radio-dot" style={styles.dot} /> : null}
       </View>
       <Text style={styles.label}>{label}</Text>
-    </Pressable>
+    </PressableRow>
   );
 }

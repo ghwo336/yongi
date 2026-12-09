@@ -3,6 +3,7 @@ import { Image, Pressable, View } from "react-native";
 import type { ViewStyle } from "react-native";
 import { Text } from "../../Text";
 import { Icon } from "../../base/Icon";
+import { PressableScale } from "../../press";
 import {
   CELL,
   PLACEHOLDER_ICON,
@@ -75,15 +76,15 @@ export function PhotoBubble({ photos, label, expiredLabel, failLabel, retryLabel
   }
   const count = photos.length;
   const cell = (photo: PhotoBubblePhoto, index: number, box: { width: number; height: number }, extra?: ViewStyle) => (
-    <Pressable
+    <PressableScale
       key={`${photo.id}:${attempt}`}
       testID={`photo-bubble-cell-${index}`}
       accessible={false}
       onPress={() => onOpen(index)}
-      style={({ pressed }) => [styles.cell, box, extra, pressed ? styles.pressed : null]}
+      style={[styles.cell, box, extra]}
     >
       <Image testID={`photo-bubble-image-${index}`} source={{ uri: photo.uri as string }} accessible={false} resizeMode="cover" onError={() => setFailed(true)} style={styles.image} />
-    </Pressable>
+    </PressableScale>
   );
   const square = { width: CELL, height: CELL };
   let body;
@@ -91,16 +92,16 @@ export function PhotoBubble({ photos, label, expiredLabel, failLabel, retryLabel
     const photo = photos[0] as PhotoBubblePhoto;
     const box = singlePhotoSize(photo.w, photo.h);
     body = (
-      <Pressable
+      <PressableScale
         key={`${photo.id}:${attempt}`}
         testID="photo-bubble-cell-0"
         accessible={false}
         onPress={() => onOpen(0)}
-        style={({ pressed }) => [styles.single, box, pressed ? styles.pressed : null]}
+        style={[styles.single, box]}
       >
         <Image testID="photo-bubble-image-0" source={{ uri: photo.uri as string }} accessible={false} resizeMode="cover" onError={() => setFailed(true)} style={styles.image} />
         <View testID="photo-bubble-ring" pointerEvents="none" style={styles.ring} />
-      </Pressable>
+      </PressableScale>
     );
   } else if (count === 2) {
     body = <View style={styles.grid}>{photos.map((photo, index) => cell(photo, index, { width: CELL, height: TWO_HEIGHT }))}</View>;

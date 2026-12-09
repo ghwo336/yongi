@@ -32,9 +32,9 @@ describe("SourceRow", () => {
     expect(screen.getByTestId("source-row")).toHaveStyle({ borderBottomWidth: 0 });
   });
 
-  test("누르는 동안 줄 전체 투명도 0.6", async () => {
+  test("누르는 동안 줄 전체에 ink 6% 덮개, 크기 그대로 (DR-91)", async () => {
     await render(<SourceRow title="열차" host="a.kr" seen="오후 5:19에 봄" onPress={() => undefined} />);
     await fireEvent(screen.getByTestId("source-row"), "responderGrant", { nativeEvent: { touches: [], pageX: 0, pageY: 0, locationX: 0, locationY: 0, timestamp: 0 }, persist: () => undefined });
-    expect(screen.getByTestId("source-row")).toHaveStyle({ opacity: 0.6 });
+    expect(screen.getByTestId("press-overlay")).toHaveStyle({ opacity: 1, backgroundColor: color.pressOverlay });
   });
 });

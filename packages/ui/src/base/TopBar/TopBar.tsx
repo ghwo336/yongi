@@ -1,6 +1,7 @@
 import { useContext } from "react";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
+import { opacity } from "../../tokens";
 import { Text } from "../../Text";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { Icon } from "../Icon";
@@ -32,7 +33,7 @@ export function TopBar({ title, onBack, backLabel, right, backDisabled, leftActi
           accessibilityRole="button"
           accessibilityLabel={leftAction.label}
           onPress={leftAction.onPress}
-          style={styles.action}
+          style={({ pressed }) => [styles.action, pressed ? { opacity: opacity.pressed } : null]}
         >
           <Text style={styles.leftActionText}>{leftAction.label}</Text>
         </Pressable>
@@ -43,7 +44,7 @@ export function TopBar({ title, onBack, backLabel, right, backDisabled, leftActi
           accessibilityState={{ disabled: Boolean(backDisabled) }}
           disabled={backDisabled}
           onPress={backDisabled ? undefined : onBack}
-          style={[styles.back, backDisabled ? styles.backDisabled : null]}
+          style={({ pressed }) => [styles.back, backDisabled ? styles.backDisabled : null, pressed && !backDisabled ? { opacity: opacity.pressed } : null]}
         >
           <Icon name="back" size={BACK_ICON_SIZE} />
         </Pressable>
@@ -62,7 +63,7 @@ export function TopBar({ title, onBack, backLabel, right, backDisabled, leftActi
           accessibilityState={{ disabled: rightInactive, busy: Boolean(rightAction.busy) }}
           disabled={rightInactive}
           onPress={rightInactive ? undefined : rightAction.onPress}
-          style={styles.action}
+          style={({ pressed }) => [styles.action, pressed && !rightInactive ? { opacity: opacity.pressed } : null]}
         >
           <View style={styles.actionRow}>
             <Text

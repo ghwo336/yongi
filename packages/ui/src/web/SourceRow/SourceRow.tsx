@@ -1,7 +1,8 @@
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { Text } from "../../Text";
+import { PressableRow } from "../../press";
 import { Icon } from "../../base/Icon";
-import { PRESSED_OPACITY, SOURCE_EXTERNAL, SOURCE_GLOBE, styles } from "./SourceRow.styles";
+import { SOURCE_EXTERNAL, SOURCE_GLOBE, styles } from "./SourceRow.styles";
 
 export type SourceRowProps = {
   title: string;
@@ -18,12 +19,12 @@ export type SourceRowProps = {
 export function SourceRow({ title, host, seen, last, openLabel, onPress }: SourceRowProps) {
   const sub = `${host} · ${seen}`;
   return (
-    <Pressable
+    <PressableRow
       testID="source-row"
       accessibilityRole="link"
       accessibilityLabel={openLabel ? `${title}, ${sub}, ${openLabel}` : `${title}, ${sub}`}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, last ? styles.last : null, pressed ? { opacity: PRESSED_OPACITY } : null]}
+      style={[styles.row, last ? styles.last : null]}
     >
       <View testID="source-row-box" style={styles.box}>
         <Icon name="globe" size={SOURCE_GLOBE} />
@@ -35,6 +36,6 @@ export function SourceRow({ title, host, seen, last, openLabel, onPress }: Sourc
         </Text>
       </View>
       <Icon name="external" size={SOURCE_EXTERNAL} color="muted" />
-    </Pressable>
+    </PressableRow>
   );
 }

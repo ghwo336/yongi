@@ -1,3 +1,4 @@
+import type * as React from "react";
 import type * as RN from "react-native";
 
 // Reanimated 4는 jest에서 네이티브 모듈(worklets, JSReanimated)이 없어 뜨지 못한다.
@@ -7,9 +8,29 @@ jest.mock("react-native-reanimated", () => {
   const identity = <T,>(value: T) => value;
   return {
     __esModule: true,
-    default: { View },
-    Easing: { inOut: identity, ease: 0 },
-    useSharedValue: <T,>(initial: T) => ({ value: initial }),
+    default: { View, createAnimatedComponent: identity },
+    Easing: { inOut: identity, ease: 0, bezier: () => 0 },
+    // 값을 바꾸면 다시 그려서, 누름 뒤 스타일을 시험에서 읽을 수 있다 (실제 값은 UI 스레드에서 움직인다)
+    useSharedValue: <T,>(initial: T) => {
+      const react = jest.requireActual<typeof React>("react");
+      const [, force] = react.useReducer((n: number) => n + 1, 0);
+      const ref = react.useRef<{ value: T } | null>(null);
+      if (!ref.current) {
+        let current = initial;
+        ref.current = {
+          get value() {
+            return current;
+          },
+          set value(next: T) {
+            if (next !== current) {
+              current = next;
+              force();
+            }
+          },
+        };
+      }
+      return ref.current;
+    },
     useAnimatedStyle: (factory: () => object) => factory(),
     useReducedMotion: () => false,
     cancelAnimation: () => undefined,

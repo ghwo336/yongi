@@ -1,5 +1,5 @@
 import { StyleSheet } from "react-native";
-import { color, fontSize, opacity, radius } from "../../tokens";
+import { color, fontSize, radius } from "../../tokens";
 import { s6 } from "../../scale";
 import { weight } from "../../typography";
 
@@ -31,7 +31,6 @@ export const styles = StyleSheet.create({
   cell: { overflow: "hidden", borderRadius: CELL_RADIUS, backgroundColor: color.surface },
   single: { overflow: "hidden", backgroundColor: color.surface },
   image: { width: "100%", height: "100%" },
-  pressed: { opacity: opacity.pressed },
   ring: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, borderRadius: OUTER_RADIUS, borderWidth: 1, borderColor: color.ink, opacity: RING_OPACITY },
   placeholder: {
     alignSelf: "flex-end",

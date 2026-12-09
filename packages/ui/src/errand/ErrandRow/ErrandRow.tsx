@@ -1,6 +1,7 @@
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import type { IconName } from "@yongi/shared";
 import { Text } from "../../Text";
+import { PressableRow } from "../../press";
 import { IconBox } from "../../base/IconBox";
 import { StatusTag } from "../../base/StatusTag";
 import { styles } from "./ErrandRow.styles";
@@ -19,7 +20,7 @@ export type ErrandRowProps = {
 export function ErrandRow({ icon, title, sub, amount, status, struck, onPress }: ErrandRowProps) {
   const label = [title, amount, status.label].filter(Boolean).join(", ");
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.row, pressed ? { opacity: 0.6 } : null]}>
+    <PressableRow accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.row}>
       <IconBox icon={icon} tone="gray" size={44} />
       <View style={styles.texts}>
         <Text style={styles.title}>{title}</Text>
@@ -29,6 +30,6 @@ export function ErrandRow({ icon, title, sub, amount, status, struck, onPress }:
         {amount ? <Text style={[styles.amount, struck ? styles.amountStruck : null]}>{amount}</Text> : null}
         <StatusTag label={status.label} tone={status.tone} />
       </View>
-    </Pressable>
+    </PressableRow>
   );
 }

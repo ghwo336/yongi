@@ -5,7 +5,6 @@ import { weight } from "../../typography";
 
 /** 시안 MyMarket 보드: 사진 56 모서리 12 (문서는 14), 제목 15 / 600, 부제 13 (문서는 12) muted, 위아래 10, 사이 12. 누름은 투명도 0.6 (문서) */
 export const PHOTO = 56;
-export const PRESSED_OPACITY = 0.6;
 
 export const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: s12, paddingVertical: s10 },
