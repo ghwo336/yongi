@@ -10,8 +10,8 @@ export type ChoiceRowProps = {
   note?: string;
   selected: boolean;
   disabled?: boolean;
-  /** 매진 (DR-70, DevAnswers1209d): 동그라미와 글이 chevron 색, 값 자리에 "매진", 아래 글 없음, 누름 없음. 읽기 "특실, 매진, 고를 수 없음" */
-  soldOut?: boolean;
+  /** 매진 (DR-70, DevAnswers1209d): 동그라미와 글이 chevron 색, 값 자리에 `value`("매진"), 아래 글 없음, 누름 없음. 읽기 "특실, 매진, 고를 수 없음" (`hint`는 "고를 수 없음"). 글은 쓰는 쪽이 준다 */
+  soldOut?: { value: string; hint: string };
   onPress: () => void;
 };
 
@@ -20,12 +20,12 @@ export type ChoiceRowProps = {
  * 값 글은 이 부품이 만들지 않는다 (숫자를 모른다).
  */
 export function ChoiceRow({ label, price, note, selected, disabled, soldOut, onPress }: ChoiceRowProps) {
-  const off = Boolean(soldOut);
-  const shownPrice = off ? "매진" : price;
+  const off = soldOut !== undefined;
+  const shownPrice = soldOut !== undefined ? soldOut.value : price;
   return (
     <Pressable
       accessibilityRole="radio"
-      accessibilityLabel={off ? label + ", 매진, 고를 수 없음" : [label, price, note].filter(Boolean).join(", ")}
+      accessibilityLabel={soldOut !== undefined ? label + ", " + soldOut.value + ", " + soldOut.hint : [label, price, note].filter(Boolean).join(", ")}
       accessibilityState={{ checked: selected, disabled: Boolean(disabled) || off }}
       disabled={disabled || off}
       onPress={off ? undefined : onPress}

@@ -1,4 +1,5 @@
 import type { ConfirmCard } from "@yongi/shared";
+import { useRouter } from "expo-router";
 import type { ConfirmCardProps } from "@yongi/ui";
 import { cardStates } from "../../../copy/CardStates";
 import { useOnline } from "../../net/use-online";
@@ -15,6 +16,7 @@ export function useCardProps(itemKey: string, card: ConfirmCard, extra: { shared
   const state = useChatState() ?? emptyChatState;
   const online = useOnline();
   const run = useCardAction(card.errandId);
+  const router = useRouter();
   const life = cardLife(state, itemKey);
 
   const button = (which: "primary" | "secondary") => {
@@ -32,6 +34,15 @@ export function useCardProps(itemKey: string, card: ConfirmCard, extra: { shared
 
   const primary = button("primary");
   const secondary = button("secondary");
+  // 주문 카드의 글자 버튼 (DR-70): 옵션 시트를 연다. 서버를 부르는 일이 진행 중이거나 끊김이면 못 누른다 (시트가 서버를 읽는다)
+  const textButton =
+    card.editOptions !== undefined && life.life === "live"
+      ? {
+          label: card.editOptions.label,
+          disabled: !online || life.otherBusy || life.busyButton !== undefined,
+          onPress: () => router.push({ pathname: "/errands/[id]/order-options", params: { id: card.errandId, cardKey: itemKey } }),
+        }
+      : undefined;
   return {
     say: card.say,
     life: life.life,
@@ -40,6 +51,7 @@ export function useCardProps(itemKey: string, card: ConfirmCard, extra: { shared
     ...(life.signCancelled ? { signCancelNote: cardStates.signCancelNote } : {}),
     ...(primary ? { primary } : {}),
     ...(secondary ? { secondary } : {}),
+    ...(textButton ? { textButton } : {}),
     ...(card.order !== undefined ? { order: card.order } : {}),
     // 확인 토큰 없는 카드에 버튼이 하나뿐이면 보조 모양 (CallBlocked "알겠어")
     ...(card.action === "none" && primary && !secondary ? { primaryKind: "secondary" as const } : {}),

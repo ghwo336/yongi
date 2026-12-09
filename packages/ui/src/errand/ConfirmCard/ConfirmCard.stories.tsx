@@ -63,3 +63,4 @@ export const DisabledWithReason: Story = { args: { primary: { label: "올려 줘
 export const Used: Story = { args: { life: "used", usedLabel: "다녀와" } };
 export const Expired: Story = { args: { life: "expired", expiredLabel: "시간이 지났어요" } };
 export const SignCancelNote: Story = { args: { signCancelNote: "파우치에서 취소했어요. 다시 누르면 이어서 해요" } };
+export const WithTextButton: Story = { args: { primary: { label: "다녀와", onPress: noop }, secondary: { label: "바꿀래", onPress: noop }, textButton: { label: "옵션 바꾸기", onPress: noop } } };

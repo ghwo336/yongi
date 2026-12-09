@@ -237,3 +237,58 @@ describe("답 쓰는 중 상태 (reply, DR-90)", () => {
     expect(state.items[0]).toMatchObject({ eventId: "e1", note: "stopped" });
   });
 });
+
+describe("같은 카드의 값 바꾸기 (cardReplace, DR-70 주문 옵션 담기)", () => {
+  type CardOf = Extract<StoredChatEvent, { type: "confirm_card" }>["card"];
+  const card = (errandId: string, total: string, token: string): CardOf => ({ errandId, action: "pay", variant: "pay", say: "이대로 다녀올까용?", lines: [{ label: "합계", value: total }], notes: [], consentToken: token, expiresAtMs: 4102444800000 });
+  const confirm = (c: CardOf): StoredChatEvent => ({ type: "confirm_card", card: c });
+  const cardOfItem = (s: ChatState, index: number): CardOf | undefined => {
+    const item = s.items[index];
+    return item && item.kind !== "user" && item.event.type === "confirm_card" ? item.event.card : undefined;
+  };
+
+  it("그 심부름의 카드를 같은 자리, 같은 키, 같은 eventId로 바꾼다 (새 카드를 쌓지 않는다)", () => {
+    let state = chatReducer(emptyChatState, { type: "history", messages: [hist("e1", { type: "user", text: "김밥 두 줄" }), hist("e2", confirm(card("o1", "7,000원", "t1"))), hist("e3", say("m1", "마무리"))] });
+    const before = state.items.map((i) => i.key);
+    state = chatReducer(state, { type: "cardReplace", card: card("o1", "9,500원", "t2") });
+    expect(state.items.map((i) => i.key)).toEqual(before);
+    expect(state.items.map((i) => i.eventId)).toEqual(["e1", "e2", "e3"]);
+    expect(cardOfItem(state, 1)).toMatchObject({ lines: [{ value: "9,500원" }], consentToken: "t2" });
+  });
+
+  it("다른 심부름의 카드는 건드리지 않고, 같은 심부름 카드가 둘이면 가장 최근 것만 바꾼다", () => {
+    let state = chatReducer(emptyChatState, { type: "history", messages: [hist("e1", confirm(card("o2", "1,000원", "x"))), hist("e2", confirm(card("o1", "7,000원", "a"))), hist("e3", confirm(card("o1", "7,000원", "b")))] });
+    state = chatReducer(state, { type: "cardReplace", card: card("o1", "9,500원", "c") });
+    expect(cardOfItem(state, 0)).toMatchObject({ consentToken: "x" });
+    expect(cardOfItem(state, 1)).toMatchObject({ consentToken: "a" });
+    expect(cardOfItem(state, 2)).toMatchObject({ consentToken: "c" });
+  });
+
+  it("카드가 없으면 아무것도 하지 않는다", () => {
+    const state = chatReducer(emptyChatState, { type: "history", messages: [hist("e1", say("m1", "안녕"))] });
+    expect(chatReducer(state, { type: "cardReplace", card: card("o1", "9,500원", "t") })).toBe(state);
+  });
+
+  it("이미 누른(씀) 카드와 새 카드에 가려진 옛 카드는 바꾸지 않는다", () => {
+    let state = chatReducer(emptyChatState, { type: "history", messages: [hist("e1", confirm(card("o1", "7,000원", "t1")))] });
+    const key = state.items[0]?.key ?? "";
+    const used = chatReducer(chatReducer(state, { type: "pressed", key, errandId: "o1", button: "primary", label: "다녀와", busy: true }), { type: "pressEnd", key, outcome: "used" });
+    expect(chatReducer(used, { type: "cardReplace", card: card("o1", "9,500원", "t2") })).toBe(used);
+    state = chatReducer(state, { type: "localCard", event: confirm(card("o1", "8,000원", "t9")) });
+    // 가장 최근(새) 카드가 바뀌고, 옛 카드는 지남인 채로 그대로다
+    const next = chatReducer(state, { type: "cardReplace", card: card("o1", "9,500원", "t2") });
+    expect(cardOfItem(next, 0)).toMatchObject({ consentToken: "t1" });
+    expect(cardOfItem(next, 1)).toMatchObject({ consentToken: "t2" });
+  });
+
+  it("옛 눌림 기록과 서명 취소 표시는 지운다 (새 확인 토큰)", () => {
+    let state = chatReducer(emptyChatState, { type: "history", messages: [hist("e1", confirm(card("o1", "7,000원", "t1")))] });
+    const key = state.items[0]?.key ?? "";
+    state = chatReducer(state, { type: "pressed", key, errandId: "o1", button: "primary", label: "다녀와", busy: true });
+    state = chatReducer(state, { type: "signCancelled", errandId: "o1" });
+    expect(state.signCancelled["o1"]).toBe(true);
+    state = chatReducer(state, { type: "cardReplace", card: card("o1", "9,500원", "t2") });
+    expect(state.cards[key]).toBeUndefined();
+    expect(state.signCancelled["o1"]).toBeUndefined();
+  });
+});

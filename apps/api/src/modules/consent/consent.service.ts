@@ -119,6 +119,11 @@ export class ConsentService implements OnModuleInit {
     return this.repo.expireLive(errandId, action, new Date(this.clock.nowMs()));
   }
 
+  /** 이 내용(해시)으로 쓴 토큰이 이미 있나. 있으면 그 카드는 눌렸다: 값을 바꾸지 않는다. */
+  async hasUsedWithHash(errandId: string, action: ErrandConsentAction, payloadHash: string): Promise<boolean> {
+    return this.repo.hasUsedWithHash(errandId, action, payloadHash);
+  }
+
   async hasLive(errandId: string, action: ErrandConsentAction): Promise<boolean> {
     return this.repo.hasLive(errandId, action, new Date(this.clock.nowMs()));
   }

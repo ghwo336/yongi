@@ -18,3 +18,20 @@ export function useOptionDetail(errandId: string, optionId: string) {
     retry: false,
   });
 }
+
+export const orderOptionsKey = (errandId: string) => ["errand", errandId, "order-options"] as const;
+
+/**
+ * 주문 옵션 시트 글 (`GET /errands/:id/order-options`, OrderDetail 보드, DR-70). 열 때마다 서버가 연결의 값으로 새로 읽는다 (캐시를 남기지 않는다).
+ * 읽기뿐이라 자동 재시도는 하지 않는다.
+ */
+export function useOrderOptions(errandId: string) {
+  const { api } = useServices();
+  return useQuery({
+    queryKey: orderOptionsKey(errandId),
+    queryFn: ({ signal }) => api.call(API_ROUTES.errandsOrderOptions, { params: { id: errandId }, signal }),
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  });
+}

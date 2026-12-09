@@ -139,4 +139,16 @@ describe("ConfirmCard", () => {
     await render(<ConfirmCard say="안내" life="used" usedLabel="올려 줘" buttonNote="사진을 1장 넣으면 올릴 수 있어요" />);
     expect(screen.queryByTestId("confirm-card-button-note")).toBeNull();
   });
+
+  test("textButton: 살아 있을 때 버튼 아래 글자 버튼, 누르면 콜백, 꺼지면 부르지 않고, 지나면 없다 (DR-70)", async () => {
+    const onPress = jest.fn();
+    const { rerender } = await render(<ConfirmCard say="안내" primary={{ label: "다녀와", onPress: jest.fn() }} secondary={{ label: "바꿀래", onPress: jest.fn() }} textButton={{ label: "옵션 바꾸기", onPress }} />);
+    await userEvent.press(screen.getByRole("button", { name: "옵션 바꾸기" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    await rerender(<ConfirmCard say="안내" primary={{ label: "다녀와", onPress: jest.fn() }} textButton={{ label: "옵션 바꾸기", onPress, disabled: true }} />);
+    await userEvent.press(screen.getByRole("button", { name: "옵션 바꾸기" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    await rerender(<ConfirmCard say="안내" life="used" usedLabel="다녀와" textButton={{ label: "옵션 바꾸기", onPress }} />);
+    expect(screen.queryByRole("button", { name: "옵션 바꾸기" })).toBeNull();
+  });
 });

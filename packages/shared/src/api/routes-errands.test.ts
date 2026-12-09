@@ -129,13 +129,13 @@ describe("권한 요청: 금액은 aokrw 10진 문자열", () => {
 
 describe("심부름 경로 목록 (api.md)", () => {
   const defs: RouteDef[] = Object.values(ERRAND_ROUTES);
-  it("서른다섯 경로", () => {
+  it("서른일곱 경로", () => {
     expect(defs.map(routeKey).sort()).toEqual(
       [
         "api POST /chat/messages", "api POST /chat/messages/:clientMessageId/stop", "api POST /chat/photos", "api GET /chat/photos/:id", "api GET /chat/stream", "api GET /chat/history", "api GET /errands", "api GET /errands/stats",
         "api GET /errands/:id", "api POST /errands/:id/confirm", "api POST /errands/:id/confirm/complete", "api POST /errands/:id/decline",
         "api POST /errands/:id/cancel/prepare", "api POST /errands/:id/cancel", "api POST /errands/:id/rate", "api POST /errands/:id/resume",
-        "api POST /errands/:id/answer", "api GET /errands/:id/options/:optionId", "api GET /perms/:serviceId", "api GET /perms", "api POST /perms/:serviceId/prepare",
+        "api POST /errands/:id/answer", "api GET /errands/:id/options/:optionId", "api GET /errands/:id/order-options", "api POST /errands/:id/order-options", "api GET /perms/:serviceId", "api GET /perms", "api POST /perms/:serviceId/prepare",
         "api POST /perms/:serviceId/complete", "api POST /perms/global/prepare", "api POST /perms/global/complete",
         "api POST /perms/pause/prepare", "api POST /perms/pause/complete", "api POST /perms/pause/cancel",
         "api POST /calls/:callRef/interject", "api POST /calls/:callRef/hangup", "api POST /calls/:callRef/handoff",
@@ -143,7 +143,7 @@ describe("심부름 경로 목록 (api.md)", () => {
         "api POST /subscriptions/:id/cancel/prepare", "api POST /subscriptions/:id/cancel",
       ].sort(),
     );
-    expect(defs).toHaveLength(35);
+    expect(defs).toHaveLength(37);
   });
   it("전부 세션 인증, 동적 칸마다 params", () => {
     for (const d of defs) {
@@ -170,5 +170,19 @@ describe("후보 세부 시트 경로 (DR-63)", () => {
     expect(ERRAND_ROUTES.errandsOptionDetail.method).toBe("GET");
     expect(pathParamNames(ERRAND_ROUTES.errandsOptionDetail.path)).toEqual(["id", "optionId"]);
     expect(ERRAND_ROUTES.errandsOptionDetail.params.safeParse({ id: "e1", optionId: "" }).success).toBe(false);
+  });
+});
+
+describe("주문 옵션 바꾸기 길 (DR-70)", () => {
+  it("읽기는 GET, 담기는 POST, 본문은 옵션 id 목록(10개, 빈 id 없음)", () => {
+    expect(ERRAND_ROUTES.errandsOrderOptions.method).toBe("GET");
+    expect(ERRAND_ROUTES.errandsOrderOptionsSet.method).toBe("POST");
+    expect(ERRAND_ROUTES.errandsOrderOptionsSet.path).toBe("/errands/:id/order-options");
+    const body = ERRAND_ROUTES.errandsOrderOptionsSet.body;
+    expect(body.safeParse({ optionIds: [] }).success).toBe(true);
+    expect(body.safeParse({ optionIds: ["a", "b"] }).success).toBe(true);
+    expect(body.safeParse({ optionIds: [""] }).success).toBe(false);
+    expect(body.safeParse({ optionIds: Array.from({ length: 11 }, (_, i) => "o" + String(i)) }).success).toBe(false);
+    expect(body.safeParse({}).success).toBe(false);
   });
 });

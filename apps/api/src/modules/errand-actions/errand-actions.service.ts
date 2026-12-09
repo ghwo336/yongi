@@ -11,12 +11,12 @@ import type { Clock } from "../../common/clock";
 import { EVENTS } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { JOB_CHAIN_LOG } from "../../common/job-names";
-import type { ChatPublishEvent, ErrandAnsweredEvent, ErrandConfirmedEvent, PermsChangedEvent, WalletFundedEvent } from "../../common/events";
+import type { ChatPublishEvent, ChatReplaceCardEvent, ErrandAnsweredEvent, ErrandConfirmedEvent, PermsChangedEvent, WalletFundedEvent } from "../../common/events";
 import { CallsService } from "../calls/calls.service";
 import { ASK_ANSWER_WINDOW_MS, RefundCallService } from "../calls/refund-call.service";
 import { AgentsService } from "../agents/agents.service";
 import { CardsService } from "../cards/cards.service";
-import { reserveDetail, trainDetail } from "../cards/option-detail";
+import { orderDetail, reserveDetail, trainDetail } from "../cards/option-detail";
 import { ReservePickContextSchema, StoredQuoteSchema, TrainPickContextSchema, SubscriptionPlanSchema } from "../cards/errand-record";
 import type { ErrandRecord, StoredQuote, SubscriptionPlan } from "../cards/errand-record";
 import { WEEK_SEC, planLastRoundMs } from "../cards/subscription-cards";
@@ -1416,6 +1416,77 @@ export class ErrandActionsService implements OnModuleInit {
       return detail;
     }
     throw new AppError("VALIDATION", "세부를 볼 수 있는 후보가 아니다");
+  }
+
+  /**
+   * 주문 옵션 시트 글 (`GET /errands/:id/order-options`, OrderDetail 보드, DR-70). 확인을 기다리는 주문 카드만: 지금 카드에 담긴 옵션이 체크돼 있고,
+   * 옵션과 값은 연결이 지금 알려 준 것이다. 읽기만 한다 (돈과 상태는 건드리지 않는다).
+   */
+  async orderOptionDetail(userId: string, errandId: string): Promise<OptionDetail> {
+    const { stored, params } = await this.editableOrder(userId, errandId);
+    const getOffer = (this.connectors as Partial<Pick<ConnectorsService, "getOffer">>).getOffer;
+    if (getOffer === undefined) throw new AppError("SERVICE_UNAVAILABLE", "연결 모듈에 getOffer가 아직 없다");
+    const offer = await getOffer.call(this.connectors, userId, params.serviceId as never, stored.searchOfferRef ?? stored.offerRef ?? "");
+    const menuLine = stored.lines[0];
+    const baseAokrw = menuLine === undefined ? (offer.priceAokrw ?? 0n) * BigInt(params.qty) : BigInt(menuLine.amountAokrw);
+    return orderDetail({ offer, baseAokrw, checkedIds: params.optionIds });
+  }
+
+  /** 확인을 기다리는 주문 심부름과 그 견적 입력 (옵션을 읽고 바꾸는 길이 함께 쓴다). 아니면 VALIDATION. */
+  private async editableOrder(userId: string, errandId: string): Promise<{ errand: ErrandRecord; stored: StoredQuote; params: { serviceId: string; qty: number; optionIds: string[] } }> {
+    const errand = await this.errands.get(userId, errandId);
+    if (errand.kind !== "order") throw new AppError("VALIDATION", "주문 카드만 옵션을 바꿀 수 있다");
+    if (errand.status !== "awaiting_confirm") throw new AppError("VALIDATION", "지금은 옵션을 바꿀 수 없다 (" + errand.status + ")");
+    const stored = this.payableQuote(errand);
+    const q = stored.quoteParams;
+    const qty = q?.["qty"];
+    const ids = q?.["optionIds"];
+    if (q?.["kind"] !== "order" || typeof qty !== "number" || !Array.isArray(ids) || ids.some((x) => typeof x !== "string")) throw new AppError("VALIDATION", "옵션을 바꿀 수 없는 주문이다");
+    return { errand, stored, params: { serviceId: errand.serviceId ?? "", qty, optionIds: ids as string[] } };
+  }
+
+  /**
+   * 옵션을 바꿔 담는다 (`POST /errands/:id/order-options`, DR-70). 새 카드가 아니라 같은 카드의 값이 바뀐다: 서버가 새 옵션으로 견적을 다시 받아 심부름의 견적과 금액을 바꾸고,
+   * 확인 토큰을 새로 낸다. 확인 토큰은 카드에 보인 값(금액, 견적 해시, 줄)에 묶여 있어서(cards.payloadHash) 옛 토큰으로는 바뀐 금액을 결제할 수 없다.
+   * 순서: 새 견적 받기(실패하면 아무것도 안 바뀐다) -> 살아 있는 토큰 모두 만료 -> 이미 이 내용으로 쓴 토큰이 있으면(눌렀다) 거절 -> 견적 바꾸기 -> 새 토큰과 카드.
+   * 만료 뒤에는 어떤 토큰도 새로 쓰일 수 없어서, "눌렀는지" 보는 것과 견적을 바꾸는 것 사이에 눌림이 끼어들 수 없다. 돈은 나가지 않는다.
+   */
+  async reviseOrder(userId: string, errandId: string, optionIds: readonly string[]): Promise<{ card: ConfirmCard }> {
+    if (await this.users.isServerPaused(userId)) throw new AppError("SERVICE_UNAVAILABLE", "서버 멈춤이라 카드를 바꾸지 않는다");
+    const { errand, stored, params } = await this.editableOrder(userId, errandId);
+    const ids = [...new Set(optionIds)];
+    const getOffer = (this.connectors as Partial<Pick<ConnectorsService, "getOffer">>).getOffer;
+    if (getOffer === undefined) throw new AppError("SERVICE_UNAVAILABLE", "연결 모듈에 getOffer가 아직 없다");
+    const offerRef = stored.searchOfferRef ?? stored.offerRef ?? "";
+    const offer = await getOffer.call(this.connectors, userId, params.serviceId as never, offerRef);
+    if (!offer.available) throw new AppError("OFFER_SOLD_OUT", "자리나 재고가 없다");
+    for (const id of ids) {
+      const option = (offer.options ?? []).find((o) => o.id === id);
+      if (option === undefined) throw new AppError("VALIDATION", "그 메뉴에 없는 옵션이다", { field: "optionIds" });
+      if (!option.available) throw new AppError("OFFER_SOLD_OUT", "그 옵션은 매진이다");
+    }
+    const quoteParams = { kind: "order", qty: params.qty, optionIds: ids };
+    const fresh = await this.connectorCalls().quote(userId, params.serviceId, offerRef, quoteParams);
+    if (fresh.amountAokrw <= 0n) throw new AppError("VALIDATION", "0원은 결제할 수 없다", { field: "amountAokrw" });
+    const next: StoredQuote = {
+      ...stored,
+      amountAokrw: fresh.amountAokrw.toString(10),
+      offerRef: fresh.offerRef,
+      searchOfferRef: offerRef,
+      quoteHash: fresh.quoteHash,
+      quoteParams,
+      expiresAtMs: fresh.expiresAtMs,
+      lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(10), amountAokrw: l.amountAokrw.toString(10) })),
+    };
+    await this.consent.expireLive(errand.id, "pay");
+    const current = await this.errands.get(userId, errandId);
+    if (current.status !== "awaiting_confirm" || (await this.consent.hasUsedWithHash(errand.id, "pay", this.cards.payloadHash(current, "pay")))) {
+      throw new AppError("VALIDATION", "이미 확인을 눌러서 옵션을 바꿀 수 없다");
+    }
+    await this.errands.replaceQuote(errand.id, next, fresh.amountAokrw);
+    const card = await this.issueCard(errand.id);
+    await this.events.emitAsync(EVENTS.chatReplaceCard, { userId, card } satisfies ChatReplaceCardEvent);
+    return { card };
   }
 
   /**

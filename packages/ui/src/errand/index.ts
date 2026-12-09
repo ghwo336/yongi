@@ -10,3 +10,4 @@ export * from "./ChoiceRow";
 export * from "./OfflineLine";
 export * from "./SlotChip";
 export * from "./WriteCard";
+export * from "./OptionCheckRow";

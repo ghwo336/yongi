@@ -363,6 +363,8 @@ export class CardsService {
       notes: withinPermission ? [{ icon: "shield", text: quote.serviceName + " 권한 안이에요", chain: true }] : [],
       primary: { label: errand.kind === "train" ? "이걸로 예매" : "다녀와", action: { do: "confirm" } },
       secondary: { label: errand.kind === "train" ? "다른 시간" : "바꿀래", action: { do: "focus" } },
+      // 주문은 옵션을 바꿀 수 있다 (DR-70): 글자 버튼, 누르면 OrderDetail 시트. 담으면 같은 카드의 값과 토큰이 새로 난다
+      ...(errand.kind === "order" && quote.quoteParams?.["kind"] === "order" ? { editOptions: { label: "옵션 바꾸기" } } : {}),
       consentToken: token,
       expiresAtMs,
     };

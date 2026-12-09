@@ -229,6 +229,7 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
       const e = await errand({ kind: "train", amountAokrw: 60_000n * WON, quote: trainQuote }, { kind: "train" });
       const card = await svc.confirm(e, "pay", { withinPermission: true });
       expect(ConfirmCardSchema.safeParse(card).success).toBe(true);
+      expect(card.editOptions).toBeUndefined(); // 옵션 바꾸기는 주문 카드만 (DR-70)
       expect(card).toMatchObject({
         say: "표 찾았어용. 이걸로 할까용?",
         train: { dep: { time: "08:00", station: "서울" }, arr: { time: "10:40", station: "부산" }, trainType: "KTX" },

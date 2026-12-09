@@ -8,7 +8,7 @@ import { AppError, ChatEventSchema, ChatHistoryItemSchema, UserMessageSchema } f
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
 import { EVENTS } from "../../common/events";
-import type { AccountDeletedEvent, ChatPublishEvent, ChatUserMessageEvent } from "../../common/events";
+import type { AccountDeletedEvent, ChatPublishEvent, ChatReplaceCardEvent, ChatUserMessageEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
@@ -426,6 +426,13 @@ export class ChatService {
   @OnEvent(EVENTS.chatPublish)
   async onChatPublish(event: ChatPublishEvent): Promise<void> {
     await this.publish(event.userId, event.event);
+  }
+
+  /** 주문 옵션 바꾸기(DR-70): 저장된 확인 카드를 같은 자리에서 새 값으로 (다시 읽으면 바뀐 카드가 나온다). 스트림에는 보내지 않는다 (앱은 응답으로 같은 카드를 바꾼다). */
+  @OnEvent(EVENTS.chatReplaceCard)
+  async onChatReplaceCard(event: ChatReplaceCardEvent): Promise<void> {
+    const parsed = ChatEventSchema.parse({ type: "confirm_card", card: event.card });
+    if (parsed.type === "confirm_card") await this.repo.replaceLatestCard(event.userId, parsed.card.errandId, parsed.card);
   }
 
   /** 다른 모듈이 사용자 말을 대신 저장해 달라는 요청 (통화 중 끼어들기: `via: interject`). 같은 clientMessageId는 한 번만 저장된다. */

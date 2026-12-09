@@ -4,6 +4,7 @@ import { Text } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { Panel } from "../../base/Panel";
 import { PillButton } from "../../base/PillButton";
+import { TextButton } from "../../base/TextButton";
 import { EXPIRED_OPACITY, RESULT_ICON_SIZE, RESULT_ICON_STROKE, styles } from "./ConfirmCard.styles";
 
 export type ConfirmCardButton = { label: string; onPress: () => void; busy?: boolean; disabled?: boolean; accessibilityLabel?: string };
@@ -24,6 +25,8 @@ export type ConfirmCardProps = {
   primaryKind?: "primary" | "secondary";
   /** 버튼 아래 가운데 한 줄 이유 (DR-89: 꺼진 "올려 줘"의 이유). 살아 있을 때만 */
   buttonNote?: string;
+  /** 버튼 아래 글자 버튼 (DR-70 주문 카드의 "옵션 바꾸기"). 살아 있을 때만. 자리와 크기는 시안이 없어 카드 안 작은 글자 버튼(compact)을 가운데에 둔다 (확인 필요: 디자인 세션) */
+  textButton?: { label: string; onPress: () => void; disabled?: boolean };
 };
 
 /**
@@ -45,6 +48,7 @@ export function ConfirmCard({
   order = "primary-first",
   primaryKind = "primary",
   buttonNote,
+  textButton,
 }: ConfirmCardProps) {
   const primaryButton = primary ? (
     <View key="primary" style={styles.slot}>
@@ -92,6 +96,11 @@ export function ConfirmCard({
       {life === "live" ? (
         <>
           {primary || secondary ? <View style={styles.buttons}>{buttons}</View> : null}
+          {textButton ? (
+            <View testID="confirm-card-text-button" style={styles.textButton}>
+              <TextButton label={textButton.label} size="compact" tone="muted" onPress={textButton.onPress} disabled={textButton.disabled} />
+            </View>
+          ) : null}
           {buttonNote ? <Text testID="confirm-card-button-note" style={styles.buttonNote}>{buttonNote}</Text> : null}
           {signCancelNote ? <Text style={styles.signCancel}>{signCancelNote}</Text> : null}
         </>

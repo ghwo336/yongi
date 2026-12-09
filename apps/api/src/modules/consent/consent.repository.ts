@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db, DbTx } from "../../db/db.module";
 import { consents, errands } from "../../db/schema";
@@ -65,6 +65,16 @@ export class ConsentRepository {
   }
 
   /** 아직 안 쓰고 안 지난 토큰이 있나 (카드가 아직 살아 있나). */
+  /** 이 심부름의 이 행동 토큰 중, 이 내용 해시로 이미 쓴 것이 있나 (눌렀다: 그 내용으로 일이 이미 시작됐을 수 있다). */
+  async hasUsedWithHash(errandId: string, action: string, payloadHash: string): Promise<boolean> {
+    const rows = await this.db
+      .select({ id: consents.id })
+      .from(consents)
+      .where(and(eq(consents.errandId, errandId), eq(consents.action, action), eq(consents.payloadHash, payloadHash), isNotNull(consents.usedAt)))
+      .limit(1);
+    return rows.length > 0;
+  }
+
   async hasLive(errandId: string, action: string, now: Date): Promise<boolean> {
     const rows = await this.db
       .select({ id: consents.id })

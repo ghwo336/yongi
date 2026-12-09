@@ -99,3 +99,26 @@ export function trainDetail(input: { offer: Offer; optionId: string; seatCount?:
     ...(cheapest === undefined ? {} : { chosen: cheapest.id }),
   };
 }
+
+/**
+ * 주문 옵션 시트 (OrderDetail 보드, DR-70). 연결이 지금 알려 준 메뉴와 옵션 값만 쓴다. `baseAokrw`는 지금 견적의 메뉴 줄 금액(수량 곱),
+ * 옵션은 한 번 더해지는 값이다. 지금 카드에 담긴 옵션(`checkedIds`)이 처음 체크된다. 값 글은 `formatWon`만 쓴다 (돈은 bigint).
+ * 부제는 메뉴 한 개 값. 연결이 안 주는 값(걸리는 시간 등)은 줄을 만들지 않는다.
+ */
+export function orderDetail(input: { offer: Offer; baseAokrw: bigint; checkedIds: readonly string[] }): OptionDetail {
+  const menu = input.offer.fields["menuName"];
+  const title = typeof menu === "object" && menu !== null && "text" in menu && typeof menu.text === "string" && menu.text.trim() !== "" ? menu.text : input.offer.title.text;
+  const options = (input.offer.options ?? []).flatMap((o) =>
+    o.priceAokrw === undefined
+      ? []
+      : [{ id: o.id, label: o.label.text, price: "+" + formatWon(o.priceAokrw), amountAokrw: o.priceAokrw.toString(10), checked: input.checkedIds.includes(o.id), available: o.available }],
+  );
+  return {
+    kind: "order",
+    title,
+    ...(input.offer.priceAokrw === undefined ? {} : { sub: formatWon(input.offer.priceAokrw) }),
+    rows: [],
+    baseAokrw: input.baseAokrw.toString(10),
+    options,
+  };
+}
