@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { assertEscrowKeyAllowed, assertMockKeysAllowed, ConfigError, loadConfig } from "./config";
+import { assertEscrowKeyAllowed, assertMockKeysAllowed, ConfigError, loadConfig, resolveDemoPeers } from "./config";
 import { ENV_NAMES } from "./env";
 
 const GOOD = {
@@ -246,5 +246,31 @@ describe("중고 설정 (사진 저장소, 에스크로 운영자 키)", () => {
     expect(() => assertEscrowKeyAllowed(true, "preview")).toThrow(ConfigError);
     expect(() => assertEscrowKeyAllowed(false, "mainnet")).not.toThrow();
     expect(() => assertEscrowKeyAllowed(true, "testnet")).not.toThrow();
+  });
+
+  describe("데모 상대 구동기 스위치 (DEMO_PEERS, 개발 전용)", () => {
+    it("기본은 꺼져 있다 (값이 없거나 비어 있다)", () => {
+      expect(loadConfig({ ...GOOD }).demoPeers).toBe(false);
+      expect(loadConfig({ ...GOOD, DEMO_PEERS: "" }).demoPeers).toBe(false);
+    });
+
+    it("DEMO_PEERS=1이고 운영이 아니면 켜진다 (NODE_ENV가 없거나 development)", () => {
+      expect(loadConfig({ ...GOOD, DEMO_PEERS: "1" }).demoPeers).toBe(true);
+      expect(loadConfig({ ...GOOD, DEMO_PEERS: "1", NODE_ENV: "development" }).demoPeers).toBe(true);
+    });
+
+    it("운영(NODE_ENV=production)에서 켜 달라는 값이 있으면 서버가 뜨지 않는다 (조용히 끄지 않고 이름을 말한다)", () => {
+      expect(() => loadConfig({ ...GOOD, DEMO_PEERS: "1", NODE_ENV: "production" })).toThrow(/DEMO_PEERS/);
+      // 운영에서 값이 없으면 그냥 꺼져 있다
+      expect(loadConfig({ ...GOOD, NODE_ENV: "production" }).demoPeers).toBe(false);
+    });
+
+    it("메인넷 설정에서는 켤 수 없다. 1 말고는 허용 값이 아니다", () => {
+      expect(() => resolveDemoPeers(true, undefined, "mainnet")).toThrow(ConfigError);
+      expect(() => resolveDemoPeers(true, undefined, "preview")).toThrow(ConfigError);
+      expect(resolveDemoPeers(true, undefined, "testnet")).toBe(true);
+      expect(resolveDemoPeers(false, "production", "mainnet")).toBe(false);
+      expect(() => loadConfig({ ...GOOD, DEMO_PEERS: "true" })).toThrow(/DEMO_PEERS/);
+    });
   });
 });

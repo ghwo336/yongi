@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { dealDisputes, deals, listings, marketPhotos, ratings, wants } from "../../db/schema";
@@ -66,6 +66,17 @@ export class MarketRepository {
 
   async listedListings(): Promise<ListingRow[]> {
     return await this.db.select().from(listings).where(eq(listings.status, "listed")).orderBy(asc(listings.createdAt), asc(listings.id));
+  }
+
+  /**
+   * 주어진 사용자들 밖의 가장 최근 매물이나 구하기의 동네 (없으면 undefined). 개발 데모 구동기가 "진짜 사용자 근처"를 알아내는 읽기 전용 질의다.
+   */
+  async latestAreaOutside(excludeUserIds: readonly string[]): Promise<string | undefined> {
+    const [l] = await this.db.select({ area: listings.area, at: listings.createdAt }).from(listings).where(notInArray(listings.userId, [...excludeUserIds])).orderBy(desc(listings.createdAt)).limit(1);
+    const [w] = await this.db.select({ area: wants.area, at: wants.createdAt }).from(wants).where(notInArray(wants.userId, [...excludeUserIds])).orderBy(desc(wants.createdAt)).limit(1);
+    if (l === undefined) return w?.area;
+    if (w === undefined) return l.area;
+    return l.at.getTime() >= w.at.getTime() ? l.area : w.area;
   }
 
   async listingsOfUser(userId: string): Promise<ListingRow[]> {
