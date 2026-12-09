@@ -287,6 +287,12 @@ export const ICON_PATHS: Record<IconName, () => ReactElement> = {
     </>
   ),
   close: () => <Path d="M7 7l10 10M17 7L7 17" />,
+  reply: () => (
+    <>
+      <Path d="M10 7 5 12l5 5" />
+      <Path d="M5 12h9a5 5 0 0 1 5 5v1" />
+    </>
+  ),
   spark: () => <Path d="M12 4v4M12 16v4M4 12h4M16 12h4M6.5 6.5l2.5 2.5M15 15l2.5 2.5M6.5 17.5 9 15M15 9l2.5-2.5" />,
   "check-circle": () => (
     <>

@@ -11,3 +11,4 @@ export * from "./PhotoThumb";
 export * from "./PhotoTray";
 export * from "./PhotoBubble";
 export * from "./PhotoViewer";
+export * from "./QuoteCard";
