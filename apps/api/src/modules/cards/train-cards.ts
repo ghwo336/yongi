@@ -1,6 +1,5 @@
 import type { ConfirmCard, FactLine, Train } from "@yongi/shared";
-import { AppError, formatKstDate, formatWon, kstDateToMs, kstParts, kstWeekdayName } from "@yongi/shared";
-import { clockText } from "./subscription-cards";
+import { AppError, formatKstDate, formatKstDay, formatKstDayTime, formatWon, kstDateToMs, kstParts, kstWeekdayName } from "@yongi/shared";
 import type { StoredQuote } from "./errand-record";
 
 /**
@@ -26,7 +25,7 @@ export function trainFactsOf(quote: StoredQuote): TrainFacts | undefined {
     seatClass,
     seatCount: line.qty,
     together: quote.quoteParams?.["together"] === true,
-    ...(dayMs === undefined ? {} : { dateText: formatKstDate(dayMs) + "(" + kstWeekdayName(dayMs) + ")" }),
+    ...(dayMs === undefined ? {} : { dateText: formatKstDay(dayMs) }),
     ...(depAtMs === undefined ? {} : { depAtMs }),
   };
 }
@@ -40,10 +39,10 @@ export function trainCardLines(facts: TrainFacts, totalAokrw: bigint): FactLine[
   ];
 }
 
-/** 상세 부제 (TrainTicket 보드): "12월 5일 토요일 아침 8시, 2명". */
+/** 상세 부제 (TrainTicket 보드): "12월 5일(토) 오전 8:00, 2명". */
 export function trainSubtitle(facts: TrainFacts): string | undefined {
   if (facts.dateText === undefined || facts.depAtMs === undefined) return undefined;
-  return facts.dateText + " " + clockText(facts.depAtMs) + ", " + String(facts.seatCount) + "명";
+  return formatKstDayTime(facts.depAtMs) + ", " + String(facts.seatCount) + "명";
 }
 
 /** 내역, 상세 제목 (TrainTicket 보드): "서울 → 부산". */

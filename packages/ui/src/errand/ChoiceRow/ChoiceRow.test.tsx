@@ -31,4 +31,16 @@ describe("ChoiceRow", () => {
     expect(onPress).not.toHaveBeenCalled();
     expect(screen.getByRole("radio")).toBeDisabled();
   });
+
+  test("매진이면 값 자리가 매진, 글과 동그라미가 chevron 색, 누름 없음, 읽기는 고를 수 없음", async () => {
+    const onPress = jest.fn();
+    await render(<ChoiceRow label="특실" price="83,700원" note="매진" selected={false} soldOut onPress={onPress} />);
+    const row = screen.getByRole("radio", { name: "특실, 매진, 고를 수 없음" });
+    expect(row).toBeDisabled();
+    expect(screen.getByText("매진")).toHaveStyle({ color: color.chevron });
+    expect(screen.getByText("특실")).toHaveStyle({ color: color.chevron });
+    expect(screen.queryByText("83,700원")).toBeNull();
+    await userEvent.press(row);
+    expect(onPress).not.toHaveBeenCalled();
+  });
 });

@@ -1,5 +1,5 @@
 import type { ConfirmCard, FactLine } from "@yongi/shared";
-import { formatKstDate, formatWon, kstWeekdayName, withParticle } from "@yongi/shared";
+import { formatKstDay, formatKstDayTime, formatWon, kstWeekdayName, withParticle } from "@yongi/shared";
 import type { SubscriptionPlan, SubscriptionRound } from "./errand-record";
 
 /**
@@ -26,9 +26,9 @@ export function clockText(ms: number): string {
   return String(h) + "시" + (kstMinute(ms) === 0 ? "" : " " + String(kstMinute(ms)) + "분");
 }
 
-/** "12월 7일(월) 아침 8시". */
+/** "12월 7일(월) 오전 8:00" (DR-97 짧은 꼴). */
 export function roundWhenText(ms: number): string {
-  return formatKstDate(ms) + "(" + kstWeekdayName(ms) + ") " + clockText(ms);
+  return formatKstDayTime(ms);
 }
 
 /** 계획의 마지막 회차 시각 (끝나는 날이 정해졌으면 그것, 아니면 횟수로). 둘 다 없으면 없다. */
@@ -45,7 +45,7 @@ export function subscriptionStartCard(input: { errandId: string; plan: Subscript
   const lines: FactLine[] = [
     { label: "언제", value: "매주 " + kstWeekdayName(plan.firstAtMs) + "요일 " + hourText(plan.firstAtMs) },
     { label: "한 번에", value: formatWon(BigInt(plan.amountAokrw)), tone: "strong" },
-    ...(last === undefined ? [] : [{ label: "기간", value: formatKstDate(last) + "까지" }]),
+    ...(last === undefined ? [] : [{ label: "기간", value: formatKstDay(last) + "까지" }]),
   ];
   return {
     errandId: input.errandId,
@@ -68,7 +68,7 @@ export function subscriptionRoundCard(input: { errandId: string; round: Subscrip
   const lines: FactLine[] = [
     { label: "언제", value: roundWhenText(round.atMs) },
     { label: "한 번에", value: formatWon(input.amountAokrw), tone: "strong" },
-    ...(round.nextAtMs === null ? [] : [{ label: "다음 회차", value: formatKstDate(round.nextAtMs) }]),
+    ...(round.nextAtMs === null ? [] : [{ label: "다음 회차", value: formatKstDay(round.nextAtMs) }]),
   ];
   return {
     errandId: input.errandId,

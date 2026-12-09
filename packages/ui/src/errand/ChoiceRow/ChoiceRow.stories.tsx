@@ -14,3 +14,4 @@ export const Selected: Story = {};
 export const NotSelected: Story = { args: { selected: false, label: "특실", price: "83,700원", note: "3석 남음" } };
 export const NoNote: Story = { args: { selected: false, note: undefined } };
 export const Disabled: Story = { args: { selected: false, disabled: true, note: "매진" } };
+export const SoldOut: Story = { args: { selected: false, label: "특실", price: "83,700원", note: "매진", soldOut: true } };

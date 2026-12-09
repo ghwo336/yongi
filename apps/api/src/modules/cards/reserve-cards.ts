@@ -1,30 +1,18 @@
 import type { ConfirmCard, FactLine } from "@yongi/shared";
-import { AppError, formatKstDate, formatWon, kstWeekdayName, withParticle } from "@yongi/shared";
+import { AppError, formatKstDayTime, formatWon, withParticle } from "@yongi/shared";
 
 /**
  * 예약 카드 글 (Main, ReserveOptions, ReserveNoSeat 보드 글 그대로). 숫자와 이름은 서버가 연결의 검색, 견적 결과에서 받아 넣는다 (LLM 글이 들어가지 않는다).
  */
 
-/**
- * 시간 글: "12월 4일 금요일 저녁 7시", 30분이면 "저녁 7시 30분" (Main, ReserveNoSeat 보드의 모양). KST.
- * 보드에 있는 시간대 이름은 "저녁"(19시)뿐이다: 18시 이후만 "저녁"을 붙이고, 나머지는 시간대 이름 없이 시각만 24시간으로 쓴다 (없는 글을 지어내지 않는다).
- */
+/** 시간 글 (DR-97, 카드 값 짧은 꼴): "12월 4일(금) 오후 7:00". KST. */
 export function reservationWhenText(startAtMs: number): string {
-  return formatKstDate(startAtMs) + "(" + kstWeekdayName(startAtMs) + ") " + clockPart(startAtMs);
+  return formatKstDayTime(startAtMs);
 }
 
-/** 상세 "방문" 단계의 글: "12월 4일 저녁 7시" (Detail 보드, 요일 없음). */
+/** 상세 "방문" 단계의 글 (DR-97): 카드 값과 같은 짧은 꼴. */
 export function reservationVisitText(startAtMs: number): string {
-  return formatKstDate(startAtMs) + " " + clockPart(startAtMs);
-}
-
-function clockPart(startAtMs: number): string {
-  const kst = new Date(startAtMs + 9 * 3_600_000);
-  const hour = kst.getUTCHours();
-  const minute = kst.getUTCMinutes();
-  const evening = hour >= 18;
-  const shown = evening ? (hour % 12 === 0 ? 12 : hour % 12) : hour;
-  return (evening ? "저녁 " : "") + String(shown) + "시" + (minute === 0 ? "" : " " + String(minute) + "분");
+  return formatKstDayTime(startAtMs);
 }
 
 /** 예약 확인 카드 (Main 보드): 가게, 날짜와 시간과 인원, 보증금. 취소 기한 줄은 보드에 없다. */

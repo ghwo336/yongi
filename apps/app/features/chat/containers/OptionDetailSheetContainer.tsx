@@ -96,7 +96,7 @@ function Body({ data, picked, onPick, busy, disabled, onSubmit }: { data: Option
       {data.kind === "train" ? (
         <View accessibilityRole="radiogroup" style={styles.choices}>
           {data.choices.map((choice) => (
-            <ChoiceRow key={choice.id} label={choice.label} price={choice.price} {...(choice.note !== undefined ? { note: choice.note } : {})} selected={choice.id === chosen?.id} disabled={!choice.available || busy} onPress={() => onPick(choice.id)} />
+            <ChoiceRow key={choice.id} label={choice.label} price={choice.price} {...(choice.note !== undefined ? { note: choice.note } : {})} selected={choice.id === chosen?.id} disabled={busy} soldOut={!choice.available} onPress={() => onPick(choice.id)} />
           ))}
         </View>
       ) : null}

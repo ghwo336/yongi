@@ -103,9 +103,9 @@ describe("후보 세부 시트 (ReserveDetail, TrainDetail, DR-63)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "일반실로 정하기 · 50,000원" })).toBeTruthy());
     expect(screen.getByRole("radio", { name: "일반실, 50,000원" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "특실, 70,000원" })).not.toBeChecked();
-    expect(screen.getByRole("radio", { name: "우등실, 90,000원, 매진" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "우등실, 매진, 고를 수 없음" })).toBeDisabled();
     expect(screen.getByText("2시간 40분")).toBeTruthy();
-    await fireEvent.press(screen.getByRole("radio", { name: "우등실, 90,000원, 매진" }));
+    await fireEvent.press(screen.getByRole("radio", { name: "우등실, 매진, 고를 수 없음" }));
     expect(screen.getByRole("button", { name: "일반실로 정하기 · 50,000원" })).toBeTruthy();
     await fireEvent.press(screen.getByRole("radio", { name: "특실, 70,000원" }));
     expect(screen.getByRole("radio", { name: "특실, 70,000원" })).toBeChecked();
@@ -152,7 +152,7 @@ describe("후보 세부 시트 (ReserveDetail, TrainDetail, DR-63)", () => {
     await fireEvent.press(screen.getByRole("radio", { name: "특실, 70,000원" }));
     await fireEvent.press(screen.getByRole("button", { name: "특실로 정하기 · 70,000원" }));
     await waitFor(() => expect(posts).toBe(1));
-    await waitFor(() => expect(screen.getByRole("radio", { name: "특실, 70,000원, 매진" })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("radio", { name: "특실, 매진, 고를 수 없음" })).toBeDisabled());
     expect(mockRouter.back).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByRole("button", { name: "일반실로 정하기 · 50,000원" }));
     await waitFor(() => expect(posts).toBe(2));

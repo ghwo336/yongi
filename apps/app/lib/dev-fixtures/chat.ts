@@ -114,7 +114,7 @@ const sellDraftBase = {
     { tone: "strong" as const, label: "보여 줄 가격", value: "95,000원" },
     { label: "최저가", value: "80,000원" },
     { label: "만나는 곳", value: "합정역 근처" },
-    { label: "시간", value: "평일 19:00~21:00" },
+    { label: "시간", value: "평일 10:00~18:00" },
   ],
   notes: [{ icon: "lock" as const, text: "최저가는 나만 봐요. 상대 용이에게는 안 보여요", chain: false }],
   action: "peer" as const,
@@ -250,6 +250,9 @@ function photoScenario(name: string): ChatScenario | undefined {
       };
     case "sell-draft-no-photo":
       return { history: [item({ type: "user", text: "안 쓰는 에어팟 팔아 줘. 8만 원 밑으로는 안 팔래" }), item(confirm(sellDraftNoPhoto))] };
+    case "market-time-window":
+      // 시간대 있음 (DR-97): 중고 카드 "시간" 줄은 24시간 범위 "평일 10:00~18:00"
+      return { history: [item({ type: "user", text: "안 쓰는 에어팟 팔아 줘. 8만 원 밑으로는 안 팔래" }), item(confirm(sellDraftFromChat))] };
     case "sell-draft-from-chat":
       return { history: [item({ type: "user", text: "이거 팔아 줘. 8만 원 밑으로는 안 팔래", photos: [photoOf("menu", "ph1"), photoOf("jacket", "ph2")] }), item(confirm(sellDraftFromChat))] };
     case "photo-injection":
