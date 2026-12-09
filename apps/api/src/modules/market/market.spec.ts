@@ -226,14 +226,14 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
 
     it("findSameTitleListing: 확인을 기다리는 같은 제목의 초안, 열린 매물은 찾고, 그만둔 초안, 내린 매물, 다른 제목, 남의 매물은 못 찾는다", async () => {
       const w = await makeWorld({ open: false });
-      expect(await w.market.findSameTitleListing(w.sellerUser, "  에어팟   프로 2세대 ")).toEqual({ state: "draft", errandId: w.sellErrand });
+      expect(await w.market.findSameTitleListing(w.sellerUser, "에어팟프로 2세대")).toEqual({ state: "draft", errandId: w.sellErrand, listingId: w.listing.id });
       expect(await w.market.findSameTitleListing(w.sellerUser, "에어팟 맥스")).toBeUndefined();
       expect(await w.market.findSameTitleListing(w.buyerUser, "에어팟 프로 2세대")).toBeUndefined();
       // 초안을 그만두면(심부름이 접힘) 같은 제목을 다시 올릴 수 있다
       await w.errands.applyEvent(w.sellErrand, { type: "declined", source: "user" });
       expect(await w.market.findSameTitleListing(w.sellerUser, "에어팟 프로 2세대")).toBeUndefined();
       const w2 = await makeWorld();
-      expect(await w2.market.findSameTitleListing(w2.sellerUser, "에어팟 프로 2세대")).toEqual({ state: "open", errandId: w2.sellErrand });
+      expect(await w2.market.findSameTitleListing(w2.sellerUser, "에어팟 프로 2세대")).toEqual({ state: "open", errandId: w2.sellErrand, listingId: w2.listing.id });
       await w2.market.runMatch(); // 짝과 이야기 중(matched)도 열린 것
       expect(await w2.market.findSameTitleListing(w2.sellerUser, "에어팟 프로 2세대")).toMatchObject({ state: "open" });
       const w3 = await makeWorld();

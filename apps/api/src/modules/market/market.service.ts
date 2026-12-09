@@ -91,9 +91,8 @@ type Ctx = { deal: DealRow; listing: ListingRow; want: WantRow; seller: ErrandRe
 export type ListingDraftInput = { title: string; body: string; photoIds: string[]; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slots: string[]; category: string };
 export type WantDraftInput = { summary: string; conditions: string[]; ceilingAokrw: bigint; area: string; category: string };
 
-/** 한계 가격을 봉하는 키: 서버 비밀에서 쓰임 이름으로 따로 뽑는다 (HMAC 도메인 분리, 다른 암호화 값과 키가 겹치지 않는다). */
-/** 제목 비교용: 대소문자와 공백 차이를 없앤다. */
-const normalizeTitle = (title: string): string => title.toLowerCase().replace(/\s+/g, " ").trim();
+/** 제목 비교용 (저장 때의 한 줄 정리 뒤에 부른다): 유니코드 NFC, 대소문자와 모든 공백 차이를 없앤다. */
+export const normalizeTitle = (title: string): string => title.normalize("NFC").toLowerCase().replace(/\s+/g, "");
 
 /** 판매 심부름의 중고 사정 (모델이 읽는 사실 글). */
 function sellFact(listing: string, deal: string | undefined): string {
@@ -133,6 +132,7 @@ function wantFact(want: string, deal: string | undefined): string {
   }
 }
 
+/** 한계 가격을 봉하는 키: 서버 비밀에서 쓰임 이름으로 따로 뽑는다 (HMAC 도메인 분리, 다른 암호화 값과 키가 겹치지 않는다). */
 const sealKey = (config: AppConfig): string => keyedHash(config.phoneEncKey, "market-limit", "seal");
 const tokens = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2);
 
@@ -267,15 +267,15 @@ export class MarketService implements OnModuleInit {
    * 같은 제목의 매물이 이미 있나 (draft_listing이 같은 카드를 또 만들지 않게 본다). 읽기만 한다.
    * - `draft`: 같은 제목의 초안이 있고 그 심부름이 아직 확인을 기다린다 (카드의 올려 줘를 아직 안 눌렀다). 그만둔 초안(심부름이 접힘)은 세지 않는다.
    * - `open`: 같은 제목의 매물이 열려 있거나(listed) 짝과 이야기 중이다(matched).
-   * 내린(withdrawn), 팔린(sold) 매물은 세지 않는다: 같은 물건을 다시 올리는 것은 새 매물이다. 제목은 대소문자, 공백 차이를 없애고 비교한다.
+   * 내린(withdrawn), 팔린(sold) 매물은 세지 않는다: 같은 물건을 다시 올리는 것은 새 매물이다. 제목은 저장 때와 같은 한 줄 정리를 한 글을 받아 NFC, 대소문자, 공백 차이를 없애고 비교한다 (normalizeTitle).
    */
-  async findSameTitleListing(userId: string, title: string): Promise<{ state: "draft" | "open"; errandId: string } | undefined> {
+  async findSameTitleListing(userId: string, title: string): Promise<{ state: "draft" | "open"; errandId: string; listingId: string } | undefined> {
     const key = normalizeTitle(title);
     if (key === "") return undefined;
     for (const l of await this.repo.listingsOfUser(userId)) {
       if (normalizeTitle(l.title) !== key) continue;
-      if (l.status === "listed" || l.status === "matched") return { state: "open", errandId: l.errandId };
-      if (l.status === "draft" && (await this.errands.find(l.errandId))?.status === "awaiting_confirm") return { state: "draft", errandId: l.errandId };
+      if (l.status === "listed" || l.status === "matched") return { state: "open", errandId: l.errandId, listingId: l.id };
+      if (l.status === "draft" && (await this.errands.find(l.errandId))?.status === "awaiting_confirm") return { state: "draft", errandId: l.errandId, listingId: l.id };
     }
     return undefined;
   }

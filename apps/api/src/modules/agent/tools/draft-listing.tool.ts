@@ -30,33 +30,50 @@ export function draftListingTool(deps: ToolDeps) {
     emitsCard: true,
     async run(args, ctx) {
       if ((await deps.users.get(ctx.userId)).serverPaused) return { result: { error: "PAUSED", message: "지금 용이가 멈춰 있어서 카드를 만들 수 없다. 사용자에게 멈춤 상태를 알린다" } };
-      // 같은 제목의 초안 카드가 이미 떠 있거나 매물이 이미 열려 있으면 또 만들지 않는다 ("올려줘"라고 글로 말해도 올리는 길은 카드의 버튼이다)
-      const same = await deps.market.findSameTitleListing(ctx.userId, args.title);
-      if (same?.state === "draft") return { result: { error: "DRAFT_EXISTS", message: "같은 제목의 초안 카드가 이미 떠 있다 (사용자가 올려 줘를 아직 안 눌렀다). 새 카드를 만들지 않았다. 위의 카드에서 올려 줘를 눌러 달라고 사용자에게 말한다. 값을 바꾸고 싶다면 카드의 고칠래를 쓰라고 한다" } };
+      // 같은 제목의 매물이 이미 열려 있으면 또 만들지 않는다 (올려줘라고 글로 말해도 올리는 길은 카드의 버튼이다)
+      const title = oneLine(args.title, 60);
+      const same = await deps.market.findSameTitleListing(ctx.userId, title);
       if (same?.state === "open") return { result: { error: "ALREADY_LISTED", message: "같은 제목의 매물이 이미 열려 있다. 새로 만들지 않았다. 이미 올라가 있고 사는 사람을 찾는 중이라고 사용자에게 알린다 (내 중고 거래에서 볼 수 있다)" } };
       const floorWon = limitFromUserTexts(recentLimitTexts(ctx.userTexts), "floor");
       if (floorWon === undefined) return { result: { error: "NEEDS_LIMIT", message: "최저가를 사용자가 아직 말하지 않았다. 그 밑으로는 안 파는 가격을 사용자에게 묻는다 (네가 정하지 않는다)" } };
-      // 사진은 사용자가 직접 올렸거나 대화로 보낸 것에서만 고른다 (모델이 준 id는 그 안에 있을 때만 받는다)
-      const unused = await deps.market.unusedPhotoIds(ctx.userId);
-      const wanted = args.photoIds === undefined ? undefined : new Set(args.photoIds);
-      const photoIds = (wanted === undefined ? unused : unused.filter((id) => wanted.has(id))).slice(0, MAX_LISTING_PHOTOS);
-      // 대화 사진(보낸 지 24시간 안, 아직 복사 안 한 것)은 남는 자리만큼 매물 사진으로 복사해 쓴다 (중고 사진 올리기 길을 그대로 지난다: 한도도 같다)
-      const room = MAX_LISTING_PHOTOS - photoIds.length;
-      if (room > 0) {
-        const eligible = await deps.chatPhotos.eligibleForMarket(ctx.userId);
-        const chosen = (wanted === undefined ? eligible : eligible.filter((id) => wanted.has(id))).slice(0, room);
-        photoIds.push(...(await deps.chatPhotos.copyToMarket(ctx.userId, chosen, (bytes) => deps.market.uploadPhoto(ctx.userId, bytes))));
+      // 같은 제목의 초안이 아직 확인을 기다린다면 새 심부름을 만들지 않고 그 초안을 새 값으로 고쳐 같은 심부름에 새 카드를 낸다
+      // (고칠래 뒤 고친 초안, 확인 시간이 지난 초안). 같은 심부름의 새 카드라 옛 카드는 앱에서 지남이 되고 옛 확인 토큰은 새 토큰 발급으로 만료된다 (consent.insertSupersedingOlder).
+      const revising = same?.state === "draft" ? same : undefined;
+      // 사진은 사용자가 직접 올렸거나 대화로 보낸 것에서만 고른다 (모델이 준 id는 그 안에 있을 때만 받는다). 고치는 초안은 가진 사진을 그대로 쓴다
+      const photoIds: string[] = [];
+      if (revising === undefined) {
+        const unused = await deps.market.unusedPhotoIds(ctx.userId);
+        const wanted = args.photoIds === undefined ? undefined : new Set(args.photoIds);
+        photoIds.push(...(wanted === undefined ? unused : unused.filter((id) => wanted.has(id))).slice(0, MAX_LISTING_PHOTOS));
+        // 대화 사진(보낸 지 24시간 안, 아직 복사 안 한 것)은 남는 자리만큼 매물 사진으로 복사해 쓴다 (중고 사진 올리기 길을 그대로 지난다: 한도도 같다)
+        const room = MAX_LISTING_PHOTOS - photoIds.length;
+        if (room > 0) {
+          const eligible = await deps.chatPhotos.eligibleForMarket(ctx.userId);
+          const chosen = (wanted === undefined ? eligible : eligible.filter((id) => wanted.has(id))).slice(0, room);
+          photoIds.push(...(await deps.chatPhotos.copyToMarket(ctx.userId, chosen, (bytes) => deps.market.uploadPhoto(ctx.userId, bytes))));
+        }
+        if (photoIds.length === 0) return { result: { error: "NEEDS_PHOTO", message: "쓸 사진이 없다 (올린 사진이 없거나 이미 다른 매물에 썼고, 대화로 보낸 사진도 없다). 대화의 사진 버튼으로 매물 사진을 보내 달라고 사용자에게 말한다" } };
       }
-      if (photoIds.length === 0) return { result: { error: "NEEDS_PHOTO", message: "쓸 사진이 없다 (올린 사진이 없거나 이미 다른 매물에 썼고, 대화로 보낸 사진도 없다). 대화의 사진 버튼으로 매물 사진을 보내 달라고 사용자에게 말한다" } };
       const slots = args.slots.map((s) => s.replace(" ", "T") + ":00+09:00");
       if (slots.some((s) => !Number.isFinite(Date.parse(s)))) return { result: { error: "BAD_ARGUMENTS", fields: ["slots"], message: "시각이 맞지 않는다. 한국 시간 YYYY-MM-DDTHH:mm로" } };
       if (slots.every((s) => Date.parse(s) <= ctx.nowMs)) return { result: { error: "PAST_DATE", message: "만날 시각이 이미 지났다. 앞으로의 날짜와 시각을 사용자에게 묻는다" } };
       const priceWon = BigInt(args.priceShownWon);
       if (floorWon > priceWon) return { result: { error: "LIMIT_ABOVE_PRICE", message: "최저가가 공개 가격보다 높다. 공개 가격을 확인해 달라고 사용자에게 묻는다" } };
+      if (revising !== undefined) {
+        try {
+          await deps.market.patchListing(ctx.userId, revising.listingId, { title, body: oneLine(args.body ?? "", 500), priceShown: wonToAokrw(priceWon), floor: wonToAokrw(floorWon), area: oneLine(args.area, 40), slots });
+        } catch (e) {
+          if (e instanceof AppError) return { result: { error: e.code, message: e.message } };
+          throw e;
+        }
+        await deps.errands.applyEvent(revising.errandId, { type: "card_issued", source: "server" });
+        const card = await deps.market.draftCard(revising.errandId);
+        return { result: { ok: true, errandId: revising.errandId, status: "awaiting_confirm", revised: true, message: "같은 제목의 초안이 있어서 새 심부름 대신 그 초안을 고쳐 새 카드를 띄웠다 (옛 카드는 지난다). 사용자가 올려 줘를 눌러야 매물이 열린다. 최저가는 말하지 않는다. 카드가 떴다고 한 줄로 알린다." }, card };
+      }
       const errand = await deps.errands.create({ userId: ctx.userId, kind: "sell", source: "server" });
       try {
         await deps.market.createListingDraft(ctx.userId, errand.id, {
-          title: oneLine(args.title, 60),
+          title,
           body: oneLine(args.body ?? "", 500),
           photoIds,
           priceShownAokrw: wonToAokrw(priceWon),

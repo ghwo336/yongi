@@ -100,7 +100,11 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       return { id: "want-1", errandId };
     }),
     draftCard: vi.fn(),
-    findSameTitleListing: vi.fn(async (_u: string, _title: string): Promise<{ state: "draft" | "open"; errandId: string } | undefined> => undefined),
+    findSameTitleListing: vi.fn(async (_u: string, _title: string): Promise<{ state: "draft" | "open"; errandId: string; listingId: string } | undefined> => undefined),
+    patchListing: vi.fn(async (_u: string, _listingId: string, patch: { title?: string; body?: string; priceShown?: bigint; floor?: bigint; area?: string; slots?: string[] }) => {
+      drafts.listing.push({ title: patch.title, body: patch.body ?? "", priceShownAokrw: patch.priceShown, floorAokrw: patch.floor, area: patch.area, slots: patch.slots });
+      return {};
+    }),
     stateFacts: vi.fn(),
     answer: vi.fn(async (_deal: string, t: string) => ({ text: t, filtered: false })),
     ask: vi.fn(async (_deal: string, t: string) => ({ text: t, filtered: false })),
@@ -163,6 +167,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     market.ask.mockClear();
     market.findSameTitleListing.mockReset().mockResolvedValue(undefined);
     market.stateFacts.mockReset();
+    market.patchListing.mockClear();
     market.getDeal.mockReset();
     market.mine.mockReset();
     market.unusedPhotoIds.mockReset().mockResolvedValue(["p1"]);
@@ -207,21 +212,49 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     expect(result.errands[0]?.item).toContain("스윙칩");
   });
 
-  it("draft_listing: 같은 제목의 초안 카드가 이미 떠 있으면 또 만들지 않고 그 카드를 가리키게 한다 (올려줘를 글로 말해 카드가 둘 되던 일)", async () => {
-    market.findSameTitleListing.mockResolvedValue({ state: "draft", errandId: "e-old" });
-    const llm = new RecordedLlmProvider([{ when: /올려줘/, steps: [[call("1", "draft_listing", listingArgs), done], [text("위 카드의 올려 줘를 눌러 주세용"), done]] }]);
-    const out = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "올려줘. 8만 원 밑으로는 안 팔아" }, []));
-    expect(cardsOf(out)).toHaveLength(0);
-    expect(market.findSameTitleListing).toHaveBeenCalledWith(userId, "아이폰 13");
-    expect(results(llm)[0]).toContain("DRAFT_EXISTS");
-    expect(results(llm)[0]).not.toMatch(/80,?000/);
+  /** 확인을 기다리는 판매 초안 하나 (심부름 awaiting_confirm, 옛 카드의 확인 토큰 포함). expired면 토큰이 이미 지났다. */
+  async function pendingDraft(expired: boolean): Promise<string> {
+    const id = "0190c0de-0000-7000-8000-0000000000dd";
+    await t.pool.query("insert into errands (id, user_id, kind, status) values ($1, $2, 'sell', 'awaiting_confirm')", [id, userId]);
+    await t.pool.query(
+      "insert into consents (id, user_id, errand_id, action, token_hash, payload_hash, expires_at) values ('0190c0de-0000-7000-8000-0000000000de', $1, $2, 'peer', 'old-token-hash', 'x', $3)",
+      [userId, id, new Date(NOW + (expired ? -60_000 : 60 * 60_000))],
+    );
+    market.findSameTitleListing.mockResolvedValue({ state: "draft", errandId: id, listingId: "listing-old" });
+    return id;
+  }
+  const liveTokens = async (errandId: string): Promise<number> => (await t.pool.query("select count(*)::int as n from consents where errand_id = $1 and used_at is null and expires_at > $2", [errandId, new Date(NOW)])).rows[0].n as number;
+
+  it("draft_listing: 고칠래 뒤 \"15만 원으로 바꿔 줘\": 같은 제목의 초안을 새 값으로 고쳐 같은 심부름에 새 카드를 낸다 (새 심부름 없음, 옛 카드는 같은 심부름의 새 카드라 지남, 옛 토큰은 만료)", async () => {
+    const errandId = await pendingDraft(false);
+    expect(await liveTokens(errandId)).toBe(1);
+    const llm = new RecordedLlmProvider([{ when: /15만 원/, steps: [[call("1", "draft_listing", { ...listingArgs, priceShownWon: "150000" }), done], [text("고쳐서 새 카드를 띄웠어용"), done]] }]);
+    const out = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "15만 원으로 바꿔 줘. 8만 원 밑으로는 안 팔아" }, []));
+    const [card] = cardsOf(out);
+    expect(card?.errandId).toBe(errandId); // 같은 심부름: 앱의 cardLife가 옛 카드를 지남으로 둔다
+    expect(card).toMatchObject({ action: "peer", consentToken: expect.any(String) });
+    expect(market.patchListing).toHaveBeenCalledWith(userId, "listing-old", expect.objectContaining({ priceShown: wonToAokrw(150_000n), floor: wonToAokrw(80_000n), title: "아이폰 13" }));
     expect(market.createListingDraft).not.toHaveBeenCalled();
-    const { rows } = await t.pool.query("select count(*)::int as n from errands where user_id = $1", [userId]);
-    expect(rows[0].n).toBe(0); // 심부름도 만들지 않는다
+    expect(JSON.parse(results(llm)[0] ?? "{}")).toMatchObject({ ok: true, revised: true });
+    expect((await t.pool.query("select count(*)::int as n from errands where user_id = $1", [userId])).rows[0].n).toBe(1);
+    expect(await liveTokens(errandId)).toBe(1); // 새 토큰 하나만 산다 (옛 토큰은 만료로 돌려졌다)
+    expect((await t.pool.query("select token_hash from consents where errand_id = $1 and expires_at > $2", [errandId, new Date(NOW)])).rows[0].token_hash).not.toBe("old-token-hash");
+    expect((await t.pool.query("select status from errands where id = $1", [errandId])).rows[0].status).toBe("awaiting_confirm");
+  });
+
+  it("draft_listing: 확인 시간(2시간)이 지난 초안도 같은 제목으로 다시 말하면 새 카드가 나온다 (영영 못 받는 일 없음)", async () => {
+    const errandId = await pendingDraft(true);
+    expect(await liveTokens(errandId)).toBe(0);
+    const llm = new RecordedLlmProvider([{ when: /다시/, steps: [[call("1", "draft_listing", listingArgs), done], [text("새 카드를 띄웠어용"), done]] }]);
+    const out = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "다시 올려 줘. 8만 원 밑으로는 안 팔아" }, []));
+    const [card] = cardsOf(out);
+    expect(card?.errandId).toBe(errandId);
+    expect(await liveTokens(errandId)).toBe(1);
+    expect(market.createListingDraft).not.toHaveBeenCalled();
   });
 
   it("draft_listing: 같은 제목의 매물이 이미 열려 있으면 또 만들지 않고 이미 올라갔다고 알리게 한다", async () => {
-    market.findSameTitleListing.mockResolvedValue({ state: "open", errandId: "e-open" });
+    market.findSameTitleListing.mockResolvedValue({ state: "open", errandId: "e-open", listingId: "listing-open" });
     const llm = new RecordedLlmProvider([{ when: /올려/, steps: [[call("1", "draft_listing", listingArgs), done], [text("이미 올라가 있어용"), done]] }]);
     const out = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "또 올려 줘. 8만 원 밑으로는 안 팔아" }, []));
     expect(cardsOf(out)).toHaveLength(0);
