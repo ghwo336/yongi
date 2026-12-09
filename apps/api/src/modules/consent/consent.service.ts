@@ -8,6 +8,7 @@ import { uuidv7 } from "../../common/ids";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import type { DbTx } from "../../db/db.module";
+import type { ErrandRow } from "../errands/errands.repository";
 import { JobsService } from "../jobs/jobs.service";
 import { ConsentRepository } from "./consent.repository";
 
@@ -113,17 +114,17 @@ export class ConsentService implements OnModuleInit {
     });
   }
 
-  /** 그 심부름에 아직 살아 있는 토큰(카드)이 있나. 같은 일로 사건이 두 번 와도 카드를 두 번 내지 않으려고 본다. */
   /** 살아 있는 토큰을 지금 만료시킨다 (이후 누르면 CONSENT_EXPIRED). 카드가 가리키는 내용을 바꾸기 전에 부른다. */
   async expireLive(errandId: string, action: ErrandConsentAction): Promise<number> {
     return this.repo.expireLive(errandId, action, new Date(this.clock.nowMs()));
   }
 
-  /** 이 내용(해시)으로 쓴 토큰이 이미 있나. 있으면 그 카드는 눌렸다: 값을 바꾸지 않는다. */
-  async hasUsedWithHash(errandId: string, action: ErrandConsentAction, payloadHash: string): Promise<boolean> {
-    return this.repo.hasUsedWithHash(errandId, action, payloadHash);
+  /** 결제 카드의 견적을 토큰 만료와 한 트랜잭션에서 바꾼다 (`consent.repository.reviseQuoteGuarded`). ok, 먼저 바뀜(stale), 이미 눌림(pressed). */
+  async reviseQuote(args: { errandId: string; expectedQuoteHash: string; payloadHashOf: (row: ErrandRow) => string; quote: unknown; amount: bigint }): Promise<"ok" | "stale" | "pressed"> {
+    return this.repo.reviseQuoteGuarded({ ...args, now: new Date(this.clock.nowMs()) });
   }
 
+  /** 그 심부름에 아직 살아 있는 토큰(카드)이 있나. 같은 일로 사건이 두 번 와도 카드를 두 번 내지 않으려고 본다. */
   async hasLive(errandId: string, action: ErrandConsentAction): Promise<boolean> {
     return this.repo.hasLive(errandId, action, new Date(this.clock.nowMs()));
   }

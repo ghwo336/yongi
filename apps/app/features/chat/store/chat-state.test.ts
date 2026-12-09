@@ -1,5 +1,5 @@
 import type { ChatHistoryItem, StoredChatEvent } from "@yongi/shared";
-import { chatReducer, emptyChatState } from "./chat-state";
+import { cardLife, chatReducer, emptyChatState } from "./chat-state";
 import type { ChatState } from "./chat-state";
 
 const say = (messageId: string, text: string): StoredChatEvent => ({ type: "say", messageId, text });
@@ -279,6 +279,16 @@ describe("같은 카드의 값 바꾸기 (cardReplace, DR-70 주문 옵션 담�
     const next = chatReducer(state, { type: "cardReplace", card: card("o1", "9,500원", "t2") });
     expect(cardOfItem(next, 0)).toMatchObject({ consentToken: "t1" });
     expect(cardOfItem(next, 1)).toMatchObject({ consentToken: "t2" });
+  });
+
+  it("시간이 지나 닫힌 카드도 새 값과 새 토큰으로 바뀌어 다시 산다", () => {
+    let state = chatReducer(emptyChatState, { type: "history", messages: [hist("e1", confirm(card("o1", "7,000원", "t1")))] });
+    const key = state.items[0]?.key ?? "";
+    state = { ...state, cards: { ...state.cards, [key]: { expired: true } } };
+    expect(cardLife(state, key).life).toBe("expired");
+    state = chatReducer(state, { type: "cardReplace", card: card("o1", "9,500원", "t2") });
+    expect(cardOfItem(state, 0)).toMatchObject({ consentToken: "t2" });
+    expect(cardLife(state, key).life).toBe("live");
   });
 
   it("옛 눌림 기록과 서명 취소 표시는 지운다 (새 확인 토큰)", () => {

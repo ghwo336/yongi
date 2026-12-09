@@ -23,7 +23,7 @@ import { WEEK_SEC, planLastRoundMs } from "../cards/subscription-cards";
 import { REFUND_LATE_TEXT, SHOP_REJECTED_RESERVATION_TEXT, SHOP_REJECTED_TEXT, shopNameOf, storeConfirmedText } from "../cards/live-card";
 import { ConnectorsService } from "../connectors/connectors.service";
 import { ConsentService } from "../consent/consent.service";
-import { ErrandsService } from "../errands/errands.service";
+import { ErrandsService, toRecord } from "../errands/errands.service";
 import { JobsService } from "../jobs/jobs.service";
 import { MarketService } from "../market/market.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -1448,8 +1448,8 @@ export class ErrandActionsService implements OnModuleInit {
   /**
    * 옵션을 바꿔 담는다 (`POST /errands/:id/order-options`, DR-70). 새 카드가 아니라 같은 카드의 값이 바뀐다: 서버가 새 옵션으로 견적을 다시 받아 심부름의 견적과 금액을 바꾸고,
    * 확인 토큰을 새로 낸다. 확인 토큰은 카드에 보인 값(금액, 견적 해시, 줄)에 묶여 있어서(cards.payloadHash) 옛 토큰으로는 바뀐 금액을 결제할 수 없다.
-   * 순서: 새 견적 받기(실패하면 아무것도 안 바뀐다) -> 살아 있는 토큰 모두 만료 -> 이미 이 내용으로 쓴 토큰이 있으면(눌렀다) 거절 -> 견적 바꾸기 -> 새 토큰과 카드.
-   * 만료 뒤에는 어떤 토큰도 새로 쓰일 수 없어서, "눌렀는지" 보는 것과 견적을 바꾸는 것 사이에 눌림이 끼어들 수 없다. 돈은 나가지 않는다.
+   * 순서: 새 견적 받기(실패하면 아무것도 안 바뀐다) -> 한 트랜잭션(심부름 행 잠금, 견적 해시 확인, 살아 있는 토큰 만료, 가장 최근 토큰이 쓰였으면 거절하고 되돌림, 견적 바꾸기) -> 새 토큰과 카드.
+   * 동시에 두 번 바꾸면 늦은 쪽은 견적 해시가 달라 거절된다. 눌림과 겹치면 만료가 누르는 토큰의 행 잠금에서 기다려서, 눌림이 끝난 뒤 쓴 것으로 보인다. 돈은 나가지 않는다.
    */
   async reviseOrder(userId: string, errandId: string, optionIds: readonly string[]): Promise<{ card: ConfirmCard }> {
     if (await this.users.isServerPaused(userId)) throw new AppError("SERVICE_UNAVAILABLE", "서버 멈춤이라 카드를 바꾸지 않는다");
@@ -1478,12 +1478,15 @@ export class ErrandActionsService implements OnModuleInit {
       expiresAtMs: fresh.expiresAtMs,
       lines: fresh.lines.map((l) => ({ label: l.label, qty: l.qty, unitAokrw: l.unitAokrw.toString(10), amountAokrw: l.amountAokrw.toString(10) })),
     };
-    await this.consent.expireLive(errand.id, "pay");
-    const current = await this.errands.get(userId, errandId);
-    if (current.status !== "awaiting_confirm" || (await this.consent.hasUsedWithHash(errand.id, "pay", this.cards.payloadHash(current, "pay")))) {
-      throw new AppError("VALIDATION", "이미 확인을 눌러서 옵션을 바꿀 수 없다");
-    }
-    await this.errands.replaceQuote(errand.id, next, fresh.amountAokrw);
+    const result = await this.consent.reviseQuote({
+      errandId: errand.id,
+      expectedQuoteHash: stored.quoteHash,
+      payloadHashOf: (row) => this.cards.payloadHash(toRecord(row), "pay"),
+      quote: next,
+      amount: fresh.amountAokrw,
+    });
+    if (result === "stale") throw new AppError("VALIDATION", "카드가 그새 바뀌었다. 다시 열어 보라");
+    if (result === "pressed") throw new AppError("VALIDATION", "이미 확인을 눌러서 옵션을 바꿀 수 없다");
     const card = await this.issueCard(errand.id);
     await this.events.emitAsync(EVENTS.chatReplaceCard, { userId, card } satisfies ChatReplaceCardEvent);
     return { card };

@@ -4,6 +4,7 @@ import { AppError } from "@yongi/shared";
 import type { Address, ChatEvent } from "@yongi/shared";
 import { encodeAbiParameters, encodeEventTopics, keccak256, parseAbi, toBytes } from "viem";
 import type { Hex } from "viem";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testConfig } from "../../../test/config";
 import { createTestDb } from "../../../test/db";
@@ -275,6 +276,53 @@ describe("주문 옵션 바꾸기 (DR-70, 실제 Postgres, 실제 연결과 목 
       }
       expect(create.mock.calls.length).toBeLessThanOrEqual(1);
     }
+  });
+
+  it("두 번 동시에 바꿔도 하나만 이기고, 끝난 뒤 심부름의 견적과 살아 있는 토큰의 내용이 맞는다 (S1)", async () => {
+    for (let round = 0; round < 5; round += 1) {
+      clock.now = NOW + round * 10 * 60_000;
+      const { errand } = await orderDraft();
+      const results = await Promise.allSettled([svc.reviseOrder(userId, errand.id, ["eomuk"]), svc.reviseOrder(userId, errand.id, [])]);
+      expect(results.some((r) => r.status === "fulfilled")).toBe(true);
+      const final = await errands.get(userId, errand.id);
+      const winners = results.filter((r) => r.status === "fulfilled") as Array<PromiseFulfilledResult<{ card: { consentToken?: string } }>>;
+      // 마지막으로 난 카드의 토큰 하나만 살아 있고, 그 토큰으로 누르면 심부름에 남은 값이 서명 지시로 간다
+      const last = winners[winners.length - 1]?.value.card;
+      const create = vi.spyOn(pouchi, "createSignRequest");
+      create.mockClear();
+      const live = await consent.hasLive(errand.id, "pay");
+      expect(live).toBe(true);
+      const sent = await svc.confirm(userId, errand.id, { consentToken: tokenOf(last ?? {}) }).catch(() => undefined);
+      if (sent !== undefined && sent.next === "sign") {
+        expect(JSON.stringify(create.mock.calls[0] ?? [], (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v))).toContain(final.amountAokrw?.toString() ?? "none");
+      }
+    }
+  });
+
+  it("쓴 토큰 뒤에 다시 난 새 토큰이 있으면(지갑 허가, 잔액 부족 뒤) 바꿀 수 있다 (S2)", async () => {
+    const { errand, card } = await orderDraft();
+    await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) });
+    // 서명 단계에서 확인 대기로 돌아온 상황 (같은 내용, 쓴 토큰 하나)
+    await t.db.execute(sql`update errands set status = 'awaiting_confirm' where id = ${errand.id}`);
+    const before = await errands.get(userId, errand.id);
+    // 가장 최근 토큰이 쓴 것이면 거절. 거절은 토큰을 새로 만료시키지도 않는다
+    await expect(svc.reviseOrder(userId, errand.id, ["eomuk"])).rejects.toMatchObject({ code: "VALIDATION" });
+    expect((await errands.get(userId, errand.id)).quote).toEqual(before.quote);
+    // 같은 내용으로 새 카드(새 토큰)가 나가면 그 뒤에는 바꿀 수 있다
+    const reissued = (await (svc as unknown as { issueCard(id: string): Promise<{ consentToken?: string; editOptions?: unknown }> }).issueCard(errand.id));
+    expect(reissued.editOptions).toBeDefined();
+    const revised = await svc.reviseOrder(userId, errand.id, ["eomuk"]);
+    expect(optionIdsOf(await errands.get(userId, errand.id))).toEqual(["eomuk"]);
+    expect(revised.card.consentToken).toBeDefined();
+  });
+
+  it("확인 대기가 아닌 상태의 주문 카드에는 옵션 바꾸기 버튼이 없다 (S2)", async () => {
+    const { errand, card } = await orderDraft();
+    await svc.confirm(userId, errand.id, { consentToken: tokenOf(card) });
+    const rec = await errands.get(userId, errand.id);
+    expect(rec.status).not.toBe("awaiting_confirm");
+    const built = (cards as unknown as { payCard(e: unknown, q: unknown, tok: string, exp: number, within: boolean): { editOptions?: unknown } }).payCard(rec, rec.quote, "tok", NOW + 60_000, false);
+    expect(built.editOptions).toBeUndefined();
   });
 
   it("확인을 기다리는 상태가 아니면(서명 중, 취소됨) 읽지도 바꾸지도 못한다", async () => {
