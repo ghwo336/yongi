@@ -155,3 +155,21 @@ describe("LiveCard 꼬리표 (DR-50/51)", () => {
     expect(screen.getByLabelText("자전거 거래, 상대 용이와 건네는 중, 멈춤")).toBeTruthy();
   });
 });
+
+describe("LiveCard footerAction (용이끼리 짧은 카드, DR-88)", () => {
+  test("맨 아래 글자 버튼과 꺾쇠: 누르면 부른다, 끝난 카드에도 남는다", async () => {
+    const onPress = jest.fn();
+    const view = await render(<LiveCard icon="tag" title="별용이와 이야기 중" state="waiting" statusLabel="진행 중" footerAction={{ label: "이야기 보기", onPress }} />);
+    await userEvent.press(screen.getByRole("button", { name: "이야기 보기" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("live-card-footer-action")).toHaveStyle({ height: 40 });
+    expect(screen.getByTestId("icon-chevron", { hidden: true })).toBeTruthy();
+    await view.rerender(<LiveCard icon="tag" title="별용이와 이야기" state="done" doneLabel="끝남" footerAction={{ label: "이야기 보기", onPress }} />);
+    expect(screen.getByRole("button", { name: "이야기 보기" })).toBeTruthy();
+  });
+
+  test("없으면 그리지 않는다", async () => {
+    await render(<LiveCard icon="tag" title="별용이와 이야기 중" state="waiting" statusLabel="진행 중" />);
+    expect(screen.queryByTestId("live-card-footer-action")).toBeNull();
+  });
+});

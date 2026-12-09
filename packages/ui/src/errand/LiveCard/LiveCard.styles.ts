@@ -38,6 +38,8 @@ export const styles = StyleSheet.create({
   /** 안쪽 한 줄 메모 글 (Errands 보드: 13 회색). 컨테이너가 글을 넣을 때 쓴다 */
   inlineNoteText: { fontSize: fontSize.sub2, color: color.muted },
   action: { alignSelf: "center", height: ACTION_HEIGHT, flexDirection: "row", alignItems: "center", gap: s6 },
+  footerAction: { height: ACTION_HEIGHT, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: s4 },
+  footerActionLabel: { fontSize: fontSize.sub, fontWeight: weight.semibold, color: color.ink },
   actionLabel: { fontSize: fontSize.sub, fontWeight: weight.semibold, color: color.muted },
   inlineNote: {
     flexDirection: "row",
