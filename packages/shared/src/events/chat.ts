@@ -6,7 +6,7 @@ import { AppErrorCode } from "../errors/codes";
 import { ConnectCardSchema, WriteCardSchema, WriteResultSchema } from "./write";
 
 /**
- * SSE로 앱에 가는 대화 사건. 저장하는 사건(token, activity, done 빼고 전부)에는 eventId가 있다:
+ * SSE로 앱에 가는 대화 사건. 저장하는 사건(token, activity, error, done 빼고 전부)에는 eventId가 있다:
  * SSE 프레임의 `id:` 줄, 기록의 ChatHistoryItem.eventId. 값은 chat_messages.id (UUID v7, 시간순). 앱은 eventId로 멱등.
  */
 const tokenEvent = z.object({ type: z.literal("token"), text: z.string() });
@@ -70,9 +70,16 @@ const writeResultEvent = z.object({ type: z.literal("write_result"), result: Wri
  */
 const doneEvent = z.object({ type: z.literal("done"), messageId: z.string().min(1).optional(), stopped: z.literal(true).optional() }).refine((d) => d.messageId !== undefined || d.stopped === true, "done에는 messageId나 stopped가 있어야 한다");
 
+/**
+ * 첫 프레임을 낸 뒤 답이 실패했다 (저장하지 않는다, 이 요청의 응답 끝에 한 번 오고 연결이 닫힌다). 첫 프레임 전의 실패는 JSON 오류 응답이다.
+ * `code`는 서버 오류 코드 (모르는 값은 INTERNAL). 옛 앱은 모르는 사건을 무시하므로 연결이 닫히기만 보고 네트워크 오류로 다룬다.
+ */
+const errorEvent = z.object({ type: z.literal("error"), code: AppErrorCode.catch("INTERNAL") });
+
 export const ChatEventSchema = z.discriminatedUnion("type", [
   tokenEvent,
   activityEvent,
+  errorEvent,
   errandEvent,
   confirmCardEvent,
   liveCardEvent,
@@ -89,7 +96,7 @@ export const ChatEventSchema = z.discriminatedUnion("type", [
 ]);
 export type ChatEvent = z.infer<typeof ChatEventSchema>;
 
-/** 저장하는 사건만 (token, activity, done 뺀 것). GET /chat/stream은 이것만 싣는다 (api.md). token, activity, done은 POST /chat/messages 응답에만 온다. */
+/** 저장하는 사건만 (token, activity, error, done 뺀 것). GET /chat/stream은 이것만 싣는다 (api.md). token, activity, error, done은 POST /chat/messages 응답에만 온다. */
 export const StoredChatEventSchema = z.discriminatedUnion("type", [
   errandEvent,
   confirmCardEvent,

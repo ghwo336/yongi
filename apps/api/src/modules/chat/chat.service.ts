@@ -1,4 +1,4 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 import type { AskOption, ChatEvent, ChatHistoryItem, UserMessage } from "@yongi/shared";
 import { CHAT_PHOTO_MAX_PER_MESSAGE, formatKstDate } from "@yongi/shared";
@@ -40,7 +40,7 @@ const ASK_KEY_PREFIX = "yongi-ask:";
 const MAX_CARDS_PER_TURN = 2;
 /** 멈추기를 기억하는 시간과 개수 (이 프로세스 안, 늦게 온 멈추기가 쌓이지 않게). */
 const STOP_MEMORY_MS = 10 * 60_000;
-const STOP_MEMORY_MAX = 1000;
+const STOP_MEMORY_PER_USER = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function mustBeEventId(value: string, field: string): string {
@@ -147,7 +147,7 @@ export class ChatService {
 
   private async publishWithId(userId: string, id: string, rawEvent: ChatEvent, clientMessageId: string | null): Promise<StreamItem> {
     const event = ChatEventSchema.parse(rawEvent);
-    if (event.type === "token" || event.type === "activity" || event.type === "done") throw new AppError("INTERNAL", event.type + " 사건은 저장하지 않는다");
+    if (event.type === "token" || event.type === "activity" || event.type === "error" || event.type === "done") throw new AppError("INTERNAL", event.type + " 사건은 저장하지 않는다");
     const row = await this.repo.insert({ id, userId, role: "yongi", contentJson: event, clientMessageId });
     if (row === undefined) {
       // 같은 키의 답이 먼저 저장됐다 (멱등): 던지지 않고 먼저 저장된 것을 돌려준다 (이미 나간 사건이라 다시 퍼뜨리지 않는다)
@@ -165,8 +165,8 @@ export class ChatService {
   /**
    * 사용자 말 하나에 용이가 답한다 (POST /chat/messages). 저장(멱등) → 같은 말의 답이 이미 있으면 그대로 다시 보내고 모델은 부르지 않는다
    * → 없으면 agent.runTurn(최근 대화 20개). 글 조각은 `token` 프레임, 끝에 저장한 `say`(id = eventId)와 `done`.
-   * 저장한 say는 연결된 /chat/stream에도 나간다. 첫 프레임을 내기 전의 오류는 보통 HTTP 오류로 간다 (컨트롤러가 첫 프레임을 기다린다).
-   * 받는 쪽이 끊겨도 이 함수는 끝까지 돌아 답을 저장한다 (기록과 이어받기로 만난다). 실패한 말은 답이 없어서, 같은 키로 다시 오면 다시 묻는다.
+   * 저장한 say는 연결된 /chat/stream에도 나간다. 첫 프레임을 내기 전의 오류는 HTTP 오류로, 낸 뒤의 오류는 `error` 사건으로 간다 (컨트롤러가 첫 프레임을 기다린다).
+   * 첫 프레임 뒤에 실패하면 `error { code }` 사건 하나를 보내고 끝난다 (저장하지 않는다). 받는 쪽이 끊겨도 이 함수는 끝까지 돌아 답을 저장한다 (기록과 이어받기로 만난다). 실패한 말은 답이 없어서, 같은 키로 다시 오면 다시 묻는다.
    */
   async *reply(userId: string, body: { text: string; clientMessageId: string; photoIds?: readonly string[] }): AsyncGenerator<ReplyFrame> {
     const photoIds = body.photoIds ?? [];
@@ -233,54 +233,71 @@ export class ChatService {
         return;
       }
 
-      // 첫 "지금 하는 일"(thinking, 사진이 든 말은 photo)은 앱이 보내자마자 스스로 둔다: 서버가 먼저 프레임을 내면 모델이 실패했을 때 JSON 오류가 아니라 끊긴 연결이 된다.
+      // 첫 "지금 하는 일"(thinking, 사진이 든 말은 photo)은 앱이 보내자마자 스스로 둔다: 서버가 먼저 프레임을 내면 첫 모델 호출의 실패가 JSON 오류가 아니라 error 사건이 된다.
       // 서버는 도구를 부를 때 그 kind를 보낸다 (agent `activity` 옵션, 같은 일은 거듭 보내지 않는다)
       // 이 말의 사진 (서버 사본만, 모델에 그림으로). 못 읽었으면 글 자리로 대신한다
       const images = await this.photos.imagesFor(userId, photoIds);
       const modelText = photoIds.length > 0 && images.length === 0 ? (body.text === "" ? "" : body.text + "\n") + photoPlaceholder(photoIds.length, formatKstDate(this.clock.nowMs())) : body.text;
       const history = await this.historyForModel(userId, saved.eventId, photoIds.length > 0);
-      let cardCount = 0;
-      let text = "";
-      let ask: AskOption[] | undefined;
-      for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: modelText, ...(images.length === 0 ? {} : { images }) }, history, { activity: true, signal })) {
-        if (turnEvent.type === "activity") {
-          yield { event: { type: "activity", kind: turnEvent.kind } };
-          continue;
+      // 첫 프레임을 낸 뒤의 실패(예: 도구 뒤 둘째 모델 호출 실패)는 이미 200 SSE라 JSON 오류로 보낼 수 없다:
+      // 저장하지 않는 `error { code }` 사건을 하나 보내고 끝낸다 (앱이 "답을 받지 못했어요"로 그린다). 첫 프레임 전의 실패는 그대로 던져 JSON 오류가 된다
+      let sent = false;
+      try {
+        let cardCount = 0;
+        let text = "";
+        let ask: AskOption[] | undefined;
+        for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: modelText, ...(images.length === 0 ? {} : { images }) }, history, { activity: true, signal })) {
+          if (turnEvent.type === "activity") {
+            sent = true;
+            yield { event: { type: "activity", kind: turnEvent.kind } };
+            continue;
+          }
+          if (turnEvent.type === "ask") {
+            ask = turnEvent.options; // 질문 말풍선(say)을 저장한 뒤에 그 아래 줄로 저장한다
+            continue;
+          }
+          if (turnEvent.type === "write_card" || turnEvent.type === "connect_card") {
+            // 쓰기 확인 카드와 연결 카드: 확인 카드와 같은 길로 저장하고 보낸다 (기록과 이어받기)
+            const saved = await this.publishWithId(userId, uuidv7(), turnEvent.type === "write_card" ? { type: "write_card", card: turnEvent.card } : { type: "connect_card", card: turnEvent.card }, CARD_KEY_PREFIX + body.clientMessageId + ":" + cardCount++);
+            sent = true;
+            yield { event: saved.event, eventId: saved.eventId };
+            continue;
+          }
+          if (turnEvent.type === "card") {
+            // 서버가 만든 확인 카드: 저장하고(기록과 이어받기) 이 응답과 연결된 스트림에 보낸다
+            const card = await this.publishWithId(userId, uuidv7(), { type: "confirm_card", card: turnEvent.card }, CARD_KEY_PREFIX + body.clientMessageId + ":" + cardCount++);
+            sent = true;
+            yield { event: card.event, eventId: card.eventId };
+            continue;
+          }
+          text += turnEvent.text;
+          sent = true;
+          yield { event: { type: "token", text: turnEvent.text } };
         }
-        if (turnEvent.type === "ask") {
-          ask = turnEvent.options; // 질문 말풍선(say)을 저장한 뒤에 그 아래 줄로 저장한다
-          continue;
+        if (signal.aborted) {
+          // 멈춤 (DR-90): 쓰던 글과 질문 선택지는 저장하지 않는다. 이미 저장한 카드는 그대로 두고 (카드는 사람이 눌러야 움직인다) 끝만 알린다
+          this.rememberStop(userId, body.clientMessageId);
+          sent = true;
+          yield { event: { type: "done", stopped: true } };
+          return;
         }
-        if (turnEvent.type === "write_card" || turnEvent.type === "connect_card") {
-          // 쓰기 확인 카드와 연결 카드: 확인 카드와 같은 길로 저장하고 보낸다 (기록과 이어받기)
-          const saved = await this.publishWithId(userId, uuidv7(), turnEvent.type === "write_card" ? { type: "write_card", card: turnEvent.card } : { type: "connect_card", card: turnEvent.card }, CARD_KEY_PREFIX + body.clientMessageId + ":" + cardCount++);
-          yield { event: saved.event, eventId: saved.eventId };
-          continue;
+        if (text.trim() === "") throw new AppError("SERVICE_UNAVAILABLE", "답이 비어 있다");
+        const messageId = uuidv7();
+        const item = await this.publishWithId(userId, messageId, { type: "say", messageId, text }, replyKey);
+        sent = true;
+        yield { event: item.event, eventId: item.eventId };
+        if (ask !== undefined) {
+          const asked = await this.publishWithId(userId, uuidv7(), { type: "ask_card", options: ask }, ASK_KEY_PREFIX + body.clientMessageId);
+          sent = true;
+          yield { event: asked.event, eventId: asked.eventId };
         }
-        if (turnEvent.type === "card") {
-          // 서버가 만든 확인 카드: 저장하고(기록과 이어받기) 이 응답과 연결된 스트림에 보낸다
-          const card = await this.publishWithId(userId, uuidv7(), { type: "confirm_card", card: turnEvent.card }, CARD_KEY_PREFIX + body.clientMessageId + ":" + cardCount++);
-          yield { event: card.event, eventId: card.eventId };
-          continue;
-        }
-        text += turnEvent.text;
-        yield { event: { type: "token", text: turnEvent.text } };
+        sent = true;
+        yield { event: { type: "done", messageId: item.eventId } };
+      } catch (error) {
+        if (!sent) throw error;
+        new Logger("Chat").warn("답을 끝내지 못했다: " + (error instanceof Error ? error.message : String(error)));
+        yield { event: { type: "error", code: error instanceof AppError ? error.code : "INTERNAL" } };
       }
-      if (signal.aborted) {
-        // 멈춤 (DR-90): 쓰던 글과 질문 선택지는 저장하지 않는다. 이미 저장한 카드는 그대로 두고 (카드는 사람이 눌러야 움직인다) 끝만 알린다
-        this.rememberStop(userId, body.clientMessageId);
-        yield { event: { type: "done", stopped: true } };
-        return;
-      }
-      if (text.trim() === "") throw new AppError("SERVICE_UNAVAILABLE", "답이 비어 있다");
-      const messageId = uuidv7();
-      const item = await this.publishWithId(userId, messageId, { type: "say", messageId, text }, replyKey);
-      yield { event: item.event, eventId: item.eventId };
-      if (ask !== undefined) {
-        const asked = await this.publishWithId(userId, uuidv7(), { type: "ask_card", options: ask }, ASK_KEY_PREFIX + body.clientMessageId);
-        yield { event: asked.event, eventId: asked.eventId };
-      }
-      yield { event: { type: "done", messageId: item.eventId } };
     } finally {
       this.inFlight.delete(userId);
       release();
@@ -302,11 +319,12 @@ export class ChatService {
   private rememberStop(userId: string, clientMessageId: string): void {
     const now = this.clock.nowMs();
     for (const [key, at] of this.stops) if (now - at > STOP_MEMORY_MS) this.stops.delete(key);
-    if (this.stops.size >= STOP_MEMORY_MAX) {
-      const oldest = this.stops.keys().next();
-      if (!oldest.done) this.stops.delete(oldest.value);
-    }
-    this.stops.set(userId + ":" + clientMessageId, now);
+    const key = userId + ":" + clientMessageId;
+    this.stops.delete(key); // 다시 넣어 순서를 새로 한다 (가장 오래된 것부터 버리려고)
+    this.stops.set(key, now);
+    // 사용자마다 상한: 한 사람이 많이 보내도 다른 사람의 기억을 밀어내지 못한다
+    const mine = [...this.stops.keys()].filter((k) => k.startsWith(userId + ":"));
+    for (const k of mine.slice(0, Math.max(0, mine.length - STOP_MEMORY_PER_USER))) this.stops.delete(k);
   }
 
   private stopWasRequested(userId: string, clientMessageId: string): boolean {

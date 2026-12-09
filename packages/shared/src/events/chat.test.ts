@@ -83,6 +83,17 @@ describe("activity (DR-90, 저장하지 않는 사건)", () => {
   });
 });
 
+describe("error (첫 프레임 뒤의 실패, 저장하지 않는 사건)", () => {
+  it("code와 함께 왕복하고, 모르는 code는 INTERNAL로 받는다", () => {
+    expect(roundTrip(ChatEventSchema, { type: "error", code: "SERVICE_UNAVAILABLE" })).toEqual({ type: "error", code: "SERVICE_UNAVAILABLE" });
+    expect(ChatEventSchema.parse({ type: "error", code: "FUTURE_CODE" })).toEqual({ type: "error", code: "INTERNAL" });
+  });
+  it("저장하는 사건 목록과 기록에는 없다", () => {
+    expect(StoredChatEventSchema.safeParse({ type: "error", code: "INTERNAL" }).success).toBe(false);
+    expect(ChatHistoryItemSchema.safeParse({ eventId: "1", atMs: 1, event: { type: "error", code: "INTERNAL" } }).success).toBe(false);
+  });
+});
+
 describe("ChatHistoryItem", () => {
   it("저장하는 사건과 내 말풍선", () => {
     const items: ChatHistoryItem[] = [
