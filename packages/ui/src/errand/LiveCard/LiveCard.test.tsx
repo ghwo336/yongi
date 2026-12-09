@@ -187,4 +187,16 @@ describe("LiveCard footerAction (용이끼리 짧은 카드, DR-88)", () => {
     await render(<LiveCard icon="tag" title="별용이와 이야기 중" state="waiting" statusLabel="진행 중" />);
     expect(screen.queryByTestId("live-card-footer-action")).toBeNull();
   });
+
+  test("끝남 접힌 모양 (DR-95): 오른쪽 끝남 12 muted, 한 줄 이유 13 muted, 점 없음, 이야기 보기 높이 36, 합의만 체크", async () => {
+    await render(<LiveCard state="done" icon="tag" title="별용이와 이야기 끝" sub="에어팟 프로 2세대" doneLabel="끝남" ended={{ text: "가격이 맞아 거래 카드로 넘어갔어요", good: true }} footerAction={{ label: "이야기 보기", onPress: jest.fn() }} />);
+    expect(screen.getByTestId("live-card-ended-label")).toHaveStyle({ fontSize: 12, color: color.muted });
+    expect(screen.getByText("가격이 맞아 거래 카드로 넘어갔어요")).toHaveStyle({ fontSize: 13, color: color.muted });
+    expect(screen.queryByTestId("pulse-dots")).toBeNull();
+    expect(screen.getByTestId("live-card")).toHaveStyle({ gap: 2 });
+    expect(screen.getByTestId("live-card-footer-action")).toHaveStyle({ height: 36 });
+    expect(screen.getByTestId("icon-check", HIDDEN)).toBeTruthy();
+    await render(<LiveCard state="done" icon="tag" title="별용이와 이야기 끝" doneLabel="끝남" ended={{ text: "가격이 안 맞아 이야기를 마쳤어요" }} />);
+    expect(screen.queryByTestId("icon-check", HIDDEN)).toBeNull();
+  });
 });

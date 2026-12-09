@@ -9,6 +9,8 @@ export const peer = {
   ],
   needsLabel: "내 확인이 필요해요",
   talkingLabel: "이야기 중",
+  /** 진행 중 탭 셋째 묶음 (DR-97): 거래 중, 확인 중 줄 */
+  tradingLabel: "거래 중",
   emptyTitle: "아직 다른 용이와 나눈 이야기가 없어요",
   /** {yongiName} = user.yongiName, {yongiSubject} = nameForms(user.yongiName).subject */
   emptyDescTemplate: "팔 물건이나 구할 물건을 {yongiName}에게 말하면, {yongiSubject} 다른 용이를 찾아 이야기해요.",
@@ -27,6 +29,7 @@ export const peer = {
     bought: "샀어요",
     mismatch: "안 맞았어요",
     closed: "이야기가 끝났어요",
+    refunded: "환불됐어요",
   },
   /** PeerThreadRow 때 글: 한 시간 안은 분, 하루 안은 시간, 그 뒤는 서버가 준 날짜 글 */
   time: { now: "방금", minutesTemplate: "{n}분 전", hoursTemplate: "{n}시간 전" },
@@ -40,6 +43,12 @@ export const peer = {
   talkTemplate: "{yongiName}에게 말하기",
   /** PeerThreadAgreed 보드: 내 확인 필요 판 */
   needs: { title: "가격이 맞았어요.", body: "대화에서 확인하면 거래가 시작돼요.", action: "확인하러 가기" },
-  /** 끝난 이야기 맨 아래 한 줄 (PeerStates 보드) */
-  endedTemplate: "이야기가 끝났어요 · {date}",
+  /** 끝난 이야기 맨 아래 한 줄 (DR-97): 팔았어요, 샀어요는 거래를 마쳤어요, 환불됐어요는 환불로 끝났어요, 그 밖은 이야기가 끝났어요. {date}는 짧은 꼴 ("12월 3일(수)") */
+  endedTemplates: {
+    sold: "거래를 마쳤어요 · {date}",
+    bought: "거래를 마쳤어요 · {date}",
+    refunded: "환불로 끝났어요 · {date}",
+    mismatch: "이야기가 끝났어요 · {date}",
+    closed: "이야기가 끝났어요 · {date}",
+  },
 } as const;

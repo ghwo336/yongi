@@ -292,6 +292,19 @@ export function chatScenario(name: string): ChatScenario {
       ],
     };
   }
+  // MainPeerCard 끝남 접힌 모양 (DR-95, DevAnswers1209d): 이유 셋 `peer-card-ended:agreed|mismatch|closed`
+  const endedOf = /^peer-card-ended:(agreed|mismatch|closed)$/.exec(name);
+  if (endedOf) {
+    const reason = endedOf[1] as "agreed" | "mismatch" | "closed";
+    const text = { agreed: "가격이 맞아 거래 카드로 넘어갔어요", mismatch: "가격이 안 맞아 이야기를 마쳤어요", closed: "이야기가 끝났어요" }[reason];
+    return {
+      history: [
+        item({ type: "user", text: "안 쓰는 에어팟 팔아 줘" }),
+        item(say("에어팟 올렸어용. 찾는 사람이 나오면 알려 드릴게용.")),
+        item({ type: "live_card", live: { errandId: "e-t1", state: "done", icon: "tag", title: "별용이와 이야기 끝", sub: "에어팟 프로 2세대", doneText: "끝남", market: { dealId: "d1", statusLabel: "끝남", peerName: "별용이", peerSpecies: "star", threadId: "t1", ended: { reason, text } } } }),
+      ],
+    };
+  }
   const base = [item({ type: "user", text: "내일 오후 5시까지 부산 가는 열차 알아봐 줘" }), item(confirm(pick))];
   const picked = [...base, item({ type: "user", text: "14:00 열차 일반실로 해 줘" }), item(say("오후 5시까지 부산에 도착하는 열차 카드에서 골라주세용."))];
   const mixed: ChatHistoryItem[] = [

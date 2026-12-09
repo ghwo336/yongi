@@ -8,7 +8,7 @@ import { useOnlineStore } from "../../net/use-online";
 import { applyPeerEvent, peerThreadKey } from "../hooks/use-peers";
 import { useChatNavStore } from "../../chat/store/chat-nav-store";
 import { PeerListContainer, lastLineOf, timeLabelOf, toRows } from "./PeerListContainer";
-import { PeerThreadContainer, toItems } from "./PeerThreadContainer";
+import { PeerThreadContainer, endedDate, toItems } from "./PeerThreadContainer";
 
 jest.mock("expo-router", () => jest.requireActual("../../../testing/router").routerMock);
 
@@ -100,6 +100,12 @@ describe("용이끼리 목록 (PeerList, PeerEmpty)", () => {
     expect(lastLineOf(talking, "꽃용이")).toBe("꽃용이: 네, 정품이에요.");
     expect(lastLineOf(thread({ id: "x" }), "꽃용이")).toBe("");
     expect(toRows([needs, talking], "live").map((r) => (r.kind === "label" ? "# " + r.text : r.key + (r.last ? "!" : "")))).toEqual(["# 내 확인이 필요해요", "t1!", "# 이야기 중", "t2!"]);
+    // DR-97: 세 묶음. 거래 중 묶음에 거래 중과 확인 중 줄, 빈 묶음은 제목도 없다
+    const trading = thread({ id: "t3", status: "trading" });
+    const checking = thread({ id: "t4", status: "checking" });
+    expect(toRows([needs, talking, trading, checking], "live").map((r) => (r.kind === "label" ? "# " + r.text : r.key + (r.last ? "!" : "")))).toEqual(["# 내 확인이 필요해요", "t1!", "# 이야기 중", "t2!", "# 거래 중", "t3", "t4!"]);
+    expect(toRows([trading], "live").map((r) => (r.kind === "label" ? "# " + r.text : r.key))).toEqual(["# 거래 중", "t3"]);
+    expect(toRows([talking], "live").filter((r) => r.kind === "label").map((r) => r.key)).toEqual(["label:이야기 중"]);
     expect(toRows([needs, talking], "done").map((r) => r.key)).toEqual(["t1", "t2"]);
   });
 });
@@ -162,10 +168,22 @@ describe("용이끼리 이야기 (PeerThread, PeerThreadAgreed)", () => {
     await waitFor(() => expect(screen.getByTestId("peer-talk-bar")).toBeTruthy());
   });
 
-  it.each(["sold", "bought", "mismatch", "closed"] as const)("끝난 이야기(%s): 띠가 없고 끝났다는 줄만", async (status) => {
+  it.each([
+    ["sold", "거래를 마쳤어요"],
+    ["bought", "거래를 마쳤어요"],
+    ["refunded", "환불로 끝났어요"],
+    ["mismatch", "이야기가 끝났어요"],
+    ["closed", "이야기가 끝났어요"],
+  ] as const)("끝난 이야기(%s): 띠가 없고 끝났다는 줄만 (%s · 짧은 날짜, DR-97)", async (status, text) => {
     await renderThread(detail(status));
-    await waitFor(() => expect(screen.getByText("이야기가 끝났어요 · 12월 9일")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(text + " · " + endedDate(NOW))).toBeTruthy());
     expect(screen.queryByTestId("peer-talk-bar")).toBeNull();
+  });
+
+  it("끝난 줄의 날짜는 짧은 꼴(요일 붙음), 해가 다르면 연도 포함", () => {
+    const day = Date.UTC(2026, 11, 2, 3, 0, 0); // 2026-12-02 12:00 KST 수요일
+    expect(endedDate(day, Date.UTC(2026, 11, 9))).toBe("12월 2일(수)");
+    expect(endedDate(day, Date.UTC(2027, 0, 9))).toBe("2026년 12월 2일(수)");
   });
 
   it("이름은 보내는 쪽이 바뀔 때만, 날짜 줄은 날이 바뀔 때만", () => {

@@ -52,6 +52,11 @@ export const LiveCardViewSchema = z.object({
       /** 상대를 막을 때 쓰는 불투명한 값 (Y-25). */
       peerRef: z.string().min(1).optional(),
       lines: z.array(PeerLineSchema).optional(),
+      /**
+       * 끝난 이야기 접힌 카드 (DR-95): 있으면 앱이 점과 마지막 말을 지우고 오른쪽에 "끝남", 한 줄 이유, "이야기 보기"만 그린다.
+       * reason agreed(가격이 맞아 거래 카드로 넘어감, 체크 good), mismatch(안 맞음), closed(기한이나 그만). text는 서버 글.
+       */
+      ended: z.object({ reason: z.enum(["agreed", "mismatch", "closed"]), text: z.string().min(1) }).optional(),
     })
     .optional(),
 });

@@ -762,6 +762,7 @@ export class MarketService implements OnModuleInit {
     }
     const ctx = await this.ctx(moved);
     await this.apply(ctx.seller.id, { type: "market_agreed", source: "user" });
+    await this.publishTalkEnded(ctx, "agreed"); // 거래 카드(구매자 결제 카드)가 이어받는다: 이야기 카드는 접힌다 (DR-95)
     const terms = await this.termsOf(ctx);
     const quote = {
       title: ctx.listing.title,
@@ -810,6 +811,7 @@ export class MarketService implements OnModuleInit {
     const copy = reason === "price" ? PUSH.failedPrice() : reason === "time" ? PUSH.failedTime() : reason === "expired" ? PUSH.failedExpired() : PUSH.failedDeclined();
     const line = reason === "price" ? PEER_SYSTEM_LINES.priceMismatch : reason === "time" ? PEER_SYSTEM_LINES.timeMismatch : reason === "expired" ? PEER_SYSTEM_LINES.expired : null;
     if (line !== null) await this.systemLine(ctx.deal.id, line);
+    await this.publishTalkEnded(ctx, reason === "price" ? "mismatch" : "closed");
     await this.push(ctx.seller.userId, kind, "deal:" + ctx.deal.id + ":failed:seller", copy, ctx.seller.id);
     await this.push(ctx.buyer.userId, kind, "deal:" + ctx.deal.id + ":failed:buyer", copy, ctx.buyer.id);
     await this.jobs.enqueue(JOBS.match, "reopen", {});
@@ -988,7 +990,7 @@ export class MarketService implements OnModuleInit {
 
   /** 결제는 됐는데 안전하게 열 수 없다(건넬 기한이 가깝거나 지났다): 거래를 접고 판매자 매물은 다시 열고, 돈은 열지 않은 결제 환불 길로. */
   private async failPaid(ctx: Ctx): Promise<void> {
-    const moved = await this.repo.transition(ctx.deal.id, ["seller_agreed"], { status: "failed", failReason: "time" });
+    const moved = await this.repo.transition(ctx.deal.id, ["seller_agreed"], { status: "failed", failReason: "deadline" }); // 건넬 기한을 못 지켜 접힘: 값이나 조건이 안 맞은 것(time)이 아니라 "이야기가 끝났어요"(closed, DR-97)
     if (moved === undefined) return;
     this.alert("결제 뒤 건넬 기한이 가까워 열지 않고 접는다 deal=" + ctx.deal.id);
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "listed");
@@ -1440,6 +1442,7 @@ export class MarketService implements OnModuleInit {
       const thread = await this.peer.thread(threadId);
       if (thread.template !== "market") return;
       const ctx = await this.ctx(await this.mustDeal(thread.refId));
+      // 판매자가 이대로 팔래를 누르면(seller_agreed) 거래 카드들이 이어받아 이 카드는 접힌다 (publishTalkEnded, DR-95): 그 뒤 말로 접힌 카드를 되살리지 않는다
       if (ctx.deal.status !== "matched" && ctx.deal.status !== "proposed") return;
       for (const [mine, other] of [[ctx.seller, ctx.buyer], [ctx.buyer, ctx.seller]] as const) {
         const last = (await this.peer.lines(threadId, mine.id)).filter((line) => line.from !== "system").slice(-1);
@@ -1457,6 +1460,30 @@ export class MarketService implements OnModuleInit {
       }
     } catch (error) {
       this.logger.warn("용이끼리 진행 카드 실패 thread=" + threadId + ": " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+
+  /**
+   * 용이끼리 진행 카드를 끝남 모양으로 접는다 (DR-95): 같은 errandId라 앱이 그 자리에서 바꾼다. 양쪽 대화에 보낸다.
+   * 이야기가 없는 거래(옛 행)는 건너뛴다. 실패해도 거래 흐름을 멈추지 않는다.
+   */
+  private async publishTalkEnded(ctx: Ctx, reason: "agreed" | "mismatch" | "closed"): Promise<void> {
+    try {
+      const thread = await this.peer.threadByRef("market", ctx.deal.id);
+      for (const [mine, other] of [[ctx.seller, ctx.buyer], [ctx.buyer, ctx.seller]] as const) {
+        const view = await this.peer.peerView(other.userId, "market");
+        const live = this.cards.peerEndedLive(await this.mustErrand(mine.id), {
+          dealId: ctx.deal.id,
+          ...(thread === undefined ? {} : { threadId: thread.id }),
+          peerName: view.yongiName,
+          peerSpecies: view.species,
+          listingTitle: ctx.listing.title,
+          reason,
+        });
+        this.publish(mine.userId, { type: "live_card", live });
+      }
+    } catch (error) {
+      this.logger.warn("용이끼리 끝남 카드 실패 deal=" + ctx.deal.id + ": " + (error instanceof Error ? error.message : String(error)));
     }
   }
 

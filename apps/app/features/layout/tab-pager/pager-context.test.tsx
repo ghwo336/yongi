@@ -10,7 +10,6 @@ function makePager(overrides: Partial<Pager> = {}): Pager {
     currentIndex: { value: 1 },
     zoneTouch: { value: false },
     setMomentum: jest.fn(),
-    swiped: { current: false },
     register: jest.fn(),
     ...overrides,
   } as unknown as Pager;
@@ -23,7 +22,7 @@ function Zoned() {
 }
 
 describe("탭 틀 부품", () => {
-  it("밀기로 넘어온 탭은 화면 읽기 초점을 가져오고, 메뉴바 누름으로 넘어온 탭은 가져오지 않는다", async () => {
+  it("탭이 바뀌어도 화면 읽기 초점을 옮기지 않는다 (DR-95: 밀기는 화면 읽기에서 꺼진 채, 초점은 메뉴바 칸에 남는다)", async () => {
     const send = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent").mockImplementation(() => undefined);
     try {
       const pager = makePager();
@@ -35,14 +34,10 @@ describe("탭 틀 부품", () => {
         </PagerContext.Provider>
       );
       const { rerender } = await render(scene(false));
-      await rerender(scene(true)); // 메뉴바 누름: swiped 꺼짐
-      expect(send).not.toHaveBeenCalled();
-      await rerender(scene(false));
-      pager.swiped.current = true; // 밀기로 넘어감
       await rerender(scene(true));
-      expect(send).toHaveBeenCalledTimes(1);
-      expect(send.mock.calls[0]?.[1]).toBe("focus");
-      expect(pager.swiped.current).toBe(false); // 한 번만
+      await rerender(scene(false));
+      await rerender(scene(true));
+      expect(send).not.toHaveBeenCalled();
     } finally {
       send.mockRestore();
     }

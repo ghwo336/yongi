@@ -41,7 +41,7 @@ export function lastLineOf(thread: PeerThreadView, yongiName: string): string {
 }
 
 /**
- * 묶음 제목 넣기 (peer-list.md): 진행 중 탭은 "내 확인이 필요해요" 묶음을 맨 위, 그다음 "이야기 중". 끝남 탭은 묶음 없이 그대로.
+ * 묶음 제목 넣기 (peer-list.md, DR-97): 진행 중 탭은 세 묶음 "내 확인이 필요해요", "이야기 중", "거래 중" (거래 중과 확인 중 줄). 빈 묶음은 제목도 숨긴다. 끝남 탭은 묶음 없이 그대로.
  * 서버가 이미 순서를 정했다 (내 확인 필요 먼저, 각 최근 순). 묶음의 마지막 줄은 아래 선이 없다.
  */
 export function toRows(threads: PeerThreadView[], tab: PeerListTab): Row[] {
@@ -49,7 +49,8 @@ export function toRows(threads: PeerThreadView[], tab: PeerListTab): Row[] {
   const rows: Row[] = [];
   const groups = [
     { label: copy.needsLabel, items: threads.filter((t) => t.status === "needs_you") },
-    { label: copy.talkingLabel, items: threads.filter((t) => t.status !== "needs_you") },
+    { label: copy.talkingLabel, items: threads.filter((t) => t.status === "talking") },
+    { label: copy.tradingLabel, items: threads.filter((t) => t.status === "trading" || t.status === "checking") },
   ];
   for (const group of groups) {
     if (group.items.length === 0) continue;

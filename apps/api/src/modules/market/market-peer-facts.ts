@@ -11,7 +11,7 @@ export type PeerSide = "seller" | "buyer";
  * 거래 상태 -> 이야기 상태 = 꼬리표 (DR-93 표). 확인할 차례가 내 쪽이면 needs_you (판매자는 성사 제안, 구매자는 판매자 확인 뒤 결제).
  * 결제(funded), 건넴(handed), 받음(received)은 아직 거래가 도는 중이라 끝남이 아니라 trading, 문제 신고(disputed)는 checking (둘 다 진행 중 탭).
  * 거래가 끝나면(released) 내가 판 쪽은 sold, 산 쪽은 bought. 접힌 거래(failed)는 값이나 조건이 안 맞아 접혔으면(price, time) mismatch,
- * 그 밖(기한 지남, 한쪽이 그만, 이유를 모르는 옛 행)과 환불(refunded)은 closed (환불은 표에 없다: 이야기가 끝난 것으로 둔다, 디자인에 물을 것).
+ * 그 밖(기한 지남, 한쪽이 그만, 건넬 기한을 못 지켜 접힘 `deadline`, 이유를 모르는 옛 행)은 closed. 환불(refunded)은 refunded "환불됐어요" (DR-97, 끝남 탭).
  */
 export function peerStatusOf(side: PeerSide, dealStatus: string, failReason?: string | null): PeerThreadStatus {
   const status = dealStatus === "matched" ? "matched" : (dealStatus as DealStatus);
@@ -22,6 +22,7 @@ export function peerStatusOf(side: PeerSide, dealStatus: string, failReason?: st
   if (status === "disputed") return "checking";
   if (status === "released") return side === "seller" ? "sold" : "bought";
   if (status === "failed") return failReason === "price" || failReason === "time" ? "mismatch" : "closed";
+  if (status === "refunded") return "refunded"; // 환불로 끝난 거래 (DR-97): "환불됐어요", 끝남 탭
   return "closed";
 }
 
@@ -36,7 +37,7 @@ export const PEER_COPY = {
     buyer: { live: "중고 · 내가 사는 중", deal: "중고 · 내가 샀음" },
     off: "중고 · 안 맞음",
   },
-  statusText: { talking: "이야기 중", needs_you: "내 확인 필요", trading: "거래 중", checking: "확인 중", sold: "팔았어요", bought: "샀어요", mismatch: "안 맞았어요", closed: "이야기가 끝났어요" },
+  statusText: { talking: "이야기 중", needs_you: "내 확인 필요", trading: "거래 중", checking: "확인 중", sold: "팔았어요", bought: "샀어요", mismatch: "안 맞았어요", closed: "이야기가 끝났어요", refunded: "환불됐어요" },
   labels: { shownPrice: "공개 가격", agreedPrice: "맞춘 가격", place: "만날 곳", status: "상태" },
   privateNote: { seller: "내 최저가는 상대 용이에게 보이지 않아요", buyer: "내 최고가는 상대 용이에게 보이지 않아요" },
 } as const;

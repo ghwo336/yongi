@@ -30,6 +30,11 @@ export type LiveCardProps = {
   action?: LiveCardAction;
   /** 맨 아래 글자 버튼 + 오른쪽 꺾쇠 (용이끼리 짧은 카드의 "이야기 보기", DR-88). 14/600, 높이 40, 꺾쇠 16 muted. 끝난 카드에도 남는다. */
   footerAction?: LiveCardFooterAction;
+  /**
+   * 끝난 용이끼리 이야기의 접힌 모양 (DR-95): 머리 상자 아이콘 muted, 오른쪽 "끝남" 12 muted (doneLabel, 체크 없음), 머리 아래 한 줄 이유 13 muted,
+   * 점과 마지막 말은 없다. `good`이면 이유 앞에 체크 (가격이 맞아 거래 카드로 넘어간 경우). "이야기 보기"(footerAction)는 남는다 (높이 36).
+   */
+  ended?: { text: string; good?: boolean };
 };
 
 export type LiveCardFooterAction = { label: string; onPress: () => void };
@@ -69,6 +74,7 @@ export function LiveCard({
   onPress,
   action,
   footerAction,
+  ended,
 }: LiveCardProps) {
   const theme = useYongiTheme();
   const key = compact ? "compact" : "normal";
@@ -80,6 +86,8 @@ export function LiveCard({
   let right: ReactNode = null;
   if (tag) {
     right = <LiveCardTag label={tag} />;
+  } else if (ended !== undefined) {
+    right = doneLabel ? <Text testID="live-card-ended-label" style={styles.endedLabel}>{doneLabel}</Text> : null;
   } else if (state === "done") {
     right = doneLabel ? (
       <View style={[styles.right, { gap: 4 }]}>
@@ -117,7 +125,7 @@ export function LiveCard({
         accessibilityElementsHidden
         style={[styles.box, { width: BOX[key], height: BOX[key], borderRadius: BOX_RADIUS[key] }]}
       >
-        <Icon name={icon} size={ICON_IN_BOX} color="ink" />
+        <Icon name={icon} size={ICON_IN_BOX} color={ended !== undefined ? "muted" : "ink"} />
       </View>
       <View style={styles.texts}>
         <Text style={styles.title}>{title}</Text>
@@ -127,8 +135,8 @@ export function LiveCard({
     </>
   );
   // 시간은 읽지 않는다. 끝(걸린 시간)과 진행 중 글은 읽는다.
-  const label = [title, sub, state === "done" ? doneLabel : (tag ?? statusLabel)].filter(Boolean).join(", ");
-  const shell = [styles.shell, state === "done" ? styles.shellDone : null];
+  const label = [title, sub, state === "done" ? doneLabel : (tag ?? statusLabel), ended?.text].filter(Boolean).join(", ");
+  const shell = [styles.shell, ended !== undefined ? styles.shellEnded : state === "done" ? styles.shellDone : null];
   return (
     <View testID="live-card" style={shell}>
       {onPress ? (
@@ -140,6 +148,12 @@ export function LiveCard({
           {headContent}
         </View>
       )}
+      {ended !== undefined ? (
+        <View testID="live-card-ended-note" style={styles.endedNote}>
+          {ended.good ? <Icon name="check" size={13} color="good" strokeWidth={2.2} /> : null}
+          <Text style={styles.endedNoteText}>{ended.text}</Text>
+        </View>
+      ) : null}
       {compact && inlineNote ? <View style={styles.inlineNote}>{inlineNote}</View> : null}
       {children}
       {action ? (
@@ -162,7 +176,7 @@ export function LiveCard({
           accessibilityRole="button"
           accessibilityLabel={footerAction.label}
           onPress={footerAction.onPress}
-          style={({ pressed }) => [styles.footerAction, pressed ? { opacity: opacity.pressed } : null]}
+          style={({ pressed }) => [styles.footerAction, ended !== undefined ? styles.footerActionEnded : null, pressed ? { opacity: opacity.pressed } : null]}
         >
           <Text style={styles.footerActionLabel}>{footerAction.label}</Text>
           <Icon name="chevron" size={ACTION_ICON} color="muted" />

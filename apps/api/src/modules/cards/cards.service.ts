@@ -17,8 +17,8 @@ import { subscriptionCancelCard, subscriptionRoundCard, subscriptionStartCard } 
 import type { LiveExtras, LiveMode } from "./live-card";
 import type { BlockedContext } from "./blocked-card";
 import { callConfirmCard, callOutsideHoursCard } from "./call-cards";
-import { buildDealDoneCard, buildDealSellerCard, buildPeerTalkLive, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "./market-cards";
-import type { DealBuyerData, DealDoneData, DealSellerData, PeerTalkData, SellDraftData, WantDraftData } from "./market-cards";
+import { buildDealDoneCard, buildDealSellerCard, buildPeerEndedLive, buildPeerTalkLive, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "./market-cards";
+import type { DealBuyerData, DealDoneData, DealSellerData, PeerEndedData, PeerTalkData, SellDraftData, WantDraftData } from "./market-cards";
 import { KIND_ICON, StoredCallSchema, StoredQuoteSchema } from "./errand-record";
 import type { StoredCall } from "./errand-record";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
@@ -226,6 +226,10 @@ export class CardsService {
   /** 정산 끝 카드 (토큰 없음). */
   dealDoneCard(errand: ErrandRecord, data: DealDoneData): ConfirmCard {
     return buildDealDoneCard(errand, data);
+  }
+
+  peerEndedLive(errand: ErrandRecord, data: PeerEndedData): LiveCardView {
+    return buildPeerEndedLive(errand, data);
   }
 
   peerTalkLive(errand: ErrandRecord, data: PeerTalkData): LiveCardView {

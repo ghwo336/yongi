@@ -415,6 +415,27 @@ describe("용이끼리 이야기 (PeerTalk)", () => {
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/peer/[threadId]", params: { threadId: "t1" } });
   });
 
+  it.each([
+    ["agreed", "가격이 맞아 거래 카드로 넘어갔어요", true],
+    ["mismatch", "가격이 안 맞아 이야기를 마쳤어요", false],
+    ["closed", "이야기가 끝났어요", false],
+  ] as const)("끝남 접힌 모양(%s, DR-95): 끝남, 한 줄 이유, 이야기 보기만. 점과 마지막 말 없음, 체크는 합의만", async (reason, text, good) => {
+    const ended: StoredChatEvent = {
+      type: "live_card",
+      live: { errandId: "e1", state: "done", icon: "tag", title: "별용이와 이야기 끝", sub: "에어팟 프로 2세대", doneText: "끝남", market: { dealId: "d1", threadId: "t1", statusLabel: "끝남", peerName: "별용이", peerSpecies: "star", ended: { reason, text } } },
+    };
+    await renderChatHarness(<ChatThreadContainer />, { history: base(ended) });
+    await waitFor(() => expect(screen.getByText("별용이와 이야기 끝")).toBeTruthy());
+    expect(screen.getByTestId("live-card-ended-label")).toHaveTextContent("끝남");
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByTestId("peer-message")).toBeNull();
+    expect(screen.queryByTestId("pulse-dots")).toBeNull();
+    expect(screen.queryByTestId("icon-check", { hidden: true }) !== null).toBe(good);
+    expect(screen.getByRole("button", { name: /별용이와 이야기 끝/ }).props.accessibilityLabel).toContain(text);
+    await fireEvent.press(screen.getByRole("button", { name: "이야기 보기" }));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/peer/[threadId]", params: { threadId: "t1" } });
+  });
+
   it("카드에 상대 종(peerSpecies)이 실려 오면 거래를 따로 읽지 않는다", async () => {
     const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(talk({ threadId: "t1", peerSpecies: "star" })), handlers: { "GET /api/market/deals/d1": { body: deal() } } });
     await waitFor(() => expect(screen.getAllByTestId("peer-message")).toHaveLength(1));

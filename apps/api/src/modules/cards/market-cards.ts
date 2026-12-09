@@ -146,6 +146,31 @@ export function buildPeerTalkLive(errand: ErrandRecord, data: PeerTalkData): Liv
   };
 }
 
+/** 끝난 이야기 접힌 카드의 이유 글 (DR-95, 서버 고정 글) */
+export const PEER_ENDED_TEXT = {
+  agreed: "가격이 맞아 거래 카드로 넘어갔어요",
+  mismatch: "가격이 안 맞아 이야기를 마쳤어요",
+  closed: "이야기가 끝났어요",
+} as const;
+
+export type PeerEndedData = { dealId: string; peerName: string; listingTitle: string; reason: keyof typeof PEER_ENDED_TEXT; peerSpecies?: Species; threadId?: string };
+
+/**
+ * 끝난 이야기 접힌 진행 카드 (DR-95): 거래 카드가 이어받거나(agreed) 이야기가 접혔을(mismatch, closed) 때 같은 errandId로 보낸다.
+ * 앱이 그 자리에서 바꿔 점과 마지막 말을 지우고 "끝남", 한 줄 이유, "이야기 보기"만 남긴다. 줄(lines)은 싣지 않는다.
+ */
+export function buildPeerEndedLive(errand: ErrandRecord, data: PeerEndedData): LiveCardView {
+  return {
+    errandId: errand.id,
+    state: "done",
+    icon: "tag",
+    title: data.peerName + "와 이야기 끝",
+    sub: data.listingTitle,
+    doneText: "끝남",
+    market: { dealId: data.dealId, ...(data.threadId === undefined ? {} : { threadId: data.threadId }), statusLabel: "끝남", peerName: data.peerName, ...(data.peerSpecies === undefined ? {} : { peerSpecies: data.peerSpecies }), ended: { reason: data.reason, text: PEER_ENDED_TEXT[data.reason] } },
+  };
+}
+
 export type DealDoneData = { side: "seller" | "buyer"; dealId: string; title: string; priceAokrw: bigint; peerName: string; receiptUrl?: string };
 
 /**
