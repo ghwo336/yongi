@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
-import type { Db } from "../../db/db.module";
+import type { Db, DbTx } from "../../db/db.module";
 import { consents, errands } from "../../db/schema";
 
 export type ConsentRow = typeof consents.$inferSelect;
@@ -64,13 +64,20 @@ export class ConsentRepository {
     return rows.length > 0;
   }
 
-  /** 트랜잭션 안에서 행을 잠그고 읽은 뒤 `run`이 판정하고 `markUsed`로 사용 처리한다. 한 번만 성공한다. */
-  async withLockedToken<T>(tokenHash: string, run: (row: ConsentRow | undefined, markUsed: (at: Date) => Promise<void>) => Promise<T>): Promise<T> {
+  /**
+   * 트랜잭션 안에서 행을 잠그고 읽은 뒤 `run`이 판정하고 `markUsed`로 사용 처리한다. 한 번만 성공한다.
+   * `run`은 그 트랜잭션(`tx`)도 받는다: 토큰을 쓴 것과 함께 묶어야 하는 갱신은 이 `tx`로 한다 (따로 연결을 쓰면 한쪽만 남을 수 있다).
+   */
+  async withLockedToken<T>(tokenHash: string, run: (row: ConsentRow | undefined, markUsed: (at: Date) => Promise<void>, tx: DbTx) => Promise<T>): Promise<T> {
     return this.db.transaction(async (tx) => {
       const [row] = await tx.select().from(consents).where(eq(consents.tokenHash, tokenHash)).for("update");
-      return run(row, async (at) => {
-        await tx.update(consents).set({ usedAt: at }).where(eq(consents.tokenHash, tokenHash));
-      });
+      return run(
+        row,
+        async (at) => {
+          await tx.update(consents).set({ usedAt: at }).where(eq(consents.tokenHash, tokenHash));
+        },
+        tx,
+      );
     });
   }
 

@@ -328,6 +328,25 @@ describe("WritesService (실제 Postgres, 구글은 가짜)", () => {
       expect(cal.created).toHaveLength(1);
     });
 
+    it("토큰 사용과 실행 중으로 바꾸기는 한 트랜잭션이다: 실행 중으로 바꾼 뒤 실패하면 둘 다 되돌려진다 (일정은 만들지 않는다)", async () => {
+      const { writeId, card } = await propose();
+      const original = repo.markExecuting.bind(repo);
+      let seenTx = false;
+      repo.markExecuting = async (id, at, tx) => {
+        seenTx = tx !== undefined;
+        const moved = await original(id, at, tx); // 행은 executing으로 바뀐다 (이 트랜잭션 안에서)
+        expect(moved).toBe(true);
+        throw new Error("바꾼 뒤 끊김");
+      };
+      await expect(svc.confirm(userA, writeId, card.consentToken)).rejects.toThrow("바꾼 뒤 끊김");
+      repo.markExecuting = original;
+      expect(seenTx).toBe(true);
+      expect((await rowOf(writeId)).state).toBe("proposed"); // 다른 연결로 했다면 executing이 남는다
+      expect(cal.created).toEqual([]);
+      await expect(svc.confirm(userA, writeId, card.consentToken)).resolves.toMatchObject({ writeId, state: "sent" });
+      expect(cal.created).toHaveLength(1);
+    });
+
     it("끝을 적으려는데 행이 이미 옮겨졌으면(finish가 false) 새 결과도 새 토큰도 올리지 않고 지금 상태를 돌려준다", async () => {
       const { writeId, card } = await propose();
       const original = repo.finish.bind(repo);

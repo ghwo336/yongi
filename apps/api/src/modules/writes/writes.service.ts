@@ -99,8 +99,8 @@ export class WritesService {
     // 토큰 사용과 "실행 중으로"를 한 트랜잭션에서 한다 (사이에 낀 같은 토큰의 누름이 아직 proposed인 행을 보지 못한다)
     let started: boolean;
     try {
-      const done = await this.consent.consumeThen(consentToken, { userId, writeId, payloadHash, action: "write" }, () =>
-        this.repo.markExecuting(writeId, new Date(this.clock.nowMs())),
+      const done = await this.consent.consumeThen(consentToken, { userId, writeId, payloadHash, action: "write" }, (tx) =>
+        this.repo.markExecuting(writeId, new Date(this.clock.nowMs()), tx),
       );
       started = done.value;
     } catch (error) {
