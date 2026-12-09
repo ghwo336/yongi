@@ -41,11 +41,18 @@ function isOurFamily(name: string): boolean {
   return name === fontFamily || FONT_WEIGHTS.some((w) => name === fontFamilyFor(w));
 }
 
+/**
+ * 한글은 어절 단위로 줄을 바꾼다 ("찾아볼까 / 용?"처럼 낱말 가운데서 끊기지 않게). iOS 전용 속성이고,
+ * 부르는 쪽이 주면 그 값이 이긴다.
+ * Android에는 같은 일을 하는 속성이 없다 (react-native 0.88 확인: textBreakStrategy는 줄 나누는 알고리즘만 고른다).
+ */
+const IOS_LINE_BREAK = "hangul-word" as const;
+
 /** 부품은 react-native의 Text 대신 이것을 쓴다 */
 export function Text(props: ComponentProps<typeof NativeText>) {
-  return <NativeText {...props} style={withFont(props.style)} />;
+  return <NativeText lineBreakStrategyIOS={IOS_LINE_BREAK} {...props} style={withFont(props.style)} />;
 }
 
 export function TextInput(props: ComponentProps<typeof NativeTextInput>) {
-  return <NativeTextInput {...props} style={withFont(props.style)} />;
+  return <NativeTextInput lineBreakStrategyIOS={IOS_LINE_BREAK} {...props} style={withFont(props.style)} />;
 }
