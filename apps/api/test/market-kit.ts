@@ -204,6 +204,7 @@ export function fakeCards(): { cards: CardsService; seen: Array<{ card: string; 
     sellDraftCard: async (e: ErrandRecord, _ref: string, data: never) => (seen.push({ card: "sellDraft", data }), buildSellDraftCard(e, data, "tok-peer", 1)),
     wantDraftCard: async (e: ErrandRecord, _ref: string, data: never) => (seen.push({ card: "wantDraft", data }), buildWantDraftCard(e, data, "tok-peer", 1)),
     dealSellerCard: async (e: ErrandRecord, _ref: string, data: never) => (seen.push({ card: "dealSeller", data }), buildDealSellerCard(e, data, "tok-peer", 1)),
+    expirePeerTokens: async () => undefined,
     dealDoneCard: (e: ErrandRecord, data: never) => (seen.push({ card: "dealDone", data }), buildDealDoneCard(e, data)),
     peerTalkLive: (e: ErrandRecord, data: never) => (seen.push({ card: "peerTalk", data }), buildPeerTalkLive(e, data)),
     dealBuyerCard: async (e: ErrandRecord, data: never) => (seen.push({ card: "dealBuyer", data }), overlayDealBuyerCard(basePayCard(e), data)),

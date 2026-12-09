@@ -1,7 +1,7 @@
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Logger } from "@nestjs/common";
 import { AppError, wonToAokrw } from "@yongi/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testConfig } from "../../../test/config";
 import { createTestDb } from "../../../test/db";
 import type { TestDb } from "../../../test/db";
@@ -38,6 +38,7 @@ describe("데모 상대 (개발 전용)", () => {
   });
 
   async function makeWorld(demoPeers: boolean) {
+    const time = { now: T0 };
     const emitter = new EventEmitter2();
     const errands = new ErrandsService(new ErrandsRepository(t.db), emitter);
     const users = {
@@ -61,17 +62,17 @@ describe("데모 상대 (개발 전용)", () => {
     const escrow = new FakeEscrow();
     const fc = fakeChain(escrow);
     // 카드는 진짜 CardsService와 ConsentService (구매자 데모의 결제 카드가 지갑 없이 만들어지는지 본다)
-    const cards = { cards: new CardsService(new ConsentService(new ConsentRepository(t.db), testConfig(), { nowMs: () => T0 }, jobs.jobs), users, { nowMs: () => T0 }) };
+    const consent = new ConsentService(new ConsentRepository(t.db), testConfig(), { nowMs: () => time.now }, jobs.jobs);
+    const cards = { cards: new CardsService(consent, users, { nowMs: () => time.now }) };
     const repo = new MarketRepository(t.db);
     const config = testConfig({ demoPeers });
-    const time = { now: T0 };
     const clock = { nowMs: () => time.now };
     const market = new MarketService(errands, cards.cards, users, fc.chain, fakeNotifications().notifications, jobs.jobs, peer, repo, config, clock, emitter, escrow, new FakePhotoStore());
     market.onModuleInit();
     const turns: PeerTurnEvent[] = [];
     emitter.on(EVENTS.peerTurn, (e: PeerTurnEvent) => turns.push(e));
     const driver = new DemoPeersDriver(market, repo, errands, users, jobs.jobs, config, clock);
-    return { market, errands, peer, repo, jobs, escrow, driver, turns, emitter, users, time };
+    return { market, errands, peer, repo, jobs, escrow, driver, turns, emitter, users, time, consent, cards: cards.cards };
   }
   type World = Awaited<ReturnType<typeof makeWorld>>;
 
@@ -368,6 +369,51 @@ describe("데모 상대 (개발 전용)", () => {
       expect(fresh).not.toEqual(first);
       expect(fresh).toEqual(demoSlots(w.time.now));
       expect(await w.driver.tick()).toMatchObject({ refreshed: 0 });
+    });
+  });
+
+  describe("초안 고치기와 올려 줘 토큰 (진짜 DB, 진짜 카드와 확인 토큰)", () => {
+    /** 진짜 사용자의 판매 초안 하나와 그 카드의 올려 줘 토큰 (아직 열지 않았다). */
+    async function draftWithCard(w: World) {
+      const userId = await insertUser(t.db, { yongiName: "내용이", species: "flower" });
+      const errandId = await insertErrand(t.db, userId, { kind: "sell", status: "draft" });
+      const photo = await w.market.uploadPhoto(userId, jpegWithGps());
+      const listing = await w.market.createListingDraft(userId, errandId, { title: "스윙칩", body: "", photoIds: [photo.id], priceShownAokrw: won(1100), floorAokrw: won(1000), area: "합정", slots: demoSlots(T0), category: "" });
+      await w.errands.applyEvent(errandId, { type: "card_issued", source: "server" });
+      const card = await w.market.draftCard(errandId);
+      const press = async (token: string) => w.consent.consume(token, { userId, errandId, payloadHash: w.cards.peerPayloadHash((await w.errands.find(errandId)) as never, listing.id), action: "peer" });
+      return { userId, errandId, listing, token: card.consentToken as string, press };
+    }
+
+    it("고친 뒤 옛 카드의 올려 줘는 CONSENT_EXPIRED다 (고친 값을 사용자가 못 본 채 열리지 않는다). 심부름은 awaiting_confirm에서 새 카드를 다시 받고, 새 토큰은 눌러진다", async () => {
+      const w = await makeWorld(true);
+      const d = await draftWithCard(w);
+      await w.market.patchListing(d.userId, d.listing.id, { priceShown: won(1500), floor: won(1200) });
+      await expect(d.press(d.token)).rejects.toMatchObject({ code: "CONSENT_EXPIRED" });
+      // 같은 심부름의 awaiting_confirm에서 card_issued로 새 카드가 나온다
+      expect((await w.errands.applyEvent(d.errandId, { type: "card_issued", source: "server" })).errand.status).toBe("awaiting_confirm");
+      const fresh = await w.market.draftCard(d.errandId);
+      expect(fresh.consentToken).not.toBe(d.token);
+      await expect(d.press(fresh.consentToken as string)).resolves.toMatchObject({ action: "peer" });
+      expect((await t.pool.query("select price_shown from listings where id = $1", [d.listing.id])).rows[0].price_shown).toBe(won(1500).toString());
+    });
+
+    it("열린 매물은 고치기가 덮어쓰지 않는다: 읽은 뒤 열려 버린 경쟁(오래된 초안 읽기)도 0행이라 MARKET_LISTING_CLOSED, 값은 그대로", async () => {
+      const w = await makeWorld(true);
+      const d = await draftWithCard(w);
+      await w.market.open(d.errandId);
+      // 읽을 때는 초안이었는데 쓰기 전에 열린 경쟁을 만든다
+      const stale = { ...d.listing, status: "draft" };
+      const spy = vi.spyOn(w.repo, "listing").mockResolvedValueOnce(stale);
+      await expect(w.market.patchListing(d.userId, d.listing.id, { priceShown: won(9999) })).rejects.toMatchObject({ code: "MARKET_LISTING_CLOSED" });
+      spy.mockRestore();
+      const row = (await t.pool.query("select status, price_shown, floor_enc from listings where id = $1", [d.listing.id])).rows[0];
+      expect(row.status).toBe("listed");
+      expect(row.price_shown).toBe(won(1100).toString());
+      expect(await w.repo.updateListing(d.listing.id, { title: "바뀜" }, "draft")).toBeUndefined();
+      // 열린 뒤의 올려 줘 토큰은 이미 썼으니 열린 매물을 고쳐도 토큰은 건드리지 않는다 (초안일 때만 만료시킨다)
+      await w.market.patchListing(d.userId, d.listing.id, { area: "역삼" });
+      expect((await t.pool.query("select area from listings where id = $1", [d.listing.id])).rows[0].area).toBe("역삼");
     });
   });
 });

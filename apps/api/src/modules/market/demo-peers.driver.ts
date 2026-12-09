@@ -112,7 +112,7 @@ export class DemoPeersDriver implements OnModuleInit {
           out.refreshed += await this.refreshSlots(seller.id, own);
         }
       } catch (error) {
-        this.logger.warn("데모 판매자 매물을 못 올렸다 " + seller.yongiName + ": " + describe(error));
+        this.logger.warn("데모 판매자 매물을 못 올리거나 시각을 못 고쳤다 " + seller.yongiName + ": " + describe(error));
       }
     }
     // 구매자 데모: 진짜 사용자의 열린 매물마다 사람 하나가 구하기 하나 (같은 제목으로 그 매물이 생긴 뒤에 건 것이 있으면 다시 걸지 않는다)
@@ -125,9 +125,14 @@ export class DemoPeersDriver implements OnModuleInit {
         for (const target of targets) {
           const key = normalizeTitle(target.title);
           if (wants.some((w) => normalizeTitle(w.summary) === key && w.createdAt.getTime() >= target.createdAt.getTime())) continue;
-          await this.makeWant(buyer.id, i, target);
-          out.wants += 1;
-          wants.push({ summary: target.title, createdAt: new Date(this.clock.nowMs()) } as (typeof wants)[number]);
+          // 매물마다 따로 시도한다: 한 매물에서 실패해도 나머지 매물의 구하기는 건다
+          try {
+            await this.makeWant(buyer.id, i, target);
+            out.wants += 1;
+            wants.push({ summary: target.title, createdAt: new Date(this.clock.nowMs()) } as (typeof wants)[number]);
+          } catch (error) {
+            this.logger.warn("데모 구매자 구하기를 못 걸었다 " + buyer.yongiName + " (" + target.title + "): " + describe(error));
+          }
         }
       } catch (error) {
         this.logger.warn("데모 구매자 구하기를 못 걸었다 " + buyer.yongiName + ": " + describe(error));

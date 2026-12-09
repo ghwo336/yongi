@@ -53,8 +53,9 @@ export class MarketRepository {
     return row;
   }
 
-  async updateListing(id: string, patch: Partial<typeof listings.$inferInsert>): Promise<ListingRow | undefined> {
-    const [row] = await this.db.update(listings).set(patch).where(eq(listings.id, id)).returning();
+  /** `expectStatus`가 있으면 그 상태일 때만 쓴다 (읽고 쓰는 사이에 상태가 바뀐 경쟁에서 열린 매물을 덮어쓰지 않는다). 0행이면 undefined. */
+  async updateListing(id: string, patch: Partial<typeof listings.$inferInsert>, expectStatus?: string): Promise<ListingRow | undefined> {
+    const [row] = await this.db.update(listings).set(patch).where(expectStatus === undefined ? eq(listings.id, id) : and(eq(listings.id, id), eq(listings.status, expectStatus))).returning();
     return row;
   }
 

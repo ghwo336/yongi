@@ -68,7 +68,10 @@ export function assertEscrowKeyAllowed(hasKey: boolean, profile: string): void {
 /** DATABASE_URL이 이 컴퓨터의 DB(127.0.0.1, localhost, ::1)를 가리키나. 데모 상대는 로컬 개발 DB에서만 돈다. */
 export function isLocalDatabaseUrl(databaseUrl: string): boolean {
   try {
-    const host = new URL(databaseUrl).hostname.replace(/^\[|\]$/g, "");
+    const url = new URL(databaseUrl);
+    // pg는 쿼리의 host, hostaddr가 있으면 주소의 호스트 대신 그것으로 연결한다: 있으면 로컬로 보지 않는다
+    if (url.searchParams.has("host") || url.searchParams.has("hostaddr")) return false;
+    const host = url.hostname.replace(/^\[|\]$/g, "");
     return host === "127.0.0.1" || host === "localhost" || host === "::1";
   } catch {
     return false;

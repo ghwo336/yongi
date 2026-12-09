@@ -568,6 +568,8 @@ export class MarketService implements OnModuleInit {
     const floor = patch.floor ?? this.unseal(l.floorEnc);
     if (floor > price) throw new AppError("VALIDATION", "최저가가 보여 줄 가격보다 높다");
     if (patch.photoIds !== undefined) await this.assertOwnPhotos(userId, patch.photoIds, 1);
+    // 초안이면 카드가 가리키는 내용이 바뀐다: 쓰기 전에 살아 있는 올려 줘 토큰을 죽인다 (옛 카드가 사용자가 보지 못한 값으로 매물을 여는 일이 없게). 새 카드는 부른 쪽이 낸다
+    if (l.status === "draft") await this.cards.expirePeerTokens(l.errandId);
     const updated = await this.repo.updateListing(listingId, {
       ...(patch.title === undefined ? {} : { title: patch.title.trim() }),
       ...(patch.body === undefined ? {} : { body: patch.body.trim() }),
@@ -576,8 +578,8 @@ export class MarketService implements OnModuleInit {
       ...(patch.area === undefined ? {} : { area: patch.area.trim() }),
       ...(patch.slots === undefined ? {} : { slotsJson: patch.slots }),
       ...(patch.photoIds === undefined ? {} : { photoIds: patch.photoIds }),
-    });
-    if (updated === undefined) throw new AppError("NOT_FOUND", "매물이 없다");
+    }, l.status); // 읽은 뒤 상태가 바뀌었으면(열렸다, 내렸다) 0행: 쓰지 않는다
+    if (updated === undefined) throw new AppError("MARKET_LISTING_CLOSED", "지금은 고칠 수 없다");
     return await this.listingView(updated, userId);
   }
 

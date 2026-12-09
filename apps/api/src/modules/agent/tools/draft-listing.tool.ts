@@ -68,7 +68,7 @@ export function draftListingTool(deps: ToolDeps) {
         }
         await deps.errands.applyEvent(revising.errandId, { type: "card_issued", source: "server" });
         const card = await deps.market.draftCard(revising.errandId);
-        return { result: { ok: true, errandId: revising.errandId, status: "awaiting_confirm", revised: true, message: "같은 제목의 초안이 있어서 새 심부름 대신 그 초안을 고쳐 새 카드를 띄웠다 (옛 카드는 지난다). 사용자가 올려 줘를 눌러야 매물이 열린다. 최저가는 말하지 않는다. 카드가 떴다고 한 줄로 알린다." }, card };
+        return { result: { ok: true, errandId: revising.errandId, status: "awaiting_confirm", revised: true, ...(args.photoIds === undefined ? {} : { notChanged: ["photoIds"] }), message: "같은 제목의 초안이 있어서 새 심부름 대신 그 초안을 고쳐 새 카드를 띄웠다 (옛 카드는 지난다)." + (args.photoIds === undefined ? "" : " 사진은 바꾸지 않았다(카드의 사진은 그대로다). 사진을 바꾸려면 카드의 사진 칸을 쓰라고 알린다.") + " 사용자가 올려 줘를 눌러야 매물이 열린다. 최저가는 말하지 않는다. 카드가 떴다고 한 줄로 알린다." }, card };
       }
       const errand = await deps.errands.create({ userId: ctx.userId, kind: "sell", source: "server" });
       try {

@@ -235,7 +235,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     expect(card).toMatchObject({ action: "peer", consentToken: expect.any(String) });
     expect(market.patchListing).toHaveBeenCalledWith(userId, "listing-old", expect.objectContaining({ priceShown: wonToAokrw(150_000n), floor: wonToAokrw(80_000n), title: "아이폰 13" }));
     expect(market.createListingDraft).not.toHaveBeenCalled();
-    expect(JSON.parse(results(llm)[0] ?? "{}")).toMatchObject({ ok: true, revised: true });
+    expect(JSON.parse(results(llm)[0] ?? "{}")).toMatchObject({ ok: true, revised: true, notChanged: ["photoIds"] }); // 고칠 때 사진 id는 적용하지 않고 그렇다고 알린다
     expect((await t.pool.query("select count(*)::int as n from errands where user_id = $1", [userId])).rows[0].n).toBe(1);
     expect(await liveTokens(errandId)).toBe(1); // 새 토큰 하나만 산다 (옛 토큰은 만료로 돌려졌다)
     expect((await t.pool.query("select token_hash from consents where errand_id = $1 and expires_at > $2", [errandId, new Date(NOW)])).rows[0].token_hash).not.toBe("old-token-hash");

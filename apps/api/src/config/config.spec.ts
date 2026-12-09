@@ -281,6 +281,11 @@ describe("중고 설정 (사진 저장소, 에스크로 운영자 키)", () => {
       expect(loadConfig({ ...GOOD, DEMO_PEERS: "1", DATABASE_URL: "postgres://u:p@[::1]:5432/yongi" }).demoPeers).toBe(true);
       // 켜 달라고 하지 않으면 원격이어도 상관없다 (운영 서버)
       expect(loadConfig({ ...GOOD, DATABASE_URL: "postgres://u:p@db.internal.example.com:5432/yongi" }).demoPeers).toBe(false);
+      // 쿼리의 host가 주소의 호스트를 덮어쓴다 (pg는 그쪽으로 연결한다)
+      expect(isLocalDatabaseUrl("postgres://u:p@localhost:5432/db?host=db.remote.example")).toBe(false);
+      expect(isLocalDatabaseUrl("postgres://u:p@localhost:5432/db?hostaddr=10.0.0.5")).toBe(false);
+      expect(isLocalDatabaseUrl("postgres:///db?host=localhost")).toBe(false);
+      expect(() => loadConfig({ ...GOOD, DEMO_PEERS: "1", DATABASE_URL: "postgres://u:p@localhost:5432/db?host=db.remote.example" })).toThrow(/DEMO_PEERS/);
       expect(["postgres://u:p@127.0.0.1/db", "postgres://u:p@localhost/db"].every(isLocalDatabaseUrl)).toBe(true);
       expect(["postgres://u:p@10.0.0.5/db", "not a url", ""].some(isLocalDatabaseUrl)).toBe(false);
     });
