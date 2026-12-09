@@ -4,6 +4,8 @@
 // design: PhotoTrayUploading.dc.html 2026-12-08c
 // design: ChatWaitStart.dc.html 2026-12-09
 // design: DevAnswers1209.dc.html 2026-12-09c
+// design: AskSellerQuote.dc.html 2026-12-09f
+// design: DevAnswers1209f.dc.html 2026-12-09f
 import { CHAT_PHOTO_MAX_PER_MESSAGE } from "@yongi/shared";
 import { Composer, PhotoThumb, PhotoTray, color } from "@yongi/ui";
 import { useRouter } from "expo-router";
@@ -14,6 +16,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { callInterject } from "../../../copy/CallInterject";
 import { chatWait } from "../../../copy/Chat";
 import { home } from "../../../copy/Home";
+import { peerQuote } from "../../../copy/PeerQuote";
 import { photos as photosCopy } from "../../../copy/Photos";
 import { fill } from "../../../lib/fill";
 import { useKeyboardOpen } from "../../../lib/keyboard";
@@ -54,6 +57,8 @@ export function ComposerContainer() {
   const online = useOnline();
   const draft = useDraftStore((store) => store.draft);
   const setDraft = useDraftStore((store) => store.setDraft);
+  const replyTo = useDraftStore((store) => store.replyTo);
+  const setReplyTo = useDraftStore((store) => store.setReplyTo);
   const keyboardOpen = useKeyboardOpen();
   const items = usePhotoTrayStore((store) => store.items);
   const notice = usePhotoTrayStore((store) => store.notice);
@@ -86,6 +91,12 @@ export function ComposerContainer() {
     // 올리는 중이거나 실패한 칸이 있으면 보내지 않는다 (글은 그대로 남는다)
     if (blocked) return;
     setDraft("");
+    // 답하는 중 띠가 있을 때 보낸 말만 상대에게 간다 (DR-102): 사진 없이 글만, 보내면 띠를 끈다. 띠 없이 쓴 말은 보통 말이다
+    if (replyTo !== undefined && text !== "" && items.length === 0 && callRef === undefined) {
+      setReplyTo(undefined);
+      void send.reply(text, replyTo.questionId);
+      return;
+    }
     if (items.length > 0) {
       // 사진은 서버에 올라가 있다: 내 말풍선에 기기 안 사본으로 바로 그리고 미리 보기를 비운다 (실패하면 글처럼 되돌린다)
       const ready = items.filter((item): item is TrayItem & { photoId: string; w: number; h: number } => item.photoId !== undefined && item.w !== undefined && item.h !== undefined);
@@ -113,11 +124,12 @@ export function ComposerContainer() {
       micLabel={home.micLabel}
       sendLabel={home.sendLabel}
       submitBlocked={!online}
-      // 사진은 새 말로만 보낸다 (통화 중인 용이에게 전하는 말에는 붙이지 않는다, photos.md)
-      attach={{ label: photosCopy.attachLabel, onPress: openSource, disabled: !online || items.length >= CHAT_PHOTO_MAX_PER_MESSAGE || callRef !== undefined }}
+      // 사진은 새 말로만 보낸다 (통화 중인 용이에게 전하는 말과 상대 물음에 하는 답에는 붙이지 않는다, photos.md)
+      attach={{ label: photosCopy.attachLabel, onPress: openSource, disabled: !online || items.length >= CHAT_PHOTO_MAX_PER_MESSAGE || callRef !== undefined || replyTo !== undefined }}
       hasAttachments={items.length > 0}
       sendDisabled={blocked}
       focusSignal={focusSignal}
+      {...(replyTo !== undefined ? { replyTo: { label: fill(peerQuote.replyingTemplate, { name: replyTo.peerName }), emphasis: replyTo.peerName, cancelLabel: peerQuote.cancelLabel, onCancel: () => setReplyTo(undefined) } } : {})}
       // 용이가 답을 쓰는 동안 입력이 비어 있으면 마이크 자리가 멈추기 (DR-90). 글을 쓰기 시작하면 보내기 버튼 (부품이 정한다)
       {...(replying ? { stop: { label: chatWait.stopLabel, onPress: () => void send.stop() } } : {})}
       {...(items.length > 0 || notice !== undefined ? { top: <Tray items={items} notice={notice} online={online} /> } : {})}

@@ -13,13 +13,13 @@ import { useChatDispatch } from "./use-chat-state";
  * 네트워크 오류로 응답을 못 받은 보내기. 같은 글을 다시 보내면 같은 clientMessageId를 쓴다 (서버가 첫 결과를 돌려주고
  * 새 말이 아니다, CLAUDE.md 9의 예외: 응답을 네트워크 오류로 못 받았을 때 같은 키로 다시 묻기). 사람이 다시 눌러야 한다.
  */
-let lastNetworkFailure: { text: string; photoKey: string; clientMessageId: string } | undefined;
+let lastNetworkFailure: { text: string; photoKey: string; clientMessageId: string; replyTo?: string } | undefined;
 
 /** 말에 붙여 보내는 사진 (DR-86): 서버에 이미 올린 사진 id, 내 말풍선에 바로 그릴 것. 보내기가 실패하면 SendNote의 다시 보내기가 같은 사진 id를 다시 쓴다 */
 export type SendPhotos = { ids: string[]; view: ChatItemPhoto[] };
 
 /** 다시 보내기(SendNote)가 같은 말을 같은 clientMessageId로 보내려고 기억하는 것 (이 화면이 살아 있는 동안만, 최근 몇 개) */
-const resendable = new Map<string, { text: string; photos: SendPhotos | undefined }>();
+const resendable = new Map<string, { text: string; photos: SendPhotos | undefined; replyTo?: string }>();
 const RESENDABLE_MAX = 20;
 
 /** 답이 이 시간 동안 사건(token, activity, 저장된 사건) 하나 없이 조용하면 끊고 못 받음으로 본다 (DR-90, SSE 연결 유지 주석은 세지 않는다: 프레임으로 오지 않는다) */
@@ -61,6 +61,7 @@ export function resetSendMessageState(): void {
   unconfirmedStops.clear();
   stopping.clear();
   active = undefined;
+  useDraftStore.getState().setReplyTo(undefined);
 }
 
 /**
@@ -283,14 +284,90 @@ export function useSendMessage() {
     [api, sse, dispatch, haltLocally, sendStop],
   );
 
+  /**
+   * 상대 물음에 하는 답 (`POST /chat/messages`의 `replyTo`, DR-102). 모델이 답하지 않으니 기다림 점, 하는 일 줄, 멈추기가 없다: 응답은 `done` 하나다.
+   * 내 말풍선은 바로 그리고, 응답이 `done`으로 끝나면(전해졌다) 확정해서 인용 카드가 "전했어요"가 된다. 앞서 답을 쓰는 중인 다른 말은 건드리지 않는다.
+   * MARKET_QUESTION_CLOSED(닫혔거나 바뀐 물음)는 같은 말을 다시 보내도 같아서 "다시 보내기" 없이 한 줄만 붙인다. 그 밖의 실패는 보통 말처럼 "다시 보내기" (같은 clientMessageId, 사람이 누를 때만).
+   */
+  const runReply = useCallback(
+    async (clientMessageId: string, text: string, replyTo: string): Promise<boolean> => {
+      resendable.set(clientMessageId, { text, photos: undefined, replyTo });
+      while (resendable.size > RESENDABLE_MAX) resendable.delete(resendable.keys().next().value as string);
+      dispatch({ type: "userSent", clientMessageId, text, atMs: Date.now(), replyTo });
+      const controller = new AbortController();
+      controllers.current.add(controller);
+      let timedOut = false;
+      let finished = false;
+      let serverError: string | undefined;
+      const silence = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, REPLY_SILENCE_MS);
+      try {
+        const request = api.streamRequest(API_ROUTES.chatMessages, { body: { text, clientMessageId, replyTo }, idempotencyKey: clientMessageId });
+        await sse({ ...request, signal: controller.signal }, (frame) => {
+          let json: unknown;
+          try {
+            json = JSON.parse(frame.data);
+          } catch {
+            return;
+          }
+          const parsed = ChatEventSchema.safeParse(json);
+          if (!parsed.success) return;
+          if (parsed.data.type === "done") finished = true;
+          else if (parsed.data.type === "error") serverError = parsed.data.code;
+        });
+        if (serverError !== undefined || !finished) {
+          dispatch({ type: "replyFailed", clientMessageId, ...(serverError !== undefined ? { code: serverError } : {}) });
+          if (serverError === undefined) lastNetworkFailure = { text, photoKey: "", clientMessageId, replyTo };
+          return false;
+        }
+        dispatch({ type: "sentOk", clientMessageId });
+        resendable.delete(clientMessageId);
+        return true;
+      } catch (error) {
+        if (controller.signal.aborted && !timedOut) return false; // 화면이 사라짐
+        const code = error instanceof SseHttpError ? error.code : error instanceof AppError ? error.code : undefined;
+        const status = error instanceof SseHttpError ? error.status : undefined;
+        if (status === 401 || code === "AUTH_REQUIRED") {
+          dispatch({ type: "sendFailed", clientMessageId });
+          api.notifyAuthRequired();
+          return false;
+        }
+        if (code === "MARKET_QUESTION_CLOSED") {
+          dispatch({ type: "replyClosed", clientMessageId });
+          resendable.delete(clientMessageId);
+          return false;
+        }
+        dispatch({ type: "replyFailed", clientMessageId });
+        if (!(error instanceof SseHttpError || error instanceof AppError)) lastNetworkFailure = { text, photoKey: "", clientMessageId, replyTo };
+        return false;
+      } finally {
+        clearTimeout(silence);
+        controllers.current.delete(controller);
+      }
+    },
+    [api, sse, dispatch],
+  );
+
   const send = useCallback(
     async (text: string, photos?: SendPhotos): Promise<boolean> => {
       const photoKey = photos?.ids.join(",") ?? "";
-      const clientMessageId = lastNetworkFailure?.text === text && lastNetworkFailure.photoKey === photoKey ? lastNetworkFailure.clientMessageId : newClientMessageId();
+      const clientMessageId = lastNetworkFailure?.text === text && lastNetworkFailure.photoKey === photoKey && lastNetworkFailure.replyTo === undefined ? lastNetworkFailure.clientMessageId : newClientMessageId();
       lastNetworkFailure = undefined;
       return run(clientMessageId, text, photos);
     },
     [run],
+  );
+
+  /** 상대 물음에 답을 보낸다 (replyTo = 인용 카드의 questionId). 네트워크 오류로 못 받은 같은 글이면 같은 clientMessageId (CLAUDE.md 9의 예외) */
+  const reply = useCallback(
+    async (text: string, replyTo: string): Promise<boolean> => {
+      const clientMessageId = lastNetworkFailure?.text === text && lastNetworkFailure.replyTo === replyTo ? lastNetworkFailure.clientMessageId : newClientMessageId();
+      lastNetworkFailure = undefined;
+      return runReply(clientMessageId, text, replyTo);
+    },
+    [runReply],
   );
 
   /** SendNote 다시 보내기: 같은 말을 같은 clientMessageId로 (사람이 눌렀을 때만) */
@@ -299,10 +376,10 @@ export function useSendMessage() {
       const kept = resendable.get(clientMessageId);
       if (kept === undefined) return false;
       lastNetworkFailure = undefined;
-      return run(clientMessageId, kept.text, kept.photos);
+      return kept.replyTo !== undefined ? runReply(clientMessageId, kept.text, kept.replyTo) : run(clientMessageId, kept.text, kept.photos);
     },
-    [run],
+    [run, runReply],
   );
 
-  return Object.assign(send, { stop, resend });
+  return Object.assign(send, { stop, resend, reply });
 }

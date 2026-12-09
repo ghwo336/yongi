@@ -11,6 +11,8 @@
 // design: ChatWaitStart.dc.html 2026-12-09c
 // design: ChatMarketFold.dc.html 2026-12-09e
 // design: ChatMarketFoldStates.dc.html 2026-12-09e
+// design: AskSellerQuote.dc.html 2026-12-09f
+// design: DevAnswers1209f.dc.html 2026-12-09f
 import { API_ROUTES, CHAT_TEXT_MAX_CHARS } from "@yongi/shared";
 import { Bubble, CardFlash, FLASH_MS, MessageList, PhotoBubble, PromptChip, PulseDots, SectionLabel, SendNote, WorkLine } from "@yongi/ui";
 import { useRouter } from "expo-router";
@@ -20,6 +22,7 @@ import type { ReactNode, RefObject } from "react";
 import { StyleSheet, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 import { chatWait } from "../../../copy/Chat";
+import { peerQuote } from "../../../copy/PeerQuote";
 import { photos as photosCopy } from "../../../copy/Photos";
 import type { FlatList } from "react-native";
 import { callInterject } from "../../../copy/CallInterject";
@@ -41,7 +44,7 @@ import { useChatNavStore } from "../store/chat-nav-store";
 import { restoreOf } from "../store/fix-restore";
 import { usePhotoTrayStore } from "../store/photo-tray-store";
 import { useDraftStore } from "../store/draft-store";
-import { cardLife, errandIdOf, isCardEvent } from "../store/chat-state";
+import { answeredQuestionIds, cardLife, errandIdOf, isCardEvent } from "../store/chat-state";
 import { useScrollStore } from "../store/scroll-store";
 import { planMarketFolds } from "../store/market-fold";
 import type { FoldDecision } from "../store/market-fold";
@@ -54,6 +57,7 @@ import { InfoCardContainer } from "./InfoCardContainer";
 import type { PausedErrand } from "./LiveCardContainer";
 import { LiveCardContainer, PausedLiveCardContainer, pausedErrandOf } from "./LiveCardContainer";
 import { MarketFoldContainer, MarketFoldRow } from "./MarketFoldContainer";
+import { PeerQuoteContainer } from "./PeerQuoteContainer";
 import { RatingContainer, ResultBubbleContainer } from "./ResultBubbleContainer";
 import { WriteCardContainer } from "./WriteCardContainer";
 
@@ -185,6 +189,7 @@ function emptyRows(greeting: string, yongiName: string, onPrompt: (text: string)
 function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | undefined, revealKey: string | undefined, folds: MarketFolds, view: ReplyView): Row[] {
   const rows: Row[] = [];
   let pausedPlaced = false;
+  const answeredQuestions = answeredQuestionIds(state);
   for (const [index, item] of state.items.entries()) {
     // 중고 카드 접기 (DR-98): 물건마다 마지막 사건 하나만 그린다. 옛 사건은 빠지고, 지금 눌러야 할 카드만 크게, 나머지는 한 줄
     const decision = item.kind === "user" ? undefined : folds.plan.get(index);
@@ -200,6 +205,8 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
       if (item.photos === undefined || item.text !== "") rows.push({ key: item.photos === undefined ? item.key : item.key + ":text", message: item.key, node: <MyBubble text={item.text} {...(item.interjected === true ? { footnote: fill(callInterject.interjectedTemplate, { name: yongiName }) } : {})} /> });
       // 내 말풍선 아래 줄 (DR-90): 멈췄어요, 답을 받지 못했어요 · 다시 보내기. 목록 간격 16에서 -10은 부품이 가진다 (같은 말로 묶지 않는다)
       if (item.note === "stopped") rows.push({ key: "note:" + item.key, node: <SendNote kind="stopped" label={chatWait.stoppedLabel} /> });
+      // 상대 물음에 한 답이 닫힌 물음이라 전해지지 못했다 (DR-102): 같은 말을 다시 보내도 같아서 다시 보내기 없이 한 줄
+      if (item.note === "closed") rows.push({ key: "note:" + item.key, node: <SendNote kind="stopped" label={peerQuote.closedLabel} /> });
       if (item.note === "fix") {
         // 같은 거절 (DR-94): 이유 + 고쳐 쓰기. 이유 코드를 모르면 이 줄은 오지 않는다 (보통 실패, 다시 보내기)
         const template = fixReasonTemplate(item.noteReason);
@@ -222,7 +229,7 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
       // 질문 아래 선택지 줄은 그 뒤에 내 말이 오면 이미 답한 것이다 (눌리지 않는다)
       const answer = state.items.slice(index + 1).find((later) => later.kind === "user");
       const answered = answer !== undefined;
-      const node = eventNode(item.key, item.event, yongiName, item.key === revealKey, answered, view.flashKey, answer?.kind === "user" ? answer.text : undefined);
+      const node = eventNode(item.key, item.event, yongiName, item.key === revealKey, answered, view.flashKey, answer?.kind === "user" ? answer.text : undefined, answeredQuestions);
       if (node) rows.push({ key: item.key, node: decision?.mode === "big" ? <MarketFoldRow big>{node}</MarketFoldRow> : node });
     }
   }
@@ -236,7 +243,7 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
   return rows.reverse();
 }
 
-function eventNode(key: string, event: StoredChatEvent, yongiName: string, reveal = false, answered = false, flashKey?: string, answerText?: string): ReactNode {
+function eventNode(key: string, event: StoredChatEvent, yongiName: string, reveal = false, answered = false, flashKey?: string, answerText?: string, answeredQuestions?: ReadonlySet<string>): ReactNode {
   switch (event.type) {
     case "say":
       return <Bubble from="yongi" text={event.text} speakerLabel={yongiName} {...(reveal ? { reveal: true } : {})} />;
@@ -263,6 +270,8 @@ function eventNode(key: string, event: StoredChatEvent, yongiName: string, revea
       return <WriteCardContainer itemKey={key} card={event.card} />;
     case "connect_card":
       return <ConnectCardContainer itemKey={key} card={event.card} />;
+    case "peer_question":
+      return <PeerQuoteContainer event={event} answered={answeredQuestions?.has(event.questionId) === true} />;
     case "write_result":
       return null; // 결과는 그 쓰기 카드가 바뀌는 것으로 보인다 (WriteCardContainer)
     default:
