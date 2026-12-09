@@ -23,6 +23,9 @@ import { NotificationsService } from "../notifications/notifications.service";
 import type { NotificationKind } from "../notifications/notification-kinds";
 import { MASKED } from "../peer/filter-line";
 import { PeerService } from "../peer/peer.service";
+import type { PeerThreadFacts } from "../peer/peer-template";
+import { buildPeerSummary, kindLabelOf, peerStatusOf } from "./market-peer-facts";
+import type { PeerSide } from "./market-peer-facts";
 import { UsersService } from "../users/users.service";
 import { ESCROW_PORT, EscrowUnknownError } from "./escrow-port";
 import type { EscrowCall, EscrowPort } from "./escrow-port";
@@ -129,6 +132,8 @@ export class MarketService implements OnModuleInit {
       afterwards: "3일 이의, 별점",
       reputationOf: (userId) => this.reputation(userId),
       participantsOf: (dealId) => this.participantsOf(dealId),
+      threadRefsOf: (userId) => this.peerThreadRefs(userId),
+      factsOf: (dealId, viewerUserId) => this.peerFacts(dealId, viewerUserId),
     });
     this.jobs.register(JOBS.match, async () => void (await this.runMatch()), { cron: "* * * * *" });
     this.jobs.register(JOBS.confirmTimeout, async (p: { dealId: string; stage: Side }) => this.onConfirmTimeout(p.dealId, p.stage), { retryLimit: 0 });
@@ -1232,6 +1237,45 @@ export class MarketService implements OnModuleInit {
     if (deal === undefined) return undefined;
     const [seller, buyer] = await Promise.all([this.errands.find(deal.sellerErrandId), this.errands.find(deal.buyerErrandId)]);
     return seller === null || buyer === null ? undefined : [seller.userId, buyer.userId];
+  }
+
+  /** 용이끼리 탭 목록: 내 매물과 구하기에 걸린 거래들 (거래 id가 이야기의 참조 id). */
+  private async peerThreadRefs(userId: string): Promise<string[]> {
+    const [ls, ws] = await Promise.all([this.repo.listingsOfUser(userId), this.repo.wantsOfUser(userId)]);
+    return (await this.repo.dealsOfErrands([...ls.map((l) => l.errandId), ...ws.map((w) => w.errandId)])).map((d) => d.id);
+  }
+
+  /** 용이끼리 탭이 쓰는 재료 (보는 사람의 눈). 내 거래가 아니면 undefined. 한계 가격은 읽지 않는다 (공개 가격과 맞춘 가격뿐). */
+  private async peerFacts(dealId: string, viewerUserId: string): Promise<PeerThreadFacts | undefined> {
+    const deal = await this.repo.deal(dealId);
+    if (deal === undefined) return undefined;
+    const [seller, buyer, listing] = await Promise.all([this.errands.find(deal.sellerErrandId), this.errands.find(deal.buyerErrandId), this.repo.listing(deal.listingId)]);
+    if (seller === null || buyer === null || listing === undefined) return undefined;
+    const side: PeerSide | undefined = seller.userId === viewerUserId ? "seller" : buyer.userId === viewerUserId ? "buyer" : undefined;
+    if (side === undefined) return undefined;
+    const otherUser = side === "seller" ? buyer.userId : seller.userId;
+    const status = peerStatusOf(side, deal.status);
+    const proposed = deal.status !== "matched" && deal.status !== "failed";
+    const [theirs, photos] = await Promise.all([this.peer.peerView(otherUser, "market"), this.photoRefs((listing.photoIds as string[]).slice(0, 1))]);
+    const photoUrl = photos[0]?.url;
+    return {
+      viewerErrandId: side === "seller" ? seller.id : buyer.id,
+      role: side,
+      theirs: { name: theirs.yongiName, species: theirs.species },
+      status,
+      kindLabel: kindLabelOf(side, status),
+      itemTitle: listing.title,
+      ...(listing.area.trim() === "" ? {} : { place: listing.area }),
+      summary: buildPeerSummary({
+        side,
+        status,
+        title: listing.title,
+        priceShownAokrw: listing.priceShown,
+        agreedAokrw: proposed ? deal.price : null,
+        area: listing.area,
+        ...(photoUrl === undefined ? {} : { photoUrl }),
+      }),
+    };
   }
 
   /** 이 거래의 두 사용자 사이에 막기가 걸려 있나 (용이끼리 차례를 돌리기 전에 본다: 막힌 이야기는 모델을 부르지 않는다). */

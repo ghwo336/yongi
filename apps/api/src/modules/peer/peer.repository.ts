@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, asc, eq, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { peerBlocks, peerLines, peerRefs, peerThreads } from "../../db/schema";
@@ -29,6 +29,36 @@ export class PeerRepository {
   async findThreadByRef(template: string, refId: string): Promise<ThreadRow | undefined> {
     const [row] = await this.db.select().from(peerThreads).where(and(eq(peerThreads.template, template), eq(peerThreads.refId, refId)));
     return row;
+  }
+
+  /** 한 템플릿의 참조 id들에 해당하는 이야기들 (용이끼리 탭 목록). */
+  async threadsByRefs(template: string, refIds: readonly string[]): Promise<ThreadRow[]> {
+    if (refIds.length === 0) return [];
+    return await this.db.select().from(peerThreads).where(and(eq(peerThreads.template, template), inArray(peerThreads.refId, [...refIds])));
+  }
+
+  /** 이 심부름이 참여한 이야기들 (상태가 바뀌었을 때 어느 이야기인지 찾는다). */
+  async threadsOfErrand(errandId: string): Promise<ThreadRow[]> {
+    return await this.db.select().from(peerThreads).where(sql`${peerThreads.errandIds} @> ${JSON.stringify([errandId])}::jsonb`);
+  }
+
+  /** 이야기마다 가장 나중 줄 하나. */
+  async lastLines(threadIds: readonly string[]): Promise<LineRow[]> {
+    if (threadIds.length === 0) return [];
+    return await this.db
+      .selectDistinctOn([peerLines.threadId])
+      .from(peerLines)
+      .where(inArray(peerLines.threadId, [...threadIds]))
+      .orderBy(peerLines.threadId, desc(peerLines.at), desc(peerLines.id));
+  }
+
+  async lineById(id: string): Promise<LineRow | undefined> {
+    const [row] = await this.db.select().from(peerLines).where(eq(peerLines.id, id));
+    return row;
+  }
+
+  async notify(channel: string, payload: string): Promise<void> {
+    await this.db.execute(sql`select pg_notify(${channel}, ${payload})`);
   }
 
   async insertLine(row: { id: string; threadId: string; fromErrandId: string | null; role: string; text: FilteredText; filtered: boolean }): Promise<LineRow> {

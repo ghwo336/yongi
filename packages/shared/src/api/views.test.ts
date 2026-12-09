@@ -58,6 +58,9 @@ describe("화면 모양 왕복", () => {
       errandId: "e2", state: "waiting" as const, icon: "tag" as const, title: "자전거", market: { dealId: "d1", statusLabel: "진행 중", peerName: "별똥", lines: [{ from: "theirs" as const, text: "네", at: 1 }] },
     };
     expect(roundTrip(LiveCardViewSchema, market)).toEqual(market);
+    // 대화 안 짧은 카드의 "이야기 보기"가 가는 이야기 (DR-88)
+    const withThread = { ...market, market: { ...market.market, threadId: "t1" } };
+    expect(roundTrip(LiveCardViewSchema, withThread)).toEqual(withThread);
   });
 
   it("Suggestion은 variant가 suggest여야 한다", () => {

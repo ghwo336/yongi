@@ -1314,6 +1314,106 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
   });
 
+  // ------------------------------------------------------------ 용이끼리 탭 (Y-36)
+  describe("용이끼리 탭: 이야기 목록과 이야기 화면 재료", () => {
+    it("짝이 지어지면 판매자는 내 확인 필요(성사 제안), 구매자는 이야기 중. 가격은 맞춘 가격, 제목 줄에 만날 곳", async () => {
+      const w = await matched();
+      const seller = await w.peer.listThreads(w.sellerUser, "live", undefined);
+      const buyer = await w.peer.listThreads(w.buyerUser, "live", undefined);
+      expect(seller.needsYou).toBe(true);
+      expect(buyer.needsYou).toBe(false);
+      expect(seller.threads.filter((x) => x.errandId === w.sellErrand)).toMatchObject([
+        { kind: "market", role: "seller", status: "needs_you", kindLabel: "중고 · 파는 중", title: "에어팟 프로 2세대 · 합정", theirs: { name: "별용이", species: "star" } },
+      ]);
+      expect(buyer.threads.filter((x) => x.errandId === w.buyErrand)).toMatchObject([{ role: "buyer", status: "talking", kindLabel: "중고 · 사는 중", theirs: { name: "꽃용이", species: "flower" } }]);
+      const thread = (await w.peer.threadByRef("market", (await w.dealOf()).id)) as { id: string };
+      const detail = await w.peer.threadDetail(w.sellerUser, thread.id);
+      expect(detail.summary).toMatchObject({
+        title: "에어팟 프로 2세대",
+        tag: "중고 · 내가 파는 중",
+        lines: [{ label: "맞춘 가격", value: formatWon(won(MIDDLE_WON)) }, { label: "만날 곳", value: "합정" }, { label: "상태", value: "내 확인 필요" }],
+        privateNote: "내 최저가는 상대 용이에게 보이지 않아요",
+      });
+      expect(detail.summary.photoUrl).toContain("ttl=300");
+      const buyerDetail = await w.peer.threadDetail(w.buyerUser, thread.id);
+      expect(buyerDetail.summary.privateNote).toBe("내 최고가는 상대 용이에게 보이지 않아요");
+      expect(buyerDetail.summary.lines.map((l) => l.label)).toEqual(["맞춘 가격", "만날 곳", "상태"]);
+    });
+
+    it("판매자가 확인하면 구매자가 내 확인 필요가 되고, 결제하면 둘 다 끝남 탭(거래했어요)", async () => {
+      const w = await agreed();
+      expect((await w.peer.listThreads(w.buyerUser, "live", undefined)).threads.filter((x) => x.errandId === w.buyErrand)).toMatchObject([{ status: "needs_you" }]);
+      expect((await w.peer.listThreads(w.sellerUser, "live", undefined)).threads.filter((x) => x.errandId === w.sellErrand)).toMatchObject([{ status: "talking" }]);
+      await w.payBuyer();
+      for (const [user, errand, label] of [[w.sellerUser, w.sellErrand, "중고 · 팔았음"], [w.buyerUser, w.buyErrand, "중고 · 샀음"]] as const) {
+        expect((await w.peer.listThreads(user, "live", undefined)).threads.filter((x) => x.errandId === errand)).toEqual([]);
+        expect((await w.peer.listThreads(user, "done", undefined)).threads.filter((x) => x.errandId === errand)).toMatchObject([{ status: "done_deal", kindLabel: label }]);
+      }
+    });
+
+    it("가격이 안 맞아 접힌 거래는 끝남 탭의 이야기가 끝났어요 (공개 가격, 안 맞음)", async () => {
+      const w = await makeWorld({ highest: 70_000 });
+      await w.market.runMatch();
+      const done = (await w.peer.listThreads(w.buyerUser, "done", undefined)).threads.filter((x) => x.errandId === w.buyErrand);
+      expect(done).toMatchObject([{ status: "done_off", kindLabel: "중고 · 안 맞음" }]);
+      const detail = await w.peer.threadDetail(w.buyerUser, (done[0] as { id: string }).id);
+      expect(detail.summary.lines[0]).toEqual({ label: "공개 가격", value: formatWon(won(SHOWN_WON)) });
+      expect(detail.summary.tag).toBe("중고 · 안 맞음");
+    });
+
+    it("말은 보는 사람의 눈으로 (mine, theirs, system), 오래된 것부터. 마지막 말이 목록 줄에 온다", async () => {
+      const w = await matched();
+      const deal = await w.dealOf();
+      const thread = (await w.peer.threadByRef("market", deal.id)) as { id: string };
+      await w.market.ask(deal.id, "케이스 흠집은 어느 정도예요?");
+      await w.market.answer(deal.id, "머리카락 굵기 정도예요.");
+      const sellerDetail = await w.peer.threadDetail(w.sellerUser, thread.id);
+      const texts = sellerDetail.messages.filter((m) => m.from !== "system").map((m) => [m.from, m.text]);
+      expect(texts).toEqual([["theirs", "케이스 흠집은 어느 정도예요?"], ["mine", "머리카락 굵기 정도예요."]]);
+      const buyerDetail = await w.peer.threadDetail(w.buyerUser, thread.id);
+      expect(buyerDetail.messages.filter((m) => m.from !== "system").map((m) => m.from)).toEqual(["mine", "theirs"]);
+      expect(sellerDetail.messages.every((m) => m.id.length > 0 && m.dayLabel.length > 0)).toBe(true);
+      const row = (await w.peer.listThreads(w.sellerUser, "live", undefined)).threads.find((x) => x.id === thread.id);
+      expect(row?.lastMessage).toMatchObject({ text: sellerDetail.messages[sellerDetail.messages.length - 1]?.text });
+    });
+
+    it("내 이야기가 아니면 NOT_FOUND (없는 이야기와 같다). 막은 상대의 이야기는 목록에도 상세에도 없다", async () => {
+      const w = await matched();
+      const thread = (await w.peer.threadByRef("market", (await w.dealOf()).id)) as { id: string };
+      const stranger = await insertUser(t.db);
+      await expect(w.peer.threadDetail(stranger, thread.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(w.peer.threadDetail(w.sellerUser, "00000000-0000-7000-8000-000000000000")).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect((await w.peer.listThreads(stranger, "live", undefined)).threads).toEqual([]);
+      await w.peer.block(w.sellerUser, w.buyerUser);
+      await expect(w.peer.threadDetail(w.sellerUser, thread.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(w.peer.threadDetail(w.buyerUser, thread.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect((await w.peer.listThreads(w.sellerUser, "live", undefined)).threads.filter((x) => x.id === thread.id)).toEqual([]);
+    });
+
+    it("처음부터 끝까지 목록, 이야기, 스트림 어디에도 최저가, 최고가가 없다 (원 표시 포함)", async () => {
+      const w = await funded();
+      const deal = await w.dealOf();
+      await w.market.ask(deal.id, "상자 있어요?");
+      await w.market.answer(deal.id, "네 있어요.");
+      const thread = (await w.peer.threadByRef("market", deal.id)) as { id: string };
+      const out: unknown[] = [];
+      for (const user of [w.sellerUser, w.buyerUser]) {
+        out.push(await w.peer.listThreads(user, "live", undefined), await w.peer.listThreads(user, "done", undefined), await w.peer.threadDetail(user, thread.id));
+        const ids = (await t.pool.query("select id from peer_lines where thread_id = $1", [thread.id])).rows as { id: string }[];
+        for (const line of ids) out.push(await w.peer.streamViewOf(thread.id, user, line.id));
+      }
+      const text = dump(out);
+      for (const secret of [FLOOR_WON, CEILING_WON]) {
+        expect(text).not.toContain(won(secret).toString());
+        expect(text).not.toContain(formatWon(won(secret)));
+        expect(text).not.toContain(String(secret));
+      }
+      expect(text).toContain(formatWon(won(MIDDLE_WON)));
+      // 상대의 user id, 지갑 주소도 없다
+      for (const hidden of [w.sellerUser, w.buyerUser]) expect(dump(await w.peer.threadDetail(hidden === w.sellerUser ? w.buyerUser : w.sellerUser, thread.id))).not.toContain(hidden);
+    });
+  });
+
   // ------------------------------------------------------------ 작업 등록
   describe("작업", () => {
     it("deal.* 작업은 재시도 0으로 등록되고, 짝 찾기는 1분마다 돈다", async () => {
