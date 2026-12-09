@@ -7,6 +7,7 @@ import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import type { ReactNode } from "react";
 import { myMarket as copy, market as marketCopy } from "../../../copy/Market";
 import { fill } from "../../../lib/fill";
+import { MarketListSkeleton } from "../../layout/ListSkeletons";
 import { ReadState } from "../../layout/ReadState";
 import { useMe } from "../../me/hooks/use-me";
 import { useMarketMine, useReputation } from "../hooks/use-market";
@@ -23,15 +24,18 @@ const won = (aokrw: string): string => {
   }
 };
 
+/** 부제는 만날 곳을 먼저: "합정역 · 180,000원" (DR-91). 곳이나 뒤 글이 비면 있는 쪽만 */
+const withArea = (area: string | undefined, rest: string): string => (area && rest ? fill(copy.subTemplate, { area, rest }) : area || rest);
+
 const listingRow = (listing: ListingView): Row => ({
   key: "l" + listing.id,
   errandId: listing.errandId,
   ...(listing.photos[0] ? { photo: { url: listing.photos[0].url } } : {}),
   title: listing.title,
-  sub: fill(copy.priceTemplate, { price: won(listing.priceShown) }),
+  sub: withArea(listing.area, won(listing.priceShown)),
   status: { label: copy.status[listing.status], tone: listing.status === "matched" ? "accent" : "muted" },
 });
-const wantRow = (want: WantView): Row => ({ key: "w" + want.id, errandId: want.errandId, title: want.summary, sub: want.conditions.join(", "), status: { label: copy.status[want.status], tone: want.status === "matched" ? "accent" : "muted" } });
+const wantRow = (want: WantView): Row => ({ key: "w" + want.id, errandId: want.errandId, title: want.summary, sub: withArea(want.area, want.conditions.join(", ")), status: { label: copy.status[want.status], tone: want.status === "matched" ? "accent" : "muted" } });
 
 /**
  * 끝난 거래 행. 어느 쪽이든 `deal.errandId`(보는 사람 자기 쪽 심부름)로 상세를 연다. `listing.errandId`는 판매자 것이다.
@@ -42,7 +46,7 @@ const dealRow = (deal: DealView): Row => ({
   errandId: deal.errandId,
   ...(deal.listing.photos[0] ? { photo: { url: deal.listing.photos[0].url } } : {}),
   title: deal.listing.title,
-  sub: deal.price !== undefined ? fill(copy.priceTemplate, { price: won(deal.price) }) : "",
+  sub: withArea(deal.place ?? deal.listing.area, deal.price !== undefined ? won(deal.price) : ""),
   status: { label: deal.status === "released" || deal.status === "refunded" || deal.status === "failed" ? copy.dealStatus[deal.role][deal.status] : "", tone: "muted" },
 });
 
@@ -114,7 +118,7 @@ export function MyMarketContainer() {
       <View style={styles.tabs}>
         <SegmentTabs items={[...copy.tabs]} active={tab} onChange={(key) => setTab(key as TabKey)} />
       </View>
-      <ReadState query={query} hasData={data !== undefined && rep !== undefined}>
+      <ReadState query={query} hasData={data !== undefined && rep !== undefined} skeleton={<MarketListSkeleton />}>
         {body()}
       </ReadState>
     </View>

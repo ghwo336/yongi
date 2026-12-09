@@ -38,6 +38,8 @@ function fixtureFetch(): typeof fetch {
       if (scene.endsWith("~slow")) return new Promise<Response>(() => undefined);
       if (scene.endsWith("~fail")) return json({ error: { code: "INTERNAL", message: "고정 데이터 실패" } }, 500);
     }
+    // 목록 첫 불러오기 뼈대 (SkeletonStates 보드): `~slow`는 목록 응답이 오지 않는다
+    if (scene.endsWith("~slow") && /\/(errands|market\/mine|market\/me\/reputation|services)$/.test(url.pathname)) return new Promise<Response>(() => undefined);
     const reply = screenReply(init?.method ?? "GET", url.pathname, url.searchParams, scene);
     if (reply !== undefined) return json(reply);
     return json({ error: { code: "INTERNAL", message: "고정 데이터에 없는 경로: " + url.pathname } }, 500);
