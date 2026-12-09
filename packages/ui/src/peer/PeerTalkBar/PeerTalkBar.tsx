@@ -5,7 +5,7 @@ import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { Text } from "../../Text";
 import { Icon } from "../../base/Icon";
 import { useYongiTheme } from "../../base/theme";
-import { usePressScale } from "../../base/FloatingTabBar/usePressScale";
+import { usePressScale } from "../../press";
 import { TALK_ICON, styles } from "./PeerTalkBar.styles";
 
 export type PeerTalkBarProps = {

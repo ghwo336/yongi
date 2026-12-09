@@ -111,6 +111,16 @@ describe("상세 (Detail)", () => {
     expect(screen.getByText("금요일 7시 4명이요")).toBeTruthy();
   });
 
+  it("첫 불러오기가 300ms를 넘으면 가운데 점 대신 공통 상세 뼈대 (DR-92)", async () => {
+    await renderIt(<ErrandDetailContainer id="e1" />, () => new Promise(() => undefined));
+    expect(screen.queryByTestId("detail-skeleton")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("detail-skeleton")).toBeTruthy());
+    expect(screen.getAllByTestId("skeleton", { hidden: true })).toHaveLength(12);
+    expect(screen.getByLabelText("불러오는 중")).toBeTruthy();
+    expect(screen.queryByTestId("content-loading")).toBeNull();
+    expect(screen.getByRole("button", { name: "뒤로" })).toBeTruthy();
+  });
+
   it("실패하면 불러오지 못했어요와 다시 시도 (머리는 그대로)", async () => {
     await renderIt(<ErrandDetailContainer id="e1" />, { status: 500, body: { error: { code: "INTERNAL", message: "x" } } });
     await waitFor(() => expect(screen.getByText("불러오지 못했어요")).toBeTruthy());
@@ -147,6 +157,14 @@ describe("영수증 (Receipt, RefundReceipt)", () => {
     await renderIt(<ReceiptContainer id="e1" />, { status: 500, body: { error: { code: "INTERNAL", message: "x" } } });
     await waitFor(() => expect(screen.getByText("불러오지 못했어요")).toBeTruthy());
     expect(screen.getByText("영수증")).toBeTruthy();
+  });
+});
+
+describe("영수증 첫 불러오기", () => {
+  it("공통 상세 뼈대 (DR-92)", async () => {
+    await renderIt(<ReceiptContainer id="e1" />, () => new Promise(() => undefined));
+    await waitFor(() => expect(screen.getByTestId("detail-skeleton")).toBeTruthy());
+    expect(screen.queryByTestId("content-loading")).toBeNull();
   });
 });
 

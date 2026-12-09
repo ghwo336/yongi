@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
-import Animated from "react-native-reanimated";
-import { usePressScale } from "../../press";
+import { PressableRow } from "../../press";
 import type { IconName } from "@yongi/shared";
 import { Text } from "../../Text";
 import { Icon } from "../../base/Icon";
@@ -11,7 +10,7 @@ import { useYongiTheme } from "../../base/theme";
 import { formatElapsed } from "./LiveCard.elapsed";
 import { LiveCardTag } from "./LiveCard.tag";
 import { opacity } from "../../tokens";
-import { ACTION_ICON, BOX, BOX_RADIUS, DONE_ICON, DONE_ICON_STROKE, ICON_IN_BOX, STATUS_GAP, TIME_GAP, styles } from "./LiveCard.styles";
+import { ACTION_ICON, BOX, BOX_RADIUS, DONE_ICON, DONE_ICON_STROKE, HEAD_RADIUS, ICON_IN_BOX, STATUS_GAP, TIME_GAP, styles } from "./LiveCard.styles";
 
 export type LiveCardProps = {
   state: "paying" | "calling" | "waiting" | "paused" | "done" | "handoff" | "searching" | "stopped";
@@ -52,6 +51,7 @@ function useElapsed(startedAtMs: number | undefined, running: boolean): string |
 /**
  * 진행 카드: 아이콘 상자, 제목, 부제, 오른쪽 시간과 꽃색 점, 안쪽 줄들.
  * 머리 줄이 한 덩어리로 읽히고(누르면 버튼), 안쪽 줄들(children)은 따로 읽힌다.
+ * 머리 줄만 눌리면 머리 줄에 덮개 6% (안쪽 모서리 14), 카드는 줄지 않는다 (DR-92).
  * 안쪽 흰 판은 그리지 않는다 (컨테이너가 Panel로 감싸 children에 준다). 작게(내역)는 안쪽에 한 줄 메모.
  */
 export function LiveCard({
@@ -71,7 +71,6 @@ export function LiveCard({
   footerAction,
 }: LiveCardProps) {
   const theme = useYongiTheme();
-  const press = usePressScale();
   const key = compact ? "compact" : "normal";
   const counting = state === "paying" || state === "calling" || state === "waiting" || state === "searching";
   const elapsed = useElapsed(startedAtMs, counting && !statusLabel && !tag);
@@ -131,11 +130,11 @@ export function LiveCard({
   const label = [title, sub, state === "done" ? doneLabel : (tag ?? statusLabel)].filter(Boolean).join(", ");
   const shell = [styles.shell, state === "done" ? styles.shellDone : null];
   return (
-    <Animated.View testID="live-card" style={[shell, onPress ? press.style : null]}>
+    <View testID="live-card" style={shell}>
       {onPress ? (
-        <Pressable testID="live-card-head" accessibilityRole="button" accessibilityLabel={label} onPress={onPress} onPressIn={press.onPressIn} onPressOut={press.onPressOut} style={styles.head}>
+        <PressableRow testID="live-card-head" accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={[styles.head, { borderRadius: HEAD_RADIUS }]}>
           {headContent}
-        </Pressable>
+        </PressableRow>
       ) : (
         <View testID="live-card-head" accessible accessibilityLabel={label} style={styles.head}>
           {headContent}
@@ -169,6 +168,6 @@ export function LiveCard({
           <Icon name="chevron" size={ACTION_ICON} color="muted" />
         </Pressable>
       ) : null}
-    </Animated.View>
+    </View>
   );
 }

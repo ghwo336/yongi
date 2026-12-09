@@ -2,7 +2,6 @@ import { Image, View } from "react-native";
 import { Text } from "../../Text";
 import { PressableRow } from "../../press";
 import { Icon } from "../../base/Icon";
-import { useYongiTheme } from "../../base/theme";
 import { size } from "../../tokens";
 import { styles } from "./MarketRow.styles";
 
@@ -10,13 +9,12 @@ export type MarketRowProps = {
   photo?: { url: string };
   title: string;
   sub: string;
-  status: { label: string; tone: "muted" | "danger" | "accent" };
+  status: { label: string; tone: "muted" | "danger" };
   onPress: () => void;
 };
 
-/** 내 매물 행: 사진(56), 제목, 부제, 오른쪽 상태. 사진이 없으면 회색 상자에 tag 아이콘. 행 사이 Divider는 쓰는 쪽이. */
+/** 내 매물 행 (상태 글은 회색 또는 위험색: 꽃색은 사람이 할 일에만, DR-92 7절): 사진(56), 제목, 부제, 오른쪽 상태. 사진이 없으면 회색 상자에 tag 아이콘. 행 사이 Divider는 쓰는 쪽이. */
 export function MarketRow({ photo, title, sub, status, onPress }: MarketRowProps) {
-  const theme = useYongiTheme();
   return (
     <PressableRow
       testID="market-row"
@@ -36,7 +34,7 @@ export function MarketRow({ photo, title, sub, status, onPress }: MarketRowProps
         <Text style={styles.title}>{title}</Text>
         <Text style={styles.sub}>{sub}</Text>
       </View>
-      <Text style={[styles.status, status.tone === "accent" ? { color: theme.accent } : status.tone === "danger" ? styles.statusDanger : null]}>
+      <Text style={[styles.status, status.tone === "danger" ? styles.statusDanger : null]}>
         {status.label}
       </Text>
     </PressableRow>

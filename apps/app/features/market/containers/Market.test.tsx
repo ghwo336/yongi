@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { color } from "@yongi/ui";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { ME } from "../../../testing/chat";
 import type { MockHandler } from "../../../testing/mock-api";
@@ -140,10 +141,16 @@ describe("내 중고 거래 (MyMarket)", () => {
     await renderIt(mine);
     await waitFor(() => expect(screen.getByText("게임기")).toBeTruthy());
     expect(screen.getAllByText("합정 · 95,000원").length).toBe(2);
-    expect(screen.getByText("이야기 중")).toBeTruthy();
+    expect(screen.getByText("이야기 중")).toHaveStyle({ color: color.muted });
     expect(screen.getByText("올림")).toBeTruthy();
     expect(screen.queryByText("내린 물건")).toBeNull();
     for (const text of ["내 평판", "거래", "12번", "별점", "4.9", "약속 안 지킴", "0번", "본인 인증됨", "최저가와 최고가는 나만 봐요"]) expect(screen.getByText(text)).toBeTruthy();
+  });
+
+  it("부제는 만날 곳이 없으면 가격만 (DR-92)", async () => {
+    await renderIt({ ...mine, listings: [{ ...listing("5", "listed", "가방"), area: "" }] });
+    await waitFor(() => expect(screen.getByText("가방")).toBeTruthy());
+    expect(screen.getByText("95,000원")).toBeTruthy();
   });
 
   it("행을 누르면 그 심부름 상세, 탭을 바꾸면 구하는 중과 끝난 거래", async () => {

@@ -8,6 +8,7 @@ import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { peer as copy } from "../../../copy/Peer";
 import { fill } from "../../../lib/fill";
 import { useDraftStore } from "../../chat/store/draft-store";
+import { PeerListSkeleton } from "../../layout/ListSkeletons";
 import { ReadState } from "../../layout/ReadState";
 import { useTabPagerMomentum } from "../../layout/tab-pager/pager-context";
 import { useTabRepress } from "../../layout/tab-press";
@@ -61,7 +62,7 @@ export function toRows(threads: PeerThreadView[], tab: PeerListTab): Row[] {
 /**
  * 용이끼리 탭 (peer-list.md, peer-empty.md): 제목, 탭, 목록. 읽기만 한다 (돈도 말하기도 여기서 하지 않는다).
  * 줄을 누르면 이야기 화면, 비었으면 안내와 예시 문장 (누르면 대화 탭으로 가서 입력칸에 글만 넣는다, 보내지 않는다).
- * 첫 기다림은 300ms 넘으면 점 (뼈대는 base/Skeleton이 생긴 뒤), 실패는 "다시 시도". 새 말과 상태는 스트림 사건이 캐시를 다시 읽게 한다.
+ * 첫 기다림은 300ms 넘으면 줄 뼈대 (PeerListSkeleton, DR-91), 실패는 "다시 시도". 새 말과 상태는 스트림 사건이 캐시를 다시 읽게 한다.
  */
 export function PeerListContainer() {
   const router = useRouter();
@@ -135,8 +136,8 @@ export function PeerListContainer() {
         {!empty && species ? <Text style={styles.sub}>{fill(copy.subTemplate, { yongiSubject: nameForms(yongiName).subject })}</Text> : null}
       </View>
       <SegmentTabs edge items={[...copy.tabs]} active={tab} onChange={(key) => setTab(key as PeerListTab)} />
-      <View style={[styles.content, threads === undefined ? styles.contentState : null]}>
-        <ReadState query={query} hasData={threads !== undefined}>
+      <View style={[styles.content, threads === undefined && query.isError && !query.isFetching ? styles.contentState : null]}>
+        <ReadState query={query} hasData={threads !== undefined} skeleton={<PeerListSkeleton />}>
           {empty ? (
             emptyView
           ) : (

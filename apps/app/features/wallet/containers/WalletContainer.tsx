@@ -5,6 +5,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "r
 import { common } from "../../../copy/common";
 import { wallet as copy } from "../../../copy/Wallet";
 import { useServices } from "../../../lib/services";
+import { DetailSkeleton } from "../../layout/ListSkeletons";
 import { ReadState } from "../../layout/ReadState";
 import { RefreshGlyph } from "../components/Glyphs";
 import { useWallet } from "../hooks/use-wallet";
@@ -46,7 +47,7 @@ export function WalletContainer() {
           </Pressable>
         }
       />
-      <ReadState query={query} hasData={data !== undefined}>
+      <ReadState query={query} hasData={data !== undefined} skeleton={<DetailSkeleton />}>
         {data ? (
           <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} />}>
             <BalanceCard

@@ -13,7 +13,7 @@ import { useMe } from "../../me/hooks/use-me";
 import { useMarketMine, useReputation } from "../hooks/use-market";
 
 type TabKey = (typeof copy.tabs)[number]["key"];
-type Row = { key: string; errandId?: string; photo?: { url: string }; title: string; sub: string; status: { label: string; tone: "muted" | "accent" | "danger" } };
+type Row = { key: string; errandId?: string; photo?: { url: string }; title: string; sub: string; status: { label: string; tone: "muted" | "danger" } };
 
 /** 서버 금액은 aokrw 10진 문자열이다: 원 글로만 바꿔 보인다 (number로 세지 않는다). 모양이 아니면 그대로. */
 const won = (aokrw: string): string => {
@@ -33,9 +33,9 @@ const listingRow = (listing: ListingView): Row => ({
   ...(listing.photos[0] ? { photo: { url: listing.photos[0].url } } : {}),
   title: listing.title,
   sub: withArea(listing.area, won(listing.priceShown)),
-  status: { label: copy.status[listing.status], tone: listing.status === "matched" ? "accent" : "muted" },
+  status: { label: copy.status[listing.status], tone: "muted" },
 });
-const wantRow = (want: WantView): Row => ({ key: "w" + want.id, errandId: want.errandId, title: want.summary, sub: withArea(want.area, want.conditions.join(", ")), status: { label: copy.status[want.status], tone: want.status === "matched" ? "accent" : "muted" } });
+const wantRow = (want: WantView): Row => ({ key: "w" + want.id, errandId: want.errandId, title: want.summary, sub: withArea(want.area, want.conditions.join(", ")), status: { label: copy.status[want.status], tone: "muted" } });
 
 /**
  * 끝난 거래 행. 어느 쪽이든 `deal.errandId`(보는 사람 자기 쪽 심부름)로 상세를 연다. `listing.errandId`는 판매자 것이다.
