@@ -20,6 +20,7 @@ import type { UsersService } from "../users/users.service";
 import { MARKET_ESCROW_ABI } from "../chain/abi";
 import { encodeEscrowCall } from "./escrow-port";
 import { AUTO_RECEIVE_MS, CONFIRM_WINDOW_MS, FUND_MARGIN_MS, HOLD_MS, JOBS, MAX_DEALS_PER_LISTING_PER_DAY, MAX_DRAFTS_PER_DAY, MAX_PHOTOS_PER_HOUR, MIN_LEAD_MS, MarketService, ORPHAN_PHOTO_AFTER_MS, REFUND_UNOPENED_AFTER_MS, SHIP_GRACE_MS } from "./market.service";
+import { DEMO_SELLER_IDS } from "../../demo-peers/roster";
 import { MarketRepository } from "./market.repository";
 import { marketQuoteHash } from "./market-terms";
 
@@ -915,6 +916,96 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(stored).not.toContain("81234원까지");
       expect(stored).not.toContain("9만 1357");
       expect(stored).not.toContain("팔만");
+    });
+  });
+
+  // ------------------------------------------------------------ 판매자 용이가 판매자에게 묻기
+  describe("판매자 용이의 물음 (askOwner, relayOwnerAnswer)", () => {
+    const say = (w: World) => {
+      const said: { userId: string; event: { type: string; text?: string; errandId?: string } }[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: (typeof said)[number]) => said.push(e));
+      return said;
+    };
+    const lines = async (w: World, id: string): Promise<string[]> => {
+      const thread = await w.peer.threadByRef("market", id);
+      return (await t.pool.query("select text from peer_lines where thread_id = $1 order by id", [thread?.id])).rows.map((r) => r.text as string);
+    };
+
+    it("물음을 열면 판매자에게 푸시와 판매 심부름에 묶인 용이 말풍선이 가고, 한 거래에 열린 물음은 하나다 (또 물으면 푸시도 말풍선도 더 없다)", async () => {
+      const w = await matched();
+      const id = (await w.dealOf()).id;
+      const said = say(w);
+      expect(await w.market.askOwner(id, "배터리 효율이  몇 퍼센트인가요?\n")).toBe("asked");
+      expect(await w.market.ownerQuestionOf(id)).toBe("배터리 효율이 몇 퍼센트인가요?");
+      const pushes = w.push.sent.filter((p) => p.kind === "market_question");
+      expect(pushes).toHaveLength(1);
+      expect(pushes[0]).toMatchObject({ userId: w.sellerUser, title: "용이가 물어봐요", deepLink: "yongi://errands/" + w.sellErrand });
+      expect(pushes[0]?.body).toContain("배터리 효율이 몇 퍼센트인가요?");
+      const bubbles = said.filter((e) => e.event.type === "say" && e.userId === w.sellerUser);
+      expect(bubbles).toHaveLength(1);
+      expect(bubbles[0]?.event).toMatchObject({ errandId: w.sellErrand });
+      expect(bubbles[0]?.event.text).toContain("배터리 효율이 몇 퍼센트인가요?");
+      expect(await w.market.openOwnerQuestions(w.sellerUser)).toEqual([{ dealId: id, title: "에어팟 프로 2세대", question: "배터리 효율이 몇 퍼센트인가요?" }]);
+      expect(await w.market.openOwnerQuestions(w.buyerUser)).toEqual([]);
+      // 다시 물어도 새로 열지 않는다
+      expect(await w.market.askOwner(id, "다른 질문")).toBe("already_open");
+      expect(w.push.sent.filter((p) => p.kind === "market_question")).toHaveLength(1);
+      expect(said.filter((e) => e.event.type === "say" && e.userId === w.sellerUser)).toHaveLength(1);
+      expect(await w.market.ownerQuestionOf(id)).toBe("배터리 효율이 몇 퍼센트인가요?");
+      // 물음 글에서도 연락처는 거른다
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, id, "92퍼센트예요")).toEqual({ text: "92퍼센트예요", filtered: false });
+      expect(await w.market.askOwner(id, "전화번호 010-1234-5678 알려 주세요")).toBe("asked");
+      expect(await w.market.ownerQuestionOf(id)).not.toContain("010");
+    });
+
+    it("판매자가 답하면 그 답이 이야기에 거르기를 거쳐 적히고 (구매자 용이 차례가 열린다) 물음이 닫힌다. 같은 답이 두 번 가지 않고, 남의 거래에는 못 쓴다", async () => {
+      const w = await matched();
+      const id = (await w.dealOf()).id;
+      await w.market.askOwner(id, "박스도 있나요?");
+      const turnsBefore = w.turns.length;
+      await expect(w.market.relayOwnerAnswer(w.buyerUser, id, "있어요")).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, id, "네, 박스 있어요")).toEqual({ text: "네, 박스 있어요", filtered: false });
+      expect((await lines(w, id)).at(-1)).toBe("네, 박스 있어요");
+      expect(w.turns.length).toBe(turnsBefore + 1);
+      expect(w.turns.at(-1)).toMatchObject({ refId: id, toErrandId: w.buyErrand });
+      expect(await w.market.ownerQuestionOf(id)).toBeUndefined();
+      expect(await w.market.openOwnerQuestions(w.sellerUser)).toEqual([]);
+      await expect(w.market.relayOwnerAnswer(w.sellerUser, id, "네, 박스 있어요")).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect((await lines(w, id)).filter((l) => l === "네, 박스 있어요")).toHaveLength(1);
+      // 닫힌 뒤에는 새 물음을 다시 열 수 있다 (푸시 중복 키가 겹치지 않는다)
+      expect(await w.market.askOwner(id, "충전기는요?")).toBe("asked");
+      expect(w.push.sent.filter((p) => p.kind === "market_question")).toHaveLength(2);
+    });
+
+    it("답에 판매자의 최저가나 연락처가 나오면 가려서 적는다 (한계 가격 말하기 막기가 그대로)", async () => {
+      const w = await matched();
+      const id = (await w.dealOf()).id;
+      await w.market.askOwner(id, "더 깎아 주나요?");
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, id, "최저가는 81,234원이에요")).toEqual({ text: "[가려짐]", filtered: true });
+      await w.market.askOwner(id, "연락은요?");
+      expect((await w.market.relayOwnerAnswer(w.sellerUser, id, "010-1234-5678로 연락 주세요")).filtered).toBe(true);
+      const stored = (await lines(w, id)).join("\n");
+      expect(stored).not.toContain("81,234");
+      expect(stored).not.toContain("010-1234");
+    });
+
+    it("끝난 거래에는 물음을 열지 않는다. 개발 데모 판매자는 사람이 없어서 묻지도, 답을 지어내지도 않는다 (물음도 푸시도 말풍선도 없다)", async () => {
+      const w = await matched();
+      const id = (await w.dealOf()).id;
+      await t.pool.query("update deals set status = 'failed' where id = $1", [id]);
+      expect(await w.market.askOwner(id, "상태는요?")).toBe("unavailable");
+      expect(await w.market.ownerQuestionOf(id)).toBeUndefined();
+
+      const demo = await matched();
+      const demoId = (await demo.dealOf()).id;
+      const demoSeller = DEMO_SELLER_IDS[0] as string;
+      await insertUser(t.db, { id: demoSeller });
+      await t.pool.query("update errands set user_id = $1 where id = $2", [demoSeller, demo.sellErrand]);
+      const said = say(demo);
+      expect(await demo.market.askOwner(demoId, "상태는요?")).toBe("unavailable");
+      expect(await demo.market.ownerQuestionOf(demoId)).toBeUndefined();
+      expect(demo.push.sent.filter((p) => p.kind === "market_question")).toHaveLength(0);
+      expect(said.filter((e) => e.event.type === "say")).toHaveLength(0);
     });
   });
 

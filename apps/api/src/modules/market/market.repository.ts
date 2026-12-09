@@ -152,6 +152,39 @@ export class MarketRepository {
     return row;
   }
 
+  /**
+   * 판매자 용이의 물음을 열어 둔다: 이 거래에 열린 물음이 없을 때만 (한 거래에 하나), 끝난 거래가 아닐 때만. 이긴 한 번만 true.
+   */
+  async claimOwnerQuestion(id: string, question: string, at: Date): Promise<boolean> {
+    const rows = await this.db
+      .update(deals)
+      .set({ ownerQuestion: question, ownerQuestionAt: at, updatedAt: new Date() })
+      .where(and(eq(deals.id, id), sql`${deals.ownerQuestion} is null`, notInArray(deals.status, [...CLOSED_DEAL_STATUSES])))
+      .returning({ id: deals.id });
+    return rows.length > 0;
+  }
+
+  /** 열린 물음을 닫는다 (열려 있었을 때만 true: 같은 답이 두 번 이야기에 가지 않게). */
+  async clearOwnerQuestion(id: string): Promise<boolean> {
+    const rows = await this.db
+      .update(deals)
+      .set({ ownerQuestion: null, ownerQuestionAt: null, updatedAt: new Date() })
+      .where(and(eq(deals.id, id), sql`${deals.ownerQuestion} is not null`))
+      .returning({ id: deals.id });
+    return rows.length > 0;
+  }
+
+  /** 이 사용자가 판매자인 거래 중 물음이 열려 있는 것 (끝난 거래는 뺀다, 오래된 물음이 먼저). */
+  async openOwnerQuestionsOfSeller(userId: string): Promise<DealRow[]> {
+    const rows = await this.db
+      .select({ deal: deals })
+      .from(deals)
+      .innerJoin(listings, eq(deals.listingId, listings.id))
+      .where(and(eq(listings.userId, userId), sql`${deals.ownerQuestion} is not null`, notInArray(deals.status, [...CLOSED_DEAL_STATUSES])))
+      .orderBy(asc(deals.ownerQuestionAt));
+    return rows.map((r) => r.deal);
+  }
+
   async dealsOfErrands(errandIds: readonly string[]): Promise<DealRow[]> {
     if (errandIds.length === 0) return [];
     return await this.db.select().from(deals).where(or(inArray(deals.sellerErrandId, [...errandIds]), inArray(deals.buyerErrandId, [...errandIds])));

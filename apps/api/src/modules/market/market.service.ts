@@ -21,7 +21,7 @@ import { ErrandsService } from "../errands/errands.service";
 import { JobsService } from "../jobs/jobs.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import type { NotificationKind } from "../notifications/notification-kinds";
-import { MASKED } from "../peer/filter-line";
+import { filterLine, MASKED } from "../peer/filter-line";
 import { PeerService } from "../peer/peer.service";
 import type { PeerThreadFacts } from "../peer/peer-template";
 import { buildPeerSummary, kindLabelOf, peerStatusOf } from "./market-peer-facts";
@@ -699,10 +699,64 @@ export class MarketService implements OnModuleInit {
     return await this.sayChecked(dealId, "seller", text);
   }
 
-  /** 판매자 용이가 모르는 질문을 판매자에게 한 번 묻는다 (푸시). */
-  async askSeller(dealId: string, question: string): Promise<void> {
+  /** 판매자 용이가 모르는 질문을 판매자에게 묻는다 (푸시). `keySuffix`는 한 거래에서 물음이 여러 번 열릴 때 푸시 중복 방지 키를 가른다. */
+  async askSeller(dealId: string, question: string, keySuffix = ""): Promise<void> {
     const ctx = await this.ctx(await this.mustDeal(dealId));
-    await this.push(ctx.seller.userId, "market_question", "deal:" + dealId + ":question", PUSH.question(ctx.listing.title, question), ctx.seller.id);
+    await this.push(ctx.seller.userId, "market_question", "deal:" + dealId + ":question" + keySuffix, PUSH.question(ctx.listing.title, question), ctx.seller.id);
+  }
+
+  // ---- 판매자 용이가 판매자(사람)에게 묻고 답을 이야기로 잇는 길 (peer_ask_owner, peer_relay_answer)
+  /** 이 거래에 판매자가 아직 답하지 않은 물음 (없으면 undefined). 구매자 글에서 나온 글이므로 모델에는 wrapData로만 보낸다. */
+  async ownerQuestionOf(dealId: string): Promise<string | undefined> {
+    const deal = await this.repo.deal(dealId);
+    return deal?.ownerQuestion ?? undefined;
+  }
+
+  /** 이 사용자가 판매자인 거래 중 답을 기다리는 물음 (사용자 말의 차례에서 모델에 알린다). */
+  async openOwnerQuestions(userId: string): Promise<{ dealId: string; title: string; question: string }[]> {
+    const rows = await this.repo.openOwnerQuestionsOfSeller(userId);
+    const out: { dealId: string; title: string; question: string }[] = [];
+    for (const deal of rows) {
+      const listing = await this.repo.listing(deal.listingId);
+      if (listing !== undefined && deal.ownerQuestion !== null) out.push({ dealId: deal.id, title: listing.title, question: deal.ownerQuestion });
+    }
+    return out;
+  }
+
+  /**
+   * 판매자 용이가 모르는 것을 판매자에게 묻는다: 물음을 열고(거래에 하나) 푸시를 보내고 판매자 대화에 용이 물음 말풍선을 싣는다 (그 판매 심부름에 묶는다).
+   * - `asked`: 새로 열었다. 호출한 쪽이 이야기에 "확인해 볼게요" 줄을 적는다.
+   * - `already_open`: 이미 열린 물음이 있다 (다시 묻지 않는다: 푸시도 말풍선도 더 만들지 않는다).
+   * - `unavailable`: 물을 사람이 없거나 거래가 끝났다. 개발 데모 판매자는 사람이 없어서 답을 지어내지 않고 묻지도 않는다.
+   * 물음 글은 이야기와 같은 거르기 규칙(전화번호, 링크 등)을 거쳐 한 줄로 줄인다.
+   */
+  async askOwner(dealId: string, question: string): Promise<"asked" | "already_open" | "unavailable"> {
+    const ctx = await this.ctx(await this.mustDeal(dealId));
+    if (isDemoUserId(ctx.seller.userId)) return "unavailable";
+    const clean = filterLine(question.replace(/[\r\n\t<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200)).text;
+    if (clean === "") return "unavailable";
+    const at = new Date(this.clock.nowMs());
+    if (!(await this.repo.claimOwnerQuestion(dealId, clean, at))) return (await this.repo.deal(dealId))?.ownerQuestion != null ? "already_open" : "unavailable";
+    await this.askSeller(dealId, clean, ":" + at.getTime());
+    this.publish(ctx.seller.userId, { type: "say", messageId: uuidv7(), text: PUSH.question(ctx.listing.title, clean).body, errandId: ctx.seller.id });
+    return "asked";
+  }
+
+  /**
+   * 판매자가 자기 대화에서 한 답을 이야기로 잇는다 (peer_relay_answer): 이 사용자가 판매자인 거래이고 물음이 열려 있을 때만.
+   * 답은 `answer`와 같은 거르기와 한계 가격 가림을 거쳐 적히고 (적히면 구매자 용이의 차례가 열린다), 물음은 닫힌다.
+   */
+  async relayOwnerAnswer(userId: string, dealId: string, text: string): Promise<{ text: string; filtered: boolean }> {
+    const open = (await this.repo.openOwnerQuestionsOfSeller(userId)).find((d) => d.id === dealId);
+    if (open === undefined) throw new AppError("NOT_FOUND", "답할 물음이 없다");
+    // 먼저 닫는다: 같은 답이 두 번 가지 않게 (동시에 두 번 불려도 하나만 이긴다)
+    if (!(await this.repo.clearOwnerQuestion(dealId))) throw new AppError("NOT_FOUND", "답할 물음이 없다");
+    try {
+      return await this.answer(dealId, text);
+    } catch (error) {
+      await this.repo.claimOwnerQuestion(dealId, open.ownerQuestion ?? "", open.ownerQuestionAt ?? new Date(this.clock.nowMs())).catch(() => undefined);
+      throw error;
+    }
   }
 
   // ============================================================ 성사가와 카드
