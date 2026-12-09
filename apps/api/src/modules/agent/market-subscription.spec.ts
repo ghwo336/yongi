@@ -112,8 +112,8 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     // 판매자 용이가 판매자에게 묻고 답을 잇는 길 (규칙은 market.spec이 실제 DB로 본다. 여기는 도구와 차례가 부르는지만 본다)
     askOwner: vi.fn(async (_deal: string, _q: string): Promise<"asked" | "already_open" | "unavailable"> => "asked"),
     ownerQuestionOf: vi.fn(async (_deal: string): Promise<string | undefined> => undefined),
-    openOwnerQuestions: vi.fn(async (_u: string): Promise<{ dealId: string; title: string; question: string }[]> => []),
-    relayOwnerAnswer: vi.fn(async (_u: string, _deal: string, t: string) => ({ text: t, filtered: false })),
+    openOwnerQuestions: vi.fn(async (_u: string): Promise<{ dealId: string; questionId: string; title: string; question: string }[]> => []),
+    relayOwnerAnswer: vi.fn(async (_u: string, _deal: string, _q: string, t: string): Promise<{ status: "written"; text: string; filtered: boolean } | { status: "none" | "changed" }> => ({ status: "written", text: t, filtered: false })),
     isDealBlocked: vi.fn(async (_deal: string) => false),
     mine: vi.fn(),
     unusedPhotoIds: vi.fn(async () => ["p1"]),
@@ -552,7 +552,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       expect(llm.requests[0]?.system).toContain("peer_ask_owner");
       expect(market.askOwner).toHaveBeenCalledWith("deal-1", "배터리 효율이 몇 퍼센트인가요?");
       expect(market.answer).toHaveBeenCalledTimes(1);
-      expect(market.answer).toHaveBeenCalledWith("deal-1", "판매자에게 확인해 볼게요");
+      expect(market.answer).toHaveBeenCalledWith("deal-1", "판매자에게 확인해 볼게요", { turn: false });
       market.askOwner.mockClear();
       market.answer.mockClear();
       const wrong = new RecordedLlmProvider([{ when: /배터리/, steps: [[call("1", "peer_ask_owner", { threadId: "다른-이야기", question: "x" }), done], [done]] }]);
@@ -572,7 +572,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       expect(llm.requests[0]?.system).toContain("<data");
       expect(llm.requests[0]?.system).not.toContain("<system>");
       expect(market.askOwner).not.toHaveBeenCalled();
-      expect(market.answer).toHaveBeenCalledWith("deal-1", "아직 확인 중이에요");
+      expect(market.answer).toHaveBeenCalledWith("deal-1", "아직 확인 중이에요", { turn: false });
     });
 
     it("이미 열린 물음이 경쟁으로 먼저 열렸다면(already_open) 푸시를 더 만들지 않고 아직 확인 중이라고만 적는다. 물을 사람이 없으면(unavailable, 데모 판매자) 적지 않고 모른다고 답하게 한다", async () => {
@@ -580,7 +580,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       market.askOwner.mockResolvedValueOnce("already_open");
       const racing = new RecordedLlmProvider([{ when: /배터리/, steps: [[call("1", "peer_ask_owner", { threadId: "th-1", question: "배터리요?" }), done], [done]] }]);
       await followUps(racing).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: sellErrand });
-      expect(market.answer).toHaveBeenCalledWith("deal-1", "아직 확인 중이에요");
+      expect(market.answer).toHaveBeenCalledWith("deal-1", "아직 확인 중이에요", { turn: false });
       market.answer.mockClear();
       market.askOwner.mockResolvedValueOnce("unavailable");
       const demo = new RecordedLlmProvider([{ when: /배터리/, steps: [[call("1", "peer_ask_owner", { threadId: "th-1", question: "배터리요?" }), done], [call("2", "peer_answer", { threadId: "th-1", text: "그건 제가 잘 모르겠어요" }), done], [done]] }]);
@@ -590,12 +590,37 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       expect(market.answer).toHaveBeenCalledWith("deal-1", "그건 제가 잘 모르겠어요");
     });
 
+    it("모델이 peer_ask_owner를 부르고 peer_answer로 또 확인해 볼게요라고 해도 줄은 한 번만 적힌다 (확인 중 줄은 차례를 열지 않는다)", async () => {
+      market.getDeal.mockResolvedValue(deal([{ from: "theirs", text: "박스도 있나요?" }]));
+      const llm = new RecordedLlmProvider([{ when: /박스/, steps: [[call("1", "peer_ask_owner", { threadId: "th-1", question: "박스도 있나요?" }), call("2", "peer_answer", { threadId: "th-1", text: "판매자에게 확인해 볼게요" }), done], [done]] }]);
+      await followUps(llm).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: sellErrand });
+      expect(market.askOwner).toHaveBeenCalledTimes(1);
+      expect(market.answer).toHaveBeenCalledTimes(1);
+      expect(market.answer).toHaveBeenCalledWith("deal-1", "판매자에게 확인해 볼게요", { turn: false });
+    });
+
+    it("말로만 하는 약속에서 이미 열린 물음이면(already_open) 아직 확인 중이에요를 차례 없이 적는다. 판매자가 확인한 일을 전하는 답(과거형)은 약속이 아니라 그대로 답이다", async () => {
+      market.getDeal.mockResolvedValue(deal([{ from: "theirs", text: "박스도 있나요?" }]));
+      market.askOwner.mockResolvedValueOnce("already_open");
+      const llm = new RecordedLlmProvider([{ when: /박스/, steps: [[call("1", "peer_answer", { threadId: "th-1", text: "판매자에게 확인해 볼게요" }), done], [done]] }]);
+      await followUps(llm).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: sellErrand });
+      expect(market.answer).toHaveBeenCalledWith("deal-1", "아직 확인 중이에요", { turn: false });
+      market.answer.mockClear();
+      market.askOwner.mockClear();
+      for (const real of ["판매자가 확인한 바로는 정품이에요", "판매자 확인 결과 박스도 있어요", "올린 분이 직접 확인했어요"]) {
+        const ok = new RecordedLlmProvider([{ when: /박스/, steps: [[call("1", "peer_answer", { threadId: "th-1", text: real }), done], [done]] }]);
+        await followUps(ok).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: sellErrand });
+        expect(market.answer, real).toHaveBeenCalledWith("deal-1", real);
+      }
+      expect(market.askOwner).not.toHaveBeenCalled();
+    });
+
     it("모델이 peer_ask_owner 없이 peer_answer로 확인해 볼게요라고만 해도 서버가 구매자의 마지막 질문으로 판매자에게 묻는다. 물을 수 없으면 약속하지 않고 모른다고 적는다", async () => {
       market.getDeal.mockResolvedValue(deal([{ from: "theirs", text: "박스도 있나요?" }]));
       const llm = new RecordedLlmProvider([{ when: /박스/, steps: [[call("1", "peer_answer", { threadId: "th-1", text: "판매자에게 확인해 볼게요" }), done], [done]] }]);
       await followUps(llm).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: sellErrand });
       expect(market.askOwner).toHaveBeenCalledWith("deal-1", "박스도 있나요?");
-      expect(market.answer).toHaveBeenCalledWith("deal-1", "판매자에게 확인해 볼게요");
+      expect(market.answer).toHaveBeenCalledWith("deal-1", "판매자에게 확인해 볼게요", { turn: false });
       market.answer.mockClear();
       market.askOwner.mockResolvedValue("unavailable");
       await followUps(llm).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: sellErrand });
@@ -605,7 +630,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
 
   describe("판매자의 답 잇기 (사용자 말의 차례)", () => {
     it("열린 물음이 없으면 peer_relay_answer도 peer_ask_owner도 없다 (안내도 붙지 않는다)", async () => {
-      const llm = new RecordedLlmProvider([{ when: /네/, steps: [[call("1", "peer_relay_answer", { dealId: "deal-1", text: "x" }), done], [text("못 해용"), done]] }]);
+      const llm = new RecordedLlmProvider([{ when: /네/, steps: [[call("1", "peer_relay_answer", { dealId: "deal-1", questionId: "1", text: "x" }), done], [text("못 해용"), done]] }]);
       await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "네 있어요" }, []));
       const names = llm.requests[0]?.tools.map((x) => x.name) ?? [];
       expect(names).not.toContain("peer_relay_answer");
@@ -616,27 +641,35 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     });
 
     it("열린 물음이 있으면 모델에 알리고(wrapData) peer_relay_answer를 준다: 사용자 답이 market.relayOwnerAnswer로 가고, 도구 결과에 가격은 없다", async () => {
-      market.openOwnerQuestions.mockResolvedValue([{ dealId: "deal-1", title: "아이폰 13", question: "배터리 효율 <b>몇</b>인가요?" }]);
-      const llm = new RecordedLlmProvider([{ when: /92퍼센트/, steps: [[call("1", "peer_relay_answer", { dealId: "deal-1", text: "배터리 효율은 92퍼센트예요" }), done], [text("구매자 용이에게 전했어용"), done]] }]);
+      market.openOwnerQuestions.mockResolvedValue([{ dealId: "deal-1", questionId: "1733700000000", title: "아이폰 13", question: "배터리 효율 <b>몇</b>인가요?" }]);
+      const llm = new RecordedLlmProvider([{ when: /92퍼센트/, steps: [[call("1", "peer_relay_answer", { dealId: "deal-1", questionId: "1733700000000", text: "배터리 효율은 92퍼센트예요" }), done], [text("구매자 용이에게 전했어용"), done]] }]);
       const events = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "92퍼센트야" }, []));
       expect(market.openOwnerQuestions).toHaveBeenCalledWith(userId);
       expect(llm.requests[0]?.tools.map((x) => x.name)).toContain("peer_relay_answer");
       expect(llm.requests[0]?.tools.map((x) => x.name)).not.toContain("peer_answer");
       expect(llm.requests[0]?.tools.map((x) => x.name)).not.toContain("peer_ask_owner");
-      expect(llm.requests[0]?.system).toContain("dealId=deal-1");
+      expect(llm.requests[0]?.system).toContain("dealId=deal-1 questionId=1733700000000");
       expect(llm.requests[0]?.system).toContain('<data source="buyer-question">');
       expect(llm.requests[0]?.system).not.toContain("<b>");
-      expect(market.relayOwnerAnswer).toHaveBeenCalledWith(userId, "deal-1", "배터리 효율은 92퍼센트예요");
+      expect(market.relayOwnerAnswer).toHaveBeenCalledWith(userId, "deal-1", "1733700000000", "배터리 효율은 92퍼센트예요");
       expect(events.some((e) => e.type === "token")).toBe(true);
       expect(results(llm)[0]).toContain("ok");
     });
 
-    it("물음이 이미 닫혔거나 남의 거래면(market이 NOT_FOUND) 도구는 NO_OPEN_QUESTION으로 거절된다", async () => {
-      market.openOwnerQuestions.mockResolvedValue([{ dealId: "deal-1", title: "아이폰 13", question: "배터리요?" }]);
-      market.relayOwnerAnswer.mockRejectedValueOnce(new AppError("NOT_FOUND", "답할 물음이 없다"));
-      const llm = new RecordedLlmProvider([{ when: /92/, steps: [[call("1", "peer_relay_answer", { dealId: "deal-9", text: "92퍼센트" }), done], [text("이미 전했어용"), done]] }]);
-      await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "92퍼센트야" }, []));
-      expect(results(llm)[0]).toContain("NO_OPEN_QUESTION");
+    it("물음이 닫혔거나 남의 거래면(none) NO_OPEN_QUESTION, 그 사이 물음이 바뀌었으면(changed) QUESTION_CHANGED로 거절된다. 사용자 말이 없는 차례에서는 아예 전하지 않는다", async () => {
+      market.openOwnerQuestions.mockResolvedValue([{ dealId: "deal-1", questionId: "1733700000000", title: "아이폰 13", question: "배터리요?" }]);
+      market.relayOwnerAnswer.mockResolvedValueOnce({ status: "none" }).mockResolvedValueOnce({ status: "changed" });
+      for (const [want, id] of [["NO_OPEN_QUESTION", "deal-9"], ["QUESTION_CHANGED", "deal-1"]] as const) {
+        const llm = new RecordedLlmProvider([{ when: /92/, steps: [[call("1", "peer_relay_answer", { dealId: id, questionId: "1733700000000", text: "92퍼센트" }), done], [text("못 전했어용"), done]] }]);
+        await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "92퍼센트야" }, []));
+        expect(results(llm)[0]).toContain(want);
+      }
+      // 사용자 말이 비어 있는 차례: market까지 가지 않는다
+      market.relayOwnerAnswer.mockClear();
+      const tool = registry.get("peer_relay_answer") as unknown as { run(a: unknown, c: unknown): Promise<{ result: { error?: string } }> };
+      const out = await tool.run({ dealId: "deal-1", questionId: "1", text: "x" }, { userId, nowMs: 0, userTexts: [" "] });
+      expect(out.result.error).toBe("NO_USER_ANSWER");
+      expect(market.relayOwnerAnswer).not.toHaveBeenCalled();
     });
   });
 });

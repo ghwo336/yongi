@@ -30,12 +30,13 @@ import { UsersService } from "../users/users.service";
 import { ESCROW_PORT, EscrowUnknownError } from "./escrow-port";
 import type { EscrowCall, EscrowPort } from "./escrow-port";
 import { isDemoUserId } from "../../demo-peers/roster";
-import { PEER_SYSTEM_LINES, PUSH, STUCK_FUNDED_LINE, type PushCopy } from "./market-copy";
+import { OWNER_ASK_BUBBLE, PEER_SYSTEM_LINES, PUSH, STUCK_FUNDED_LINE, type PushCopy } from "./market-copy";
 import { mentionsAmount } from "./amount-mentions";
 import { priceFor } from "./market-pricing";
 import { parseSlot } from "./market-slots";
 import { listingHash, marketQuoteHash } from "./market-terms";
 import { MarketRepository } from "./market.repository";
+import { CLOSED_DEAL_STATUSES } from "./market.repository";
 import type { DealRow, ListingRow, WantRow } from "./market.repository";
 import { cleanPhoto } from "./photo-image";
 import type { PhotoStore } from "./photo-store";
@@ -61,6 +62,12 @@ const MASKED_LINE = MASKED;
 export const CONFIRM_WINDOW_MS = 2 * HOUR; // 판매자 확인 2시간, 구매자 결제 2시간 (market.md)
 export const SHIP_GRACE_MS = HOUR; // 건넬 기한 = 약속 시각 + 1시간
 export const AUTO_RECEIVE_MS = HOUR; // 건넸어 뒤 1시간 동안 구매자가 아무것도 안 누르면 받음
+/** 판매자가 이 시간 안에 답하지 않은 물음은 닫힌 것으로 본다 (24시간). */
+export const OWNER_QUESTION_TTL_MS = 24 * HOUR;
+/** 사용자 말의 차례에 모델에 알리는(그리고 답 잇기가 받는) 열린 물음의 수 */
+export const OWNER_QUESTIONS_SHOWN = 3;
+/** 판매자에게 묻지 않는 물음: 가격, 한계, 흥정, 연락처. 판매자 한계 가격이나 연락처를 구매자 쪽 말로 끌어내는 길을 열지 않는다. */
+const OWNER_FORBIDDEN_TOPIC = /가격|얼마에|얼마예|얼마인|얼마까지|깎|네고|흥정|최저가|최고가|할인|에누리|\d\s*(원|만\s*원)|연락|전화|카톡|계좌|문자|메일|링크/;
 export const HOLD_MS = 3 * 24 * HOUR; // 받은 뒤 3일 이의 기간
 export const MEET_REMIND_MS = 30 * 60_000; // 약속 30분 전 푸시
 /** 에스크로를 열 때 건넬 기한이 이만큼은 남아 있어야 한다 (모자라면 열지 않고 접는다). */
@@ -674,7 +681,7 @@ export class MarketService implements OnModuleInit {
    * 용이끼리 말에 자기 쪽 한계 가격이 그대로 나오면 줄을 가린다: 판매자 쪽 말은 판매자의 최저가만, 구매자 쪽 말은 구매자의 최고가만 본다.
    * 상대 쪽 값은 보지 않는다 (가려지는지로 상대 값을 알아맞히는 길을 만들지 않는다). 한계 가격 두 값을 함께 보는 것은 priceFor뿐이다.
    */
-  private async sayChecked(dealId: string, side: Side, text: string): Promise<{ text: string; filtered: boolean }> {
+  private async sayChecked(dealId: string, side: Side, text: string, options: { turn?: boolean } = {}): Promise<{ text: string; filtered: boolean }> {
     const ctx = await this.ctx(await this.mustDeal(dealId));
     const thread = await this.peer.threadByRef("market", dealId);
     if (thread === undefined) throw new AppError("NOT_FOUND", "이야기가 없다");
@@ -683,10 +690,10 @@ export class MarketService implements OnModuleInit {
     const leaks = mentionsAmount(text, this.unseal(side === "seller" ? ctx.listing.floorEnc : ctx.want.ceilingEnc));
     if (leaks) {
       this.logger.warn("용이 말에 한계 가격이 나와 가렸다 deal=" + dealId);
-      const masked = await this.peer.say(thread.id, { errandId: side === "seller" ? ctx.seller.id : ctx.buyer.id, role: "yongi" }, MASKED_LINE);
+      const masked = await this.peer.say(thread.id, { errandId: side === "seller" ? ctx.seller.id : ctx.buyer.id, role: "yongi" }, MASKED_LINE, options);
       return { text: masked.text, filtered: true };
     }
-    return await this.peer.say(thread.id, { errandId: side === "seller" ? ctx.seller.id : ctx.buyer.id, role: "yongi" }, text);
+    return await this.peer.say(thread.id, { errandId: side === "seller" ? ctx.seller.id : ctx.buyer.id, role: "yongi" }, text, options);
   }
 
   /** 구매자 쪽 용이의 질문 (agent 도구). 걸러서 적고, 판매자 쪽 차례를 연다. */
@@ -695,8 +702,8 @@ export class MarketService implements OnModuleInit {
   }
 
   /** 판매자 쪽 용이의 답 (agent 도구). 상대 한계 가격은 이 길로 지나가지 않는다. */
-  async answer(dealId: string, text: string): Promise<{ text: string; filtered: boolean }> {
-    return await this.sayChecked(dealId, "seller", text);
+  async answer(dealId: string, text: string, options: { turn?: boolean } = {}): Promise<{ text: string; filtered: boolean }> {
+    return await this.sayChecked(dealId, "seller", text, options);
   }
 
   /** 판매자 용이가 모르는 질문을 판매자에게 묻는다 (푸시). `keySuffix`는 한 거래에서 물음이 여러 번 열릴 때 푸시 중복 방지 키를 가른다. */
@@ -706,19 +713,30 @@ export class MarketService implements OnModuleInit {
   }
 
   // ---- 판매자 용이가 판매자(사람)에게 묻고 답을 이야기로 잇는 길 (peer_ask_owner, peer_relay_answer)
-  /** 이 거래에 판매자가 아직 답하지 않은 물음 (없으면 undefined). 구매자 글에서 나온 글이므로 모델에는 wrapData로만 보낸다. */
-  async ownerQuestionOf(dealId: string): Promise<string | undefined> {
-    const deal = await this.repo.deal(dealId);
-    return deal?.ownerQuestion ?? undefined;
+  // 규칙: 한 거래에 열린 물음은 한 번에 하나다. 판매자가 답해 닫힌 뒤(또는 OWNER_QUESTION_TTL_MS가 지난 뒤)에는 새 물음을 다시 열 수 있다.
+  /** 판매자가 이 시간 안에 답하지 않은 물음은 닫힌 것으로 본다 (모델에 알리지 않고, 새 물음을 열 수 있다). 푸시를 다시 보내지는 않는다. */
+  private ownerQuestionSince(): Date {
+    return new Date(this.clock.nowMs() - OWNER_QUESTION_TTL_MS);
   }
 
-  /** 이 사용자가 판매자인 거래 중 답을 기다리는 물음 (사용자 말의 차례에서 모델에 알린다). */
-  async openOwnerQuestions(userId: string): Promise<{ dealId: string; title: string; question: string }[]> {
-    const rows = await this.repo.openOwnerQuestionsOfSeller(userId);
-    const out: { dealId: string; title: string; question: string }[] = [];
-    for (const deal of rows) {
-      const listing = await this.repo.listing(deal.listingId);
-      if (listing !== undefined && deal.ownerQuestion !== null) out.push({ dealId: deal.id, title: listing.title, question: deal.ownerQuestion });
+  /** 이 거래에 판매자가 아직 답하지 않은(만료 전) 물음 (없으면 undefined). 구매자 글에서 나온 글이므로 모델에는 wrapData로만 보낸다. */
+  async ownerQuestionOf(dealId: string): Promise<string | undefined> {
+    const deal = await this.repo.deal(dealId);
+    if (deal?.ownerQuestion == null || deal.ownerQuestionAt === null || deal.ownerQuestionAt < this.ownerQuestionSince()) return undefined;
+    return deal.ownerQuestion;
+  }
+
+  /**
+   * 이 사용자가 판매자인 거래 중 답을 기다리는 물음, 최대 OWNER_QUESTIONS_SHOWN개 (사용자 말의 차례에서 모델에 알리고, 답 잇기도 이 안의 것만 받는다).
+   * `questionId`는 물음이 열린 때(밀리초)다: 답이 그 물음에만 가게 한다 (그 사이 새 물음이 열렸으면 닫지 않는다). 막기가 걸린 거래는 뺀다.
+   */
+  async openOwnerQuestions(userId: string): Promise<{ dealId: string; questionId: string; title: string; question: string }[]> {
+    const rows = await this.repo.openOwnerQuestionsOfSeller(userId, this.ownerQuestionSince(), OWNER_QUESTIONS_SHOWN);
+    const out: { dealId: string; questionId: string; title: string; question: string }[] = [];
+    for (const { deal, title } of rows) {
+      if (deal.ownerQuestion === null || deal.ownerQuestionAt === null) continue;
+      if (await this.isDealBlocked(deal.id)) continue;
+      out.push({ dealId: deal.id, questionId: String(deal.ownerQuestionAt.getTime()), title, question: deal.ownerQuestion });
     }
     return out;
   }
@@ -728,33 +746,44 @@ export class MarketService implements OnModuleInit {
    * - `asked`: 새로 열었다. 호출한 쪽이 이야기에 "확인해 볼게요" 줄을 적는다.
    * - `already_open`: 이미 열린 물음이 있다 (다시 묻지 않는다: 푸시도 말풍선도 더 만들지 않는다).
    * - `unavailable`: 물을 사람이 없거나 거래가 끝났다. 개발 데모 판매자는 사람이 없어서 답을 지어내지 않고 묻지도 않는다.
-   * 물음 글은 이야기와 같은 거르기 규칙(전화번호, 링크 등)을 거쳐 한 줄로 줄인다.
+   *   물음이 거르기에 걸렸거나(연락처 등) 가격, 한계, 연락처를 묻는 글이어도 열지 않는다 (판매자 한계 가격을 구매자 쪽 말로 끌어내는 길이 되지 않게).
+   * 말풍선은 고정 글과 판매자 자기 매물 제목뿐이다: 물음 글(구매자 쪽 글)은 푸시에만 있다. 말풍선은 대화 기록으로 저장되어 다음 차례의 모델 입력에 되돌아가는데,
+   * 구매자 글이 거르지 않은 용이 말로 둔갑해 들어가면 안 되기 때문이다.
    */
   async askOwner(dealId: string, question: string): Promise<"asked" | "already_open" | "unavailable"> {
     const ctx = await this.ctx(await this.mustDeal(dealId));
     if (isDemoUserId(ctx.seller.userId)) return "unavailable";
-    const clean = filterLine(question.replace(/[\r\n\t<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200)).text;
-    if (clean === "") return "unavailable";
+    const oneLine = question.replace(/[\r\n\t<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+    const checked = filterLine(oneLine);
+    if (oneLine === "" || checked.filtered || checked.text === "" || OWNER_FORBIDDEN_TOPIC.test(oneLine)) return "unavailable";
+    const clean: string = checked.text;
     const at = new Date(this.clock.nowMs());
-    if (!(await this.repo.claimOwnerQuestion(dealId, clean, at))) return (await this.repo.deal(dealId))?.ownerQuestion != null ? "already_open" : "unavailable";
+    if (!(await this.repo.claimOwnerQuestion(dealId, clean, at, this.ownerQuestionSince()))) {
+      const now = await this.repo.deal(dealId);
+      return now !== undefined && now.ownerQuestion !== null && !CLOSED_DEAL_STATUSES.includes(now.status as never) ? "already_open" : "unavailable";
+    }
     await this.askSeller(dealId, clean, ":" + at.getTime());
-    this.publish(ctx.seller.userId, { type: "say", messageId: uuidv7(), text: PUSH.question(ctx.listing.title, clean).body, errandId: ctx.seller.id });
+    this.publish(ctx.seller.userId, { type: "say", messageId: uuidv7(), text: OWNER_ASK_BUBBLE(ctx.listing.title), errandId: ctx.seller.id });
     return "asked";
   }
 
   /**
-   * 판매자가 자기 대화에서 한 답을 이야기로 잇는다 (peer_relay_answer): 이 사용자가 판매자인 거래이고 물음이 열려 있을 때만.
-   * 답은 `answer`와 같은 거르기와 한계 가격 가림을 거쳐 적히고 (적히면 구매자 용이의 차례가 열린다), 물음은 닫힌다.
+   * 판매자가 자기 대화에서 한 답을 이야기로 잇는다 (peer_relay_answer): 이 사용자가 판매자인 거래이고 `questionId`의 물음이 열려 있을 때만.
+   * 답은 `answer`와 같은 거르기와 한계 가격 가림을 거쳐 적히고 (적히면 구매자 용이의 차례가 열린다), 그 물음은 닫힌다.
+   * - `none`: 열린 물음이 없다 (닫혔거나 만료, 남의 거래).
+   * - `changed`: 물음이 그 사이 다른 것으로 바뀌었다. 아무것도 적지 않는다 (새 물음의 답이 아닐 수 있다).
    */
-  async relayOwnerAnswer(userId: string, dealId: string, text: string): Promise<{ text: string; filtered: boolean }> {
-    const open = (await this.repo.openOwnerQuestionsOfSeller(userId)).find((d) => d.id === dealId);
-    if (open === undefined) throw new AppError("NOT_FOUND", "답할 물음이 없다");
-    // 먼저 닫는다: 같은 답이 두 번 가지 않게 (동시에 두 번 불려도 하나만 이긴다)
-    if (!(await this.repo.clearOwnerQuestion(dealId))) throw new AppError("NOT_FOUND", "답할 물음이 없다");
+  async relayOwnerAnswer(userId: string, dealId: string, questionId: string, text: string): Promise<{ status: "written"; text: string; filtered: boolean } | { status: "none" | "changed" }> {
+    const open = (await this.repo.openOwnerQuestionsOfSeller(userId, this.ownerQuestionSince(), OWNER_QUESTIONS_SHOWN)).find((r) => r.deal.id === dealId);
+    if (open === undefined || open.deal.ownerQuestion === null || open.deal.ownerQuestionAt === null) return { status: "none" };
+    const at = open.deal.ownerQuestionAt;
+    if (String(at.getTime()) !== questionId) return { status: "changed" };
+    // 먼저 닫는다: 같은 답이 두 번 가지 않게, 그 사이 열린 새 물음을 닫지 않게 (열린 때가 같을 때만 닫힌다)
+    if (!(await this.repo.clearOwnerQuestion(dealId, at))) return { status: "changed" };
     try {
-      return await this.answer(dealId, text);
+      return { status: "written", ...(await this.answer(dealId, text)) };
     } catch (error) {
-      await this.repo.claimOwnerQuestion(dealId, open.ownerQuestion ?? "", open.ownerQuestionAt ?? new Date(this.clock.nowMs())).catch(() => undefined);
+      await this.repo.claimOwnerQuestion(dealId, open.deal.ownerQuestion, at, this.ownerQuestionSince()).catch(() => undefined);
       throw error;
     }
   }

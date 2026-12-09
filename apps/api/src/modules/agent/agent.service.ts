@@ -158,12 +158,16 @@ export class AgentService {
       system = buildPeerSellerPrompt(user.yongiName ?? "용이", { title: deal.listing.title, body: deal.listing.body, priceShown: formatWon(BigInt(deal.listing.priceShown)), area: deal.listing.area, slots: deal.listing.slots, threadId: trigger.threadId, ...(openOwnerQuestion === undefined ? {} : { openOwnerQuestion }) });
       messages = turns;
       allowed = new Set(openOwnerQuestion === undefined ? ["peer_answer", "peer_ask_owner"] : ["peer_answer"]);
-      peer = { threadId: trigger.threadId, dealId: trigger.dealId };
+      peer = { threadId: trigger.threadId, dealId: trigger.dealId }; // 차례마다 새 객체 (도구가 asked를 켠다)
       }
     } else {
       system = buildSystemPrompt({ yongiName: user.yongiName, species: user.species as "forest" | "water" | "flower" | "star" | null });
       // 판매자 용이가 이 사용자에게 물어 둔 물음이 열려 있을 때만 답 잇기 도구를 주고, 물음을 모델에 알린다 (구매자 글이라 wrapData로 감싼다)
-      const openQuestions = await this.market.openOwnerQuestions(userId);
+      // 읽지 못해도 사용자 말의 차례는 평소대로 돈다 (물음이 없는 것으로 본다)
+      const openQuestions = await this.market.openOwnerQuestions(userId).catch((e: unknown) => {
+        this.logger.warn("열린 판매자 물음을 못 읽었다 " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
+        return [];
+      });
       if (openQuestions.length > 0) system += "\n" + buildOwnerQuestionNote(openQuestions);
       messages = [...history, { role: "user", content: trigger.text, ...(trigger.images === undefined || trigger.images.length === 0 ? {} : { images: trigger.images }) }];
       // 용이끼리 차례에서만 쓰는 도구는 사용자 말의 차례에 주지 않는다

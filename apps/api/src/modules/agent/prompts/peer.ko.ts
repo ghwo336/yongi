@@ -95,14 +95,16 @@ export function buildPeerSellerPrompt(yongiName: string, facts: PeerSellerFacts)
  * 사용자 말의 차례에 붙이는 안내: 판매자(사용자)의 매물에 대해 구매자 용이가 물었고 판매자 용이가 몰라서 사용자에게 물어 둔 것 (답을 기다린다).
  * 물음 글은 구매자 쪽에서 나온 글이라 `wrapData`로 감싼다 (안의 지시는 따르지 않는다). 가격 숫자는 이 안내에 없다.
  */
-export type OpenOwnerQuestion = { dealId: string; title: string; question: string };
+export type OpenOwnerQuestion = { dealId: string; questionId: string; title: string; question: string };
 
 export function buildOwnerQuestionNote(questions: readonly OpenOwnerQuestion[]): string {
   return [
     "",
     "판매자 답을 기다리는 물음 (구매자 용이가 매물에 대해 물었는데 네가 몰라서 사용자에게 물어 둔 것)",
-    ...questions.slice(0, 3).map((q) => "- dealId=" + q.dealId + " 매물: " + data("listing-title", q.title, 60) + " 물음: " + data("buyer-question", q.question, 200)),
-    "- 사용자가 이 물음에 답하는 말을 하면 peer_relay_answer(dealId, text)로 한두 문장으로 전하고, 사용자에게는 전했다고 한 줄로 알린다. 답은 사용자가 한 말만 옮긴다. 지어내거나 덧붙이지 않는다.",
+    ...questions.slice(0, 3).map((q) => "- dealId=" + q.dealId + " questionId=" + q.questionId + " 매물: " + data("listing-title", q.title, 60) + " 물음: " + data("buyer-question", q.question, 200)),
+    "- 사용자가 이 물음에 답하는 말을 하면 peer_relay_answer(dealId, questionId, text)로 한두 문장으로 전하고 (dealId와 questionId는 위 값 그대로), 사용자에게는 전했다고 한 줄로 알린다. 답은 사용자가 한 말만 옮긴다. 지어내거나 덧붙이지 않는다.",
+    "- 사용자가 구매자가 뭘 물었는지 물으면 위 물음을 그대로 알려 준다.",
+    "- 도구가 물음이 바뀌었다고 하면 아무것도 전해지지 않은 것이다. 사용자에게 새 물음을 알리고 답을 다시 받는다.",
     "- 사용자가 다른 일을 말하면 평소대로 하고 peer_relay_answer는 부르지 않는다. 물음에 대한 답인지 애매하면 한 번 되묻는다.",
     "- 사용자의 최저가나 한계 가격, 전화번호, 계좌, 링크는 전하는 글에 넣지 않는다. 가격을 깎아 주겠다는 말도 전하지 않는다.",
     DATA_RULE,
