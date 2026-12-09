@@ -15,6 +15,8 @@ export const color = {
   scrim: "rgba(30,35,32,0.42)",
   usageTrack: "#DCDFE3",
   black: "#000000",
+  pressOverlay: "rgba(30,35,32,0.06)",
+  skeleton: "#E9EBEE",
 } as const;
 
 export const species = {
@@ -147,6 +149,19 @@ export const motion = {
     to: 1,
     durationMs: 1200,
     reducedMotionOpacity: 0.6,
+  },
+  press: {
+    scale: 0.97,
+    inMs: 100,
+    outMs: 150,
+  },
+  skeleton: {
+    from: 0.5,
+    to: 1,
+    durationMs: 1200,
+    reducedMotionOpacity: 0.6,
+    minVisibleMs: 500,
+    delayMs: 300,
   },
 } as const;
 
