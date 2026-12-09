@@ -302,9 +302,11 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     market.createListingDraft.mockClear();
     const none = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, photoIds: ["p1"] }), done], [text("사진을 올려 주세용"), done]] }]);
     const out = await drain(service(none as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "아이폰 팔아 줘. 8만 원 밑으로는 안 팔아" }, []));
-    expect(cardsOf(out)).toHaveLength(0);
-    expect(results(none)[0]).toContain("NEEDS_PHOTO");
-    expect(market.createListingDraft).not.toHaveBeenCalled();
+    // DR-89: 사진이 없어도 카드는 나온다 (사진 0장 초안). 사용자가 카드에서 사진을 넣는다
+    expect(cardsOf(out)).toHaveLength(1);
+    expect(results(none)[0]).toContain("noPhotos");
+    expect(results(none)[0]).not.toContain("NEEDS_PHOTO");
+    expect(market.createListingDraft).toHaveBeenLastCalledWith(userId, expect.any(String), expect.objectContaining({ photoIds: [] }));
   });
 
   it("draft_listing 대화 사진: 안 쓴 중고 사진이 없어도 대화로 보낸 사진을 매물 사진으로 복사해 쓴다. 모델이 준 id는 대화 사진 id여도 받고, 모르는 id는 버린다", async () => {
@@ -325,7 +327,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     expect(market.createListingDraft).toHaveBeenLastCalledWith(userId, expect.any(String), expect.objectContaining({ photoIds: ["m-3"] }));
   });
 
-  it("draft_listing 대화 사진: 중고 사진과 합쳐 10장까지, 안 쓴 중고 사진이 먼저다. 중고 한도에 걸리면 거기서 멈추고 가진 것으로 만든다. 하나도 못 얻으면 NEEDS_PHOTO", async () => {
+  it("draft_listing 대화 사진: 중고 사진과 합쳐 10장까지, 안 쓴 중고 사진이 먼저다. 중고 한도에 걸리면 거기서 멈추고 가진 것으로 만든다. 하나도 못 얻어도 사진 0장 초안 카드", async () => {
     market.unusedPhotoIds.mockResolvedValue(["u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8"]);
     chatPhotos.eligibleForMarket.mockResolvedValue(["c1", "c2", "c3", "c4"]);
     const text8 = { kind: "user_message", text: "아이폰 팔아 줘. 8만 원 밑으로는 안 팔아" } as const;
@@ -341,15 +343,14 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     const limited = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, photoIds: undefined }), done], [text("ok"), done]] }]);
     await drain(service(limited as unknown as LlmProvider).runTurn(userId, text8, []));
     expect(market.createListingDraft).toHaveBeenLastCalledWith(userId, expect.any(String), expect.objectContaining({ photoIds: ["u1"] }));
-    // 가진 것이 없고 복사도 막히면 NEEDS_PHOTO (사진 버튼으로 보내 달라고)
+    // 가진 것이 없고 복사도 막혀도 사진 0장 초안 카드 (DR-89)
     market.createListingDraft.mockClear();
     market.unusedPhotoIds.mockResolvedValue([]);
     const none = new RecordedLlmProvider([{ when: /8만 원 밑으로는/, steps: [[call("1", "draft_listing", { ...listingArgs, photoIds: undefined }), done], [text("사진을 보내 주세용"), done]] }]);
     await drain(service(none as unknown as LlmProvider).runTurn(userId, text8, []));
-    expect(market.createListingDraft).not.toHaveBeenCalled();
+    expect(market.createListingDraft).toHaveBeenLastCalledWith(userId, expect.any(String), expect.objectContaining({ photoIds: [] }));
     const msg = results(none)[0] ?? "";
-    expect(msg).toContain("NEEDS_PHOTO");
-    expect(msg).toContain("대화의 사진 버튼");
+    expect(msg).toContain("noPhotos");
     expect(msg).not.toMatch(/[\u2013\u2014]/);
   });
 

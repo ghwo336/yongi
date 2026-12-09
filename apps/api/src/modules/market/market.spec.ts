@@ -166,12 +166,45 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const e2 = await insertErrand(t.db, w.sellerUser, { kind: "sell", status: "awaiting_confirm" });
       const base = { title: "x", body: "", photoIds: [w.photo?.id as string], priceShownAokrw: won(10_000), floorAokrw: won(9_000), area: "", slots: [], category: "z" };
       await expect(w.market.createListingDraft(w.sellerUser, e2, { ...base, floorAokrw: won(11_000) })).rejects.toMatchObject({ code: "VALIDATION" });
-      await expect(w.market.createListingDraft(w.sellerUser, e2, { ...base, photoIds: [] })).rejects.toMatchObject({ code: "MARKET_PHOTO_INVALID" });
+      await expect(w.market.createListingDraft(w.sellerUser, e2, { ...base, photoIds: ["없는-사진"] })).rejects.toMatchObject({ code: "MARKET_PHOTO_INVALID" });
       await expect(w.market.createListingDraft(w.buyerUser, e2, base)).rejects.toMatchObject({ code: "FORBIDDEN" });
       const other = await insertUser(t.db);
       const e3 = await insertErrand(t.db, other, { kind: "sell", status: "awaiting_confirm" });
       await expect(w.market.createListingDraft(other, e3, base)).rejects.toMatchObject({ code: "MARKET_PHOTO_INVALID" }); // 남의 사진
       await expect(w.market.createListingDraft(w.sellerUser, w.buyErrand, base)).rejects.toMatchObject({ code: "FORBIDDEN" }); // 판매 심부름이 아님
+    });
+
+    it("사진 0장 초안 (DR-89): 만들 수 있고 카드는 사진 칸이 빈 채로 나오고, 올리기는 MARKET_PHOTO_REQUIRED(토큰 전에), 카드에서 올린 사진을 더하면 열린다", async () => {
+      const w = await makeWorld({ open: false });
+      const e = await insertErrand(t.db, w.sellerUser, { kind: "sell", status: "awaiting_confirm" });
+      const listing = await w.market.createListingDraft(w.sellerUser, e, { title: "사진 없는 매물", body: "", photoIds: [], priceShownAokrw: won(10_000), floorAokrw: won(9_000), area: "합정", slots: [SLOT], category: "z" });
+      const card = await w.market.draftCard(e);
+      expect(card.market).toMatchObject({ photos: [], canAddPhoto: true });
+      expect(card.market?.fromChatPhotos).toBeUndefined();
+      expect(card.say).toBe("글은 제가 썼어용. 사진만 넣어 주면 바로 올릴 수 있어용.");
+      await expect(w.market.photosToOpen(e, undefined)).rejects.toMatchObject({ code: "MARKET_PHOTO_REQUIRED" });
+      await expect(w.market.photosToOpen(e, [])).rejects.toMatchObject({ code: "MARKET_PHOTO_REQUIRED" });
+      await expect(w.market.open(e)).rejects.toMatchObject({ code: "MARKET_PHOTO_REQUIRED" });
+      await expect(w.market.confirmPeer(e)).rejects.toMatchObject({ code: "MARKET_PHOTO_REQUIRED" });
+      expect((await t.pool.query("select status from listings where id = $1", [listing.id])).rows[0].status).toBe("draft");
+      // 남의 사진은 받지 않는다
+      const theirs = await w.market.uploadPhoto(w.buyerUser, jpegWithGps());
+      await expect(w.market.photosToOpen(e, [theirs.id])).rejects.toMatchObject({ code: "MARKET_PHOTO_INVALID" });
+      const mine = await w.market.uploadPhoto(w.sellerUser, jpegWithGps());
+      expect(await w.market.photosToOpen(e, [mine.id, mine.id])).toEqual([mine.id]);
+      await w.market.confirmPeer(e, [mine.id]);
+      const row = (await t.pool.query("select status, photo_ids from listings where id = $1", [listing.id])).rows[0];
+      expect(row.status).toBe("listed");
+      expect(row.photo_ids).toEqual([mine.id]);
+      await t.pool.query("delete from market_photos where id = any($1)", [[theirs.id]]);
+    });
+
+    it("대화 사진에서 만든 초안 카드는 fromChatPhotos와 보내 준 사진 말을 담는다 (DR-89)", async () => {
+      const w = await makeWorld({ open: false });
+      const card = await w.market.draftCard(w.sellErrand, { fromChatPhotos: 2 });
+      expect(card.market?.fromChatPhotos).toBe(2);
+      expect(card.say).toBe("보내 준 사진으로 글을 썼어용. 이대로 올릴까용?");
+      expect((await w.market.draftCard(w.sellErrand)).say).toBe("사진 고마워용. 글은 제가 썼어용. 이대로 올릴까용?");
     });
 
     it("한계 가격은 암호화해 저장한다 (DB에 평문이 없다)", async () => {

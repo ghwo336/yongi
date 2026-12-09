@@ -36,11 +36,11 @@ export function useConfirm() {
   const { api } = useServices();
   const keyed = useKeyed();
   return useCallback(
-    (input: { errandId: string; consentToken: string; shared?: string[] }): Promise<ConfirmResult> =>
+    (input: { errandId: string; consentToken: string; shared?: string[]; photoIds?: string[] }): Promise<ConfirmResult> =>
       keyed(confirmOperation(input.errandId, input.consentToken), (key) =>
         api.call(API_ROUTES.errandsConfirm, {
           params: { id: input.errandId },
-          body: { consentToken: input.consentToken, ...(input.shared ? { shared: input.shared } : {}) },
+          body: { consentToken: input.consentToken, ...(input.shared ? { shared: input.shared } : {}), ...(input.photoIds ? { photoIds: input.photoIds } : {}) },
           idempotencyKey: key,
         }),
       ),

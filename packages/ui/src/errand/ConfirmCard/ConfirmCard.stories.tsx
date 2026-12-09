@@ -58,6 +58,8 @@ export const SecondaryFirst: Story = {
 export const Busy: Story = { args: { primary: { label: "다녀와", onPress: noop, busy: true }, secondary: { label: "바꿀래", onPress: noop, disabled: true } } };
 /** 끊김, 다른 버튼 진행 중 */
 export const Disabled: Story = { args: { primary: { label: "다녀와", onPress: noop, disabled: true }, secondary: { label: "바꿀래", onPress: noop, disabled: true } } };
+/** 꺼진 주 버튼과 아래 이유 (DR-89 SellDraftNoPhoto) */
+export const DisabledWithReason: Story = { args: { primary: { label: "올려 줘", onPress: noop, disabled: true, accessibilityLabel: "올려 줘, 사진을 1장 넣으면 올릴 수 있어요" }, secondary: { label: "고칠래", onPress: noop }, buttonNote: "사진을 1장 넣으면 올릴 수 있어요" } };
 export const Used: Story = { args: { life: "used", usedLabel: "다녀와" } };
 export const Expired: Story = { args: { life: "expired", expiredLabel: "시간이 지났어요" } };
 export const SignCancelNote: Story = { args: { signCancelNote: "파우치에서 취소했어요. 다시 누르면 이어서 해요" } };

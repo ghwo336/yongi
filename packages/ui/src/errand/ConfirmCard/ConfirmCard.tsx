@@ -6,7 +6,7 @@ import { Panel } from "../../base/Panel";
 import { PillButton } from "../../base/PillButton";
 import { EXPIRED_OPACITY, RESULT_ICON_SIZE, RESULT_ICON_STROKE, styles } from "./ConfirmCard.styles";
 
-export type ConfirmCardButton = { label: string; onPress: () => void; busy?: boolean; disabled?: boolean };
+export type ConfirmCardButton = { label: string; onPress: () => void; busy?: boolean; disabled?: boolean; accessibilityLabel?: string };
 
 export type ConfirmCardProps = {
   say: string;
@@ -22,6 +22,8 @@ export type ConfirmCardProps = {
   secondary?: ConfirmCardButton;
   order?: "primary-first" | "secondary-first";
   primaryKind?: "primary" | "secondary";
+  /** 버튼 아래 가운데 한 줄 이유 (DR-89: 꺼진 "올려 줘"의 이유). 살아 있을 때만 */
+  buttonNote?: string;
 };
 
 /**
@@ -42,6 +44,7 @@ export function ConfirmCard({
   secondary,
   order = "primary-first",
   primaryKind = "primary",
+  buttonNote,
 }: ConfirmCardProps) {
   const primaryButton = primary ? (
     <View key="primary" style={styles.slot}>
@@ -52,6 +55,7 @@ export function ConfirmCard({
         onPress={primary.onPress}
         busy={primary.busy}
         disabled={primary.disabled}
+        {...(primary.accessibilityLabel !== undefined ? { accessibilityLabel: primary.accessibilityLabel } : {})}
       />
     </View>
   ) : null;
@@ -88,6 +92,7 @@ export function ConfirmCard({
       {life === "live" ? (
         <>
           {primary || secondary ? <View style={styles.buttons}>{buttons}</View> : null}
+          {buttonNote ? <Text testID="confirm-card-button-note" style={styles.buttonNote}>{buttonNote}</Text> : null}
           {signCancelNote ? <Text style={styles.signCancel}>{signCancelNote}</Text> : null}
         </>
       ) : resultLabel ? (

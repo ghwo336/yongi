@@ -318,7 +318,7 @@ export class ErrandActionsService implements OnModuleInit {
    * 한 번에 한 쪽만 이기게 하는 것은 토큰 행 잠금 하나뿐이다. 대신 사전 검사에서 막히거나 서버가 실패해도 토큰은 쓰였으므로, 같은 토큰으로 다시 누르면 검사를 처음부터 다시 한다
    * (`replayConfirm`: 쓴 토큰이 검사를 건너뛰는 길은 없다). 막힘은 `resume`으로, 만료는 새 카드로 새 토큰을 받는다.
    */
-  async confirm(userId: string, errandId: string, body: { consentToken: string }): Promise<ConfirmResponse> {
+  async confirm(userId: string, errandId: string, body: { consentToken: string; photoIds?: string[] }): Promise<ConfirmResponse> {
     const errand = await this.errands.get(userId, errandId);
     // 전화는 calls가 확인 토큰 검사, 상태 사건, 막힘 카드, 미뤄 걸기까지 맡는다: 결과를 그대로 돌려준다 (여기서 consent_used를 적용하지 않는다)
     if (errand.kind === "call_shop" || errand.kind === "call_refund") return this.calls.confirmAndStart(userId, errandId, body);
@@ -1422,15 +1422,17 @@ export class ErrandActionsService implements OnModuleInit {
    * 돈 없는 확인 (action peer): 매물 올리기, 구하기 걸기, "이대로 팔래". 토큰은 `cards.peerPayloadHash(심부름, market.peerRef)`에 묶여 있다.
    * 같은 토큰을 다시 누르면 첫 결과(done)를 다시 준다. 돈도 전화도 없다.
    */
-  private async confirmPeer(errand: ErrandRecord, body: { consentToken: string }): Promise<ConfirmResponse> {
+  private async confirmPeer(errand: ErrandRecord, body: { consentToken: string; photoIds?: string[] }): Promise<ConfirmResponse> {
     const ref = await this.market.peerRef(errand.id);
+    // 사진 검사는 토큰을 쓰기 전에: 0장이면 토큰이 남아 사진을 넣은 뒤 같은 카드로 다시 누를 수 있다 (DR-89)
+    const photoIds = await this.market.photosToOpen(errand.id, body.photoIds);
     try {
       await this.consent.consume(body.consentToken, { userId: errand.userId, errandId: errand.id, payloadHash: this.cards.peerPayloadHash(errand, ref), action: "peer" });
     } catch (e) {
       if (e instanceof AppError && e.code === "CONSENT_USED") return { next: "done" };
       throw e;
     }
-    await this.market.confirmPeer(errand.id);
+    await this.market.confirmPeer(errand.id, photoIds);
     return { next: "done" };
   }
 

@@ -127,4 +127,16 @@ describe("ConfirmCard", () => {
     expect(slot.flexGrow).toBe(1);
     expect(slot.flexBasis).toBe("auto");
   });
+
+  test("buttonNote: 살아 있을 때 버튼 아래 한 줄, 지나면 없다. 꺼진 주 버튼은 이유까지 읽는다 (DR-89)", async () => {
+    const primary = { label: "올려 줘", onPress: jest.fn(), disabled: true, accessibilityLabel: "올려 줘, 사진을 1장 넣으면 올릴 수 있어요" };
+    await render(<ConfirmCard say="안내" primary={primary} secondary={{ label: "고칠래", onPress: jest.fn() }} buttonNote="사진을 1장 넣으면 올릴 수 있어요" />);
+    expect(screen.getByTestId("confirm-card-button-note")).toHaveTextContent("사진을 1장 넣으면 올릴 수 있어요");
+    const button = screen.getByRole("button", { name: "올려 줘, 사진을 1장 넣으면 올릴 수 있어요" });
+    expect(button).toBeDisabled();
+    await userEvent.press(button);
+    expect(primary.onPress).not.toHaveBeenCalled();
+    await render(<ConfirmCard say="안내" life="used" usedLabel="올려 줘" buttonNote="사진을 1장 넣으면 올릴 수 있어요" />);
+    expect(screen.queryByTestId("confirm-card-button-note")).toBeNull();
+  });
 });

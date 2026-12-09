@@ -37,13 +37,25 @@ function StripZone({ children }: { children: ReactNode }) {
   return <View {...zone}>{children}</View>;
 }
 
-/** 사진 줄: 서버가 준 사진 + 이 카드에서 올리는 중인 것. 올리는 중에는 카드의 주 버튼이 기다린다. */
-export function usePhotoStrip(card: ConfirmCard): { node: ReactNode; uploading: boolean } {
+export type PhotoStripState = {
+  node: ReactNode;
+  uploading: boolean;
+  /** 이 카드의 사진 줄이 있다 (매물 초안). 없으면 아래 값은 쓰지 않는다 */
+  present: boolean;
+  /** 올라가 있는 사진 수: 서버가 준 것 + 이 카드에서 올리기가 끝난 것 */
+  readyCount: number;
+  failed: boolean;
+  /** 올리기가 끝난 사진 id (confirm 때 서버로 간다) */
+  uploadedIds: string[];
+};
+
+/** 사진 줄: 서버가 준 사진 + 이 카드에서 올리는 중인 것. 올라간 사진이 1장 이상이 되기 전에는 "올려 줘"가 꺼지고, 그 뒤 올리는 중에는 기다린다 (DR-89). */
+export function usePhotoStrip(card: ConfirmCard): PhotoStripState {
   const { links } = useServices();
   const online = useOnline();
   const uploads = usePhotoUploads();
   const part = card.market;
-  if (part?.photos === undefined) return { node: null, uploading: false };
+  if (part?.photos === undefined) return { node: null, uploading: false, present: false, readyCount: 0, failed: false, uploadedIds: [] };
 
   const serverPhotos = part.photos;
   const total = serverPhotos.length + uploads.items.length;
@@ -52,8 +64,13 @@ export function usePhotoStrip(card: ConfirmCard): { node: ReactNode; uploading: 
     ...uploads.items.map((entry) => ({ url: entry.url ?? entry.uri, ...(entry.state === "uploading" ? { uploading: true } : {}), ...(entry.state === "failed" ? { failed: true } : {}) })),
   ];
   const canAdd = part.canAddPhoto === true && total < MAX_PHOTOS && online;
+  const empty = total === 0;
   return {
     uploading: uploads.uploading,
+    present: true,
+    readyCount: serverPhotos.length + uploads.items.filter((entry) => entry.state === "ready").length,
+    failed: uploads.items.some((entry) => entry.state === "failed"),
+    uploadedIds: uploads.readyIds,
     node: (
       <StripZone>
       <PhotoStrip
@@ -66,7 +83,9 @@ export function usePhotoStrip(card: ConfirmCard): { node: ReactNode; uploading: 
         onRetry={(index) => {
           if (online) uploads.retry(index - serverPhotos.length);
         }}
-        addLabel={copy.addPhoto}
+        addLabel={empty ? copy.addPhotoEmpty : copy.addPhoto}
+        {...(empty ? { emptyTitle: copy.photoEmptyTitle, emptyHelp: copy.photoEmptyHelp } : {})}
+        {...(part.fromChatPhotos !== undefined && part.fromChatPhotos > 0 ? { source: fill(copy.fromChatTemplate, { n: String(part.fromChatPhotos) }) } : {})}
         photoLabel={photoLabel}
       />
       </StripZone>

@@ -12,6 +12,8 @@ export const AppErrorCode = z.enum([
   "MARKET_DEAL_EXPIRED",
   "MARKET_DISPUTE_CLOSED",
   "MARKET_PHOTO_INVALID",
+  /** 사진 0장인 매물 초안은 올릴 수 없다 (DR-89). 확인 토큰은 쓰이지 않는다: 사진을 넣고 같은 카드의 "올려 줘"를 다시 누른다. */
+  "MARKET_PHOTO_REQUIRED",
   "CHAT_PHOTO_INVALID",
   "CHAT_PHOTO_TOO_LARGE",
   "CHAT_PHOTO_LIMIT",

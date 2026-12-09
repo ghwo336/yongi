@@ -45,6 +45,8 @@ export const ConfirmBodySchema = z.object({
   consentToken: z.string().min(1),
   /** 환불 전화: 말해도 되는 정보 키 (ConfirmCard.shareable[].key). */
   shared: z.array(z.string()).optional(),
+  /** 매물 초안 "올려 줘": 카드에서 올린 사진 id (`POST /market/photos`). 서버가 초안의 사진에 더한다. 합쳐서 0장이면 `MARKET_PHOTO_REQUIRED` (토큰은 쓰이지 않는다, DR-89). */
+  photoIds: z.array(z.string().min(1)).max(10).optional(),
 });
 
 /** 결제와 전화의 유일한 입구의 응답. blocked는 항상 card를 같이 준다 (스트림을 기다리지 않는다). */

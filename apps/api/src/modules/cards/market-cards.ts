@@ -31,15 +31,22 @@ export function peerSummaryText(peer: PeerSummary): string {
   return peer.yongiName + ", 거래 " + String(peer.deals) + "번" + stars;
 }
 
-export type SellDraftData = { photos: PhotoRef[]; title: string; body: string; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slotsLabel: string };
+export type SellDraftData = { photos: PhotoRef[]; title: string; body: string; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slotsLabel: string; fromChatPhotos?: number };
 export type WantDraftData = { summary: string; conditions: string[]; ceilingAokrw: bigint; area: string };
+
+/** 매물 초안 용이 말 (DR-89, 서버 고정 글): 사진 없음, 대화 사진에서, 사진을 올려 둔 경우. */
+export function sellDraftSay(data: Pick<SellDraftData, "photos" | "fromChatPhotos">): string {
+  if (data.photos.length === 0) return "글은 제가 썼어용. 사진만 넣어 주면 바로 올릴 수 있어용.";
+  if ((data.fromChatPhotos ?? 0) > 0) return "보내 준 사진으로 글을 썼어용. 이대로 올릴까용?";
+  return "사진 고마워용. 글은 제가 썼어용. 이대로 올릴까용?";
+}
 
 export function buildSellDraftCard(errand: ErrandRecord, data: SellDraftData, token: string, expiresAtMs: number): ConfirmCard {
   return {
     errandId: errand.id,
     action: "peer",
     variant: "pay",
-    say: "사진 고마워용. 글은 제가 썼어용. 이대로 올릴까용?",
+    say: sellDraftSay(data),
     lines: [
       { label: "보여 줄 가격", value: formatWon(data.priceShownAokrw), tone: "strong" },
       { label: "최저가", value: formatWon(data.floorAokrw) },
@@ -49,7 +56,7 @@ export function buildSellDraftCard(errand: ErrandRecord, data: SellDraftData, to
     notes: [{ icon: "lock", text: "최저가는 나만 봐요. 상대 용이에게는 안 보여요", chain: false }],
     primary: { label: "올려 줘", action: { do: "confirm" } },
     secondary: { label: "고칠래", action: { do: "focus" } },
-    market: { photos: data.photos, canAddPhoto: data.photos.length < 10, title: data.title, body: data.body },
+    market: { photos: data.photos, canAddPhoto: data.photos.length < 10, ...(data.fromChatPhotos !== undefined && data.fromChatPhotos > 0 ? { fromChatPhotos: data.fromChatPhotos } : {}), title: data.title, body: data.body },
     consentToken: token,
     expiresAtMs,
   };

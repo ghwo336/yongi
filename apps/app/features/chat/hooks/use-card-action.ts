@@ -28,6 +28,8 @@ export type CardPress = {
   callRef?: string;
   /** 환불 전화 확인: 켠 말해도 되는 것의 key (confirm 때만 서버로 간다) */
   shared?: string[];
+  /** 매물 초안 "올려 줘": 카드에서 올린 사진 id (confirm 때만 서버로 간다, DR-89) */
+  photoIds?: string[];
 };
 
 /** 서버나 파우치를 부르는 종류 (끊김이면 못 누른다). `focus`, `open`, `dial`은 서버를 부르지 않는다 (conversation.md "보내기"). */
@@ -107,7 +109,7 @@ export function useCardAction(errandId: string) {
           haptics.impactLight();
           dispatch({ type: "pressed", ...base, busy: true });
           try {
-            const result = await confirm({ errandId, consentToken, ...(press.shared !== undefined ? { shared: press.shared } : {}) });
+            const result = await confirm({ errandId, consentToken, ...(press.shared !== undefined ? { shared: press.shared } : {}), ...(press.photoIds !== undefined && press.photoIds.length > 0 ? { photoIds: press.photoIds } : {}) });
             switch (result.next) {
               case "sign": {
                 // 서명 창 동안 이 버튼은 busy로 남고, 결과는 sign 화면이 대화 상태에 알린다

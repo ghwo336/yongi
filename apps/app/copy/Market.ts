@@ -2,6 +2,17 @@
 export const market = {
   /** PhotoStrip 더하기 칸 읽기 글 (DisputeSheet 보드의 aria-label) */
   addPhoto: "사진 넣기",
+  /** 사진이 0장일 때 더하기 칸 읽기 글 (DR-89) */
+  addPhotoEmpty: "사진 넣기, 사진이 없어요",
+  /** 사진 0장 안내 두 줄 (DR-89) */
+  photoEmptyTitle: "사진을 넣어 주세요",
+  photoEmptyHelp: "10장까지, 첫 사진이 대표",
+  /** 꺼진 "올려 줘" 아래 이유 (DR-89): 사진 없음, 올리는 중, 실패만 */
+  uploadNeedPhoto: "사진을 1장 넣으면 올릴 수 있어요",
+  uploadWaiting: "사진을 올리는 중이에요",
+  uploadFailed: "사진을 올리지 못했어요. 칸을 눌러 다시 올려 주세요",
+  /** 꺼진 "올려 줘" 읽기 글 접미 (DR-89 "올려 줘, 사진을 1장 넣으면 올릴 수 있어요") */
+  fromChatTemplate: "대화에서 보낸 사진 {n}장을 넣었어요",
   /** 사진 칸 읽기 글 "사진 {n}" (PhotoStrip.md 접근성). 올리는 중은 글 없이 PulseDots, 실패는 danger 테두리와 읽기 글 (DR-44) */
   photo: "사진",
   photoFailed: "사진 올리기 실패",
