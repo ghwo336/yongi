@@ -102,7 +102,7 @@ describe("열차 흐름: 후보 카드(TrainPick), 고르기, 좌석 등급과 �
     const llm = new RecordedLlmProvider([{ when: /예매/, steps: [[call("1", "search_services", train({ time: "15:00" })), done], [text("골라 주세용"), done]] }]);
     const [card] = cardsOf(await run(llm, "12/9 오후 3시 서울역에서 부산 KTX 예매해줘"));
     expect(ConfirmCardSchema.safeParse(card).success).toBe(true);
-    expect(card).toMatchObject({ action: "none", mockNote: "연습 예매예요. 진짜 표가 아니에요", say: "12월 9일 수요일 부산 가는 열차예용. 어느 걸로 할까용?" });
+    expect(card).toMatchObject({ action: "none", mockNote: "연습 예매예요. 진짜 표가 아니에요", say: "12월 9일(수) 부산 가는 열차예용. 어느 걸로 할까용?" });
     expect(card?.options?.map((o) => [o.train?.dep.time, o.train?.arr.station])).toEqual([["15:00", "부산"], ["15:30", "부산"], ["16:00", "부산"]]);
     expect(card?.options?.[0]?.button).toMatchObject({ action: { do: "pick", text: "15:00 열차로 해 줘" } });
     expect(card?.secondary).toMatchObject({ label: "다른 날로", action: { do: "send" } });

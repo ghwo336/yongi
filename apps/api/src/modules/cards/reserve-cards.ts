@@ -10,7 +10,7 @@ import { AppError, formatKstDate, formatWon, kstWeekdayName, withParticle } from
  * 보드에 있는 시간대 이름은 "저녁"(19시)뿐이다: 18시 이후만 "저녁"을 붙이고, 나머지는 시간대 이름 없이 시각만 24시간으로 쓴다 (없는 글을 지어내지 않는다).
  */
 export function reservationWhenText(startAtMs: number): string {
-  return formatKstDate(startAtMs) + " " + kstWeekdayName(startAtMs) + "요일 " + clockPart(startAtMs);
+  return formatKstDate(startAtMs) + "(" + kstWeekdayName(startAtMs) + ") " + clockPart(startAtMs);
 }
 
 /** 상세 "방문" 단계의 글: "12월 4일 저녁 7시" (Detail 보드, 요일 없음). */

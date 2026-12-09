@@ -110,15 +110,15 @@ export function draftOf(writeId: string, p: CalendarPayload): CalendarEventDraft
   return { writeId, title: p.title, ...location, when: { allDay: false, start: p.start, end: p.end } };
 }
 
-const dayText = (ms: number): string => formatKstDate(ms) + " " + kstWeekdayName(ms) + "요일";
+const dayText = (ms: number): string => formatKstDate(ms) + "(" + kstWeekdayName(ms) + ")";
 
-/** 카드의 "언제" 줄 (서버 글): "12월 12일 토요일 하루종일", "12월 12일 토요일 오후 7:00 ~ 오후 9:00". */
+/** 카드의 "언제" 줄 (서버 글): "12월 12일(토) 하루종일", "12월 12일(토) 오후 7:00~오후 9:00". */
 export function whenText(p: CalendarPayload): string {
   if (p.allDay) {
-    return p.startDate === p.endDate ? dayText(dayMs(p.startDate)) + " 하루종일" : dayText(dayMs(p.startDate)) + " ~ " + dayText(dayMs(p.endDate)) + " 하루종일";
+    return p.startDate === p.endDate ? dayText(dayMs(p.startDate)) + " 하루종일" : dayText(dayMs(p.startDate)) + "~" + dayText(dayMs(p.endDate)) + " 하루종일";
   }
   const s = timeMs(p.start);
   const e = timeMs(p.end);
-  if (p.start.slice(0, 10) === p.end.slice(0, 10)) return dayText(s) + " " + formatKstTime(s) + " ~ " + formatKstTime(e);
-  return dayText(s) + " " + formatKstTime(s) + " ~ " + dayText(e) + " " + formatKstTime(e);
+  if (p.start.slice(0, 10) === p.end.slice(0, 10)) return dayText(s) + " " + formatKstTime(s) + "~" + formatKstTime(e);
+  return dayText(s) + " " + formatKstTime(s) + "~" + dayText(e) + " " + formatKstTime(e);
 }

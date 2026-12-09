@@ -269,7 +269,7 @@ describe("구독 (실제 Postgres, 실제 구독 연결과 목 모듈, 가짜 �
     if (card?.type !== "confirm_card") throw new Error("회차 카드가 없다");
     expect(card.card.say).toBe("이번 주 아메리카노 4,500원 결제할까용?".replace("4,500원", card.card.lines[1]?.value ?? ""));
     expect(card.card.lines.map((l) => l.label)).toEqual(["언제", "한 번에", "다음 회차"]);
-    expect(card.card.lines[0]?.value).toBe("12월 7일 월요일 아침 8시");
+    expect(card.card.lines[0]?.value).toBe("12월 7일(월) 아침 8시");
     expect(card.card.lines[2]?.value).toBe("12월 14일");
     expect(card.card).toMatchObject({ action: "pay", primary: { label: "결제해" }, secondary: { label: "이번 주는 건너뛸래", action: { do: "decline" } } });
     // 푸시, 건너뛰기 작업

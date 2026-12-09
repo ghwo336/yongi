@@ -26,7 +26,7 @@ export function trainFactsOf(quote: StoredQuote): TrainFacts | undefined {
     seatClass,
     seatCount: line.qty,
     together: quote.quoteParams?.["together"] === true,
-    ...(dayMs === undefined ? {} : { dateText: formatKstDate(dayMs) + " " + kstWeekdayName(dayMs) + "요일" }),
+    ...(dayMs === undefined ? {} : { dateText: formatKstDate(dayMs) + "(" + kstWeekdayName(dayMs) + ")" }),
     ...(depAtMs === undefined ? {} : { depAtMs }),
   };
 }
@@ -74,7 +74,7 @@ export function trainOptionsCard(input: { errandId: string; candidates: readonly
     errandId: input.errandId,
     action: "none",
     variant: "suggest",
-    say: formatKstDate(first.depAtMs) + " " + kstWeekdayName(first.depAtMs) + "요일 " + first.arrStation + " 가는 열차예용. 어느 걸로 할까용?",
+    say: formatKstDate(first.depAtMs) + "(" + kstWeekdayName(first.depAtMs) + ") " + first.arrStation + " 가는 열차예용. 어느 걸로 할까용?",
     lines: [],
     notes: [],
     options: input.candidates.map((c) => ({

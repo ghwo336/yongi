@@ -26,9 +26,9 @@ export function clockText(ms: number): string {
   return String(h) + "시" + (kstMinute(ms) === 0 ? "" : " " + String(kstMinute(ms)) + "분");
 }
 
-/** "12월 7일 월요일 아침 8시". */
+/** "12월 7일(월) 아침 8시". */
 export function roundWhenText(ms: number): string {
-  return formatKstDate(ms) + " " + kstWeekdayName(ms) + "요일 " + clockText(ms);
+  return formatKstDate(ms) + "(" + kstWeekdayName(ms) + ") " + clockText(ms);
 }
 
 /** 계획의 마지막 회차 시각 (끝나는 날이 정해졌으면 그것, 아니면 횟수로). 둘 다 없으면 없다. */
