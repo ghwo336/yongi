@@ -232,6 +232,37 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
 
   // ------------------------------------------------------------ 짝 찾기와 성사가
   describe("짝 찾기와 성사가", () => {
+    it("용이끼리 말이 오가면 양쪽 대화의 짧은 진행 카드가 threadId와 상대 종, 마지막 말 하나로 바뀐다 (한계 가격은 없다, DR-88)", async () => {
+      const w = await matched();
+      const deal = await w.dealOf();
+      const thread = await w.peer.threadByRef("market", deal.id);
+      const published: { userId: string; event: { type: string; live?: { errandId: string; title: string; state: string; market?: Record<string, unknown> } } }[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: (typeof published)[number]) => published.push(e));
+      w.emitter.on(EVENTS.peerLine, (e: { threadId: string }) => w.market.onPeerLine(e as never));
+      // 시스템 줄만 있으면 카드를 내지 않는다
+      await w.market.publishTalk(thread?.id as string);
+      expect(published).toEqual([]);
+      await w.market.ask(deal.id, "정품 맞나요?");
+      await w.market.answer(deal.id, "네, 정품이에요");
+      await w.market.publishTalk(thread?.id as string); // 줄 적기가 연 순서 있는 갱신이 다 끝난 뒤의 마지막 값
+      const lives = published.filter((p) => p.event.type === "live_card");
+      const last = (userId: string) => lives.filter((p) => p.userId === userId).at(-1)?.event.live;
+      expect(last(w.buyerUser)).toMatchObject({ errandId: w.buyErrand, state: "waiting", title: "꽃용이와 이야기 중", market: { dealId: deal.id, threadId: thread?.id, peerName: "꽃용이", peerSpecies: "flower", lines: [{ from: "theirs", text: "네, 정품이에요" }] } });
+      expect(last(w.sellerUser)).toMatchObject({ errandId: w.sellErrand, title: "별용이와 이야기 중", market: { threadId: thread?.id, peerName: "별용이", peerSpecies: "star", lines: [{ from: "mine", text: "네, 정품이에요" }] } });
+      expect((last(w.buyerUser)?.market?.lines as unknown[]).length).toBe(1);
+      expect(dump(lives)).not.toMatch(new RegExp(String(FLOOR_WON) + "|" + String(CEILING_WON)));
+    });
+
+    it("거래가 제안을 지나면 이야기 줄이 더 적혀도 진행 카드를 다시 내지 않는다", async () => {
+      const w = await agreed();
+      const deal = await w.dealOf();
+      const thread = await w.peer.threadByRef("market", deal.id);
+      const published: unknown[] = [];
+      w.emitter.on(EVENTS.chatPublish, (e: { event: { type: string } }) => e.event.type === "live_card" && published.push(e));
+      await w.market.publishTalk(thread?.id as string);
+      expect(published).toEqual([]);
+    });
+
     it("짝이 생기면 용이끼리 이야기를 열고(질문은 구매자 용이 차례로 연다, 서버가 글을 짓지 않는다), 성사가는 가운데 값, 판매자에게 성사 카드가 간다", async () => {
       const w = await matched();
       const deal = await w.dealOf();

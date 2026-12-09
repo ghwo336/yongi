@@ -1,4 +1,4 @@
-import type { ConfirmCard, LiveCardView, PeerLine, PhotoRef } from "@yongi/shared";
+import type { ConfirmCard, LiveCardView, PeerLine, PhotoRef, Species } from "@yongi/shared";
 import { formatWon, kstParts, withParticle } from "@yongi/shared";
 import type { ErrandRecord } from "./errand-record";
 
@@ -128,7 +128,7 @@ export function overlayDealBuyerCard(base: ConfirmCard, data: DealBuyerData): Co
   };
 }
 
-export type PeerTalkData = { dealId: string; peerName: string; listingTitle: string; lines: PeerLine[]; statusLabel?: string; peerRef?: string; /** 용이끼리 이야기 (앱의 "이야기 보기") */ threadId?: string };
+export type PeerTalkData = { dealId: string; peerName: string; listingTitle: string; lines: PeerLine[]; statusLabel?: string; peerRef?: string; peerSpecies?: Species; /** 용이끼리 이야기 (앱의 "이야기 보기") */ threadId?: string };
 
 /** 용이끼리 이야기 진행 카드: 같은 errandId면 앱이 그 자리에서 바꾼다. */
 export function buildPeerTalkLive(errand: ErrandRecord, data: PeerTalkData): LiveCardView {
@@ -138,7 +138,7 @@ export function buildPeerTalkLive(errand: ErrandRecord, data: PeerTalkData): Liv
     icon: "tag",
     title: data.peerName + "와 이야기 중",
     sub: data.listingTitle,
-    market: { dealId: data.dealId, ...(data.threadId === undefined ? {} : { threadId: data.threadId }), statusLabel: data.statusLabel ?? "진행 중", peerName: data.peerName, ...(data.peerRef === undefined ? {} : { peerRef: data.peerRef }), lines: data.lines },
+    market: { dealId: data.dealId, ...(data.threadId === undefined ? {} : { threadId: data.threadId }), statusLabel: data.statusLabel ?? "진행 중", peerName: data.peerName, ...(data.peerSpecies === undefined ? {} : { peerSpecies: data.peerSpecies }), ...(data.peerRef === undefined ? {} : { peerRef: data.peerRef }), lines: data.lines },
   };
 }
 

@@ -339,6 +339,12 @@ describe("용이끼리 이야기 (PeerTalk)", () => {
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/peer/[threadId]", params: { threadId: "t1" } });
   });
 
+  it("카드에 상대 종(peerSpecies)이 실려 오면 거래를 따로 읽지 않는다", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(talk({ threadId: "t1", peerSpecies: "star" })), handlers: { "GET /api/market/deals/d1": { body: deal() } } });
+    await waitFor(() => expect(screen.getAllByTestId("peer-message")).toHaveLength(1));
+    expect(app.mockApi.count("GET /api/market/deals/d1")).toBe(0);
+  });
+
   it("이야기 번호가 없으면 이야기 보기 줄이 없다", async () => {
     await renderChatHarness(<ChatThreadContainer />, { history: base(talk()), handlers: { "GET /api/market/deals/d1": { body: deal() } } });
     await waitFor(() => expect(screen.getByText("별용이와 이야기 중")).toBeTruthy());

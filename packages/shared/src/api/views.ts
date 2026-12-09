@@ -47,6 +47,8 @@ export const LiveCardViewSchema = z.object({
       threadId: z.string().min(1).optional(),
       statusLabel: z.string(),
       peerName: z.string().optional(),
+      /** 상대 용이의 종 (앱이 거래를 따로 읽지 않고 말 그림을 그린다, DR-88) */
+      peerSpecies: Species.optional(),
       /** 상대를 막을 때 쓰는 불투명한 값 (Y-25). */
       peerRef: z.string().min(1).optional(),
       lines: z.array(PeerLineSchema).optional(),
