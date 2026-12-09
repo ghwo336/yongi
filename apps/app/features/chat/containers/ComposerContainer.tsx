@@ -3,10 +3,11 @@
 // design: PhotoTray.dc.html 2026-12-08c
 // design: PhotoTrayUploading.dc.html 2026-12-08c
 // design: ChatWaitStart.dc.html 2026-12-09
+// design: DevAnswers1209.dc.html 2026-12-09c
 import { CHAT_PHOTO_MAX_PER_MESSAGE } from "@yongi/shared";
 import { Composer, PhotoThumb, PhotoTray, color } from "@yongi/ui";
 import { useRouter } from "expo-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Keyboard, StyleSheet, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -23,6 +24,7 @@ import { useInterjectTarget, useSendInterject } from "../hooks/use-interject";
 import { usePhotoUploader } from "../hooks/use-photo-tray";
 import { useSendMessage } from "../hooks/use-send-message";
 import { DOCK_PAD_BOTTOM, DOCK_PAD_TOP, OPEN_FADE } from "../keyboard-layout";
+import { useChatNavStore } from "../store/chat-nav-store";
 import { useDraftStore } from "../store/draft-store";
 import { usePhotoTrayStore, trayBlocksSend } from "../store/photo-tray-store";
 import type { TrayItem, TrayNotice } from "../store/photo-tray-store";
@@ -66,6 +68,14 @@ export function ComposerContainer() {
     fadeOpacity.value = withTiming(atBottom ? 0 : 1, { duration: reduced ? 0 : FADE_MS });
   }, [atBottom, reduced, fadeOpacity]);
   const fadeStyle = useAnimatedStyle(() => ({ opacity: fadeOpacity.value }));
+  // 용이끼리 "꽃용이에게 말하기"의 부탁 (DR-93): 입력칸에 커서와 키보드, 글은 넣지 않는다. 부탁은 한 번 받고 지운다
+  const focusRequested = useChatNavStore((store) => store.focusComposer);
+  const [focusSignal, setFocusSignal] = useState(0);
+  useEffect(() => {
+    if (!focusRequested) return;
+    useChatNavStore.getState().clearComposerFocus();
+    setFocusSignal((n) => n + 1);
+  }, [focusRequested]);
   const yongiName = me.data?.user.yongiName;
   if (!yongiName) return null;
 
@@ -107,6 +117,7 @@ export function ComposerContainer() {
       attach={{ label: photosCopy.attachLabel, onPress: openSource, disabled: !online || items.length >= CHAT_PHOTO_MAX_PER_MESSAGE || callRef !== undefined }}
       hasAttachments={items.length > 0}
       sendDisabled={blocked}
+      focusSignal={focusSignal}
       // 용이가 답을 쓰는 동안 입력이 비어 있으면 마이크 자리가 멈추기 (DR-90). 글을 쓰기 시작하면 보내기 버튼 (부품이 정한다)
       {...(replying ? { stop: { label: chatWait.stopLabel, onPress: () => void send.stop() } } : {})}
       {...(items.length > 0 || notice !== undefined ? { top: <Tray items={items} notice={notice} online={online} /> } : {})}

@@ -1,4 +1,4 @@
-import { API_ROUTES, AppError, ChatEventSchema } from "@yongi/shared";
+import { API_ROUTES, AppError, ChatEventSchema, ChatRejectReasonSchema } from "@yongi/shared";
 import { useCallback, useEffect, useRef } from "react";
 import { newClientMessageId } from "../../../lib/ids";
 import { useServices } from "../../../lib/services";
@@ -46,6 +46,13 @@ type Active = { clientMessageId: string; controller: AbortController; stopped: b
  * 지금 답을 쓰는 중인 요청 (앱 전체에서 하나: 보내는 곳이 여럿이어도(입력창, 예시 문장) 멈추기는 이것 하나를 끊는다)
  */
 let active: Active | undefined;
+
+/** 서버가 말을 거절하며 준 이유 코드 중 앱이 아는 것 (shared ChatRejectReason). 거절 응답이 아니거나 모르는 코드면 없다 */
+function rejectReasonOf(error: unknown): string | undefined {
+  const reason = error instanceof SseHttpError ? error.reason : error instanceof AppError ? error.reason : undefined;
+  const known = ChatRejectReasonSchema.safeParse(reason);
+  return known.success ? known.data : undefined;
+}
 
 /** 로그아웃, 세션 거절 때 (다음 사람의 같은 글이 이전 id를 물려받지 않게). */
 export function resetSendMessageState(): void {
@@ -176,8 +183,9 @@ export function useSendMessage() {
         const parsed = ChatEventSchema.safeParse(json);
         if (!parsed.success) return;
         const event = parsed.data;
-        // 멈춘 뒤에는 글과 하는 일을 그리지 않는다 (이미 띄운 카드 같은 저장된 사건은 그대로 받는다)
-        if (mine.stopped && (event.type === "token" || event.type === "activity" || event.type === "done" || event.type === "say")) return;
+        // 멈춘 뒤에는 아무것도 그리지 않는다 (DR-94): 글, 하는 일, 그리고 멈춘 뒤에 도착한 카드까지. 서버도 멈춘 뒤 끝난 도구의 카드는 닫고 보내지 않는다.
+        // 멈추기 전에 이미 그린 카드는 그대로 남는다 (카드는 사람이 눌러야 움직인다)
+        if (mine.stopped) return;
         if (event.type === "token") return batcher.push(event.text);
         if (event.type === "activity") return dispatch({ type: "replyActivity", kind: event.kind });
         // 서버가 첫 프레임 뒤의 실패를 알렸다 (error 사건, 저장하지 않는다): 연결이 곧 닫힌다. 코드는 남기고 같은 "답을 받지 못했어요"
@@ -246,6 +254,12 @@ export function useSendMessage() {
         batcher.cancel();
         dispatch({ type: "draftClear" });
         const authFailed = (error instanceof SseHttpError && error.status === 401) || (error instanceof AppError && error.code === "AUTH_REQUIRED");
+        // 서버가 같은 거절 이유 코드를 줬다 (DR-94: 말이 너무 김 등): 같은 말을 다시 보내도 같은 거절이라 "고쳐 쓰기". 모르는 코드는 아래 보통 실패 ("다시 보내기")
+        const reason = rejectReasonOf(error);
+        if (reason !== undefined) {
+          dispatch({ type: "replyRejected", clientMessageId, reason });
+          return false;
+        }
         if (authFailed) {
           // Q-30: 세션이 거절되면 입력 중 글은 버린다
           dispatch({ type: "replyEnd", clientMessageId });

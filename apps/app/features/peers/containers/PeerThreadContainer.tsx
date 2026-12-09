@@ -1,5 +1,5 @@
 import { Icon, PeerMessage, PeerSummary, PeerTalkBar, color, fontFamily, fontFamilyFor, fontSize, makeTheme, YongiAvatar } from "@yongi/ui";
-import { withParticle } from "@yongi/shared";
+import { isPeerDone, withParticle } from "@yongi/shared";
 import type { PeerMessageView, PeerThreadDetail, Species } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useContext, useRef } from "react";
@@ -9,13 +9,14 @@ import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { peer as copy } from "../../../copy/Peer";
 import { fill } from "../../../lib/fill";
+import { useChatNavStore } from "../../chat/store/chat-nav-store";
 import { useDraftStore } from "../../chat/store/draft-store";
 import { ReadState } from "../../layout/ReadState";
 import { useMe } from "../../me/hooks/use-me";
 import { usePeerThread } from "../hooks/use-peers";
 
 /** 끝난 이야기: 말하기 띠도 확인 판도 없다 (상태가 거래했어요, 이야기가 끝났어요) */
-const isDone = (status: PeerThreadDetail["thread"]["status"]) => status === "done_deal" || status === "done_off";
+const isDone = (status: PeerThreadDetail["thread"]["status"]) => isPeerDone(status);
 
 type Item =
   | { key: string; kind: "day"; text: string }
@@ -65,6 +66,18 @@ export function PeerThreadContainer({ threadId }: { threadId: string }) {
   const goChat = (): void => {
     if (detail) useDraftStore.getState().setContextErrandId(detail.thread.errandId);
     router.navigate("/");
+  };
+
+  /** "꽃용이에게 말하기": 대화 탭으로 가서 입력칸에 커서와 키보드 (글은 넣지 않는다) */
+  const goTalk = (): void => {
+    useChatNavStore.getState().requestComposerFocus();
+    goChat();
+  };
+
+  /** "확인하러 가기": 대화 탭으로 가서 그 확인 카드로 스크롤하고 테두리를 켠다 */
+  const goConfirm = (): void => {
+    if (detail) useChatNavStore.getState().requestConfirmJump(detail.thread.errandId);
+    goChat();
   };
 
   const header = (
@@ -129,8 +142,8 @@ export function PeerThreadContainer({ threadId }: { threadId: string }) {
         {done ? null : (
           <PeerTalkBar
             label={fill(copy.talkTemplate, { yongiName })}
-            onTalk={goChat}
-            needs={data.thread.status === "needs_you" ? { title: copy.needs.title, body: copy.needs.body, action: copy.needs.action, onPress: goChat } : undefined}
+            onTalk={goTalk}
+            needs={data.thread.status === "needs_you" ? { title: copy.needs.title, body: copy.needs.body, action: copy.needs.action, onPress: goConfirm } : undefined}
           />
         )}
       </>

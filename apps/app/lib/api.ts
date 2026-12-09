@@ -122,8 +122,8 @@ export async function toAppError(response: Response, onAuthRequired?: () => void
   try {
     const parsed = ErrorResponseSchema.safeParse(await response.json());
     if (parsed.success) {
-      const { code, message, field, facts } = parsed.data.error;
-      error = new AppError(code, message, { ...(field !== undefined ? { field } : {}), ...(facts !== undefined ? { facts } : {}) });
+      const { code, message, field, facts, reason } = parsed.data.error;
+      error = new AppError(code, message, { ...(field !== undefined ? { field } : {}), ...(facts !== undefined ? { facts } : {}), ...(reason !== undefined ? { reason } : {}) });
     }
   } catch {
     // 본문이 JSON이 아니면 아래 기본 오류

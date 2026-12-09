@@ -6,6 +6,7 @@
 // design: ChatSendFailed.dc.html 2026-12-09
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type { ChatEvent, StoredChatEvent } from "@yongi/shared";
+import { SseHttpError } from "../../../lib/sse";
 import type { SseFrame, SseRequest, SseTransport } from "../../../lib/sse";
 import { meReply } from "../../../testing/mock-api";
 import { createTestApp, renderWithApp } from "../../../testing/render";
@@ -490,5 +491,49 @@ describe("답이 끝났다는 신호 없이 닫힌 스트림 (옛 서버, 중간
     });
     await advance(50);
     expect(screen.queryByText("답을 받지 못했어요")).toBeNull();
+  });
+});
+
+describe("DR-94: 같은 결과로 거절된 말 (이유 코드), 멈춘 말 기억", () => {
+  const rejectWith = (reason: string | undefined) => async (_request: SseRequest): Promise<void> => {
+    throw new SseHttpError(400, { code: "VALIDATION_FAILED", ...(reason === undefined ? {} : { reason }) });
+  };
+
+  it("too_long: 이유 한 줄과 '고쳐 쓰기'. 누르면 글이 입력칸으로 돌아오고 내 말풍선은 지워진다", async () => {
+    await renderWait(rejectWith("too_long"));
+    await send("아주 긴 말");
+    await waitFor(() => expect(screen.getByText("말이 너무 길어요. 2,000자까지 보낼 수 있어요")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "다시 보내기" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "고쳐 쓰기" }));
+    expect(useDraftStore.getState().draft).toBe("아주 긴 말");
+    await advance(300);
+    expect(screen.queryByLabelText("나: 아주 긴 말")).toBeNull();
+    expect(screen.queryByText(/말이 너무 길어요/)).toBeNull();
+  });
+
+  it("모르는 이유 코드는 그대로 '다시 보내기'", async () => {
+    await renderWait(rejectWith("something_new"));
+    await send("보낼 말");
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 보내기" })).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "고쳐 쓰기" })).toBeNull();
+  });
+
+  it("이유 코드가 없으면 '다시 보내기'", async () => {
+    await renderWait(rejectWith(undefined));
+    await send("보낼 말");
+    await waitFor(() => expect(screen.getByRole("button", { name: "다시 보내기" })).toBeTruthy());
+  });
+
+  it("기록을 다시 열면 멈춘 말은 '멈췄어요'로 보인다 (서버가 기억한다)", async () => {
+    const app = createTestApp({
+      handlers: {
+        "GET /api/me": { body: ME },
+        "GET /api/chat/history": {
+          body: { messages: [{ eventId: "e1", atMs: Date.now(), event: { type: "user", text: "멈출 말", clientMessageId: "c1", stopped: true } }] },
+        },
+      },
+    });
+    await renderWithApp(<Screen />, app, { me: ME });
+    await waitFor(() => expect(screen.getByText("멈췄어요")).toBeTruthy());
   });
 });

@@ -10,7 +10,7 @@ export type ChatItemPhoto = ChatPhotoView;
  * 보낼 때 마지막으로 받은 eventId(anchor) 바로 뒤에 둔다: 그 뒤에 온 용이 말이 내 말풍선 앞으로 끼어들지 않는다.
  */
 export type ChatItem =
-  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; /** 답 쪽 줄 (DR-90): 멈췄어요, 답을 받지 못했어요 · 다시 보내기. 보내기 실패(failed)와 따로다 (끼어들기, 고르는 줄은 이 줄이 없다) */ note?: "stopped" | "failed"; /** 서버가 error 사건으로 알린 실패 코드 (보이지 않는다, 진단용) */ noteCode?: string; anchor?: string; interjected?: true; /** 보낸 때 (크게 보기의 "보낸 때") */ atMs?: number; photos?: ChatItemPhoto[] }
+  | { kind: "user"; key: string; eventId?: string; clientMessageId?: string; text: string; pending: boolean; failed: boolean; /** 답 쪽 줄 (DR-90, DR-94): 멈췄어요, 답을 받지 못했어요 · 다시 보내기, 같은 거절(fix)이면 이유 + 고쳐 쓰기. 보내기 실패(failed)와 따로다 (끼어들기, 고르는 줄은 이 줄이 없다) */ note?: "stopped" | "failed" | "fix"; /** 서버가 error 사건으로 알린 실패 코드 (보이지 않는다, 진단용) */ noteCode?: string; /** note가 fix일 때 서버가 준 거절 이유 코드 (shared ChatRejectReason, 문구를 고른다) */ noteReason?: string; anchor?: string; interjected?: true; /** 보낸 때 (크게 보기의 "보낸 때") */ atMs?: number; photos?: ChatItemPhoto[] }
   /** `latestEventId`: 같은 자리에서 바뀐 진행 카드(live_card)가 마지막으로 받은 사건 (순서는 처음 eventId, 멱등은 둘 다) */
   | { kind: "event"; key: string; eventId: string; latestEventId?: string; event: StoredChatEvent }
   /** 버튼 응답(`blocked`, `new_card`)으로 앱이 대화에 넣은 카드. 같은 카드가 스트림이나 기록으로 오면 그것으로 바뀐다 */
@@ -64,7 +64,7 @@ export type ChatAction =
   /** 위로 넘겨 받은 더 오래된 쪽: 합치고 커서를 옮긴다 (`nextCursor`가 없으면 끝) */
   | { type: "olderPage"; messages: ChatHistoryItem[]; nextCursor?: string }
   | { type: "event"; eventId: string; event: StoredChatEvent }
-  | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string; interjected?: boolean; atMs?: number; photos?: ChatItemPhoto[] }
+  | { type: "userConfirmed"; eventId: string; text: string; clientMessageId?: string; interjected?: boolean; atMs?: number; photos?: ChatItemPhoto[]; /** 기록에서 온 말이 사람이 멈춘 말이다 (DR-94): 내 말풍선 아래 "멈췄어요"를 다시 열어도 남긴다 */ stopped?: true }
   /** 사진 주소를 새로 받았다 (`GET /chat/photos/:id`, 서명 10분): 그 사진이 붙은 말 모두 */
   | { type: "photoUrl"; photoId: string; url: string }
   /** 고르는 줄(`pick`)의 answer가 닿았다: 보내는 중 표시를 푼다 */
@@ -89,6 +89,10 @@ export type ChatAction =
   | { type: "replyStopped"; clientMessageId: string }
   /** 답을 받지 못했다 (60초 사건 없음, 네트워크 실패): 내 말풍선 아래 "답을 받지 못했어요 · 다시 보내기" */
   | { type: "replyFailed"; clientMessageId: string; /** 서버가 error 사건으로 알린 코드 */ code?: string }
+  /** 서버가 같은 말을 다시 보내도 같은 결과로 거절했다 (DR-94, 이유 코드): 내 말풍선 아래 이유 + "고쳐 쓰기" (다시 보내기 없음) */
+  | { type: "replyRejected"; clientMessageId: string; reason: string }
+  /** 고쳐 쓰기: 내 말풍선을 지운다 (글은 쓰는 쪽이 입력칸에 되돌린다). 서버가 받지 않은 (확정되지 않은) 말만 */
+  | { type: "userRemoved"; clientMessageId: string }
   | { type: "draftToken"; text: string }
   | { type: "draftClear" }
   /** 버튼을 눌렀다. busy가 참이면 이 버튼이 진행 중 (다른 버튼은 비활성) */
@@ -179,6 +183,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           ...(action.interjected === true ? { interjected: true as const } : {}),
           ...(action.photos !== undefined ? { photos: action.photos } : {}),
           ...(action.atMs !== undefined ? { atMs: action.atMs } : {}),
+          ...(action.stopped === true ? { note: "stopped" as const } : {}),
         }),
         action.clientMessageId,
         action.interjected,
@@ -273,7 +278,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "replyStart": {
       const items = state.items.map((item) => {
         if (item.kind !== "user" || item.clientMessageId !== action.clientMessageId || item.note === undefined) return item;
-        const { note: _note, noteCode: _code, ...rest } = item;
+        const { note: _note, noteCode: _code, noteReason: _reason, ...rest } = item;
         return rest;
       });
       return { ...state, items, draft: "", reply: { clientMessageId: action.clientMessageId, ...(action.photo === true ? { activity: "photo" as const } : {}), seq: 0 } };
@@ -296,6 +301,15 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const own = reply?.clientMessageId === action.clientMessageId;
       return { ...(own ? rest : state), items, draft: own ? "" : state.draft };
     }
+    case "replyRejected": {
+      const items = state.items.map((item) => (item.kind === "user" && item.clientMessageId === action.clientMessageId ? { ...item, pending: false, failed: false, note: "fix" as const, noteReason: action.reason } : item));
+      const { reply, ...rest } = state;
+      const own = reply?.clientMessageId === action.clientMessageId;
+      return { ...(own ? rest : state), items, draft: own ? "" : state.draft };
+    }
+    case "userRemoved":
+      // 서버가 받지 않은 말만 지운다 (확정된 말은 기록에 남아 있어 지워도 다시 온다)
+      return { ...state, items: state.items.filter((item) => !(item.kind === "user" && item.clientMessageId === action.clientMessageId && item.eventId === undefined)) };
     case "draftToken":
       return { ...state, draft: state.draft + action.text, ...(state.reply !== undefined ? { reply: { clientMessageId: state.reply.clientMessageId, seq: state.reply.seq + 1 } } : {}) };
     case "draftClear":
@@ -420,7 +434,7 @@ export function cardLife(state: ChatState, key: string): CardLife {
 function historyToAction(message: ChatHistoryItem): ChatAction {
   const { event } = message;
   if (event.type === "user") {
-    return { type: "userConfirmed", eventId: message.eventId, text: event.text, ...(event.clientMessageId !== undefined ? { clientMessageId: event.clientMessageId } : {}), ...(event.via === "interject" ? { interjected: true } : {}), atMs: message.atMs, ...(event.photos !== undefined ? { photos: event.photos } : {}) };
+    return { type: "userConfirmed", eventId: message.eventId, text: event.text, ...(event.clientMessageId !== undefined ? { clientMessageId: event.clientMessageId } : {}), ...(event.via === "interject" ? { interjected: true } : {}), atMs: message.atMs, ...(event.photos !== undefined ? { photos: event.photos } : {}), ...(event.stopped === true ? { stopped: true as const } : {}) };
   }
   return { type: "event", eventId: message.eventId, event };
 }

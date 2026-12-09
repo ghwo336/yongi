@@ -6,6 +6,7 @@ import { mockRouter, resetRouter } from "../../../testing/router";
 import { useDraftStore } from "../../chat/store/draft-store";
 import { useOnlineStore } from "../../net/use-online";
 import { applyPeerEvent, peerThreadKey } from "../hooks/use-peers";
+import { useChatNavStore } from "../../chat/store/chat-nav-store";
 import { PeerListContainer, lastLineOf, timeLabelOf, toRows } from "./PeerListContainer";
 import { PeerThreadContainer, toItems } from "./PeerThreadContainer";
 
@@ -143,10 +144,26 @@ describe("용이끼리 이야기 (PeerThread, PeerThreadAgreed)", () => {
     await waitFor(() => expect(screen.getByTestId("peer-talk-needs")).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "확인하러 가기" }));
     expect(mockRouter.navigate).toHaveBeenCalledWith("/");
+    // 확인 카드로 스크롤하고 테두리를 켜 달라는 부탁이 남는다
+    expect(useChatNavStore.getState().confirmErrandId).toBe(detail("needs_you").thread.errandId);
   });
 
-  it("끝난 이야기: 띠가 없고 끝났다는 줄만", async () => {
-    await renderThread(detail("done_deal"));
+  it("꽃용이에게 말하기: 대화로 가서 입력칸에 초점을 부탁한다 (글은 없다)", async () => {
+    useChatNavStore.setState({ focusComposer: false, confirmErrandId: undefined });
+    await renderThread(detail("talking"));
+    await fireEvent.press(await screen.findByRole("button", { name: /에게 말하기/ }));
+    expect(mockRouter.navigate).toHaveBeenCalledWith("/");
+    expect(useChatNavStore.getState().focusComposer).toBe(true);
+    expect(useChatNavStore.getState().confirmErrandId).toBeUndefined();
+  });
+
+  it("거래 중, 확인 중은 끝난 이야기가 아니다 (띠가 있다)", async () => {
+    await renderThread(detail("trading"));
+    await waitFor(() => expect(screen.getByTestId("peer-talk-bar")).toBeTruthy());
+  });
+
+  it.each(["sold", "bought", "mismatch", "closed"] as const)("끝난 이야기(%s): 띠가 없고 끝났다는 줄만", async (status) => {
+    await renderThread(detail(status));
     await waitFor(() => expect(screen.getByText("이야기가 끝났어요 · 12월 9일")).toBeTruthy());
     expect(screen.queryByTestId("peer-talk-bar")).toBeNull();
   });

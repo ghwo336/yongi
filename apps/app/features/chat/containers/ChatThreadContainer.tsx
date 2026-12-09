@@ -7,13 +7,16 @@
 // design: ChatStreaming.dc.html 2026-12-09
 // design: ChatStopped.dc.html 2026-12-09
 // design: ChatSendFailed.dc.html 2026-12-09
-import { API_ROUTES } from "@yongi/shared";
-import { Bubble, MessageList, PhotoBubble, PromptChip, PulseDots, SectionLabel, SendNote, WorkLine } from "@yongi/ui";
+// design: DevAnswers1209.dc.html 2026-12-09c
+// design: ChatWaitStart.dc.html 2026-12-09c
+import { API_ROUTES, CHAT_TEXT_MAX_CHARS } from "@yongi/shared";
+import { Bubble, CardFlash, FLASH_MS, MessageList, PhotoBubble, PromptChip, PulseDots, SectionLabel, SendNote, WorkLine } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import type { StoredChatEvent } from "@yongi/shared";
-import { useRef } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
 import { StyleSheet, View } from "react-native";
+import { useReducedMotion } from "react-native-reanimated";
 import { chatWait } from "../../../copy/Chat";
 import { photos as photosCopy } from "../../../copy/Photos";
 import type { FlatList } from "react-native";
@@ -32,6 +35,9 @@ import { useSendMessage } from "../hooks/use-send-message";
 import { useWorkLine } from "../hooks/use-work-line";
 import type { WorkLineView } from "../hooks/use-work-line";
 import type { ChatItem, ChatState } from "../store/chat-state";
+import { useChatNavStore } from "../store/chat-nav-store";
+import { useDraftStore } from "../store/draft-store";
+import { cardLife, errandIdOf, isCardEvent } from "../store/chat-state";
 import { useScrollStore } from "../store/scroll-store";
 import { AskCardContainer } from "./AskCardContainer";
 import { ConnectCardContainer } from "./ConnectCardContainer";
@@ -70,6 +76,10 @@ export function ChatThreadContainer() {
   const user = me.data?.user;
   const state = chat.state;
   const workLine = useWorkLine(state?.reply, (state?.draft ?? "") !== "");
+  const dispatch = useChatDispatch();
+  const setDraft = useDraftStore((store) => store.setDraft);
+  const rowsRef = useRef<Row[]>([]);
+  const { flashKey } = useConfirmJump(state, listRef, rowsRef);
   if (!user?.yongiName || !state) return null;
 
   const yongiName = user.yongiName;
@@ -80,7 +90,14 @@ export function ChatThreadContainer() {
         workLine,
         onRetry: (clientMessageId) => void send.resend(clientMessageId),
         retryDisabled: !online,
+        // 고쳐 쓰기 (DR-94): 그 글을 입력칸에 되돌리고 내 말풍선을 지운다 (보낸 적 없는 말이라 서버에는 아무것도 없다)
+        onFix: (item) => {
+          setDraft(item.text);
+          if (item.clientMessageId !== undefined) dispatch({ type: "userRemoved", clientMessageId: item.clientMessageId });
+        },
+        flashKey,
       });
+  rowsRef.current = rows;
 
   // 키보드가 열리면 목록은 입력창 줄 위에서 끝나고 마지막 말풍선이 8 위에 앉는다 (ChatKeyboard 보드).
   // 부품의 아래 빈 자리 170을 넘치는 만큼 목록 칸을 아래로 늘리고 가려서 지운다. 같은 나무라 목록이 다시 만들어지지 않는다.
@@ -94,6 +111,11 @@ export function ChatThreadContainer() {
       sameMessage={(a, b) => a.message !== undefined && a.message === b.message}
       listRef={listRef}
       onEndReached={older.loadOlder}
+      onScrollToIndexFailed={(info) => {
+        // 아직 그리지 않은 카드 자리: 평균 길이로 가까이 간 뒤 다시 간다
+        listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+        setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.5, animated: true }), 100);
+      }}
       onAtBottomChange={setAtBottom}
       {...momentum}
       footer={
@@ -125,7 +147,7 @@ function isEmpty(state: ChatState): boolean {
 }
 
 /** 답 쓰는 중 표시에 필요한 것 (DR-90): 기다림 말풍선 읽기 글, 하는 일 한 줄, 다시 보내기 */
-type ReplyView = { waitingLabel: string; workLine: WorkLineView | undefined; onRetry: (clientMessageId: string) => void; retryDisabled: boolean };
+type ReplyView = { waitingLabel: string; workLine: WorkLineView | undefined; onRetry: (clientMessageId: string) => void; retryDisabled: boolean; onFix: (item: MyItem) => void; /** 확인하러 가기로 온 카드의 key (꽃색 테두리가 켜진 동안만) */ flashKey: string | undefined };
 
 /** 시안 순서 위에서 아래: 인사, 안내 글, 예시 셋. MessageList는 아래가 첫째라 거꾸로 만든다. */
 function emptyRows(greeting: string, yongiName: string, onPrompt: (text: string) => void): Row[] {
@@ -151,6 +173,11 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
       if (item.photos === undefined || item.text !== "") rows.push({ key: item.photos === undefined ? item.key : item.key + ":text", message: item.key, node: <MyBubble text={item.text} {...(item.interjected === true ? { footnote: fill(callInterject.interjectedTemplate, { name: yongiName }) } : {})} /> });
       // 내 말풍선 아래 줄 (DR-90): 멈췄어요, 답을 받지 못했어요 · 다시 보내기. 목록 간격 16에서 -10은 부품이 가진다 (같은 말로 묶지 않는다)
       if (item.note === "stopped") rows.push({ key: "note:" + item.key, node: <SendNote kind="stopped" label={chatWait.stoppedLabel} /> });
+      if (item.note === "fix") {
+        // 같은 거절 (DR-94): 이유 + 고쳐 쓰기. 이유 코드를 모르면 이 줄은 오지 않는다 (보통 실패, 다시 보내기)
+        const template = fixReasonTemplate(item.noteReason);
+        if (template !== undefined) rows.push({ key: "note:" + item.key, node: <SendNote kind="fix" label={fill(template, { max: formatThousands(CHAT_TEXT_MAX_CHARS) })} fixLabel={chatWait.fixLabel} onFix={() => view.onFix(item)} /> });
+      }
       if (item.note === "failed" && item.clientMessageId !== undefined) {
         const clientMessageId = item.clientMessageId;
         rows.push({ key: "note:" + item.key, node: <SendNote kind="failed" label={chatWait.failedLabel} retryLabel={chatWait.retryLabel} onRetry={() => view.onRetry(clientMessageId)} disabled={view.retryDisabled} /> });
@@ -167,7 +194,7 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
     } else {
       // 질문 아래 선택지 줄은 그 뒤에 내 말이 오면 이미 답한 것이다 (눌리지 않는다)
       const answered = state.items.slice(index + 1).some((later) => later.kind === "user");
-      const node = eventNode(item.key, item.event, yongiName, item.key === revealKey, answered);
+      const node = eventNode(item.key, item.event, yongiName, item.key === revealKey, answered, view.flashKey);
       if (node) rows.push({ key: item.key, node });
     }
   }
@@ -181,12 +208,17 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
   return rows.reverse();
 }
 
-function eventNode(key: string, event: StoredChatEvent, yongiName: string, reveal = false, answered = false): ReactNode {
+function eventNode(key: string, event: StoredChatEvent, yongiName: string, reveal = false, answered = false, flashKey?: string): ReactNode {
   switch (event.type) {
     case "say":
       return <Bubble from="yongi" text={event.text} speakerLabel={yongiName} {...(reveal ? { reveal: true } : {})} />;
     case "confirm_card":
-      return event.card.consentToken !== undefined ? <ConsentCardContainer itemKey={key} card={event.card} /> : <InfoCardContainer itemKey={key} card={event.card} />;
+      // 확인하러 가기가 비추는 카드 (DR-93): 모든 확인 카드를 같은 모양으로 감싸 두고 테두리만 켠다 (켜고 꺼도 카드는 다시 만들어지지 않는다)
+      return (
+        <CardFlash on={flashKey === key}>
+          {event.card.consentToken !== undefined ? <ConsentCardContainer itemKey={key} card={event.card} /> : <InfoCardContainer itemKey={key} card={event.card} />}
+        </CardFlash>
+      );
     case "blocked":
       return <InfoCardContainer itemKey={key} card={event.card} />;
     case "suggestion":
@@ -266,4 +298,42 @@ function MyPhotosContainer({ item }: { item: MyItem }) {
       onRetry={refresh}
     />
   );
+}
+
+/** 거절 이유 코드의 문구 틀 (모르는 코드는 없다) */
+function fixReasonTemplate(reason: string | undefined): string | undefined {
+  return reason !== undefined && reason in chatWait.rejectReasonTemplates ? chatWait.rejectReasonTemplates[reason as keyof typeof chatWait.rejectReasonTemplates] : undefined;
+}
+
+/** 2000 -> "2,000" */
+function formatThousands(n: number): string {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+/**
+ * "확인하러 가기"로 온 부탁 처리 (DR-93, chat-nav-store): 그 심부름의 살아 있는 확인 카드가 보이게 스크롤하고 꽃색 테두리를 1초 켠다 (동작 줄이기면 테두리 없이 스크롤만).
+ * 카드가 이미 닫혔거나(씀, 지남) 없으면 맨 아래로. 부탁은 대화 기록이 와 있을 때 한 번 처리하고 지운다. 카드 자리가 아직 그려지지 않았으면 평균 길이로 가까이 간 뒤 다시 간다.
+ */
+function useConfirmJump(state: ChatState | undefined, listRef: RefObject<FlatList<Row> | null>, rowsRef: RefObject<Row[]>): { flashKey: string | undefined } {
+  const errandId = useChatNavStore((store) => store.confirmErrandId);
+  const reduced = useReducedMotion();
+  const [flashKey, setFlashKey] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (errandId === undefined || state === undefined) return;
+    useChatNavStore.getState().clearConfirmJump();
+    const target = [...state.items].reverse().find((item) => item.kind !== "user" && item.event.type === "confirm_card" && isCardEvent(item.event) && errandIdOf(item.event) === errandId && cardLife(state, item.key).life === "live");
+    const toBottom = (): void => listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    // 목록이 뜬 뒤에 간다 (탭이 막 바뀌었을 수 있다). 부탁을 지우면 이 효과가 다시 돌므로 타이머는 되돌리지 않는다
+    setTimeout(() => {
+      if (target === undefined) return toBottom();
+      const index = rowsRef.current?.findIndex((row) => row.key === target.key) ?? -1;
+      if (index < 0) return toBottom();
+      if (!reduced) {
+        setFlashKey(target.key);
+        setTimeout(() => setFlashKey(undefined), FLASH_MS);
+      }
+      listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
+    }, 50);
+  }, [errandId, state, listRef, rowsRef, reduced]);
+  return { flashKey };
 }
