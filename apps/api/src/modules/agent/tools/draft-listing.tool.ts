@@ -1,4 +1,4 @@
-import { AppError, wonToAokrw } from "@yongi/shared";
+import { AppError, ConfirmCardSchema, wonToAokrw } from "@yongi/shared";
 import { z } from "zod";
 import { limitFromUserTexts, recentLimitTexts } from "./limit-price";
 import { defineTool } from "./tool";
@@ -70,7 +70,11 @@ export function draftListingTool(deps: ToolDeps) {
           throw e;
         }
         await deps.errands.applyEvent(revising.errandId, { type: "card_issued", source: "server" });
-        const card = await deps.market.draftCard(revising.errandId);
+        // 대화 사진에서 온 사진이 남아 있으면 그 줄도 (DR-101): 처음 카드가 알던 장수를 심부름의 마지막 카드에서 이어받는다 (사진은 고치는 동안 그대로다)
+        const before = ConfirmCardSchema.safeParse((await deps.errands.find(revising.errandId))?.lastCard);
+        const fromChatBefore = before.success ? (before.data.market?.fromChatPhotos ?? 0) : 0;
+        const card = await deps.market.draftCard(revising.errandId, { revised: true, ...(fromChatBefore > 0 ? { fromChatPhotos: fromChatBefore } : {}) });
+        if (fromChatBefore > 0) await deps.errands.setLastCard(revising.errandId, card);
         return { result: { ok: true, errandId: revising.errandId, status: "awaiting_confirm", revised: true, ...(args.photoIds === undefined ? {} : { notChanged: ["photoIds"] }), message: "같은 제목의 초안이 있어서 새 심부름 대신 그 초안을 고쳐 새 카드를 띄웠다 (옛 카드는 지난다)." + (args.photoIds === undefined ? "" : " 사진은 바꾸지 않았다(카드의 사진은 그대로다). 사진을 바꾸려면 카드의 사진 칸을 쓰라고 알린다.") + " 사용자가 올려 줘를 눌러야 매물이 열린다. 최저가는 말하지 않는다. 카드가 떴다고 한 줄로 알린다." }, card, keepOnStop: true };
       }
       const errand = await deps.errands.create({ userId: ctx.userId, kind: "sell", source: "server" });
@@ -93,6 +97,8 @@ export function draftListingTool(deps: ToolDeps) {
       }
       await deps.errands.applyEvent(errand.id, { type: "card_issued", source: "server" });
       const card = await deps.market.draftCard(errand.id, { fromChatPhotos: fromChat });
+      // 고쳐 다시 쓸 때 대화 사진 줄을 이어받도록 마지막 카드를 적어 둔다 (DR-101)
+      if (fromChat > 0) await deps.errands.setLastCard(errand.id, card);
       return { result: { ok: true, errandId: errand.id, status: "awaiting_confirm", ...(photoIds.length === 0 ? { noPhotos: true } : {}), message: "매물 초안 카드를 띄웠다." + (photoIds.length === 0 ? " 사진이 아직 없어서 사용자가 카드에서 사진을 넣어야 올려 줘가 켜진다고 알린다." : "") + " 사용자가 올려 줘를 눌러야 매물이 열린다. 최저가는 말하지 않는다. 카드가 떴다고 한 줄로 알린다." }, card };
     },
   });

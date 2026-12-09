@@ -1,3 +1,4 @@
+import { fontFamilyFor } from "../../Text";
 import { render, screen, userEvent } from "@testing-library/react-native";
 import { HIDDEN } from "../../testing";
 import { color, species } from "../../tokens";
@@ -48,11 +49,11 @@ describe("TextButton", () => {
     expect(40 + slop * 2).toBeGreaterThanOrEqual(44);
   });
 
-  test("compact: 높이 40, 글 13, 터치 영역은 hitSlop 2로 44", async () => {
+  test("compact: 높이 36, 글 13/600, 터치 영역은 hitSlop 4로 44 (DR-101)", async () => {
     await render(<TextButton label="더 보기" size="compact" onPress={() => undefined} />);
     const button = screen.getByRole("button", { name: "더 보기" });
-    expect(button).toHaveStyle({ minHeight: 40 });
-    expect(button.props.hitSlop).toBe(2);
-    expect(screen.getByText("더 보기")).toHaveStyle({ fontSize: 13 });
+    expect(button).toHaveStyle({ minHeight: 36 });
+    expect(button.props.hitSlop).toBe(4);
+    expect(screen.getByText("더 보기")).toHaveStyle({ fontSize: 13, fontFamily: fontFamilyFor("600") });
   });
 });

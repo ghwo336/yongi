@@ -24,7 +24,11 @@ export const Failed: Story = {
 export const Running: Story = {
   args: { icon: "reserve", title: "강남 화로 예약", sub: "보증금 20,000원 들고 가는 중", amount: undefined, status: { label: "하는 중", tone: "accent" } },
 };
-/** DR-72 환불됨: 금액 아래 오른쪽 good 꼬리표, 금액은 muted 취소선 (DevAnswers1209d "환불됨 꼬리표") */
+/** DR-72 환불됨: 금액 아래 오른쪽 good 꼬리표, 금액은 muted 취소선, "취소됨"은 뺀다 (DevAnswers1209d, DR-100) */
 export const Refunded: Story = {
   args: { icon: "order", title: "김밥 두 줄", sub: "12월 4일(목) · 김밥천국 합정점", amount: "9,000원", amountTag: "환불됨", status: { label: "취소됨", tone: "muted" } },
+};
+/** DR-100 돈이 나가지 않고 취소만 됐을 때: 금액 없이 muted "취소됨" 하나 */
+export const CancelledNoMoney: Story = {
+  args: { icon: "order", title: "김밥 두 줄", sub: "12월 4일(목) · 김밥천국 합정점", amount: undefined, status: { label: "취소됨", tone: "muted" } },
 };

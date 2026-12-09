@@ -152,11 +152,11 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     registry = new AgentToolRegistry();
     for (const tool of buildAgentTools(deps)) registry.register(tool);
     // 매물, 구하기 초안 카드는 market이 cards로 만든다 (이 시험은 market을 가짜로 두고 실제 카드 만들기를 쓴다)
-    market.draftCard.mockImplementation(async (errandId: string) => {
+    market.draftCard.mockImplementation(async (errandId: string, opts: { fromChatPhotos?: number; revised?: boolean } = {}) => {
       const errand = (await errands.find(errandId)) as NonNullable<Awaited<ReturnType<ErrandsService["find"]>>>;
       if (errand.kind === "sell") {
         const input = drafts.listing.at(-1) as { title: string; body: string; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slots: string[] };
-        return cards.sellDraftCard(errand, "listing-1", { photos: [], title: input.title, body: input.body, priceShownAokrw: input.priceShownAokrw, floorAokrw: input.floorAokrw, area: input.area, slotsLabel: input.slots.join(", ") });
+        return cards.sellDraftCard(errand, "listing-1", { photos: [], title: input.title, body: input.body, priceShownAokrw: input.priceShownAokrw, floorAokrw: input.floorAokrw, area: input.area, slotsLabel: input.slots.join(", "), ...(opts.fromChatPhotos === undefined ? {} : { fromChatPhotos: opts.fromChatPhotos }), ...(opts.revised === true ? { revised: true } : {}) });
       }
       const input = drafts.want.at(-1) as { summary: string; conditions: string[]; ceilingAokrw: bigint; area: string };
       return cards.wantDraftCard(errand, "want-1", { summary: input.summary, conditions: input.conditions, ceilingAokrw: input.ceilingAokrw, area: input.area });
@@ -234,6 +234,16 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
   }
   const liveTokens = async (errandId: string): Promise<number> => (await t.pool.query("select count(*)::int as n from consents where errand_id = $1 and used_at is null and expires_at > $2", [errandId, new Date(NOW)])).rows[0].n as number;
 
+  it("draft_listing: 고친 초안 카드도 처음 카드의 대화 사진 장수(fromChatPhotos)를 이어받는다 (DR-101)", async () => {
+    const errandId = await pendingDraft(false);
+    await errands.setLastCard(errandId, { errandId, action: "peer", variant: "pay", say: "보내 준 사진으로 글을 썼어용. 이대로 올릴까용?", lines: [], notes: [], market: { photos: [], canAddPhoto: true, fromChatPhotos: 2, title: "아이폰 13", body: "" } });
+    const llm = new RecordedLlmProvider([{ when: /15만 원/, steps: [[call("1", "draft_listing", { ...listingArgs, priceShownWon: "150000" }), done], [text("고쳐서 새 카드를 띄웠어용"), done]] }]);
+    const out = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "15만 원으로 바꿔 줘. 8만 원 밑으로는 안 팔아" }, []));
+    const [card] = cardsOf(out);
+    expect(market.draftCard).toHaveBeenLastCalledWith(errandId, { revised: true, fromChatPhotos: 2 });
+    expect(card?.market?.fromChatPhotos).toBe(2);
+  });
+
   it("draft_listing: 고칠래 뒤 \"15만 원으로 바꿔 줘\": 같은 제목의 초안을 새 값으로 고쳐 같은 심부름에 새 카드를 낸다 (새 심부름 없음, 옛 카드는 같은 심부름의 새 카드라 지남, 옛 토큰은 만료)", async () => {
     const errandId = await pendingDraft(false);
     expect(await liveTokens(errandId)).toBe(1);
@@ -241,7 +251,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     const out = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "15만 원으로 바꿔 줘. 8만 원 밑으로는 안 팔아" }, []));
     const [card] = cardsOf(out);
     expect(card?.errandId).toBe(errandId); // 같은 심부름: 앱의 cardLife가 옛 카드를 지남으로 둔다
-    expect(card).toMatchObject({ action: "peer", consentToken: expect.any(String) });
+    expect(card).toMatchObject({ action: "peer", consentToken: expect.any(String), say: "고쳐서 다시 썼어용. 이대로 올릴까용?" }); // DR-101
     expect(market.patchListing).toHaveBeenCalledWith(userId, "listing-old", expect.objectContaining({ priceShown: wonToAokrw(150_000n), floor: wonToAokrw(80_000n), title: "아이폰 13" }));
     expect(market.createListingDraft).not.toHaveBeenCalled();
     expect(JSON.parse(results(llm)[0] ?? "{}")).toMatchObject({ ok: true, revised: true, notChanged: ["photoIds"] }); // 고칠 때 사진 id는 적용하지 않고 그렇다고 알린다

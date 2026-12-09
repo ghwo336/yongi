@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { formatWon } from "@yongi/shared";
 import type { OptionDetail } from "@yongi/shared";
-import { BlockButton, OptionCheckRow, Sheet, color, fontFamily, fontFamilyFor, radius } from "@yongi/ui";
+import { BlockButton, Icon, OptionCheckRow, Sheet, color, fontFamily, fontFamilyFor, radius } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -30,6 +30,7 @@ export function OrderDetailSheetContainer({ errandId, cardKey }: { errandId: str
   const setOptions = useSetOrderOptions();
   const [picked, setPicked] = useState<readonly string[] | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const sending = useRef(false);
 
   const close = (): void => {
@@ -40,12 +41,14 @@ export function OrderDetailSheetContainer({ errandId, cardKey }: { errandId: str
     if (sending.current) return;
     sending.current = true; // 두 번 눌러도 한 번 (state는 다음 그림까지 늦다)
     setBusy(true);
+    setFailed(false);
     try {
       const { card } = await setOptions(errandId, optionIds);
       dispatch({ type: "cardReplace", card });
       router.back();
     } catch {
-      // 시트는 그대로: 값이 바뀌었을 수 있어(매진 등) 글을 다시 읽는다
+      // 시트는 그대로: 값이 바뀌었을 수 있어(매진 등) 글을 다시 읽고, 버튼 위에 실패 한 줄 (DR-101)
+      setFailed(true);
       setPicked(undefined);
       void queryClient.invalidateQueries({ queryKey: orderOptionsKey(errandId) });
     } finally {
@@ -58,7 +61,7 @@ export function OrderDetailSheetContainer({ errandId, cardKey }: { errandId: str
   return (
     <Sheet onClose={close}>
       <SheetReadState query={detail} hasData={data?.kind === "order"}>
-        {data?.kind === "order" ? <Body data={data} picked={picked} onPicked={setPicked} busy={busy} disabled={!online} onSubmit={(ids) => void submit(ids)} /> : null}
+        {data?.kind === "order" ? <Body data={data} picked={picked} onPicked={setPicked} busy={busy} failed={failed} disabled={!online} onSubmit={(ids) => void submit(ids)} /> : null}
       </SheetReadState>
     </Sheet>
   );
@@ -67,7 +70,7 @@ export function OrderDetailSheetContainer({ errandId, cardKey }: { errandId: str
 /** 지금 켜진 옵션 id (처음은 서버가 준 체크). 매진 옵션은 켜지 않는다. */
 const checkedOf = (data: OrderDetail, picked: readonly string[] | undefined): string[] => (picked ?? data.options.filter((o) => o.checked).map((o) => o.id)).filter((id) => data.options.some((o) => o.id === id && o.available));
 
-function Body({ data, picked, onPicked, busy, disabled, onSubmit }: { data: OrderDetail; picked: readonly string[] | undefined; onPicked: (ids: readonly string[]) => void; busy: boolean; disabled: boolean; onSubmit: (optionIds: string[]) => void }) {
+function Body({ data, picked, onPicked, busy, failed, disabled, onSubmit }: { data: OrderDetail; picked: readonly string[] | undefined; onPicked: (ids: readonly string[]) => void; busy: boolean; failed: boolean; disabled: boolean; onSubmit: (optionIds: string[]) => void }) {
   const on = checkedOf(data, picked);
   const total = data.options.filter((o) => on.includes(o.id)).reduce((sum, o) => sum + BigInt(o.amountAokrw), BigInt(data.baseAokrw));
   const toggle = (id: string): void => onPicked(on.includes(id) ? on.filter((x) => x !== id) : [...on, id]);
@@ -87,6 +90,13 @@ function Body({ data, picked, onPicked, busy, disabled, onSubmit }: { data: Orde
           ))}
         </View>
       ) : null}
+      {/* 담기 실패 (DR-101): 버튼 위 가운데 alert 14 + 13 danger, 버튼과 사이 8 (시트 간격 18에서 10을 당긴다) */}
+      {failed ? (
+        <View testID="order-add-failed" accessibilityRole="alert" accessible accessibilityLabel={order.addFailed} style={styles.failed}>
+          <Icon name="alert" size={14} color="danger" strokeWidth={1.8} />
+          <Text style={styles.failedText}>{order.addFailed}</Text>
+        </View>
+      ) : null}
       <BlockButton label={order.addPrefix + formatWon(total)} busy={busy} disabled={disabled} onPress={() => onSubmit(on)} />
     </>
   );
@@ -97,6 +107,8 @@ const styles = StyleSheet.create({
   head: { gap: 6 },
   /** 시안: 회색 판 모서리 18, 안쪽 위아래 4, 옆 16 (줄이 위아래 12를 가진다) */
   panel: { backgroundColor: color.surface, borderRadius: radius.panel, paddingVertical: 4, paddingHorizontal: 16 },
+  failed: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginBottom: -10 },
+  failedText: { fontFamily, fontSize: 13, color: color.danger },
   title: { fontFamily: fontFamilyFor("700"), fontSize: 22, lineHeight: 30, color: color.ink },
   sub: { fontFamily, fontSize: 14, lineHeight: 20, color: color.muted },
 });

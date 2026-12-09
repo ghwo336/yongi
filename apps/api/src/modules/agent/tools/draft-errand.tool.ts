@@ -89,6 +89,7 @@ export function draftErrandTool(deps: ToolDeps) {
         searchOfferRef: args.offerRef,
         // 결제 직전 견적 다시 확인용 (errand-actions confirm): 연결이 받은 입력 그대로
         quoteParams: asked.params,
+        ...(args.kind === "order" ? { hasOptions: (offer.options ?? []).length > 0 } : {}),
         // 받는 곳은 가게 이름 (연결이 shopName 칸을 주면 그것, 아니면 후보 제목)
         payeeLabel: shopFieldOf(offer).slice(0, 60) + " (" + serviceName + ")",
         expiresAtMs: quote.expiresAtMs,
