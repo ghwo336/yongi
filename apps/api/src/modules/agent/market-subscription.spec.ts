@@ -100,6 +100,12 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       return { id: "want-1", errandId };
     }),
     draftCard: vi.fn(),
+    findSameTitleListing: vi.fn(async (_u: string, _title: string): Promise<{ state: "draft" | "open"; errandId: string; listingId: string } | undefined> => undefined),
+    patchListing: vi.fn(async (_u: string, _listingId: string, patch: { title?: string; body?: string; priceShown?: bigint; floor?: bigint; area?: string; slots?: string[] }) => {
+      drafts.listing.push({ title: patch.title, body: patch.body ?? "", priceShownAokrw: patch.priceShown, floorAokrw: patch.floor, area: patch.area, slots: patch.slots });
+      return {};
+    }),
+    stateFacts: vi.fn(),
     answer: vi.fn(async (_deal: string, t: string) => ({ text: t, filtered: false })),
     ask: vi.fn(async (_deal: string, t: string) => ({ text: t, filtered: false })),
     getDeal: vi.fn(),
@@ -159,6 +165,9 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     drafts.want.length = 0;
     market.answer.mockClear();
     market.ask.mockClear();
+    market.findSameTitleListing.mockReset().mockResolvedValue(undefined);
+    market.stateFacts.mockReset();
+    market.patchListing.mockClear();
     market.getDeal.mockReset();
     market.mine.mockReset();
     market.unusedPhotoIds.mockReset().mockResolvedValue(["p1"]);
@@ -189,6 +198,68 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     expect(Object.keys(schema.properties).join(" ")).not.toMatch(/floor|limit|최저/i);
     const { rows } = await t.pool.query("select kind, status from errands where id = $1", [card?.errandId]);
     expect(rows).toEqual([{ kind: "sell", status: "awaiting_confirm" }]);
+  });
+
+  it("list_errands: 중고 심부름에는 marketState(매물이 열렸는지 초안인지)가 붙는다. 심부름 상태 waiting_external만 보고 답하지 않게", async () => {
+    const id = "0190c0de-0000-7000-8000-0000000000cc";
+    await t.pool.query("insert into errands (id, user_id, kind, status) values ($1, $2, 'sell', 'waiting_external')", [id, userId]);
+    market.stateFacts.mockResolvedValue(new Map([[id, { item: "스윙칩", fact: "매물이 열려 있다. 사는 사람을 찾는 중이다" }]]));
+    const llm = new RecordedLlmProvider([{ when: /눌렀어/, steps: [[call("1", "list_errands", {}), done], [text("올라가 있어용"), done]] }]);
+    await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "눌렀어" }, []));
+    expect(market.stateFacts).toHaveBeenCalledWith(userId, [id]);
+    const result = JSON.parse(results(llm)[0] ?? "{}") as { errands: { status: string; marketState?: string; item?: string }[] };
+    expect(result.errands[0]).toMatchObject({ status: "waiting_external", marketState: "매물이 열려 있다. 사는 사람을 찾는 중이다" });
+    expect(result.errands[0]?.item).toContain("스윙칩");
+  });
+
+  /** 확인을 기다리는 판매 초안 하나 (심부름 awaiting_confirm, 옛 카드의 확인 토큰 포함). expired면 토큰이 이미 지났다. */
+  async function pendingDraft(expired: boolean): Promise<string> {
+    const id = "0190c0de-0000-7000-8000-0000000000dd";
+    await t.pool.query("insert into errands (id, user_id, kind, status) values ($1, $2, 'sell', 'awaiting_confirm')", [id, userId]);
+    await t.pool.query(
+      "insert into consents (id, user_id, errand_id, action, token_hash, payload_hash, expires_at) values ('0190c0de-0000-7000-8000-0000000000de', $1, $2, 'peer', 'old-token-hash', 'x', $3)",
+      [userId, id, new Date(NOW + (expired ? -60_000 : 60 * 60_000))],
+    );
+    market.findSameTitleListing.mockResolvedValue({ state: "draft", errandId: id, listingId: "listing-old" });
+    return id;
+  }
+  const liveTokens = async (errandId: string): Promise<number> => (await t.pool.query("select count(*)::int as n from consents where errand_id = $1 and used_at is null and expires_at > $2", [errandId, new Date(NOW)])).rows[0].n as number;
+
+  it("draft_listing: 고칠래 뒤 \"15만 원으로 바꿔 줘\": 같은 제목의 초안을 새 값으로 고쳐 같은 심부름에 새 카드를 낸다 (새 심부름 없음, 옛 카드는 같은 심부름의 새 카드라 지남, 옛 토큰은 만료)", async () => {
+    const errandId = await pendingDraft(false);
+    expect(await liveTokens(errandId)).toBe(1);
+    const llm = new RecordedLlmProvider([{ when: /15만 원/, steps: [[call("1", "draft_listing", { ...listingArgs, priceShownWon: "150000" }), done], [text("고쳐서 새 카드를 띄웠어용"), done]] }]);
+    const out = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "15만 원으로 바꿔 줘. 8만 원 밑으로는 안 팔아" }, []));
+    const [card] = cardsOf(out);
+    expect(card?.errandId).toBe(errandId); // 같은 심부름: 앱의 cardLife가 옛 카드를 지남으로 둔다
+    expect(card).toMatchObject({ action: "peer", consentToken: expect.any(String) });
+    expect(market.patchListing).toHaveBeenCalledWith(userId, "listing-old", expect.objectContaining({ priceShown: wonToAokrw(150_000n), floor: wonToAokrw(80_000n), title: "아이폰 13" }));
+    expect(market.createListingDraft).not.toHaveBeenCalled();
+    expect(JSON.parse(results(llm)[0] ?? "{}")).toMatchObject({ ok: true, revised: true, notChanged: ["photoIds"] }); // 고칠 때 사진 id는 적용하지 않고 그렇다고 알린다
+    expect((await t.pool.query("select count(*)::int as n from errands where user_id = $1", [userId])).rows[0].n).toBe(1);
+    expect(await liveTokens(errandId)).toBe(1); // 새 토큰 하나만 산다 (옛 토큰은 만료로 돌려졌다)
+    expect((await t.pool.query("select token_hash from consents where errand_id = $1 and expires_at > $2", [errandId, new Date(NOW)])).rows[0].token_hash).not.toBe("old-token-hash");
+    expect((await t.pool.query("select status from errands where id = $1", [errandId])).rows[0].status).toBe("awaiting_confirm");
+  });
+
+  it("draft_listing: 확인 시간(2시간)이 지난 초안도 같은 제목으로 다시 말하면 새 카드가 나온다 (영영 못 받는 일 없음)", async () => {
+    const errandId = await pendingDraft(true);
+    expect(await liveTokens(errandId)).toBe(0);
+    const llm = new RecordedLlmProvider([{ when: /다시/, steps: [[call("1", "draft_listing", listingArgs), done], [text("새 카드를 띄웠어용"), done]] }]);
+    const out = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "다시 올려 줘. 8만 원 밑으로는 안 팔아" }, []));
+    const [card] = cardsOf(out);
+    expect(card?.errandId).toBe(errandId);
+    expect(await liveTokens(errandId)).toBe(1);
+    expect(market.createListingDraft).not.toHaveBeenCalled();
+  });
+
+  it("draft_listing: 같은 제목의 매물이 이미 열려 있으면 또 만들지 않고 이미 올라갔다고 알리게 한다", async () => {
+    market.findSameTitleListing.mockResolvedValue({ state: "open", errandId: "e-open", listingId: "listing-open" });
+    const llm = new RecordedLlmProvider([{ when: /올려/, steps: [[call("1", "draft_listing", listingArgs), done], [text("이미 올라가 있어용"), done]] }]);
+    const out = await drain(service(llm as unknown as LlmProvider).runTurn(userId, { kind: "user_message", text: "또 올려 줘. 8만 원 밑으로는 안 팔아" }, []));
+    expect(cardsOf(out)).toHaveLength(0);
+    expect(results(llm)[0]).toContain("ALREADY_LISTED");
+    expect(market.createListingDraft).not.toHaveBeenCalled();
   });
 
   it("draft_listing: 사용자가 최저가를 말하지 않았으면 카드를 만들지 않고 묻게 한다 (모델이 지어내지 못한다). 최저가가 공개 가격보다 높으면 거절", async () => {

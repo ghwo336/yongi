@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { assertEscrowKeyAllowed, assertMockKeysAllowed, ConfigError, loadConfig } from "./config";
+import { assertEscrowKeyAllowed, assertMockKeysAllowed, ConfigError, isLocalDatabaseUrl, loadConfig, resolveDemoPeers } from "./config";
 import { ENV_NAMES } from "./env";
 
 const GOOD = {
@@ -246,5 +246,48 @@ describe("중고 설정 (사진 저장소, 에스크로 운영자 키)", () => {
     expect(() => assertEscrowKeyAllowed(true, "preview")).toThrow(ConfigError);
     expect(() => assertEscrowKeyAllowed(false, "mainnet")).not.toThrow();
     expect(() => assertEscrowKeyAllowed(true, "testnet")).not.toThrow();
+  });
+
+  describe("데모 상대 구동기 스위치 (DEMO_PEERS, 개발 전용)", () => {
+    it("기본은 꺼져 있다 (값이 없거나 비어 있다)", () => {
+      expect(loadConfig({ ...GOOD }).demoPeers).toBe(false);
+      expect(loadConfig({ ...GOOD, DEMO_PEERS: "" }).demoPeers).toBe(false);
+    });
+
+    it("DEMO_PEERS=1이고 운영이 아니면 켜진다 (NODE_ENV가 없거나 development)", () => {
+      expect(loadConfig({ ...GOOD, DEMO_PEERS: "1" }).demoPeers).toBe(true);
+      expect(loadConfig({ ...GOOD, DEMO_PEERS: "1", NODE_ENV: "development" }).demoPeers).toBe(true);
+    });
+
+    it("운영(NODE_ENV=production)에서 켜 달라는 값이 있으면 서버가 뜨지 않는다 (조용히 끄지 않고 이름을 말한다)", () => {
+      expect(() => loadConfig({ ...GOOD, DEMO_PEERS: "1", NODE_ENV: "production" })).toThrow(/DEMO_PEERS/);
+      // 운영에서 값이 없으면 그냥 꺼져 있다
+      expect(loadConfig({ ...GOOD, NODE_ENV: "production" }).demoPeers).toBe(false);
+    });
+
+    it("메인넷 설정에서는 켤 수 없다. 1 말고는 허용 값이 아니다", () => {
+      const local = "postgres://u:p@127.0.0.1:54330/db";
+      expect(() => resolveDemoPeers(true, undefined, "mainnet", local)).toThrow(ConfigError);
+      expect(() => resolveDemoPeers(true, undefined, "preview", local)).toThrow(ConfigError);
+      expect(resolveDemoPeers(true, undefined, "testnet", local)).toBe(true);
+      expect(resolveDemoPeers(false, "production", "mainnet", "postgres://u:p@db.example.com/x")).toBe(false);
+      expect(() => loadConfig({ ...GOOD, DEMO_PEERS: "true" })).toThrow(/DEMO_PEERS/);
+    });
+
+    it("DATABASE_URL이 원격이면 NODE_ENV가 비어 있어도 켤 수 없다 (NODE_ENV는 아무도 정하지 않는다). 127.0.0.1, localhost, ::1만 로컬이다", () => {
+      expect(() => loadConfig({ ...GOOD, DEMO_PEERS: "1", DATABASE_URL: "postgres://u:p@db.internal.example.com:5432/yongi" })).toThrow(/DEMO_PEERS/);
+      expect(() => loadConfig({ ...GOOD, DEMO_PEERS: "1", DATABASE_URL: "postgres://u:p@127.0.0.1.evil.example/yongi" })).toThrow(/DEMO_PEERS/);
+      expect(loadConfig({ ...GOOD, DEMO_PEERS: "1", DATABASE_URL: "postgres://u:p@localhost:54330/yongi" }).demoPeers).toBe(true);
+      expect(loadConfig({ ...GOOD, DEMO_PEERS: "1", DATABASE_URL: "postgres://u:p@[::1]:5432/yongi" }).demoPeers).toBe(true);
+      // 켜 달라고 하지 않으면 원격이어도 상관없다 (운영 서버)
+      expect(loadConfig({ ...GOOD, DATABASE_URL: "postgres://u:p@db.internal.example.com:5432/yongi" }).demoPeers).toBe(false);
+      // 쿼리의 host가 주소의 호스트를 덮어쓴다 (pg는 그쪽으로 연결한다)
+      expect(isLocalDatabaseUrl("postgres://u:p@localhost:5432/db?host=db.remote.example")).toBe(false);
+      expect(isLocalDatabaseUrl("postgres://u:p@localhost:5432/db?hostaddr=10.0.0.5")).toBe(false);
+      expect(isLocalDatabaseUrl("postgres:///db?host=localhost")).toBe(false);
+      expect(() => loadConfig({ ...GOOD, DEMO_PEERS: "1", DATABASE_URL: "postgres://u:p@localhost:5432/db?host=db.remote.example" })).toThrow(/DEMO_PEERS/);
+      expect(["postgres://u:p@127.0.0.1/db", "postgres://u:p@localhost/db"].every(isLocalDatabaseUrl)).toBe(true);
+      expect(["postgres://u:p@10.0.0.5/db", "not a url", ""].some(isLocalDatabaseUrl)).toBe(false);
+    });
   });
 });

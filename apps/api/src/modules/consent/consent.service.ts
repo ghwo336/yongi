@@ -114,6 +114,11 @@ export class ConsentService implements OnModuleInit {
   }
 
   /** 그 심부름에 아직 살아 있는 토큰(카드)이 있나. 같은 일로 사건이 두 번 와도 카드를 두 번 내지 않으려고 본다. */
+  /** 살아 있는 토큰을 지금 만료시킨다 (이후 누르면 CONSENT_EXPIRED). 카드가 가리키는 내용을 바꾸기 전에 부른다. */
+  async expireLive(errandId: string, action: ErrandConsentAction): Promise<number> {
+    return this.repo.expireLive(errandId, action, new Date(this.clock.nowMs()));
+  }
+
   async hasLive(errandId: string, action: ErrandConsentAction): Promise<boolean> {
     return this.repo.hasLive(errandId, action, new Date(this.clock.nowMs()));
   }

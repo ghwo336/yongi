@@ -47,6 +47,16 @@ export class ConsentRepository {
     return rows.length > 0;
   }
 
+  /** 이 심부름의 이 행동의 아직 안 쓰고 안 지난 토큰을 지금 만료시킨다 (카드 내용이 바뀌기 전에 옛 카드를 죽인다). 만료시킨 수. */
+  async expireLive(errandId: string, action: string, now: Date): Promise<number> {
+    const rows = await this.db
+      .update(consents)
+      .set({ expiresAt: now })
+      .where(and(eq(consents.errandId, errandId), eq(consents.action, action), isNull(consents.usedAt), gt(consents.expiresAt, now)))
+      .returning({ id: consents.id });
+    return rows.length;
+  }
+
   async expireWrite(writeId: string, now: Date): Promise<void> {
     await this.db
       .update(consents)

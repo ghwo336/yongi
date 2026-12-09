@@ -12,6 +12,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     bridge: { sharedSecret: "test-bridge-secret" },
     adminApiKey: "test-admin-key",
     worker: false,
+    demoPeers: false,
     ...overrides,
   };
 }

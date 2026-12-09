@@ -194,6 +194,11 @@ export class CardsService {
   }
 
   /** consent.consume이 지금 다시 계산해 맞춰 본다 (errand-actions). */
+  /** 돈 없는 용이끼리 확인 카드(매물 올리기 등)의 살아 있는 토큰을 지금 만료시킨다: 카드 내용이 바뀌기 전에 옛 카드의 올려 줘를 죽인다. */
+  async expirePeerTokens(errandId: string): Promise<void> {
+    await this.consent.expireLive(errandId, "peer");
+  }
+
   peerPayloadHash(errand: ErrandRecord, ref: string): string {
     return sha256Hex(JSON.stringify({ action: "peer", errandId: errand.id, kind: errand.kind, ref }));
   }

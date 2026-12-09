@@ -95,6 +95,11 @@ const shape = {
     POUCHI_BRIDGE_ISSUER: blank,
     /** [선택] 파우치 환경 이름. 비면 sandbox. 키가 다른 환경이면 서버 클라이언트가 연결을 거부한다. */
     POUCHI_ENVIRONMENT: blank,
+    /** [선택] 개발 전용 데모 상대 구동기 (DemoPeersDriver). 1만 허용. NODE_ENV=production이거나 메인넷 설정이면 서버가 뜨지 않는다 (config.ts resolveDemoPeers). */
+    DEMO_PEERS: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+      z.enum(["1"], { error: "비우거나 1만 허용" }).optional(),
+    ),
     WORKER: z.preprocess(
       (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
       z.enum(["1"], { error: "비우거나 1만 허용" }).optional(),

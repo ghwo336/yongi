@@ -204,6 +204,43 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(w.jobs.enqueued.filter((j) => j.name === JOBS.match)).toHaveLength(1); // 같은 키는 한 번
     });
 
+    it("stateFacts: 초안, 열림, 거래 단계를 사실 글로 준다 (list_errands가 모델에 준다). 남의 심부름, 한계 가격은 없다", async () => {
+      const w = await makeWorld({ open: false });
+      const facts = async (): Promise<string | undefined> => (await w.market.stateFacts(w.sellerUser, [w.sellErrand])).get(w.sellErrand)?.fact;
+      expect(await facts()).toContain("올려 줘를 아직 누르지 않았다");
+      expect((await w.market.stateFacts(w.sellerUser, [w.sellErrand])).get(w.sellErrand)?.item).toBe("에어팟 프로 2세대");
+      await w.market.open(w.sellErrand);
+      await w.market.open(w.buyErrand);
+      expect(await facts()).toContain("매물이 열려 있다");
+      expect((await w.market.stateFacts(w.buyerUser, [w.buyErrand])).get(w.buyErrand)?.fact).toContain("구하기가 걸려 있다");
+      await w.market.runMatch();
+      expect(await facts()).toContain("이대로 팔래를 누르기를 기다린다");
+      expect((await w.market.stateFacts(w.buyerUser, [w.buyErrand])).get(w.buyErrand)?.fact).toContain("판매자가 확인하기를 기다린다");
+      await w.market.agree(w.sellErrand);
+      expect(await facts()).toContain("구매자가 결제하기를 기다린다");
+      // 남의 심부름은 내 사용자 id로 물어도 없다. 한계 가격 값은 어디에도 없다
+      expect((await w.market.stateFacts(w.buyerUser, [w.sellErrand])).size).toBe(0);
+      const all = JSON.stringify([...(await w.market.stateFacts(w.sellerUser, [w.sellErrand])).values()]);
+      expect(all).not.toContain(String(FLOOR_WON));
+    });
+
+    it("findSameTitleListing: 확인을 기다리는 같은 제목의 초안, 열린 매물은 찾고, 그만둔 초안, 내린 매물, 다른 제목, 남의 매물은 못 찾는다", async () => {
+      const w = await makeWorld({ open: false });
+      expect(await w.market.findSameTitleListing(w.sellerUser, "에어팟프로 2세대")).toEqual({ state: "draft", errandId: w.sellErrand, listingId: w.listing.id });
+      expect(await w.market.findSameTitleListing(w.sellerUser, "에어팟 맥스")).toBeUndefined();
+      expect(await w.market.findSameTitleListing(w.buyerUser, "에어팟 프로 2세대")).toBeUndefined();
+      // 초안을 그만두면(심부름이 접힘) 같은 제목을 다시 올릴 수 있다
+      await w.errands.applyEvent(w.sellErrand, { type: "declined", source: "user" });
+      expect(await w.market.findSameTitleListing(w.sellerUser, "에어팟 프로 2세대")).toBeUndefined();
+      const w2 = await makeWorld();
+      expect(await w2.market.findSameTitleListing(w2.sellerUser, "에어팟 프로 2세대")).toEqual({ state: "open", errandId: w2.sellErrand, listingId: w2.listing.id });
+      await w2.market.runMatch(); // 짝과 이야기 중(matched)도 열린 것
+      expect(await w2.market.findSameTitleListing(w2.sellerUser, "에어팟 프로 2세대")).toMatchObject({ state: "open" });
+      const w3 = await makeWorld();
+      await w3.market.withdrawListing(w3.sellerUser, w3.listing.id);
+      expect(await w3.market.findSameTitleListing(w3.sellerUser, "에어팟 프로 2세대")).toBeUndefined();
+    });
+
     it("peerRef와 confirmPeer: 초안은 매물, 구하기 id를 참조로, 성사 제안이 오면 거래 id를 참조로 하고 확인 한 길이 열기와 이대로 팔래를 가른다", async () => {
       const w = await makeWorld({ open: false });
       expect(await w.market.peerRef(w.sellErrand)).toBe(w.listing.id);
