@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ConfirmCardSchema } from "@yongi/shared";
 import type { ErrandRecord } from "./errand-record";
-import { buildDealDoneCard } from "./market-cards";
+import { buildDealDoneCard, slotsLabelOf } from "./market-cards";
 
 const errand = { id: "e1", kind: "sell" } as unknown as ErrandRecord;
 const base = { dealId: "d1", title: "에어팟 프로", priceAokrw: 85_000n * 10n ** 18n };
@@ -22,5 +22,15 @@ describe("buildDealDoneCard", () => {
     expect(card.market?.rateFor).toBe("달곰과 거래는 어땠어요?");
     expect(card.market?.dealId).toBe("d1");
     expect(card.market?.receiptUrl).toBeUndefined();
+  });
+});
+
+describe("slotsLabelOf", () => {
+  it("저장된 ISO 시간을 카드 줄 글로 바꾼다 (날것 ISO가 카드에 나가지 않게)", () => {
+    expect(slotsLabelOf(["2026-12-10T20:00:00+09:00"])).toBe("12월 10일 목요일 저녁 8시");
+    expect(slotsLabelOf(["2026-12-10T20:00:00+09:00", "2026-12-11T12:30:00+09:00"])).toBe("12월 10일 목요일 저녁 8시, 12월 11일 금요일 오후 12시 30분");
+  });
+  it("읽지 못한 값은 그대로 둔다", () => {
+    expect(slotsLabelOf(["평일 저녁"])).toBe("평일 저녁");
   });
 });

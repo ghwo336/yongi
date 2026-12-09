@@ -14,6 +14,7 @@ import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import type { ErrandRecord } from "../cards/errand-record";
 import { CardsService } from "../cards/cards.service";
+import { slotsLabelOf } from "../cards/market-cards";
 import type { PeerSummary } from "../cards/market-cards";
 import { ChainReader } from "../chain/chain-reader";
 import { ErrandsService } from "../errands/errands.service";
@@ -399,7 +400,7 @@ export class MarketService implements OnModuleInit {
         priceShownAokrw: l.priceShown,
         floorAokrw: this.unseal(l.floorEnc),
         area: l.area,
-        slotsLabel: (l.slotsJson as string[]).join(", "),
+        slotsLabel: slotsLabelOf(l.slotsJson as string[]),
       });
     }
     const w = await this.repo.wantByErrand(errandId);

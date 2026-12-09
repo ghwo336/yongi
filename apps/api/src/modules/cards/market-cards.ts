@@ -8,6 +8,14 @@ import type { ErrandRecord } from "./errand-record";
  */
 const WEEKDAYS = ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"];
 
+/** 저장된 만나는 시간들(ISO, `+09:00`)을 카드 줄 글로: "12월 10일 목요일 저녁 8시, ..." 읽지 못한 값은 그대로 둔다. */
+export function slotsLabelOf(slots: readonly string[]): string {
+  return slots.map((slot) => {
+    const ms = Date.parse(slot);
+    return Number.isNaN(ms) ? slot : formatMeetLabel(ms);
+  }).join(", ");
+}
+
 /** "12월 4일 목요일 저녁 7시" (KST). 분이 있으면 "저녁 7시 30분". */
 export function formatMeetLabel(ms: number): string {
   const p = kstParts(ms);
