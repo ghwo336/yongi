@@ -32,5 +32,5 @@ export const styles = StyleSheet.create({
   statusNeeds: { borderRadius: 8, paddingVertical: s2, paddingHorizontal: 8 },
   statusNeedsText: { fontSize: fontSize.small, fontWeight: "600" },
   statusDeal: { fontSize: fontSize.small, fontWeight: "600", color: color.good },
-  statusOff: { fontSize: fontSize.small, color: color.muted },
+  statusOff: { fontSize: fontSize.small, fontWeight: "600", color: color.muted },
 });

@@ -109,7 +109,7 @@ export const FromPhoto: Story = {
     say: "일정 만들까용?",
     fields: [
       { label: "제목", value: "팀 송년회" },
-      { label: "언제", value: "12월 12일 (금) 오후 7:00" },
+      { label: "언제", value: "12월 12일(금) 오후 7:00" },
       { label: "어디서", value: "강남 화로" },
     ],
     body: undefined,

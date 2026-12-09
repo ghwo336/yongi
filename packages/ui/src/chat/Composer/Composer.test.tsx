@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, userEvent } from "@testing-library/react-native";
 import { color, motion, species } from "../../tokens";
-import { Text } from "react-native";
+import { Text, TextInput } from "react-native";
 import { HIDDEN } from "../../testing";
 import { Composer } from "./Composer";
 import { CROSSFADE_MS } from "./Composer.styles";
@@ -151,6 +151,27 @@ describe("Composer", () => {
       await userEvent.press(send);
       await fireEvent(screen.getByTestId("composer-input"), "submitEditing");
       expect(onSubmit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("초점 신호 (DR-93)", () => {
+    /** jest 목 TextInput의 focus (실제 초점이 아니라 불린 횟수로 본다) */
+    const focus = TextInput.prototype.focus as unknown as jest.Mock;
+    beforeEach(() => focus.mockClear());
+
+    test("신호 값이 바뀌면 입력칸에 초점 (글은 넣지 않는다). 처음 그릴 때 값으로는 열지 않는다", async () => {
+      const view = await render(<Composer {...base} value="" focusSignal={1} />);
+      expect(focus).not.toHaveBeenCalled();
+      await view.rerender(<Composer {...base} value="" focusSignal={2} />);
+      expect(focus).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("composer-input").props.value).toBe("");
+    });
+
+    test("같은 값으로 다시 그려도 다시 초점을 주지 않는다", async () => {
+      const view = await render(<Composer {...base} value="" focusSignal={1} />);
+      await view.rerender(<Composer {...base} value="" focusSignal={2} />);
+      await view.rerender(<Composer {...base} value="a" focusSignal={2} />);
+      expect(focus).toHaveBeenCalledTimes(1);
     });
   });
 

@@ -33,13 +33,18 @@ export type MessageListProps<T> = {
   /** 손을 뗀 뒤 목록이 관성으로 스크롤하는 동안 (탭 밀기가 이 동안 시작되지 않게 컨테이너가 알린다, DR-87). 멈추면 End. */
   onMomentumScrollBegin?: () => void;
   onMomentumScrollEnd?: () => void;
+  /**
+   * `scrollToIndex`가 아직 그리지 않은 항목 때문에 못 갔을 때 (DR-93 "확인하러 가기": 확인 카드까지 스크롤). 컨테이너가 평균 길이로 가까이 간 뒤 다시 부른다.
+   * 항목 높이를 미리 알 수 없는 목록이라 `getItemLayout` 대신 이것을 쓴다.
+   */
+  onScrollToIndexFailed?: (info: { index: number; highestMeasuredFrameIndex: number; averageItemLength: number }) => void;
 };
 
 /** 맨 아래로 보는 경계 (ChatBottomFade 보드, DR-84) */
 export const AT_BOTTOM_EDGE = 4;
 
 /** 대화 목록. FlatList inverted라 아래부터 쌓이고, 카드와 말풍선을 섞어 그린다. 제네릭 (ChatItem은 앱이 가진다). */
-export function MessageList<T>({ items, renderItem, keyOf, onEndReached, announceOf, footer, listRef, onAtBottomChange, sameMessage, onMomentumScrollBegin, onMomentumScrollEnd }: MessageListProps<T>) {
+export function MessageList<T>({ items, renderItem, keyOf, onEndReached, announceOf, footer, listRef, onAtBottomChange, sameMessage, onMomentumScrollBegin, onMomentumScrollEnd, onScrollToIndexFailed }: MessageListProps<T>) {
   const atBottom = useRef(true);
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
     const next = event.nativeEvent.contentOffset.y <= AT_BOTTOM_EDGE;
@@ -80,6 +85,7 @@ export function MessageList<T>({ items, renderItem, keyOf, onEndReached, announc
       scrollEventThrottle={16}
       {...(onMomentumScrollBegin !== undefined ? { onMomentumScrollBegin } : {})}
       {...(onMomentumScrollEnd !== undefined ? { onMomentumScrollEnd } : {})}
+      {...(onScrollToIndexFailed !== undefined ? { onScrollToIndexFailed } : {})}
       {...(footer !== undefined ? { ListFooterComponent: <>{footer}</> } : {})}
     />
   );

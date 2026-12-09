@@ -34,24 +34,58 @@ export const NeedsYou: Story = {
     statusLabel: "내 확인 필요",
   },
 };
-export const DoneDeal: Story = {
+/** 끝남 탭: 내가 팔았다 (good 체크, DR-93) */
+export const Sold: Story = {
   args: {
     kindLabel: "중고 · 팔았음",
     title: "닌텐도 스위치 · 연남동",
     lastMessage: "꽃용이: 감사합니다. 잘 쓰세요.",
     timeLabel: "12월 5일",
-    status: "done_deal",
-    statusLabel: "거래했어요",
+    status: "sold",
+    statusLabel: "팔았어요",
   },
 };
-export const DoneOff: Story = {
+/** 끝남 탭: 내가 샀다 */
+export const Bought: Story = {
+  args: {
+    theirs: { name: "물용이", species: "water" },
+    kindLabel: "중고 · 샀음",
+    title: "아이패드 에어 5세대 · 홍대입구역",
+    lastMessage: "물용이: 잘 받았다니 다행이에요.",
+    timeLabel: "12월 4일",
+    status: "bought",
+    statusLabel: "샀어요",
+  },
+};
+/** 진행 중 탭: 돈 맡김, 건넴, 받음 (회색 600, 꽃색 아님) */
+export const Trading: Story = {
+  args: { kindLabel: "중고 · 파는 중", lastMessage: "별용이: 내일 건넬게요.", status: "trading", statusLabel: "거래 중" },
+};
+/** 진행 중 탭: 문제 신고 */
+export const Checking: Story = {
+  args: { kindLabel: "중고 · 사는 중", lastMessage: "별용이: 확인하고 있어요.", status: "checking", statusLabel: "확인 중" },
+};
+/** 끝남 탭: 값이나 조건이 안 맞음 */
+export const Mismatch: Story = {
   args: {
     theirs: { name: "숲용이", species: "forest" },
     kindLabel: "중고 · 안 맞음",
     title: "에어팟 프로 2세대 · 망원역",
     lastMessage: "숲용이: 이번엔 어렵겠어요.",
     timeLabel: "12월 3일",
-    status: "done_off",
+    status: "mismatch",
+    statusLabel: "안 맞았어요",
+  },
+};
+/** 끝남 탭: 기한 지남, 한쪽이 그만 */
+export const Closed: Story = {
+  args: {
+    theirs: { name: "숲용이", species: "forest" },
+    kindLabel: "중고 · 안 맞음",
+    title: "에어팟 프로 2세대 · 망원역",
+    lastMessage: "숲용이: 답이 없어서 접을게요.",
+    timeLabel: "12월 2일",
+    status: "closed",
     statusLabel: "이야기가 끝났어요",
   },
 };
