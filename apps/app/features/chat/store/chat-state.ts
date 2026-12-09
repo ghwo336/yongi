@@ -134,7 +134,7 @@ function normalize(items: ChatItem[]): ChatItem[] {
 const seen = (state: ChatState, eventId: string): boolean =>
   state.items.some((item) => item.eventId === eventId || (item.kind === "event" && item.latestEventId === eventId)) || state.held.some((held) => held.eventId === eventId);
 
-function addConfirmed(state: ChatState, eventId: string, build: () => ChatItem, clientMessageId?: string, interjected?: boolean, photos?: ChatItemPhoto[], atMs?: number): ChatState {
+function addConfirmed(state: ChatState, eventId: string, build: () => ChatItem, clientMessageId?: string, interjected?: boolean, photos?: ChatItemPhoto[], atMs?: number, stopped?: boolean): ChatState {
   if (seen(state, eventId)) return state;
   const lastEventId = bigger(state.lastEventId, eventId);
   // 내가 먼저 그린 말풍선은 clientMessageId로 맞춘다 (새로 쌓지 않고 그 자리를 확정한다)
@@ -146,7 +146,7 @@ function addConfirmed(state: ChatState, eventId: string, build: () => ChatItem, 
       // 방금 보낸 사진은 기기 안 사본을 그대로 쓴다 (그림이 바뀌며 깜박이지 않게). 없으면 서버가 준 것
       const keptPhotos = mine.photos ?? photos;
       const keptAt = mine.atMs ?? atMs;
-      items[index] = { ...mine, key: eventId, eventId, pending: false, failed: false, ...(interjected === true || mine.interjected === true ? { interjected: true as const } : {}), ...(keptPhotos !== undefined ? { photos: keptPhotos } : {}), ...(keptAt !== undefined ? { atMs: keptAt } : {}) };
+      items[index] = { ...mine, key: eventId, eventId, pending: false, failed: false, ...(stopped === true && mine.note === undefined ? { note: "stopped" as const } : {}), ...(interjected === true || mine.interjected === true ? { interjected: true as const } : {}), ...(keptPhotos !== undefined ? { photos: keptPhotos } : {}), ...(keptAt !== undefined ? { atMs: keptAt } : {}) };
       return { ...state, items: normalize(items), lastEventId };
     }
   }
@@ -189,6 +189,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         action.interjected,
         action.photos,
         action.atMs,
+        action.stopped,
       );
     case "photoUrl":
       return {

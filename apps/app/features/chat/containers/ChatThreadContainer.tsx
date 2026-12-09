@@ -36,6 +36,8 @@ import { useWorkLine } from "../hooks/use-work-line";
 import type { WorkLineView } from "../hooks/use-work-line";
 import type { ChatItem, ChatState } from "../store/chat-state";
 import { useChatNavStore } from "../store/chat-nav-store";
+import { restoreOf } from "../store/fix-restore";
+import { usePhotoTrayStore } from "../store/photo-tray-store";
 import { useDraftStore } from "../store/draft-store";
 import { cardLife, errandIdOf, isCardEvent } from "../store/chat-state";
 import { useScrollStore } from "../store/scroll-store";
@@ -79,7 +81,9 @@ export function ChatThreadContainer() {
   const dispatch = useChatDispatch();
   const setDraft = useDraftStore((store) => store.setDraft);
   const rowsRef = useRef<Row[]>([]);
-  const { flashKey } = useConfirmJump(state, listRef, rowsRef);
+  const retries = useRef(0); // scrollToIndexFailed 다시 가기 횟수 (한 번 이동마다 0에서)
+  const reducedMotion = useReducedMotion();
+  const { flashKey } = useConfirmJump(state, listRef, rowsRef, retries);
   if (!user?.yongiName || !state) return null;
 
   const yongiName = user.yongiName;
@@ -90,9 +94,16 @@ export function ChatThreadContainer() {
         workLine,
         onRetry: (clientMessageId) => void send.resend(clientMessageId),
         retryDisabled: !online,
-        // 고쳐 쓰기 (DR-94): 그 글을 입력칸에 되돌리고 내 말풍선을 지운다 (보낸 적 없는 말이라 서버에는 아무것도 없다)
+        // 고쳐 쓰기 (DR-94): 그 글을 입력칸에 되돌리고 내 말풍선을 지운다 (보낸 적 없는 말이라 서버에는 아무것도 없다).
+        // 입력칸에 쓰던 글이나 미리 보기 사진이 있으면 덮어쓰지 않는다: 그대로 두고 이 말풍선과 "고쳐 쓰기"도 남겨 둔다 (글이 사라지지 않는다). 입력칸에 초점만 준다
         onFix: (item) => {
-          setDraft(item.text);
+          const restore = restoreOf(item, { draft: useDraftStore.getState().draft, trayCount: usePhotoTrayStore.getState().items.length }, Date.now());
+          if (restore === null) {
+            useChatNavStore.getState().requestComposerFocus();
+            return;
+          }
+          setDraft(restore.text);
+          if (restore.tray.length > 0) usePhotoTrayStore.getState().restore(restore.tray);
           if (item.clientMessageId !== undefined) dispatch({ type: "userRemoved", clientMessageId: item.clientMessageId });
         },
         flashKey,
@@ -112,9 +123,11 @@ export function ChatThreadContainer() {
       listRef={listRef}
       onEndReached={older.loadOlder}
       onScrollToIndexFailed={(info) => {
-        // 아직 그리지 않은 카드 자리: 평균 길이로 가까이 간 뒤 다시 간다
+        // 아직 그리지 않은 카드 자리: 평균 길이로 가까이 간 뒤 다시 간다 (몇 번까지만, 움직임 줄이기면 애니메이션 없이)
         listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
-        setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.5, animated: true }), 100);
+        if (retries.current >= SCROLL_RETRY_MAX) return;
+        retries.current += 1;
+        setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.5, animated: !reducedMotion }), 100);
       }}
       onAtBottomChange={setAtBottom}
       {...momentum}
@@ -310,30 +323,68 @@ function formatThousands(n: number): string {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
+/** 부탁을 기다리는 한계: 대화 기록이나 사용자 정보가 늦게 와도 이만큼은 기다린다 (그 뒤에도 카드를 못 찾으면 맨 아래) */
+const JUMP_POLL_MS = 150;
+const JUMP_MAX_POLLS = 20;
+/** 카드 자리가 아직 그려지지 않아 못 갔을 때 다시 가 보는 한계 */
+const SCROLL_RETRY_MAX = 3;
+
 /**
- * "확인하러 가기"로 온 부탁 처리 (DR-93, chat-nav-store): 그 심부름의 살아 있는 확인 카드가 보이게 스크롤하고 꽃색 테두리를 1초 켠다 (동작 줄이기면 테두리 없이 스크롤만).
- * 카드가 이미 닫혔거나(씀, 지남) 없으면 맨 아래로. 부탁은 대화 기록이 와 있을 때 한 번 처리하고 지운다. 카드 자리가 아직 그려지지 않았으면 평균 길이로 가까이 간 뒤 다시 간다.
+ * "확인하러 가기"로 온 부탁 처리 (DR-93, chat-nav-store): 그 심부름의 살아 있는 확인 카드가 보이게 스크롤하고 꽃색 테두리를 1초 켠다 (동작 줄이기면 테두리 없이, 움직임 없이 스크롤만).
+ * 부탁은 결정이 난 뒤에야 지운다: 카드를 찾았거나, 카드가 이미 닫힌 것(씀, 지남)이 확인됐을 때. 기록이나 목록이 아직 없으면 (사용자 정보를 읽는 중, 카드가 안 읽은 옛 쪽에 있음) 한계(약 3초)까지 기다리고, 그래도 없으면 맨 아래로.
  */
-function useConfirmJump(state: ChatState | undefined, listRef: RefObject<FlatList<Row> | null>, rowsRef: RefObject<Row[]>): { flashKey: string | undefined } {
+function useConfirmJump(state: ChatState | undefined, listRef: RefObject<FlatList<Row> | null>, rowsRef: RefObject<Row[]>, retries: RefObject<number>): { flashKey: string | undefined } {
   const errandId = useChatNavStore((store) => store.confirmErrandId);
   const reduced = useReducedMotion();
   const [flashKey, setFlashKey] = useState<string | undefined>(undefined);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   useEffect(() => {
-    if (errandId === undefined || state === undefined) return;
-    useChatNavStore.getState().clearConfirmJump();
-    const target = [...state.items].reverse().find((item) => item.kind !== "user" && item.event.type === "confirm_card" && isCardEvent(item.event) && errandIdOf(item.event) === errandId && cardLife(state, item.key).life === "live");
-    const toBottom = (): void => listRef.current?.scrollToOffset({ offset: 0, animated: true });
-    // 목록이 뜬 뒤에 간다 (탭이 막 바뀌었을 수 있다). 부탁을 지우면 이 효과가 다시 돌므로 타이머는 되돌리지 않는다
-    setTimeout(() => {
-      if (target === undefined) return toBottom();
-      const index = rowsRef.current?.findIndex((row) => row.key === target.key) ?? -1;
-      if (index < 0) return toBottom();
-      if (!reduced) {
-        setFlashKey(target.key);
-        setTimeout(() => setFlashKey(undefined), FLASH_MS);
+    if (errandId === undefined) return;
+    let polls = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const toBottom = (): void => listRef.current?.scrollToOffset({ offset: 0, animated: !reduced });
+    const settle = (): void => {
+      useChatNavStore.getState().clearConfirmJump();
+    };
+    const attempt = (): void => {
+      const current = stateRef.current;
+      const rows = rowsRef.current ?? [];
+      const ready = current !== undefined && rows.length > 0; // 사용자 정보를 읽는 중이면 목록은 아직 비어 있다
+      if (ready) {
+        const cards = current.items.filter((item) => item.kind !== "user" && item.event.type === "confirm_card" && isCardEvent(item.event) && errandIdOf(item.event) === errandId);
+        const live = [...cards].reverse().find((item) => cardLife(current, item.key).life === "live");
+        if (live !== undefined) {
+          const index = rows.findIndex((row) => row.key === live.key);
+          if (index >= 0) {
+            settle();
+            if (!reduced) {
+              setFlashKey(live.key);
+              setTimeout(() => setFlashKey(undefined), FLASH_MS);
+            }
+            retries.current = 0;
+            listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: !reduced });
+            return;
+          }
+        } else if (cards.length > 0) {
+          // 그 심부름의 카드가 있는데 모두 닫혔다 (씀, 지남): 보일 카드가 없다
+          settle();
+          toBottom();
+          return;
+        }
       }
-      listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
-    }, 50);
-  }, [errandId, state, listRef, rowsRef, reduced]);
+      polls += 1;
+      if (polls >= JUMP_MAX_POLLS) {
+        settle();
+        toBottom();
+        return;
+      }
+      timer = setTimeout(attempt, JUMP_POLL_MS);
+    };
+    timer = setTimeout(attempt, 50);
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [errandId, listRef, rowsRef, retries, reduced]);
   return { flashKey };
 }

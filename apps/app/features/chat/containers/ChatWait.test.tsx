@@ -511,6 +511,17 @@ describe("DR-94: 같은 결과로 거절된 말 (이유 코드), 멈춘 말 기�
     expect(screen.queryByText(/말이 너무 길어요/)).toBeNull();
   });
 
+  it("입력칸에 쓰던 글이 있으면 고쳐 쓰기는 덮어쓰지 않는다: 쓰던 글 그대로, 말풍선과 이유는 남는다", async () => {
+    await renderWait(rejectWith("too_long"));
+    await send("아주 긴 말");
+    await waitFor(() => expect(screen.getByRole("button", { name: "고쳐 쓰기" })).toBeTruthy());
+    await act(async () => useDraftStore.setState({ draft: "새로 쓰던 글" }));
+    await fireEvent.press(screen.getByRole("button", { name: "고쳐 쓰기" }));
+    expect(useDraftStore.getState().draft).toBe("새로 쓰던 글");
+    expect(screen.getByLabelText("나: 아주 긴 말")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "고쳐 쓰기" })).toBeTruthy();
+  });
+
   it("모르는 이유 코드는 그대로 '다시 보내기'", async () => {
     await renderWait(rejectWith("something_new"));
     await send("보낼 말");
