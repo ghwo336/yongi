@@ -434,9 +434,28 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       expect(market.isDealBlocked).toHaveBeenCalledWith("deal-1");
     });
 
-    it("한 번만 묻는다: 내가 이미 말한 이야기, 판매자 쪽 차례, 중고 아닌 이야기는 모델도 market.ask도 안 부른다. 모델 글이 비면 적지 않는다", async () => {
+    it("답을 들으면 다음 질문을 잇는다: 지난 이야기를 보고 남은 횟수를 알려 준다. 끝이라고 쓰면 적지 않는다", async () => {
+      market.getDeal.mockResolvedValue(buyDeal([{ from: "system", text: "매칭됐어요" }, { from: "mine", text: "256GB인가요?" }, { from: "theirs", text: "네 256GB예요" }]));
+      const llm = new RecordedLlmProvider([{ when: /다음 질문을 써 줘/, chunks: [text("좋네요. 배터리 효율은요?"), done] }]);
+      await followUps(llm).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: buyErrand });
+      expect(llm.requests[0]?.messages.map((m) => m.role)).toEqual(["assistant", "user", "user"]);
+      expect(llm.requests[0]?.messages.at(-1)?.content).toContain("2번 남음");
+      expect(market.ask).toHaveBeenCalledWith("deal-1", "좋네요. 배터리 효율은요?");
+      market.ask.mockClear();
+      const done2 = new RecordedLlmProvider([{ when: /다음 질문을 써 줘/, chunks: [text("끝."), done] }]);
+      await followUps(done2).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: buyErrand });
+      expect(done2.requests).toHaveLength(1);
+      expect(market.ask).not.toHaveBeenCalled();
+    });
+
+    it("세 번까지만 묻는다: 세 번 물었거나, 내 질문에 아직 답이 없거나, 끝난 거래, 판매자 쪽 차례, 중고 아닌 이야기는 모델도 market.ask도 안 부른다. 모델 글이 비면 적지 않는다", async () => {
       const idle = new RecordedLlmProvider([]);
-      market.getDeal.mockResolvedValue(buyDeal([{ from: "mine", text: "질문했어요" }, { from: "theirs", text: "답이에요" }]));
+      const qa = [{ from: "mine" as const, text: "질문" }, { from: "theirs" as const, text: "답" }];
+      market.getDeal.mockResolvedValue(buyDeal([...qa, ...qa, ...qa]));
+      await followUps(idle).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: buyErrand });
+      market.getDeal.mockResolvedValue(buyDeal([...qa, { from: "mine", text: "또 질문" }, { from: "system", text: "알림" }]));
+      await followUps(idle).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: buyErrand });
+      market.getDeal.mockResolvedValue({ ...buyDeal(qa), status: "failed" });
       await followUps(idle).onPeerTurn({ threadId: "th-1", template: "market", refId: "deal-1", toErrandId: buyErrand });
       await followUps(idle).onPeerTurn({ threadId: "th-1", template: "other", refId: "deal-1", toErrandId: buyErrand });
       expect(idle.requests).toHaveLength(0);

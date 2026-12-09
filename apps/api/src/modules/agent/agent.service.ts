@@ -23,13 +23,16 @@ import { LLM_PROVIDER } from "./llm/llm-provider";
 import { PHOTO_PLACEHOLDER_RE } from "./llm/llm-provider";
 import type { LlmImage, LlmMessage, LlmProvider, LlmToolCall } from "./llm/llm-provider";
 import { DashFilter } from "./output-filter";
-import { buildPeerBuyerPrompt, buildPeerSellerPrompt } from "./prompts/peer.ko";
+import { buildPeerBuyerPrompt, buildPeerSellerPrompt, PEER_BUYER_DONE, PEER_BUYER_MAX_QUESTIONS } from "./prompts/peer.ko";
 import { buildSystemPrompt } from "./prompts/system.ko";
 import { AgentToolRegistry } from "./tools/registry";
 import { activityOfTool } from "./tools/tool-activity";
 
 /** 에이전트 차례를 여는 이유 (agent-runtime.md "확장 지점"). 지금은 사용자 말 하나. 사건 trigger는 뒤 단계가 더한다. */
 /** `images`: 이 말에 붙은 사용자 사진 (Y-35, 서버 사본만). 사용자 말의 차례에만 간다. */
+/** 끝난 거래: 용이끼리 이야기를 더 잇지 않는다 */
+const PEER_CLOSED_DEAL: ReadonlySet<string> = new Set(["failed", "released", "refunded"]);
+
 export type AgentTrigger = { kind: "user_message"; text: string; images?: readonly LlmImage[] } | { kind: "peer_turn"; side: "seller" | "buyer"; threadId: string; dealId: string };
 /** 차례가 내보내는 것: 글 조각, 서버가 만든 확인 카드 (chat이 confirm_card 사건으로 저장하고 보낸다). */
 export type AgentTurnEvent = { type: "token"; text: string } | { type: "activity"; kind: ActivityKind } | { type: "card"; card: ConfirmCard } | { type: "write_card"; card: WriteCard } | { type: "connect_card"; card: ConnectCard } | { type: "ask"; options: AskOption[] };
@@ -112,8 +115,12 @@ export class AgentService {
       // 용이끼리 차례: 판매자 용이가 구매자 용이의 질문에 답한다. 입력은 매물 공개 정보와 이야기뿐이고 도구는 peer_answer 하나다 (한계 가격은 이 길에 없다)
       const deal = await this.market.getDeal(userId, trigger.dealId);
       if (trigger.side === "buyer") {
-        // 구매자 용이의 차례: 이야기에서 내가 아직 말하지 않았을 때만 (한 번만 묻는다). 도구 없이 질문 글 하나를 쓰고, 적는 것은 호출한 쪽이 market.ask로 한다
-        if (deal.lines.some((l) => l.from === "mine")) return;
+        // 구매자 용이의 차례: 질문은 PEER_BUYER_MAX_QUESTIONS번까지, 처음이거나 판매자 용이가 답한 뒤에만 묻는다. 도구 없이 질문 글 하나를 쓰고, 적는 것은 호출한 쪽이 market.ask로 한다.
+        // 더 물을 것이 없으면 모델이 PEER_BUYER_DONE만 쓰고, 호출한 쪽은 적지 않는다 (이야기가 거기서 끝난다)
+        if (PEER_CLOSED_DEAL.has(deal.status)) return;
+        const said = deal.lines.filter((l) => l.from !== "system");
+        if (said.filter((l) => l.from === "mine").length >= PEER_BUYER_MAX_QUESTIONS) return;
+        if (said.at(-1)?.from === "mine") return;
         // 이 거래에 묶인 구하기 (맞춘 것이 먼저)
         const wants = (await this.market.mine(userId)).wants;
         const want = wants.find((w) => w.status === "matched") ?? wants.find((w) => w.status === "wanting");
@@ -126,7 +133,18 @@ export class AgentService {
           area: deal.listing.area,
           slots: deal.listing.slots,
         });
-        messages = [{ role: "user", content: "판매자 용이에게 할 질문을 써 줘." }];
+        // 지난 이야기: 내 질문은 assistant, 판매자 용이의 답은 user (판매자 쪽 길과 같은 꼴). 마지막에 다음 질문을 청한다
+        const asked = said.filter((l) => l.from === "mine").length;
+        messages = [
+          ...said.map((l) => ({ role: l.from === "theirs" ? ("user" as const) : ("assistant" as const), content: l.text })),
+          {
+            role: "user",
+            content:
+              asked === 0
+                ? "판매자 용이에게 할 질문을 써 줘."
+                : "판매자 용이의 답을 들었어. 구하는 조건 중 아직 확인 안 된 것이 있으면 다음 질문을 써 줘 (" + (PEER_BUYER_MAX_QUESTIONS - asked) + "번 남음). 더 물을 것이 없으면 \"" + PEER_BUYER_DONE + "\"만 써.",
+          },
+        ];
         allowed = new Set();
         peer = undefined;
       } else {

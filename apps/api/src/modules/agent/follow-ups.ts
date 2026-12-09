@@ -10,6 +10,7 @@ import { StoredCallSchema, TrainPickContextSchema } from "../cards/errand-record
 import { AgentService } from "./agent.service";
 import { StoredPickSchema } from "./tools/pick";
 import { AgentToolsRegistrar } from "./tools/register";
+import { PEER_BUYER_DONE } from "./prompts/peer.ko";
 import { reserve } from "./tools/reservation-flow";
 import { wrapData } from "./tools/tool";
 
@@ -102,7 +103,8 @@ export class AgentFollowUps {
       let question = "";
       for await (const e of this.agent.runTurn(errand.userId, { kind: "peer_turn", side: "buyer", threadId: event.threadId, dealId: event.refId }, [])) if (e.type === "token") question += e.text;
       const trimmed = question.replace(/\s+/g, " ").trim().slice(0, 300);
-      if (trimmed !== "") await this.deps.market.ask(event.refId, trimmed);
+      // 더 물을 것이 없다는 글(끝)이면 적지 않는다: 이야기가 거기서 끝난다
+      if (trimmed !== "" && trimmed.replace(/[.!\s"]/g, "") !== PEER_BUYER_DONE) await this.deps.market.ask(event.refId, trimmed);
     } catch (e) {
       this.logger.warn("판매자 용이의 차례를 돌리지 못했다 thread=" + event.threadId + " " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
     }
