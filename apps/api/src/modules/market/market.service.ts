@@ -480,7 +480,7 @@ export class MarketService implements OnModuleInit {
   }
 
   /** 초안 카드 (매물 초안, 구하기). 한계 가격 줄은 본인 카드에만 있다. */
-  async draftCard(errandId: string, opts: { fromChatPhotos?: number } = {}) {
+  async draftCard(errandId: string, opts: { fromChatPhotos?: number; revised?: boolean } = {}) {
     const errand = await this.mustErrand(errandId);
     if (errand.kind === "sell") {
       const l = await this.repo.listingByErrand(errandId);
@@ -493,7 +493,8 @@ export class MarketService implements OnModuleInit {
         floorAokrw: this.unseal(l.floorEnc),
         area: l.area,
         slotsLabel: slotsLabelOf(l.slotsJson as string[]),
-        ...(opts.fromChatPhotos !== undefined && opts.fromChatPhotos > 0 ? { fromChatPhotos: opts.fromChatPhotos } : {}),
+        ...(opts.fromChatPhotos !== undefined && opts.fromChatPhotos > 0 ? { fromChatPhotos: Math.min(opts.fromChatPhotos, (l.photoIds as string[]).length) } : {}),
+        ...(opts.revised === true ? { revised: true } : {}),
       });
     }
     const w = await this.repo.wantByErrand(errandId);
