@@ -23,4 +23,11 @@ describe("ErrandRow", () => {
     expect(screen.queryByText("9,500원")).toBeNull();
     expect(screen.getByRole("button", { name: "점심, 김밥 외 1개, 하는 중" })).toBeTruthy();
   });
+
+  test("환불됨 꼬리표 (DR-72): 12/600 good, goodTint 바탕, 모서리 8, 금액은 muted 취소선, 읽기에 포함", async () => {
+    await render(<ErrandRow icon="order" title="김밥 두 줄" sub="s" amount="9,000원" amountTag="환불됨" status={{ label: "취소됨", tone: "muted" }} onPress={() => undefined} />);
+    expect(screen.getByTestId("errand-amount-tag")).toHaveStyle({ fontSize: 12, color: color.good, backgroundColor: color.goodTint, borderRadius: 8 });
+    expect(screen.getByText("9,000원")).toHaveStyle({ color: color.muted, textDecorationLine: "line-through" });
+    expect(screen.getByRole("button", { name: "김밥 두 줄, 9,000원, 환불됨, 취소됨" })).toBeTruthy();
+  });
 });

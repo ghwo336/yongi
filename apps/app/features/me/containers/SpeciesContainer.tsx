@@ -37,6 +37,14 @@ export function SpeciesContainer() {
   return (
     <View style={styles.screen}>
       <TopBar title={copy.title} backLabel={copy.back} onBack={() => router.back()} />
+      {/* RenameYongi (DR-65, DR-74): 맨 위 그룹, 종 고르기 위. 아이콘 edit + "이름" + 지금 이름(muted) + chevron */}
+      {current !== undefined ? (
+        <View style={styles.rename}>
+          <ListGroup>
+            <MenuRow icon="edit" label={renameYongi.row} {...(me.data?.user.yongiName ? { value: me.data.user.yongiName } : {})} onPress={() => router.push("/me/rename")} />
+          </ListGroup>
+        </View>
+      ) : null}
       <View accessibilityRole="radiogroup" style={styles.grid}>
         {ORDER.map((species) => (
           <View key={species} style={styles.cell}>
@@ -51,14 +59,6 @@ export function SpeciesContainer() {
           </View>
         ))}
       </View>
-      {/* RenameYongi (DR-65): 이름 바꾸기 줄. 자리와 아이콘은 시안에 없어 임시 (design-requests) */}
-      {current !== undefined ? (
-        <View style={styles.rename}>
-          <ListGroup>
-            <MenuRow icon="tag" label={renameYongi.row} {...(me.data?.user.yongiName ? { value: me.data.user.yongiName } : {})} onPress={() => router.push("/me/rename")} />
-          </ListGroup>
-        </View>
-      ) : null}
       <View style={styles.note}>
         <FactNote tone="muted" size={13} text={copy.note} />
       </View>
@@ -71,6 +71,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 10, paddingTop: 12, paddingHorizontal: 20 },
   cell: { flexGrow: 1, flexBasis: "45%" },
-  rename: { paddingTop: 16, paddingHorizontal: 20 },
+  rename: { paddingTop: 12, paddingHorizontal: 20 },
   note: { paddingTop: 18, paddingHorizontal: 20 },
 });

@@ -11,5 +11,7 @@ export const styles = StyleSheet.create({
   sub: { fontSize: fontSize.sub2, color: color.muted },
   right: { alignItems: "flex-end", gap: s2 },
   amount: { fontSize: fontSize.body, fontWeight: weight.semibold, color: color.ink, ...tabularNums },
+  /** DR-72 환불됨: 12 / 600 good, goodTint 바탕, 모서리 8, 안쪽 1 / 7 */
+  amountTag: { fontSize: fontSize.small, fontWeight: weight.semibold, color: color.good, backgroundColor: color.goodTint, borderRadius: 8, overflow: "hidden", paddingVertical: 1, paddingHorizontal: 7 },
   amountStruck: { color: color.muted, textDecorationLine: "line-through" },
 });
