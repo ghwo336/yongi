@@ -17,8 +17,8 @@ import { subscriptionCancelCard, subscriptionRoundCard, subscriptionStartCard } 
 import type { LiveExtras, LiveMode } from "./live-card";
 import type { BlockedContext } from "./blocked-card";
 import { callConfirmCard, callOutsideHoursCard } from "./call-cards";
-import { buildDealDoneCard, buildDealSellerCard, buildPeerEndedLive, buildPeerTalkLive, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "./market-cards";
-import type { DealBuyerData, DealDoneData, DealSellerData, PeerEndedData, PeerTalkData, SellDraftData, WantDraftData } from "./market-cards";
+import { buildMarketFoldLive, buildDealDoneCard, buildDealSellerCard, buildPeerEndedLive, buildPeerTalkLive, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "./market-cards";
+import type { DealBuyerData, DealDoneData, DealSellerData, MarketFoldLiveData, PeerEndedData, PeerTalkData, SellDraftData, WantDraftData } from "./market-cards";
 import { KIND_ICON, StoredCallSchema, StoredQuoteSchema } from "./errand-record";
 import type { StoredCall } from "./errand-record";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
@@ -205,12 +205,12 @@ export class CardsService {
 
   async sellDraftCard(errand: ErrandRecord, ref: string, data: SellDraftData): Promise<ConfirmCard> {
     const { token, expiresAtMs } = await this.issuePeerToken(errand, ref);
-    return buildSellDraftCard(errand, data, token, expiresAtMs);
+    return buildSellDraftCard(errand, ref, data, token, expiresAtMs);
   }
 
   async wantDraftCard(errand: ErrandRecord, ref: string, data: WantDraftData): Promise<ConfirmCard> {
     const { token, expiresAtMs } = await this.issuePeerToken(errand, ref);
-    return buildWantDraftCard(errand, data, token, expiresAtMs);
+    return buildWantDraftCard(errand, ref, data, token, expiresAtMs);
   }
 
   async dealSellerCard(errand: ErrandRecord, ref: string, data: DealSellerData): Promise<ConfirmCard> {
@@ -234,6 +234,11 @@ export class CardsService {
 
   peerTalkLive(errand: ErrandRecord, data: PeerTalkData): LiveCardView {
     return buildPeerTalkLive(errand, data);
+  }
+
+  /** 접힌 줄만 싣는 중고 진행 카드 (DR-98): 물건 상태가 바뀌는 순간에 보낸다. */
+  marketFoldLive(errand: ErrandRecord, data: MarketFoldLiveData): LiveCardView {
+    return buildMarketFoldLive(errand, data);
   }
 
   /**
