@@ -70,7 +70,7 @@ export const OWNER_QUESTION_TTL_MS = 24 * HOUR;
  */
 export const ownerQuestionId = (dealId: string, atMs: number): string => dealId + "." + atMs;
 function parseOwnerQuestionId(questionId: string): { dealId: string; at: number } | undefined {
-  const m = /^([^.]{1,60})\.(\d{1,15})$/.exec(questionId);
+  const m = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(\d{1,15})$/i.exec(questionId);
   return m === null ? undefined : { dealId: m[1] as string, at: Number(m[2]) };
 }
 /** 판매자에게 묻지 않는 물음: 가격, 한계, 흥정, 연락처. 판매자 한계 가격이나 연락처를 구매자 쪽 말로 끌어내는 길을 열지 않는다. */
@@ -769,22 +769,24 @@ export class MarketService implements OnModuleInit {
   /**
    * 판매자가 인용 카드의 답하기로 한 답을 이야기로 잇는다 (`POST /chat/messages`의 `replyTo`, DR-102): 이 사용자가 판매자인 거래이고 `questionId`의 물음이 열려 있을 때만.
    * 답은 `answer`와 같은 거르기와 한계 가격 가림을 거쳐 적히고 (적히면 구매자 용이의 차례가 열린다), 그 물음은 닫힌다. 모델은 이 길에 없다.
+   * - `already`: 이 `answerKey`(답을 보낸 말의 clientMessageId)로 이미 이 물음이 닫혔다 (같은 말의 재시도: 다시 전하지 않는다, 닫은 뒤 말을 저장하기 전에 죽었어도 재시도가 성공한다).
    * - `unknown`: questionId가 맞지 않거나 없는 거래, 남의 거래 (있는지 없는지 알리지 않으려고 NOT_FOUND로 같게).
    * - `none`: 열린 물음이 없다 (이미 답했거나 만료, 거래가 끝났다).
    * - `changed`: 물음이 그 사이 다른 것으로 바뀌었다. 아무것도 적지 않는다 (새 물음의 답이 아닐 수 있다).
    */
-  async relayOwnerAnswer(userId: string, questionId: string, text: string): Promise<{ status: "written"; text: string; filtered: boolean } | { status: "unknown" | "none" | "changed" }> {
+  async relayOwnerAnswer(userId: string, questionId: string, text: string, answerKey: string): Promise<{ status: "written"; text: string; filtered: boolean } | { status: "unknown" | "already" | "none" | "changed" }> {
     const parsed = parseOwnerQuestionId(questionId);
     if (parsed === undefined) return { status: "unknown" };
     const deal = await this.repo.deal(parsed.dealId);
     if (deal === undefined) return { status: "unknown" };
     const ctx = await this.ctx(deal);
     if (ctx.seller.userId !== userId) return { status: "unknown" };
+    if (deal.ownerAnswerKey === answerKey) return { status: "already" };
     if (deal.ownerQuestion === null || deal.ownerQuestionAt === null || deal.ownerQuestionAt < this.ownerQuestionSince() || CLOSED_DEAL_STATUSES.includes(deal.status as never)) return { status: "none" };
     const at = deal.ownerQuestionAt;
     if (at.getTime() !== parsed.at) return { status: "changed" };
     // 먼저 닫는다: 같은 답이 두 번 가지 않게, 그 사이 열린 새 물음을 닫지 않게 (열린 때가 같을 때만 닫힌다)
-    if (!(await this.repo.clearOwnerQuestion(parsed.dealId, at))) return { status: "changed" };
+    if (!(await this.repo.clearOwnerQuestion(parsed.dealId, at, answerKey))) return { status: "changed" };
     try {
       return { status: "written", ...(await this.answer(parsed.dealId, text)) };
     } catch (error) {

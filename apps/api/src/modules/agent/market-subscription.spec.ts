@@ -112,7 +112,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     // 판매자 용이가 판매자에게 묻고 답을 잇는 길 (규칙은 market.spec이 실제 DB로 본다. 여기는 도구와 차례가 부르는지만 본다)
     askOwner: vi.fn(async (_deal: string, _q: string): Promise<"asked" | "already_open" | "unavailable"> => "asked"),
     ownerQuestionOf: vi.fn(async (_deal: string): Promise<string | undefined> => undefined),
-    relayOwnerAnswer: vi.fn(async (_u: string, _q: string, t: string): Promise<{ status: "written"; text: string; filtered: boolean } | { status: "unknown" | "none" | "changed" }> => ({ status: "written", text: t, filtered: false })),
+    relayOwnerAnswer: vi.fn(async (_u: string, _q: string, t: string, _k: string): Promise<{ status: "written"; text: string; filtered: boolean } | { status: "unknown" | "already" | "none" | "changed" }> => ({ status: "written", text: t, filtered: false })),
     isDealBlocked: vi.fn(async (_deal: string) => false),
     mine: vi.fn(),
     unusedPhotoIds: vi.fn(async () => ["p1"]),

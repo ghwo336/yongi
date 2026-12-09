@@ -1,0 +1,1 @@
+ALTER TABLE "deals" ADD COLUMN "owner_answer_key" text;

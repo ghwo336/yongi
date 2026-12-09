@@ -159,17 +159,17 @@ export class MarketRepository {
   async claimOwnerQuestion(id: string, question: string, at: Date, expiredBefore: Date): Promise<boolean> {
     const rows = await this.db
       .update(deals)
-      .set({ ownerQuestion: question, ownerQuestionAt: at, updatedAt: new Date() })
+      .set({ ownerQuestion: question, ownerQuestionAt: at, ownerAnswerKey: null, updatedAt: new Date() })
       .where(and(eq(deals.id, id), or(sql`${deals.ownerQuestion} is null`, lt(deals.ownerQuestionAt, expiredBefore)), notInArray(deals.status, [...CLOSED_DEAL_STATUSES])))
       .returning({ id: deals.id });
     return rows.length > 0;
   }
 
   /** 물음을 닫는다: 그 물음(열린 때 `at`)일 때만. 그 사이 새 물음이 열렸으면 닫지 않는다 (false). 같은 답이 두 번 가지 않는다. */
-  async clearOwnerQuestion(id: string, at: Date): Promise<boolean> {
+  async clearOwnerQuestion(id: string, at: Date, answerKey: string | null = null): Promise<boolean> {
     const rows = await this.db
       .update(deals)
-      .set({ ownerQuestion: null, ownerQuestionAt: null, updatedAt: new Date() })
+      .set({ ownerQuestion: null, ownerQuestionAt: null, ownerAnswerKey: answerKey, updatedAt: new Date() })
       .where(and(eq(deals.id, id), eq(deals.ownerQuestionAt, at)))
       .returning({ id: deals.id });
     return rows.length > 0;

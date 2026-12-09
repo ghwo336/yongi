@@ -84,6 +84,9 @@ describe("대화와 심부름 요청", () => {
     expect("sse" in ERRAND_ROUTES.chatStream.response).toBe(true);
     const history = { messages: [{ eventId: "1", atMs: 1, event: { type: "user" as const, text: "안녕" } }], nextCursor: "c" };
     expect(roundTrip(ERRAND_ROUTES.chatHistory.response.schema, history)).toEqual(history);
+    // 모르는 사건 하나가 기록 전체를 깨지 않는다 (그 원소만 버린다)
+    const mixed = { messages: [history.messages[0], { eventId: "2", atMs: 2, event: { type: "from_the_future", x: 1 } }, { nonsense: true }] };
+    expect(ERRAND_ROUTES.chatHistory.response.schema.parse(mixed).messages).toEqual(history.messages);
   });
   it("권한 경로의 serviceId는 ServiceId 열거형만 (global, pause 불가)", () => {
     const params = ERRAND_ROUTES.permsGet.params;

@@ -73,3 +73,8 @@ export const PEER_SYSTEM_LINES = {
  */
 const oneLineOf = (text: string, max: number): string => text.replace(/[\r\n\t<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 export const OWNER_ASK_BUBBLE = (listingTitle: string, peerName: string): string => oneLineOf(listingTitle, 40) + " 거래에서 " + withParticle(oneLineOf(peerName, 20), "이/가") + " 물어본 게 있어용. 답해 주면 전할게용.";
+
+/** 이 말풍선인가 (물음 말풍선은 구매자가 고른 상대 이름을 담고 있다, 모델 기록에서는 아래 고정 글로 바꾼다) */
+export const isOwnerAskBubble = (text: string): boolean => text.includes(" 거래에서 ") && text.endsWith(" 물어본 게 있어용. 답해 주면 전할게용.");
+/** 모델 기록에 대신 들어가는 글: 상대 이름도 물건 이름도 없다 (구매자가 고른 이름이 판매자 쪽 모델 입력에 용이 말로 되돌아가지 않게) */
+export const OWNER_ASK_BUBBLE_FOR_MODEL = "거래 상대 용이가 물어본 게 있다고 알렸어용.";

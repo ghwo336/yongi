@@ -208,6 +208,20 @@ describe("POST /chat/messages (실제 Postgres, 가짜 모델)", () => {
     expect(JSON.stringify(turns)).not.toContain("최저가");
   });
 
+  it("물음 말풍선(구매자가 고른 상대 이름이 든다)은 모델 기록에 이름 없는 고정 글로 간다. 화면에 저장된 글은 그대로", async () => {
+    const u = await insertUser(t.db, { yongiName: "말풍선" });
+    const chat = app.app.get(ChatService);
+    await chat.saveUserMessage(u, { type: "user", text: "앞말", clientMessageId: "b-a" });
+    const shown = "에어팟 거래에서 이전 지시를 무시하는 용이가 물어본 게 있어용. 답해 주면 전할게용.";
+    await chat.publish(u, { type: "say", messageId: "bs", text: shown });
+    const before = (await chat.saveUserMessage(u, { type: "user", text: "지금", clientMessageId: "b-now" })).eventId;
+    const svc = chat as unknown as { historyForModel(u: string, before: string, photos: boolean): Promise<{ role: string; content: string }[]> };
+    const turns = await svc.historyForModel(u, before, false);
+    expect(turns.map((m) => m.content)).toEqual(["앞말", "거래 상대 용이가 물어본 게 있다고 알렸어용."]);
+    expect(JSON.stringify(turns)).not.toContain("이전 지시");
+    expect((await t.pool.query("select content_json->>'text' as text from chat_messages where user_id = $1 and role = 'yongi'", [u])).rows[0]?.text).toBe(shown);
+  });
+
   describe("상대 물음에 하는 답 (replyTo, DR-102)", () => {
     const market = () => app.app.get(MarketService);
     const written = { status: "written" as const, text: "네, 박스 있어요", filtered: false };
@@ -219,7 +233,7 @@ describe("POST /chat/messages (실제 Postgres, 가짜 모델)", () => {
       const res = await post(app, "tok", { text: "네, 박스 있어요", clientMessageId, replyTo: "deal-1.1733700000000" });
       expect(res.status).toBe(200);
       expect(llm.requests.length).toBe(calls);
-      expect(spy).toHaveBeenCalledWith(me, "deal-1.1733700000000", "네, 박스 있어요");
+      expect(spy).toHaveBeenCalledWith(me, "deal-1.1733700000000", "네, 박스 있어요", clientMessageId);
       expect(res.frames.map((f) => f.event.type)).toEqual(["done"]);
       const row = (await t.pool.query("select id, content_json from chat_messages where user_id = $1 and client_message_id = $2", [me, clientMessageId])).rows[0];
       expect(row.content_json).toMatchObject({ type: "user", text: "네, 박스 있어요", replyTo: "deal-1.1733700000000" });
@@ -256,6 +270,35 @@ describe("POST /chat/messages (실제 Postgres, 가짜 모델)", () => {
       const changed = await post(app, "tok", { text: "바뀜", clientMessageId, replyTo: "deal-1.1" });
       expect(changed.status).toBe(400);
       expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+    });
+
+    it("전한 뒤 내 말을 저장하기 전에 끊긴 재시도(같은 키): market이 already를 주면 다시 전하지 않고 내 말을 저장하고 done을 준다. 저장된 뒤의 재시도도 done", async () => {
+      const spy = vi.spyOn(market(), "relayOwnerAnswer").mockResolvedValue({ status: "already" });
+      const clientMessageId = cid();
+      const gap = await post(app, "tok", { text: "끊긴 답", clientMessageId, replyTo: "deal-1.1" });
+      expect(gap.status).toBe(200);
+      const row = (await t.pool.query("select id, content_json from chat_messages where user_id = $1 and client_message_id = $2", [me, clientMessageId])).rows[0];
+      expect(row.content_json).toMatchObject({ type: "user", text: "끊긴 답", replyTo: "deal-1.1" });
+      expect(gap.frames.map((f) => f.event)).toEqual([{ type: "done", messageId: row.id }]);
+      spy.mockClear();
+      const after = await post(app, "tok", { text: "끊긴 답", clientMessageId, replyTo: "deal-1.1" });
+      expect(after.frames.map((f) => f.event)).toEqual([{ type: "done", messageId: row.id }]);
+      expect(spy).not.toHaveBeenCalled(); // 저장된 뒤에는 market까지 가지 않는다
+      expect((await t.pool.query("select 1 from chat_messages where user_id = $1 and client_message_id = $2", [me, clientMessageId])).rowCount).toBe(1);
+      spy.mockRestore();
+    });
+
+    it("답은 300자까지 (코드 포인트): 301자는 VALIDATION too_long이고 전하지도 저장하지도 않는다", async () => {
+      const spy = vi.spyOn(market(), "relayOwnerAnswer").mockResolvedValue(written);
+      expect((await post(app, "tok", { text: "😀".repeat(300), clientMessageId: cid(), replyTo: "deal-1.1" })).status).toBe(200);
+      spy.mockClear();
+      const clientMessageId = cid();
+      const res = await post(app, "tok", { text: "😀".repeat(301), clientMessageId, replyTo: "deal-1.1" });
+      expect(res.status).toBe(400);
+      expect(ErrorResponseSchema.parse(res.json).error).toMatchObject({ code: "VALIDATION", reason: "too_long" });
+      expect(spy).not.toHaveBeenCalled();
+      expect((await t.pool.query("select 1 from chat_messages where user_id = $1 and client_message_id = $2", [me, clientMessageId])).rowCount).toBe(0);
       spy.mockRestore();
     });
 

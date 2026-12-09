@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 import type { AskOption, ChatEvent, ChatHistoryItem, UserMessage } from "@yongi/shared";
-import { CHAT_PHOTO_MAX_PER_MESSAGE, CHAT_TEXT_MAX_CHARS, formatKstDate, isChatTextTooLong } from "@yongi/shared";
+import { CHAT_PHOTO_MAX_PER_MESSAGE, CHAT_TEXT_MAX_CHARS, PEER_QUESTION_TEXT_MAX_CHARS, formatKstDate, isChatTextTooLong } from "@yongi/shared";
 import { photoPlaceholder } from "../agent/llm/llm-provider";
 import type { LlmImage, LlmMessage } from "../agent/llm/llm-provider";
 import { AppError, ChatEventSchema, ChatHistoryItemSchema, UserMessageSchema } from "@yongi/shared";
@@ -14,6 +14,7 @@ import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import { AgentService, GIVE_UP_REASON } from "../agent/agent.service";
 import { CardsService } from "../cards/cards.service";
+import { OWNER_ASK_BUBBLE_FOR_MODEL, isOwnerAskBubble } from "../market/market-copy";
 import { MarketService } from "../market/market.service";
 import { ChatNotifier } from "./chat-notify";
 import { ChatStreamHub } from "./chat-stream.hub";
@@ -324,11 +325,14 @@ export class ChatService {
    * 서버가 이 물음이 내 거래의 열린 물음인지 보고(market.relayOwnerAnswer: 거르기, 한계 가격 가림, 한 번만 닫힘, 구매자 용이의 차례 열기) 전한 뒤에야 내 말을 보통 말로 저장한다
    * (닫혔거나 바뀐 물음이면 MARKET_QUESTION_CLOSED, 남의 것이거나 없으면 NOT_FOUND이고 말은 저장되지 않는다). 응답은 `done { messageId = 저장한 내 말의 eventId }` 하나다 (용이 말은 없다).
    * 같은 clientMessageId가 다시 오면 다시 전하지 않고 같은 done을 준다 (앱이 응답을 못 받았을 때 같은 키로 한 번 더 묻는 예외).
-   * 한계: 전한 뒤 내 말을 저장하기 전에 죽으면 같은 키로 다시 보내도 물음이 이미 닫혀 MARKET_QUESTION_CLOSED가 된다 (구매자 쪽에는 이미 갔다).
+   * 물음을 닫을 때 이 말의 clientMessageId를 거래에 적어 두므로(deals.owner_answer_key), 전한 뒤 내 말을 저장하기 전에 죽어도 같은 키의 재시도는 `already`로 성공하고 내 말을 저장한다.
+   * 한계: 물음을 닫은 뒤 이야기에 줄을 적기 전에 죽으면 재시도는 성공으로 끝나지만 줄은 적히지 않았다 (닫기와 적기가 한 트랜잭션이 아니다).
    */
   private async *replyToPeerQuestion(userId: string, body: { text: string; clientMessageId: string; replyTo: string; hasPhotos: boolean }): AsyncGenerator<ReplyFrame> {
     if (body.hasPhotos) throw new AppError("VALIDATION", "물음에 하는 답에는 사진을 붙일 수 없다", { field: "photoIds" });
     if (body.text.trim() === "") throw new AppError("VALIDATION", "답이 비어 있다", { field: "text" });
+    // 상대에게 가는 글이라 물음과 같은 300자까지 (앱도 같은 한도로 먼저 막는다)
+    if (Array.from(body.text).length > PEER_QUESTION_TEXT_MAX_CHARS) throw new AppError("VALIDATION", "답이 너무 길다 (" + PEER_QUESTION_TEXT_MAX_CHARS + "자까지)", { field: "text", reason: "too_long" });
     const first = await this.repo.findByClientId(userId, body.clientMessageId);
     if (first !== undefined) {
       const content = first.contentJson as { text?: unknown; replyTo?: unknown };
@@ -336,9 +340,10 @@ export class ChatService {
       yield { event: { type: "done", messageId: first.id } };
       return;
     }
-    const out = await this.market.relayOwnerAnswer(userId, body.replyTo, body.text);
+    const out = await this.market.relayOwnerAnswer(userId, body.replyTo, body.text, body.clientMessageId);
     if (out.status === "unknown") throw new AppError("NOT_FOUND", "답할 물음이 없다", { field: "replyTo" });
-    if (out.status !== "written") throw new AppError("MARKET_QUESTION_CLOSED", "그 물음은 이미 닫혔거나 바뀌었다. 아무것도 전하지 않았다", { field: "replyTo" });
+    // already: 같은 말이 이미 전해졌다 (내 말만 저장하고 끝낸다)
+    if (out.status !== "written" && out.status !== "already") throw new AppError("MARKET_QUESTION_CLOSED", "그 물음은 이미 닫혔거나 바뀌었다. 아무것도 전하지 않았다", { field: "replyTo" });
     const saved = await this.saveUserMessage(userId, { type: "user", text: body.text, clientMessageId: body.clientMessageId, replyTo: body.replyTo });
     yield { event: { type: "done", messageId: saved.eventId } };
   }
@@ -415,7 +420,7 @@ export class ChatService {
         if (row.role === "user" && content.type === "user") {
           const ids = (content.photos ?? []).map((p) => p.id);
           entries.push({ message: { role: "user", content: content.text }, photos: ids.length === 0 ? undefined : { ids, atMs: row.createdAt.getTime() } });
-        } else if (row.role === "yongi" && content.type === "say") entries.push({ message: { role: "assistant", content: content.text }, photos: undefined });
+        } else if (row.role === "yongi" && content.type === "say") entries.push({ message: { role: "assistant", content: isOwnerAskBubble(content.text) ? OWNER_ASK_BUBBLE_FOR_MODEL : content.text }, photos: undefined });
         if (entries.length >= this.config.llm.historyTurns) break;
       }
       const last = rows.at(-1);

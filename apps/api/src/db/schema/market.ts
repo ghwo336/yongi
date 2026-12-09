@@ -91,6 +91,8 @@ export const deals = pgTable(
     /** 판매자 용이가 판매자에게 물어 아직 답을 못 받은 질문 (한 거래에 하나, peer_ask_owner). 답이 이야기로 가면(`POST /chat/messages`의 `replyTo`) 비운다. 구매자 글에서 나온 글이라 모델에는 항상 wrapData로만 간다. */
     ownerQuestion: text("owner_question"),
     ownerQuestionAt: timestamp("owner_question_at", { withTimezone: true }),
+    /** 이 물음을 닫은 답의 clientMessageId (DR-102): 같은 키로 다시 온 답은 이미 전해진 것으로 보고 다시 전하지 않는다 (닫은 뒤 내 말을 저장하기 전에 죽어도 같은 키의 재시도가 성공한다). 새 물음이 열리면 비운다. */
+    ownerAnswerKey: text("owner_answer_key"),
     price: aokrw("price"),
     meetAt: timestamp("meet_at", { withTimezone: true }),
     place: text("place"),

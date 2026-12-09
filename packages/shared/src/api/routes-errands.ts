@@ -32,6 +32,17 @@ export const ChatMessageBodySchema = z
   .refine((b) => b.text.length > 0 || b.photoIds !== undefined, { message: "글이나 사진이 있어야 한다", path: ["text"] })
   .refine((b) => b.photoIds === undefined || new Set(b.photoIds).size === b.photoIds.length, { message: "같은 사진이 두 번 있다", path: ["photoIds"] });
 
+/**
+ * 기록의 원소를 하나씩 읽는다: 아는 모양이 아닌 원소(새 사건 종류를 모르는 앱)는 그 원소만 버리고 나머지를 읽는다 (한 원소 때문에 기록 전체가 실패하지 않게).
+ * 이미 배포된 옛 앱은 이 스키마가 아니라서 새 사건에 대해서는 고칠 수 없다 (서버와 앱을 같이 배포한다).
+ */
+const TolerantHistoryItems = z.array(z.unknown()).transform((items) =>
+  items.flatMap((item) => {
+    const parsed = ChatHistoryItemSchema.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  }),
+);
+
 export const ChatHistoryQuerySchema = z.object({
   /** 위로 넘길 때 더 오래된 것. */
   cursor: z.string().min(1).optional(),
@@ -129,7 +140,7 @@ export const ERRAND_ROUTES = {
   chatHistory: {
     server: "api", method: "GET", path: "/chat/history", auth: "session",
     query: ChatHistoryQuerySchema,
-    response: json(z.object({ messages: z.array(ChatHistoryItemSchema), nextCursor: z.string().min(1).optional() })),
+    response: json(z.object({ messages: TolerantHistoryItems, nextCursor: z.string().min(1).optional() })),
   },
   errandsList: {
     server: "api", method: "GET", path: "/errands", auth: "session",
