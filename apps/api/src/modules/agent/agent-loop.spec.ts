@@ -27,7 +27,7 @@ import type { ChainReader } from "../chain/chain-reader";
 import type { NotificationsService } from "../notifications/notifications.service";
 import { MocksRepository } from "../mocks/mocks.repository";
 import { MocksService } from "../mocks/mocks.service";
-import { AgentService } from "./agent.service";
+import { AgentService, GIVE_UP_REASON } from "./agent.service";
 import type { AgentTurnEvent } from "./agent.service";
 import { MAX_CARD_TOOLS, MAX_TOOL_CALLS, PAY_CARD_COOLDOWN_MS } from "./limits";
 import type { LlmChunk, LlmMessage, LlmProvider, LlmRequest } from "./llm/llm-provider";
@@ -93,7 +93,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
   const users = { get: async (): Promise<typeof user> => user, isServerPaused: async (): Promise<boolean> => user.serverPaused, getPhoneForHandoff: async (): Promise<string | null> => null };
 
   function service(llm: LlmProvider, reg: AgentToolRegistry = registry): AgentService {
-    return new AgentService(connectors, errands, forbid("errand-actions"), forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), cards, clock, testConfig(), reg, llm, new EventEmitter2());
+    return new AgentService(connectors, errands, errandActions, forbid("perms"), users as never, forbid("calls"), forbid("market"), forbid("peer"), cards, clock, testConfig(), reg, llm, new EventEmitter2());
   }
 
   function freshRegistry(extra: AgentTool[] = []): AgentToolRegistry {
@@ -118,7 +118,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
     // 초안(심부름과 확인 카드)은 실제 errand-actions. 결제, 전화, 알림, 중고는 이 시험이 닿지 않는 자리라 빈 값이다
     bridge = new FakeBridge(clock.nowMs);
     calls = makeCalls({ t, clock, errands, cards, consent, users, jobs, events: new EventEmitter2(), bridge });
-    errandActions = new ErrandActionsService(errands, cards, consent, {} as never, {} as never, connectors, users as never, {} as never, jobs, {} as never, new EventEmitter2(), clock);
+    errandActions = new ErrandActionsService(errands, cards, consent, { paymentStatus: async () => "none" } as never, {} as never, connectors, users as never, {} as never, jobs, {} as never, new EventEmitter2(), clock);
     registry = freshRegistry();
   });
   afterAll(async () => {
@@ -799,18 +799,21 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(llm.requests).toHaveLength(1);
     });
 
-    it("도구가 돌고 있을 때 멈추면 그 도구는 끝까지 하고 그 카드를 낸 뒤 끝낸다 (다음 모델 호출 없음, 글 없음)", async () => {
+    /** 카드를 만드는 도구를 느리게 해서 도는 중에 멈추기(abort)를 건다. 반환: 도구가 끝난 뒤 이벤트와 만든 심부름 */
+    async function stopDuringCardTool(reason?: string): Promise<{ events: AgentTurnEvent[]; requests: number; finished: boolean; status: string | undefined }> {
       const real = registry.get("draft_errand")!;
       const g = gate();
       let started!: () => void;
       const startedP = new Promise<void>((resolve) => (started = resolve));
       let finished = false;
+      let errandId: string | undefined;
       const slow: AgentTool = {
         ...real,
         run: async (args, ctx) => {
           started();
           await g.wait;
           const out = await real.run(args, ctx);
+          errandId = out.card?.errandId;
           finished = true;
           return out;
         },
@@ -821,17 +824,27 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       const abort = new AbortController();
       const running = drain(service(llm, reg).runTurn(userId, { kind: "user_message", text: "점심" }, [], { signal: abort.signal }));
       await startedP;
-      abort.abort(); // 도구가 돌고 있는 중에 멈추기가 왔다
+      abort.abort(reason); // 도구가 돌고 있는 중에 멈추기가 왔다
       await new Promise((r) => setTimeout(r, 10));
       expect(finished).toBe(false); // 멈추기가 도구를 끊지 않았다
       g.open();
       const events = await running;
-      expect(finished).toBe(true);
-      expect(events.map((e) => e.type)).toEqual(["card"]); // 카드는 낸다 (심부름 초안이 고아가 되지 않게). 글과 두 번째 모델 호출은 없다
-      expect(llm.requests).toHaveLength(1);
-      const [card] = cardsOf(events);
-      const { rows } = await t.pool.query("select status from errands where id = $1", [card?.errandId]);
-      expect(rows).toEqual([{ status: "awaiting_confirm" }]); // 확인 전 그대로: 멈추기가 결제를 하지도 취소하지도 않았다
+      const { rows } = await t.pool.query("select status from errands where id = $1", [errandId]);
+      return { events, requests: llm.requests.length, finished, status: (rows[0] as { status: string } | undefined)?.status };
+    }
+
+    it("사람이 멈춘 뒤 도구가 끝나면 그 카드는 내보내지 않고 닫는다 (DR-94): 심부름은 취소됨, 다음 모델 호출도 글도 없다", async () => {
+      const out = await stopDuringCardTool();
+      expect(out.finished).toBe(true);
+      expect(out.events).toEqual([]); // 멈춘 뒤에 도착한 카드는 그리지 않는다
+      expect(out.requests).toBe(1);
+      expect(out.status).toBe("cancelled"); // 확인할 수 없다. 결제와 전화는 시작된 적 없다
+    });
+
+    it("앱이 60초 기다리다 포기한 멈추기(giveUp)는 카드를 닫지 않는다: 카드는 그대로 나가고 심부름은 확인 기다림", async () => {
+      const out = await stopDuringCardTool(GIVE_UP_REASON);
+      expect(out.events.map((e) => e.type)).toEqual(["card"]);
+      expect(out.status).toBe("awaiting_confirm");
     });
 
     it("질문 도구가 도는 중에 멈추면 질문 글도 선택지 줄도 내지 않는다", async () => {

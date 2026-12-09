@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 import type { AskOption, ChatEvent, ChatHistoryItem, UserMessage } from "@yongi/shared";
-import { CHAT_PHOTO_MAX_PER_MESSAGE, formatKstDate } from "@yongi/shared";
+import { CHAT_PHOTO_MAX_PER_MESSAGE, CHAT_TEXT_MAX_CHARS, formatKstDate } from "@yongi/shared";
 import { photoPlaceholder } from "../agent/llm/llm-provider";
 import type { LlmImage, LlmMessage } from "../agent/llm/llm-provider";
 import { AppError, ChatEventSchema, ChatHistoryItemSchema, UserMessageSchema } from "@yongi/shared";
@@ -12,7 +12,7 @@ import type { AccountDeletedEvent, ChatPublishEvent, ChatUserMessageEvent } from
 import { uuidv7 } from "../../common/ids";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
-import { AgentService } from "../agent/agent.service";
+import { AgentService, GIVE_UP_REASON } from "../agent/agent.service";
 import { CardsService } from "../cards/cards.service";
 import { ChatNotifier } from "./chat-notify";
 import { ChatStreamHub } from "./chat-stream.hub";
@@ -28,8 +28,8 @@ export const HISTORY_SINCE_LIMIT = 500;
 /** 모델에 넘길 대화를 찾을 때 한 번에 읽는 행 수와 읽는 최대 횟수 (카드 같은 건너뛰는 행이 많아도 끝난다). */
 const HISTORY_PAGE = 50;
 const HISTORY_MAX_PAGES = 6;
-/** 한 말의 글자 수 상한 (모델 비용 보호). */
-export const MAX_USER_TEXT = 2000;
+/** 한 말의 글자 수 상한 (모델 비용 보호). 값의 원본은 shared (앱 문구도 이 값을 쓴다). */
+export const MAX_USER_TEXT = CHAT_TEXT_MAX_CHARS;
 /** 용이 답을 저장한 행의 client_message_id = 이 접두사 + 사용자 말의 clientMessageId. 같은 말에 답이 둘 저장되지 않는다 (멱등). */
 const REPLY_KEY_PREFIX = "yongi-reply:";
 /** 이 말의 차례에서 나간 카드를 저장한 행의 client_message_id = 이 접두사 + 사용자 말의 clientMessageId + ":" + 차례 번호. 같은 말이 다시 오면 차례를 다시 돌리지 않고 이 카드를 다시 보낸다 (심부름이 둘 생기지 않게). */
@@ -41,8 +41,8 @@ const MAX_CARDS_PER_TURN = 2;
 /** 멈추기를 기억하는 시간과 개수 (이 프로세스 안, 늦게 온 멈추기가 쌓이지 않게). */
 const STOP_MEMORY_MS = 10 * 60_000;
 const STOP_MEMORY_PER_USER = 20;
-/** 멈추기 요청이 `giveUp`이었음을 AbortSignal.reason으로 알린다 */
-const GIVE_UP = "give-up";
+/** 멈추기 요청이 `giveUp`이었음을 AbortSignal.reason으로 알린다 (agent가 같은 값으로 "사람이 멈춘 것"과 "앱이 포기한 것"을 가른다) */
+const GIVE_UP = GIVE_UP_REASON;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function mustBeEventId(value: string, field: string): string {
@@ -175,7 +175,7 @@ export class ChatService {
     if (photoIds.length > CHAT_PHOTO_MAX_PER_MESSAGE || new Set(photoIds).size !== photoIds.length) throw new AppError("VALIDATION", "사진은 서로 다른 " + CHAT_PHOTO_MAX_PER_MESSAGE + "장까지다", { field: "photoIds" });
     if (photoIds.some((id) => !UUID.test(id))) throw new AppError("VALIDATION", "사진 id가 맞지 않는다", { field: "photoIds" });
     if (body.text === "" && photoIds.length === 0) throw new AppError("VALIDATION", "글이나 사진이 있어야 한다", { field: "text" });
-    if (body.text.length > MAX_USER_TEXT) throw new AppError("VALIDATION", "말이 너무 길다 (" + MAX_USER_TEXT + "자까지)", { field: "text" });
+    if (body.text.length > MAX_USER_TEXT) throw new AppError("VALIDATION", "말이 너무 길다 (" + MAX_USER_TEXT + "자까지)", { field: "text", reason: "too_long" });
     // 용이 답을 저장하는 키와 겹치지 못하게 한다
     if (body.clientMessageId.startsWith(REPLY_KEY_PREFIX) || body.clientMessageId.startsWith(CARD_KEY_PREFIX) || body.clientMessageId.startsWith(ASK_KEY_PREFIX)) throw new AppError("VALIDATION", "clientMessageId를 이렇게 시작할 수 없다", { field: "clientMessageId" });
     const replyKey = REPLY_KEY_PREFIX + body.clientMessageId;
@@ -191,6 +191,7 @@ export class ChatService {
         const after = await this.repo.findByClientId(userId, replyKey);
         if (after === undefined) {
           if (this.stopWasRequested(userId, body.clientMessageId)) {
+            await this.markStopped(userId, body.clientMessageId);
             yield { event: { type: "done", stopped: true } };
             return;
           }
@@ -221,6 +222,7 @@ export class ChatService {
       if (stored !== undefined) return yield* this.replayFrames(userId, body.clientMessageId, stored);
       // 멈추기가 먼저 닿았다 (또는 멈춘 말이 다시 왔다): 모델을 부르지 않는다
       if (this.stopWasRequested(userId, body.clientMessageId)) {
+        await this.markStopped(userId, body.clientMessageId);
         yield { event: { type: "done", stopped: true } };
         return;
       }
@@ -280,7 +282,10 @@ export class ChatService {
         }
         if (signal.aborted) {
           // 멈춤 (DR-90): 쓰던 글과 질문 선택지는 저장하지 않는다. 이미 저장한 카드는 그대로 두고 (카드는 사람이 눌러야 움직인다) 끝만 알린다
-          if (signal.reason !== GIVE_UP) this.rememberStop(userId, body.clientMessageId);
+          if (signal.reason !== GIVE_UP) {
+            this.rememberStop(userId, body.clientMessageId);
+            await this.markStopped(userId, body.clientMessageId);
+          }
           sent = true;
           yield { event: { type: "done", stopped: true } };
           return;
@@ -320,6 +325,14 @@ export class ChatService {
     // giveUp(앱이 60초 기다리다 포기): 쓰던 답은 끊지만 멈춘 말로 기억하지 않는다. 같은 키로 사람이 다시 보내면 다시 답한다
     if (running?.clientMessageId === clientMessageId) running.abort.abort(opts.giveUp === true ? GIVE_UP : undefined);
     if (opts.giveUp !== true) this.rememberStop(userId, clientMessageId);
+  }
+
+  /**
+   * 사람이 멈춘 말을 내 말 행에 적어 둔다 (DR-94): 기록에서 내 말풍선 아래 "멈췄어요"가 다시 열어도 남는다. giveUp(앱이 60초 기다리다 포기)은 부르지 않는다.
+   * 말 행이 아직 없거나 사진 첨부 말이어도 같다 (있는 행에만 적는다, 두 번 불러도 같다).
+   */
+  private async markStopped(userId: string, clientMessageId: string): Promise<void> {
+    await this.repo.markUserStopped(userId, clientMessageId);
   }
 
   private rememberStop(userId: string, clientMessageId: string): void {

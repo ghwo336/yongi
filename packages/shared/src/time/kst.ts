@@ -69,6 +69,25 @@ export function formatKstDateTime(ms: number, options: { withYear?: boolean } = 
   return formatKstDate(ms, options) + " " + formatKstTime(ms);
 }
 
+/** 화면 글의 날 꼴 (DR-94): "12월 12일(금)". 요일은 날짜 바로 뒤에 붙인다 (띄우지 않는다). */
+export function formatKstDay(ms: number, options: { withYear?: boolean } = {}): string {
+  return formatKstDate(ms, options) + "(" + kstWeekdayName(ms) + ")";
+}
+
+/** 화면 글의 날과 시각 꼴 (DR-94, 카드 값, 목록, 표, 꼬리표): "12월 12일(금) 오후 7:00". 용이가 하는 말(말풍선)은 이 꼴이 아니라 긴 꼴 "12월 12일 금요일 저녁 7시". */
+export function formatKstDayTime(ms: number, options: { withYear?: boolean } = {}): string {
+  return formatKstDay(ms, options) + " " + formatKstTime(ms);
+}
+
+/** 화면 글의 시각 범위 꼴 (DR-94): "10:00~18:00" (24시간, 공백 없음). */
+export function formatKstClockRange(startMs: number, endMs: number): string {
+  const clock = (ms: number): string => {
+    const p = kstParts(ms);
+    return String(p.hour).padStart(2, "0") + ":" + String(p.minute).padStart(2, "0");
+  };
+  return clock(startMs) + "~" + clock(endMs);
+}
+
 /** 내역의 날짜 묶음 글: "오늘", "어제", 그 밖에는 날짜 (해가 다르면 연도 포함). */
 export function formatDayLabel(ms: number, nowMs: number): string {
   const diffDays = Math.round((kstDayStartMs(nowMs) - kstDayStartMs(ms)) / DAY_MS);

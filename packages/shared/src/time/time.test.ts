@@ -4,7 +4,10 @@ import {
   WINDOW_SEC,
   formatDayLabel,
   formatKstDate,
+  formatKstClockRange,
   formatKstDateTime,
+  formatKstDay,
+  formatKstDayTime,
   formatKstTime,
   formatWindowLabel,
   kstDateToMs,
@@ -38,6 +41,15 @@ describe("KST 표시", () => {
     expect(formatKstDate(T, { withYear: true })).toBe("2026년 12월 7일");
     expect(formatKstTime(T)).toBe("오후 3:05");
     expect(formatKstDateTime(T)).toBe("12월 7일 오후 3:05");
+  });
+
+  it("화면 글 짧은 꼴 (DR-94): 요일은 날짜에 붙이고, 범위는 24시간 ~", () => {
+    expect(formatKstDay(T)).toBe("12월 7일(월)");
+    expect(formatKstDay(T, { withYear: true })).toBe("2026년 12월 7일(월)");
+    expect(formatKstDayTime(T)).toBe("12월 7일(월) 오후 3:05");
+    expect(formatKstDayTime(T)).not.toContain(" (");
+    expect(formatKstClockRange(kstDateToMs(2026, 12, 7) + 10 * 3600_000, kstDateToMs(2026, 12, 7) + 18 * 3600_000)).toBe("10:00~18:00");
+    expect(formatKstClockRange(kstDateToMs(2026, 12, 7) + 9 * 3600_000 + 30 * 60_000, kstDateToMs(2026, 12, 7) + 21 * 3600_000 + 5 * 60_000)).toBe("09:30~21:05");
   });
 
   it("12시간제 경계", () => {

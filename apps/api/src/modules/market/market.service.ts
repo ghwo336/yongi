@@ -692,7 +692,8 @@ export class MarketService implements OnModuleInit {
 
   /** 거래를 접고(failed) 양쪽 매물, 구하기, 심부름을 다시 연다. */
   private async failDeal(ctx: Ctx, from: readonly string[], reason: "price" | "time" | "expired" | "declined"): Promise<void> {
-    const moved = await this.repo.transition(ctx.deal.id, from, { status: "failed" });
+    // 이유를 같이 적는다: 용이끼리 꼬리표가 "안 맞았어요"(price, time)와 "이야기가 끝났어요"(expired, declined)를 가른다 (DR-93)
+    const moved = await this.repo.transition(ctx.deal.id, from, { status: "failed", failReason: reason });
     if (moved === undefined) return;
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "listed");
     await this.repo.setWantStatus(ctx.want.id, ["matched"], "wanting");
@@ -880,7 +881,7 @@ export class MarketService implements OnModuleInit {
 
   /** 결제는 됐는데 안전하게 열 수 없다(건넬 기한이 가깝거나 지났다): 거래를 접고 판매자 매물은 다시 열고, 돈은 열지 않은 결제 환불 길로. */
   private async failPaid(ctx: Ctx): Promise<void> {
-    const moved = await this.repo.transition(ctx.deal.id, ["seller_agreed"], { status: "failed" });
+    const moved = await this.repo.transition(ctx.deal.id, ["seller_agreed"], { status: "failed", failReason: "time" });
     if (moved === undefined) return;
     this.alert("결제 뒤 건넬 기한이 가까워 열지 않고 접는다 deal=" + ctx.deal.id);
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "listed");
@@ -1254,7 +1255,7 @@ export class MarketService implements OnModuleInit {
     const side: PeerSide | undefined = seller.userId === viewerUserId ? "seller" : buyer.userId === viewerUserId ? "buyer" : undefined;
     if (side === undefined) return undefined;
     const otherUser = side === "seller" ? buyer.userId : seller.userId;
-    const status = peerStatusOf(side, deal.status);
+    const status = peerStatusOf(side, deal.status, deal.failReason);
     const proposed = deal.status !== "matched" && deal.status !== "failed";
     const [theirs, photos] = await Promise.all([this.peer.peerView(otherUser, "market"), this.photoRefs((listing.photoIds as string[]).slice(0, 1))]);
     const photoUrl = photos[0]?.url;

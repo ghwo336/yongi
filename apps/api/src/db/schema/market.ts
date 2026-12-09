@@ -86,6 +86,8 @@ export const deals = pgTable(
     buyerErrandId: uuid("buyer_errand_id")
       .notNull(),
     status: text("status").notNull(),
+    /** 거래가 접힌(failed) 이유 (DR-93: 용이끼리 꼬리표 "안 맞았어요"와 "이야기가 끝났어요"를 가른다): price, time, expired, declined. 접히지 않았거나 옛 행은 null. */
+    failReason: text("fail_reason"),
     price: aokrw("price"),
     meetAt: timestamp("meet_at", { withTimezone: true }),
     place: text("place"),

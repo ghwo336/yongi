@@ -162,6 +162,13 @@
       "when": 1796724672892,
       "tag": "0022_chat_photo_market_copy",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796792412385,
+      "tag": "0023_market_fail_reason",
+      "breakpoints": true
     }
   ]
 }

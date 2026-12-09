@@ -31,6 +31,14 @@ export class ChatRepository {
     return row;
   }
 
+  /** 사용자 말 행에 `stopped: true`를 합쳐 적는다 (DR-94). 사용자 말 행(role user)에만, 두 번 불러도 같다. */
+  async markUserStopped(userId: string, clientMessageId: string): Promise<void> {
+    await this.db
+      .update(chatMessages)
+      .set({ contentJson: sql`${chatMessages.contentJson} || '{"stopped": true}'::jsonb` })
+      .where(and(eq(chatMessages.userId, userId), eq(chatMessages.clientMessageId, clientMessageId), eq(chatMessages.role, "user")));
+  }
+
   /** 최신 쪽부터 `limit`개 (cursor가 있으면 그 id보다 오래된 것). */
   async latest(userId: string, before: string | undefined, limit: number): Promise<ChatRow[]> {
     const conditions = [eq(chatMessages.userId, userId)];

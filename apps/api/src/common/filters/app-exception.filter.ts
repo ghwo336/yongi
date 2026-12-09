@@ -7,17 +7,18 @@ import { ZodError } from "zod";
 
 type Mapped = { status: number; body: ErrorResponse };
 
-function body(code: AppErrorCode, message: string, extra: { field?: string; facts?: ErrorResponse["error"]["facts"] } = {}): Mapped {
+function body(code: AppErrorCode, message: string, extra: { field?: string; facts?: ErrorResponse["error"]["facts"]; reason?: string } = {}): Mapped {
   const error: ErrorResponse["error"] = { code, message };
   if (extra.field !== undefined) error.field = extra.field;
   if (extra.facts !== undefined) error.facts = extra.facts;
+  if (extra.reason !== undefined) error.reason = extra.reason;
   return { status: httpStatusFor(code), body: { error } };
 }
 
-/** 모든 오류를 `{ error: { code: AppErrorCode, message, field?, facts? } }`로 맞춘다. 응답 형식을 맞추는 곳은 이 필터 하나다. */
+/** 모든 오류를 `{ error: { code: AppErrorCode, message, field?, facts?, reason? } }`로 맞춘다. 응답 형식을 맞추는 곳은 이 필터 하나다. */
 export function mapException(exception: unknown): Mapped {
   if (exception instanceof AppError) {
-    return body(exception.code, exception.message, { field: exception.field, facts: exception.facts });
+    return body(exception.code, exception.message, { field: exception.field, facts: exception.facts, reason: exception.reason });
   }
   if (exception instanceof ZodError) {
     const first = exception.issues[0];

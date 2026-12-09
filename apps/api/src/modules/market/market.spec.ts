@@ -1374,25 +1374,66 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(buyerDetail.summary.lines.map((l) => l.label)).toEqual(["맞춘 가격", "만날 곳", "상태"]);
     });
 
-    it("판매자가 확인하면 구매자가 내 확인 필요가 되고, 결제하면 둘 다 끝남 탭(거래했어요)", async () => {
+    it("판매자가 확인하면 구매자가 내 확인 필요가 되고, 결제하면 둘 다 진행 중 탭의 거래 중 (끝남이 아니다, DR-93)", async () => {
       const w = await agreed();
       expect((await w.peer.listThreads(w.buyerUser, "live", undefined)).threads.filter((x) => x.errandId === w.buyErrand)).toMatchObject([{ status: "needs_you" }]);
       expect((await w.peer.listThreads(w.sellerUser, "live", undefined)).threads.filter((x) => x.errandId === w.sellErrand)).toMatchObject([{ status: "talking" }]);
       await w.payBuyer();
-      for (const [user, errand, label] of [[w.sellerUser, w.sellErrand, "중고 · 팔았음"], [w.buyerUser, w.buyErrand, "중고 · 샀음"]] as const) {
-        expect((await w.peer.listThreads(user, "live", undefined)).threads.filter((x) => x.errandId === errand)).toEqual([]);
-        expect((await w.peer.listThreads(user, "done", undefined)).threads.filter((x) => x.errandId === errand)).toMatchObject([{ status: "done_deal", kindLabel: label }]);
+      for (const [user, errand, label] of [[w.sellerUser, w.sellErrand, "중고 · 파는 중"], [w.buyerUser, w.buyErrand, "중고 · 사는 중"]] as const) {
+        expect((await w.peer.listThreads(user, "live", undefined)).threads.filter((x) => x.errandId === errand)).toMatchObject([{ status: "trading", kindLabel: label }]);
+        expect((await w.peer.listThreads(user, "done", undefined)).threads.filter((x) => x.errandId === errand)).toEqual([]);
       }
     });
 
-    it("가격이 안 맞아 접힌 거래는 끝남 탭의 이야기가 끝났어요 (공개 가격, 안 맞음)", async () => {
+    it("건넴, 받음도 거래 중, 문제 신고는 확인 중 (둘 다 진행 중 탭), 정산이 끝나면 내가 판 쪽은 팔았어요 산 쪽은 샀어요 (끝남 탭)", async () => {
+      const w = await funded();
+      const id = (await w.dealOf()).id;
+      const statusOf = async (user: string, errand: string, tab: "live" | "done") => (await w.peer.listThreads(user, tab, undefined)).threads.filter((x) => x.errandId === errand).map((x) => ({ status: x.status, kindLabel: x.kindLabel }));
+      await w.market.handed(w.sellerUser, id);
+      expect(await statusOf(w.sellerUser, w.sellErrand, "live")).toEqual([{ status: "trading", kindLabel: "중고 · 파는 중" }]);
+      await w.market.received(w.buyerUser, id);
+      expect(await statusOf(w.buyerUser, w.buyErrand, "live")).toEqual([{ status: "trading", kindLabel: "중고 · 사는 중" }]);
+      await w.market.dispute(w.buyerUser, id, { reason: "other" });
+      expect(await statusOf(w.buyerUser, w.buyErrand, "live")).toEqual([{ status: "checking", kindLabel: "중고 · 사는 중" }]);
+      expect(await statusOf(w.sellerUser, w.sellErrand, "done")).toEqual([]);
+      // 정산이 끝난 거래 (이의 없이)
+      const w2 = await funded();
+      const id2 = (await w2.dealOf()).id;
+      await w2.market.handed(w2.sellerUser, id2);
+      await w2.market.received(w2.buyerUser, id2);
+      w2.setNow(T0 + HOLD_MS);
+      await w2.jobs.run(JOBS.release, { dealId: id2 });
+      const done = async (user: string, errand: string) => (await w2.peer.listThreads(user, "done", undefined)).threads.filter((x) => x.errandId === errand).map((x) => ({ status: x.status, kindLabel: x.kindLabel }));
+      expect(await done(w2.sellerUser, w2.sellErrand)).toEqual([{ status: "sold", kindLabel: "중고 · 팔았음" }]);
+      expect(await done(w2.buyerUser, w2.buyErrand)).toEqual([{ status: "bought", kindLabel: "중고 · 샀음" }]);
+    });
+
+    it("가격이 안 맞아 접힌 거래는 끝남 탭의 안 맞았어요 (공개 가격, 안 맞음)", async () => {
       const w = await makeWorld({ highest: 70_000 });
       await w.market.runMatch();
       const done = (await w.peer.listThreads(w.buyerUser, "done", undefined)).threads.filter((x) => x.errandId === w.buyErrand);
-      expect(done).toMatchObject([{ status: "done_off", kindLabel: "중고 · 안 맞음" }]);
+      expect(done).toMatchObject([{ status: "mismatch", kindLabel: "중고 · 안 맞음" }]);
+      expect((await w.dealOf()).failReason).toBe("price");
       const detail = await w.peer.threadDetail(w.buyerUser, (done[0] as { id: string }).id);
       expect(detail.summary.lines[0]).toEqual({ label: "공개 가격", value: formatWon(won(SHOWN_WON)) });
       expect(detail.summary.tag).toBe("중고 · 안 맞음");
+      expect(detail.summary.lines.at(-1)).toEqual({ label: "상태", value: "안 맞았어요" });
+    });
+
+    it("한쪽이 그만(안 팔래)하면 끝남 탭의 이야기가 끝났어요, 기한이 지나도 같다. 이유를 모르는 옛 접힘도 이야기가 끝났어요", async () => {
+      const w = await matched();
+      await w.market.decline(w.sellErrand);
+      expect((await w.dealOf()).failReason).toBe("declined");
+      for (const [user, errand] of [[w.sellerUser, w.sellErrand], [w.buyerUser, w.buyErrand]] as const) {
+        expect((await w.peer.listThreads(user, "done", undefined)).threads.filter((x) => x.errandId === errand)).toMatchObject([{ status: "closed", kindLabel: "중고 · 안 맞음" }]);
+      }
+      const w2 = await matched();
+      await t.pool.query("update deals set status = 'failed', fail_reason = null where id = $1", [(await w2.dealOf()).id]); // 이유를 적기 전에 접힌 옛 행
+      expect((await w2.peer.listThreads(w2.buyerUser, "done", undefined)).threads.filter((x) => x.errandId === w2.buyErrand)).toMatchObject([{ status: "closed" }]);
+      const w3 = await matched();
+      await w3.jobs.run(JOBS.confirmTimeout, { dealId: (await w3.dealOf()).id, stage: "seller" });
+      expect((await w3.dealOf()).failReason).toBe("expired");
+      expect((await w3.peer.listThreads(w3.sellerUser, "done", undefined)).threads.filter((x) => x.errandId === w3.sellErrand)).toMatchObject([{ status: "closed" }]);
     });
 
     it("말은 보는 사람의 눈으로 (mine, theirs, system), 오래된 것부터. 마지막 말이 목록 줄에 온다", async () => {
