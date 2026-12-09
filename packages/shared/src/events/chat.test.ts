@@ -50,6 +50,16 @@ const samples: ChatEvent[] = [
   { type: "done", messageId: "m1" },
 ];
 
+describe("done (멈춤)", () => {
+  it("멈추면 messageId 없이 stopped만 있다", () => {
+    expect(roundTrip(ChatEventSchema, { type: "done", stopped: true })).toEqual({ type: "done", stopped: true });
+  });
+  it("messageId도 stopped도 없는 done은 거절", () => {
+    expect(ChatEventSchema.safeParse({ type: "done" }).success).toBe(false);
+    expect(ChatEventSchema.safeParse({ type: "done", stopped: false }).success).toBe(false);
+  });
+});
+
 describe("ChatEvent 왕복 (종류마다 하나)", () => {
   for (const sample of samples) {
     it(sample.type, () => expect(roundTrip(ChatEventSchema, sample)).toEqual(sample));

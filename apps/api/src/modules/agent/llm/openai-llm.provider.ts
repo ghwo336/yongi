@@ -87,7 +87,7 @@ export class OpenAiLlmProvider implements LlmProvider {
           ...(tools.length === 0 ? {} : { tools, parallel_tool_calls: false }),
           stream: true,
         }),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: request.signal === undefined ? AbortSignal.timeout(this.timeoutMs) : AbortSignal.any([AbortSignal.timeout(this.timeoutMs), request.signal]),
       });
     } catch (error) {
       throw unavailable(isTimeout(error) ? "시간 초과" : "연결 실패");

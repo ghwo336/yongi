@@ -34,11 +34,36 @@ export type AgentTrigger = { kind: "user_message"; text: string; images?: readon
 /** 차례가 내보내는 것: 글 조각, 서버가 만든 확인 카드 (chat이 confirm_card 사건으로 저장하고 보낸다). */
 export type AgentTurnEvent = { type: "token"; text: string } | { type: "activity"; kind: ActivityKind } | { type: "card"; card: ConfirmCard } | { type: "write_card"; card: WriteCard } | { type: "connect_card"; card: ConnectCard } | { type: "ask"; options: AskOption[] };
 
-/** `activity`: 도구를 부르기 전에 `activity` 사건을 내보낸다 (대화 응답 SSE만 켠다, 저장하지 않는다). */
-export type AgentTurnOptions = { activity?: boolean };
+/**
+ * `activity`: 도구를 부르기 전에 `activity` 사건을 내보낸다 (대화 응답 SSE만 켠다, 저장하지 않는다).
+ * `signal`: 멈추기 (DR-90). 글을 받는 중이거나 다음 모델 호출 전이면 바로 끝낸다. 이미 시작한 도구는 끝까지 하고(돈과 쓰기 도구가 반쯤 멈추지 않게),
+ * 그 도구가 낸 카드는 내보낸 뒤 끝낸다. 멈췄을 때 모아 둔 글과 질문 선택지는 내보내지 않는다. 멈추기는 이미 띄운 카드와 확인된 일을 건드리지 않는다.
+ */
+export type AgentTurnOptions = { activity?: boolean; signal?: AbortSignal };
 
 type Counters = { toolCalls: number; cardTools: number };
 type ToolRun = { content: string; card?: ConfirmCard; writeCard?: WriteCard; connectCard?: ConnectCard; ask?: { question: string; options: AskOption[] } };
+
+const ABORTED = "aborted" as const;
+/** 다음 조각을 기다리되 멈추기 신호가 먼저 오면 "aborted". 신호가 없으면 그냥 기다린다. */
+async function nextOrAbort<T>(iterator: AsyncIterator<T>, signal: AbortSignal | undefined): Promise<IteratorResult<T> | typeof ABORTED> {
+  if (signal === undefined) return iterator.next();
+  if (signal.aborted) return ABORTED;
+  return await new Promise((resolve, reject) => {
+    const onAbort = (): void => resolve(ABORTED);
+    signal.addEventListener("abort", onAbort, { once: true });
+    iterator.next().then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
 
 const json = (value: unknown): string => JSON.stringify(value, (_k, v: unknown) => (typeof v === "bigint" ? v.toString(10) : v));
 
@@ -121,7 +146,9 @@ export class AgentService {
     const hasPhotos = photoIds.length > 0;
     // 로그에는 사진 id만 남긴다 (사진 내용, 주소, 글 없음)
     if (hasPhotos) this.logger.log("사진 입력 user=" + userId + " photoIds=" + photoIds.join(","));
-    /** 마지막으로 내보낸 하는 일 (같은 일을 거듭 보내지 않는다). 앱은 보내자마자 thinking으로 시작하므로(사진이 든 말은 photo) 처음 값은 thinking */
+    const signal = opts.signal;
+    const stopped = (): boolean => signal?.aborted === true;
+    /** 마지막으로 내보낸 하는 일 (같은 일을 거듭 보내지 않는다). 대화 응답은 첫 사건(thinking 또는 photo)을 직접 보낸다 */
     let lastActivity: ActivityKind | undefined = "thinking";
     const filter = new DashFilter();
     const counters: Counters = { toolCalls: 0, cardTools: 0 };
@@ -135,12 +162,22 @@ export class AgentService {
     const maxCalls = this.config.agent.maxToolCalls;
     try {
       for (;;) {
+        if (stopped()) return; // 멈추기: 다음 모델 호출 전
         // 도구 호출을 다 썼으면 도구 없이 불러 말로 마무리하게 한다
         const toolsLeft = counters.toolCalls < maxCalls;
         const calls: LlmToolCall[] = [];
         let roundText = "";
         let separate = spoke;
-        for await (const chunk of this.llm.stream({ system, messages, tools: toolsLeft ? this.registry.defs(allowed) : [] })) {
+        const stream = this.llm.stream({ system, messages, tools: toolsLeft ? this.registry.defs(allowed) : [], ...(signal === undefined ? {} : { signal }) })[Symbol.asyncIterator]();
+        for (;;) {
+          // 글이 오기를 기다리는 동안에도 멈추기가 바로 듣는다 (모델이 첫 글자를 늦게 줘도 멈춘다)
+          const step = await nextOrAbort(stream, signal);
+          if (step === "aborted") {
+            void Promise.resolve(stream.return?.()).catch(() => undefined);
+            return;
+          }
+          if (step.done === true) break;
+          const chunk = step.value;
           if (chunk.type === "text") {
             const text = filter.push(chunk.text);
             if (text === "") continue;
@@ -173,6 +210,7 @@ export class AgentService {
         }
         messages.push({ role: "assistant", content: roundText, toolCalls: calls });
         for (const call of calls) {
+          if (stopped()) return; // 멈추기: 아직 시작하지 않은 도구는 하지 않는다
           if (opts.activity === true) {
             const kind = activityOfTool(call.name);
             if (kind !== lastActivity) {
@@ -180,6 +218,7 @@ export class AgentService {
               yield { type: "activity", kind };
             }
           }
+          // 이미 시작한 도구는 끝까지 한다 (멈추기가 와도 돈이나 쓰기 도구가 반쯤 하다 멈추지 않는다)
           const run = await this.runTool(userId, call, counters, maxCalls, trigger.kind === "peer_turn" ? [] : messages.filter((m) => m.role === "user").map((m) => m.content.replace(PHOTO_PLACEHOLDER_RE, "")), allowed, peer, hasPhotos);
           messages.push({ role: "tool", content: run.content, toolCallId: call.id });
           if (run.card !== undefined) {
@@ -196,6 +235,7 @@ export class AgentService {
           }
           if (run.ask !== undefined) asked = run.ask;
         }
+        if (stopped()) return; // 멈추기: 도구와 그 카드를 마친 뒤 다음 모델 호출은 하지 않는다
       }
     } catch (error) {
       // 공급자 오류는 상태 번호와 공급자 코드 이름만 들어 있다 (키, 글 없음). 429 insufficient_quota 같은 것이 로그에 보이게.

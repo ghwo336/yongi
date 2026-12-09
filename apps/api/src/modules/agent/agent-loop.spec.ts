@@ -748,4 +748,107 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(events.filter((e) => e.type === "activity")).toEqual([]);
     });
   });
+
+  describe("멈추기 (signal, DR-90)", () => {
+    /** 풀 때까지 기다리는 칸 */
+    const gate = (): { wait: Promise<void>; open: () => void } => {
+      let open!: () => void;
+      const wait = new Promise<void>((resolve) => (open = resolve));
+      return { wait, open };
+    };
+
+    it("시작 전에 멈추면 모델을 부르지 않는다", async () => {
+      const llm = new ScriptedLlm(() => [text("안 나온다"), done]);
+      const abort = new AbortController();
+      abort.abort();
+      const events = await drain(service(llm).runTurn(userId, { kind: "user_message", text: "x" }, [], { signal: abort.signal }));
+      expect(events).toEqual([]);
+      expect(llm.requests).toHaveLength(0);
+    });
+
+    it("모델이 조각을 주지 않고 기다리는 동안에도 멈추기가 바로 끝낸다 (더 기다리지 않는다)", async () => {
+      const abort = new AbortController();
+      let returned = false;
+      const llm: LlmProvider = {
+        stream: () => ({
+          [Symbol.asyncIterator]: () => ({
+            next: () => new Promise<IteratorResult<LlmChunk>>(() => undefined), // 영영 오지 않는다
+            return: async () => {
+              returned = true;
+              return { done: true as const, value: undefined };
+            },
+          }),
+        }),
+      };
+      const running = drain(service(llm).runTurn(userId, { kind: "user_message", text: "x" }, [], { signal: abort.signal }));
+      setTimeout(() => abort.abort(), 20);
+      expect(await running).toEqual([]);
+      await new Promise((r) => setTimeout(r, 5));
+      expect(returned).toBe(true); // 모델 스트림도 닫는다
+    });
+
+    it("글을 받는 중에 멈추면 거기서 끝내고 다음 모델 호출도 도구도 없다", async () => {
+      const abort = new AbortController();
+      const llm = new ScriptedLlm(() => [text("찾아볼게용"), call("1", "get_context", {}), done]);
+      const events: AgentTurnEvent[] = [];
+      for await (const e of service(llm).runTurn(userId, { kind: "user_message", text: "x" }, [], { signal: abort.signal })) {
+        events.push(e);
+        abort.abort(); // 첫 글을 받자마자 멈춘다
+      }
+      expect(events.map((e) => e.type)).toEqual(["token"]);
+      expect(llm.requests).toHaveLength(1);
+    });
+
+    it("도구가 돌고 있을 때 멈추면 그 도구는 끝까지 하고 그 카드를 낸 뒤 끝낸다 (다음 모델 호출 없음, 글 없음)", async () => {
+      const real = registry.get("draft_errand")!;
+      const g = gate();
+      let started!: () => void;
+      const startedP = new Promise<void>((resolve) => (started = resolve));
+      let finished = false;
+      const slow: AgentTool = {
+        ...real,
+        run: async (args, ctx) => {
+          started();
+          await g.wait;
+          const out = await real.run(args, ctx);
+          finished = true;
+          return out;
+        },
+      };
+      const reg = new AgentToolRegistry();
+      reg.register(slow);
+      const llm = new ScriptedLlm((req) => (req.messages.length < 2 ? [call("c3", "draft_errand", order(1)), done] : [text("카드를 띄웠어용"), done]));
+      const abort = new AbortController();
+      const running = drain(service(llm, reg).runTurn(userId, { kind: "user_message", text: "점심" }, [], { signal: abort.signal }));
+      await startedP;
+      abort.abort(); // 도구가 돌고 있는 중에 멈추기가 왔다
+      await new Promise((r) => setTimeout(r, 10));
+      expect(finished).toBe(false); // 멈추기가 도구를 끊지 않았다
+      g.open();
+      const events = await running;
+      expect(finished).toBe(true);
+      expect(events.map((e) => e.type)).toEqual(["card"]); // 카드는 낸다 (심부름 초안이 고아가 되지 않게). 글과 두 번째 모델 호출은 없다
+      expect(llm.requests).toHaveLength(1);
+      const [card] = cardsOf(events);
+      const { rows } = await t.pool.query("select status from errands where id = $1", [card?.errandId]);
+      expect(rows).toEqual([{ status: "awaiting_confirm" }]); // 확인 전 그대로: 멈추기가 결제를 하지도 취소하지도 않았다
+    });
+
+    it("질문 도구가 도는 중에 멈추면 질문 글도 선택지 줄도 내지 않는다", async () => {
+      const real = registry.get("ask_user")!;
+      const g = gate();
+      let started!: () => void;
+      const startedP = new Promise<void>((resolve) => (started = resolve));
+      const slow: AgentTool = { ...real, run: async (args, ctx) => { started(); await g.wait; return real.run(args, ctx); } };
+      const reg = new AgentToolRegistry();
+      reg.register(slow);
+      const llm = new ScriptedLlm(() => [call("a", "ask_user", { question: "몇 명이에용?", options: [{ title: "혼자" }, { title: "둘" }] }), done]);
+      const abort = new AbortController();
+      const running = drain(service(llm, reg).runTurn(userId, { kind: "user_message", text: "저녁" }, [], { signal: abort.signal }));
+      await startedP;
+      abort.abort();
+      g.open();
+      expect(await running).toEqual([]);
+    });
+  });
 });

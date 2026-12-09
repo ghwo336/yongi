@@ -64,8 +64,11 @@ const writeCardEvent = z.object({ type: z.literal("write_card"), card: WriteCard
 /** 연결이나 권한이 모자라 하려던 일을 못 한다 ("권한 더 주기"). */
 const connectCardEvent = z.object({ type: z.literal("connect_card"), card: ConnectCardSchema });
 const writeResultEvent = z.object({ type: z.literal("write_result"), result: WriteResultSchema });
-/** 이 답을 저장한 say의 eventId. */
-const doneEvent = z.object({ type: z.literal("done"), messageId: z.string().min(1) });
+/**
+ * 이 답이 끝났다. `messageId` = 이 답을 저장한 say의 eventId.
+ * 멈추기(DR-90)로 끝났으면 `stopped: true`이고 `messageId`가 없다 (쓰던 글은 저장하지 않았다. 이미 저장한 카드는 남아 있다).
+ */
+const doneEvent = z.object({ type: z.literal("done"), messageId: z.string().min(1).optional(), stopped: z.literal(true).optional() }).refine((d) => d.messageId !== undefined || d.stopped === true, "done에는 messageId나 stopped가 있어야 한다");
 
 export const ChatEventSchema = z.discriminatedUnion("type", [
   tokenEvent,

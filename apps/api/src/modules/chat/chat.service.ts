@@ -38,6 +38,9 @@ const CARD_KEY_PREFIX = "yongi-card:";
 const ASK_KEY_PREFIX = "yongi-ask:";
 /** 한 말에 카드는 최대 이만큼 (agent 카드 도구 상한). */
 const MAX_CARDS_PER_TURN = 2;
+/** 멈추기를 기억하는 시간과 개수 (이 프로세스 안, 늦게 온 멈추기가 쌓이지 않게). */
+const STOP_MEMORY_MS = 10 * 60_000;
+const STOP_MEMORY_MAX = 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function mustBeEventId(value: string, field: string): string {
@@ -63,7 +66,12 @@ export class ChatService {
    * 사용자마다 지금 답하는 말 하나 (이 프로세스 안). 같은 clientMessageId가 또 오면 끝나기를 기다려 그 결과를 다시 주고(모델은 한 번),
    * 다른 말이 오면 바쁘다고 거절한다 (비용 보호: 사용자당 동시 답 1개).
    */
-  private readonly inFlight = new Map<string, { clientMessageId: string; done: Promise<void> }>();
+  private readonly inFlight = new Map<string, { clientMessageId: string; done: Promise<void>; abort: AbortController }>();
+  /**
+   * 멈추기를 받은 말 (`userId:clientMessageId` -> 받은 때). 멈추기가 답이 시작되기 전에 먼저 닿아도(요청 순서가 바뀜) 그 말의 답은 시작하지 않고,
+   * 멈춘 말이 같은 키로 다시 오면 같은 결과(멈춤)를 준다. 이 프로세스 안에만 있다 (재시작하면 잊는다: 멈춘 말은 답이 저장되지 않았으니 같은 키로 다시 오면 다시 답한다).
+   */
+  private readonly stops = new Map<string, number>();
 
   constructor(
     @Inject(ChatRepository) private readonly repo: ChatRepository,
@@ -170,17 +178,31 @@ export class ChatService {
     if (body.clientMessageId.startsWith(REPLY_KEY_PREFIX) || body.clientMessageId.startsWith(CARD_KEY_PREFIX) || body.clientMessageId.startsWith(ASK_KEY_PREFIX)) throw new AppError("VALIDATION", "clientMessageId를 이렇게 시작할 수 없다", { field: "clientMessageId" });
     const replyKey = REPLY_KEY_PREFIX + body.clientMessageId;
 
-    const running = this.inFlight.get(userId);
-    if (running !== undefined) {
-      if (running.clientMessageId !== body.clientMessageId) throw new AppError("SERVICE_UNAVAILABLE", "아직 앞의 말에 답하는 중이다");
-      // 같은 말이 또 왔다: 끝나기를 기다려 그 결과를 다시 준다 (모델은 한 번)
+    // 지금 답하는 말이 있으면: 같은 말은 끝나기를 기다려 그 결과를 다시 주고, 멈추기를 받은 앞의 답은 끝나기를 기다린 뒤 이 말을 처리하고(DR-90, 앱이 새 말을 보내면 앞의 답을 멈추고 이어 보낸다),
+    // 멈추기를 받지 않은 앞의 답이 있으면 바쁘다고 거절한다 (비용 보호: 사용자당 동시 답 1개)
+    for (;;) {
+      const running = this.inFlight.get(userId);
+      if (running === undefined) break;
+      if (running.clientMessageId === body.clientMessageId) {
+        // 같은 말이 또 왔다: 끝나기를 기다려 그 결과를 다시 준다 (모델은 한 번)
+        await running.done;
+        const after = await this.repo.findByClientId(userId, replyKey);
+        if (after === undefined) {
+          if (this.stopWasRequested(userId, body.clientMessageId)) {
+            yield { event: { type: "done", stopped: true } };
+            return;
+          }
+          throw new AppError("SERVICE_UNAVAILABLE", "답을 만들지 못했다");
+        }
+        return yield* this.replayFrames(userId, body.clientMessageId, after);
+      }
+      if (!running.abort.signal.aborted) throw new AppError("SERVICE_UNAVAILABLE", "아직 앞의 말에 답하는 중이다");
       await running.done;
-      const after = await this.repo.findByClientId(userId, replyKey);
-      if (after === undefined) throw new AppError("SERVICE_UNAVAILABLE", "답을 만들지 못했다");
-      return yield* this.replayFrames(userId, body.clientMessageId, after);
     }
     let release!: () => void;
-    this.inFlight.set(userId, { clientMessageId: body.clientMessageId, done: new Promise<void>((resolve) => (release = resolve)) });
+    const abort = new AbortController();
+    this.inFlight.set(userId, { clientMessageId: body.clientMessageId, done: new Promise<void>((resolve) => (release = resolve)), abort });
+    const signal = abort.signal;
     try {
       const saved = await this.saveUserMessage(userId, { type: "user", text: body.text, clientMessageId: body.clientMessageId }, photoIds);
       if (!saved.created) {
@@ -193,6 +215,11 @@ export class ChatService {
       // 슬롯을 잡은 뒤에 다시 본다 (앞서 끝난 요청이 방금 저장했을 수 있다)
       const stored = await this.repo.findByClientId(userId, replyKey);
       if (stored !== undefined) return yield* this.replayFrames(userId, body.clientMessageId, stored);
+      // 멈추기가 먼저 닿았다 (또는 멈춘 말이 다시 왔다): 모델을 부르지 않는다
+      if (this.stopWasRequested(userId, body.clientMessageId)) {
+        yield { event: { type: "done", stopped: true } };
+        return;
+      }
 
       // 이 말의 차례에서 카드가 이미 나갔는데 답(say)이 없다: 차례를 다시 돌리면 심부름과 카드가 또 생긴다. 저장된 카드와 그 카드의 용이 말로 답을 마무리한다
       const earlier = await this.cardsOfMessage(userId, body.clientMessageId);
@@ -215,7 +242,7 @@ export class ChatService {
       let cardCount = 0;
       let text = "";
       let ask: AskOption[] | undefined;
-      for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: modelText, ...(images.length === 0 ? {} : { images }) }, history, { activity: true })) {
+      for await (const turnEvent of this.agent.runTurn(userId, { kind: "user_message", text: modelText, ...(images.length === 0 ? {} : { images }) }, history, { activity: true, signal })) {
         if (turnEvent.type === "activity") {
           yield { event: { type: "activity", kind: turnEvent.kind } };
           continue;
@@ -239,6 +266,12 @@ export class ChatService {
         text += turnEvent.text;
         yield { event: { type: "token", text: turnEvent.text } };
       }
+      if (signal.aborted) {
+        // 멈춤 (DR-90): 쓰던 글과 질문 선택지는 저장하지 않는다. 이미 저장한 카드는 그대로 두고 (카드는 사람이 눌러야 움직인다) 끝만 알린다
+        this.rememberStop(userId, body.clientMessageId);
+        yield { event: { type: "done", stopped: true } };
+        return;
+      }
       if (text.trim() === "") throw new AppError("SERVICE_UNAVAILABLE", "답이 비어 있다");
       const messageId = uuidv7();
       const item = await this.publishWithId(userId, messageId, { type: "say", messageId, text }, replyKey);
@@ -252,6 +285,33 @@ export class ChatService {
       this.inFlight.delete(userId);
       release();
     }
+  }
+
+  /**
+   * 멈추기 (POST /chat/messages/:clientMessageId/stop, 204). 그 말의 답을 쓰는 중이면 끊고(`reply`가 `done { stopped: true }`로 끝낸다),
+   * 아직 시작 전이거나 이미 끝났으면 아무것도 하지 않는다 (멱등, 시작 전이면 기억해 두었다가 시작하지 않는다).
+   * 멈추기는 글 쓰기와 다음 모델 호출만 멈춘다. 이미 시작한 도구는 끝까지 하고, 이미 띄운 카드, 사용자가 확인한 결제, 전화, 쓰기는 건드리지 않는다:
+   * 그것들은 확인 토큰이 있는 따로 온 요청이라 이 길에 없다 (CLAUDE.md 3, 9).
+   */
+  stop(userId: string, clientMessageId: string): void {
+    const running = this.inFlight.get(userId);
+    if (running?.clientMessageId === clientMessageId) running.abort.abort();
+    this.rememberStop(userId, clientMessageId);
+  }
+
+  private rememberStop(userId: string, clientMessageId: string): void {
+    const now = this.clock.nowMs();
+    for (const [key, at] of this.stops) if (now - at > STOP_MEMORY_MS) this.stops.delete(key);
+    if (this.stops.size >= STOP_MEMORY_MAX) {
+      const oldest = this.stops.keys().next();
+      if (!oldest.done) this.stops.delete(oldest.value);
+    }
+    this.stops.set(userId + ":" + clientMessageId, now);
+  }
+
+  private stopWasRequested(userId: string, clientMessageId: string): boolean {
+    const at = this.stops.get(userId + ":" + clientMessageId);
+    return at !== undefined && this.clock.nowMs() - at <= STOP_MEMORY_MS;
   }
 
   private async cardsOfMessage(userId: string, clientMessageId: string): Promise<ChatRow[]> {

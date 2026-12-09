@@ -84,6 +84,12 @@ export class ChatController {
     }
   }
 
+  /** 멈추기 (DR-90). 답을 쓰는 중이면 끊고 그 응답이 `done { stopped: true }`로 끝난다. 없거나 끝났어도 204. 규칙은 `ChatService.stop`. */
+  @Api(API_ROUTES.chatStop)
+  stop(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.chatStop) params: { clientMessageId: string }): void {
+    this.chat.stop(user.userId, params.clientMessageId);
+  }
+
   /**
    * 요청 없이 오는 모든 사건의 한 줄 (앱이 켜져 있는 동안 연결을 붙든다). 프레임의 `id:` 줄 = eventId.
    * `Last-Event-ID`가 오면 그 뒤에 저장된 사건을 먼저 보내고 이어서 새 사건을 보낸다 (그 사이 도착한 것도 빠지지 않는다).

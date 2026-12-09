@@ -96,6 +96,8 @@ export const PermsPrepareBodySchema = z.object({
   expiresAtMs: z.number().int().nonnegative().optional(),
 });
 
+const ChatStopParamsSchema = z.object({ clientMessageId: z.string().min(1).max(128) });
+
 const PausedOut = json(z.object({ paused: PermsViewSchema.shape.paused }));
 
 export const ERRAND_ROUTES = {
@@ -103,6 +105,12 @@ export const ERRAND_ROUTES = {
     server: "api", method: "POST", path: "/chat/messages", auth: "session",
     body: ChatMessageBodySchema, response: sse(ChatEventSchema),
   },
+  /**
+   * 멈추기 (DR-90). 그 말의 답을 쓰는 중이면 글 쓰기와 다음 모델 호출을 멈추고 그 응답을 `done { stopped: true }`로 끝낸다 (쓰던 글은 저장하지 않는다).
+   * 이미 시작한 도구는 끝까지 하고 이미 띄운 카드는 남는다. 결제, 전화, 쓰기는 확인 카드의 토큰이 있는 따로 온 요청이라 이 요청이 취소하거나 되돌리지 않는다.
+   * 답이 없거나 이미 끝났어도 204 (멱등). 남의 말이어도 204로 아무 일도 없다 (사용자마다 따로 센다).
+   */
+  chatStop: { server: "api", method: "POST", path: "/chat/messages/:clientMessageId/stop", auth: "session", params: ChatStopParamsSchema, response: noContent },
   /** 앱이 켜져 있는 동안 한 줄. 프레임의 id: 줄 = eventId. Last-Event-ID 헤더로 이어 받는다. */
   chatStream: { server: "api", method: "GET", path: "/chat/stream", auth: "session", response: sse(StoredChatEventSchema) },
   /** multipart `file` (jpeg만, 5MB 이하). 서버가 긴 변 1600으로 다시 인코딩하고 위치 정보를 포함한 메타데이터를 모두 지운다. CHAT_PHOTO_INVALID, CHAT_PHOTO_TOO_LARGE, CHAT_PHOTO_LIMIT (시간당 30장, 하루 100장). */
