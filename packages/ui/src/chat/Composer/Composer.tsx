@@ -58,9 +58,9 @@ function hiddenWhen(hidden: boolean) {
 export function Composer({ value, onChange, onSubmit, placeholder, micLabel, sendLabel, submitBlocked, attach, top, hasAttachments, sendDisabled, stop, focusSignal }: ComposerProps) {
   const theme = useYongiTheme();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
-  const handledFocus = useRef(focusSignal);
+  const handledFocus = useRef(0); // 0에서 시작: 마운트 전에 이미 올라간 신호도 놓치지 않는다
   useEffect(() => {
-    if (focusSignal === handledFocus.current) return;
+    if (focusSignal === undefined || focusSignal === 0 || focusSignal === handledFocus.current) return;
     handledFocus.current = focusSignal;
     input.current?.focus();
   }, [focusSignal]);

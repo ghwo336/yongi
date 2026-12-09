@@ -159,19 +159,25 @@ describe("Composer", () => {
     const focus = TextInput.prototype.focus as unknown as jest.Mock;
     beforeEach(() => focus.mockClear());
 
-    test("신호 값이 바뀌면 입력칸에 초점 (글은 넣지 않는다). 처음 그릴 때 값으로는 열지 않는다", async () => {
+    test("신호가 올라가면 입력칸에 초점 (글은 넣지 않는다). 마운트 전에 이미 올라간 신호도 놓치지 않는다", async () => {
       const view = await render(<Composer {...base} value="" focusSignal={1} />);
-      expect(focus).not.toHaveBeenCalled();
-      await view.rerender(<Composer {...base} value="" focusSignal={2} />);
       expect(focus).toHaveBeenCalledTimes(1);
+      await view.rerender(<Composer {...base} value="" focusSignal={2} />);
+      expect(focus).toHaveBeenCalledTimes(2);
       expect(screen.getByTestId("composer-input").props.value).toBe("");
+    });
+
+    test("신호가 없거나 0이면 초점을 주지 않는다", async () => {
+      await render(<Composer {...base} value="" focusSignal={0} />);
+      await render(<Composer {...base} value="" />);
+      expect(focus).not.toHaveBeenCalled();
     });
 
     test("같은 값으로 다시 그려도 다시 초점을 주지 않는다", async () => {
       const view = await render(<Composer {...base} value="" focusSignal={1} />);
       await view.rerender(<Composer {...base} value="" focusSignal={2} />);
       await view.rerender(<Composer {...base} value="a" focusSignal={2} />);
-      expect(focus).toHaveBeenCalledTimes(1);
+      expect(focus).toHaveBeenCalledTimes(2);
     });
   });
 
