@@ -38,17 +38,21 @@ export const FOLD_TEXT = {
   checking: "확인 중",
   refunded: "환불됐어요",
   handedSeller: "건넸어요 · 3일 뒤 들어와요",
+  /** 성사 확인 카드(판매자 확인, 구매자 결제)가 눌리지 않게 됐을 때 */
+  staleDealConfirm: "지난 확인",
 } as const;
 
 const dot = " · ";
 export const foldListed = (priceShownAokrw: bigint): MarketFold => ({ status: "올렸어요" + dot + formatWon(priceShownAokrw) });
-export const foldSellerAgreed = (meetAtMs: number): MarketFold => ({ status: "팔기로 했어요" + dot + formatMeetLabel(meetAtMs) });
+export const foldSellerAgreed = (meetAtMs: number): MarketFold => ({ status: "팔기로 했어요" + dot + formatMeetLabel(meetAtMs), deal: true });
 /** 돈 맡겼어요 · 12월 11일(목) 합정역: 날짜까지만 (시각은 확인 카드가 이미 보였다) */
-export const foldFunded = (meetAtMs: number, place: string): MarketFold => ({ status: "돈 맡겼어요" + dot + formatKstDay(meetAtMs) + (place.trim() === "" ? "" : " " + place.trim()) });
+export const foldFunded = (meetAtMs: number, place: string): MarketFold => ({ status: "돈 맡겼어요" + dot + formatKstDay(meetAtMs) + (place.trim() === "" ? "" : " " + place.trim()), deal: true });
 export const foldTalking = (peerName: string): MarketFold => ({ status: withParticle(peerName, "과/와") + " 이야기 중" });
 const TALK_ENDED_TAIL = { agreed: dot + "거래로 넘어갔어요", mismatch: dot + "안 맞았어요", closed: "" } as const;
 export const foldTalkEnded = (peerName: string, reason: keyof typeof TALK_ENDED_TAIL): MarketFold => ({ status: withParticle(peerName, "과/와") + " 이야기 끝" + TALK_ENDED_TAIL[reason] });
-export const foldDone = (side: "seller" | "buyer", priceAokrw: bigint): MarketFold => ({ status: (side === "seller" ? "팔았어요" : "샀어요") + dot + formatWon(priceAokrw), tone: "good" });
+export const foldDone = (side: "seller" | "buyer", priceAokrw: bigint): MarketFold => ({ status: (side === "seller" ? "팔았어요" : "샀어요") + dot + formatWon(priceAokrw), tone: "good", deal: true });
+/** 거래가 살아 있는 단계의 줄 글 (건넸어요, 확인 중, 환불됐어요) */
+export const foldDeal = (status: string): MarketFold => ({ status, deal: true });
 
 export type PeerSummary = { yongiName: string; deals: number; stars: number | null; verified: boolean };
 
@@ -137,9 +141,9 @@ export function buildDealSellerCard(errand: ErrandRecord, data: DealSellerData, 
     notes: [{ icon: "shield", text: "돈은 건네고 3일이 지나면 들어와요", chain: true }],
     primary: { label: "이대로 팔래", action: { do: "confirm" } },
     secondary: { label: "안 팔래", action: { do: "decline" } },
-    market: { title: data.title, ...(data.thumb === undefined ? {} : { thumb: data.thumb }), peerVerified: data.peer.verified },
+    market: { ...(data.thumb === undefined ? {} : { thumb: data.thumb }), peerVerified: data.peer.verified },
     itemKey: data.listingId,
-    fold: { status: FOLD_TEXT.staleConfirm },
+    fold: { status: FOLD_TEXT.staleConfirm, deal: true },
     consentToken: token,
     expiresAtMs,
   };
@@ -165,7 +169,7 @@ export function overlayDealBuyerCard(base: ConfirmCard, data: DealBuyerData): Co
     secondary: { label: "안 살래", action: { do: "decline" } },
     market: { photos: data.photos, title: data.title, peerVerified: data.peer.verified },
     itemKey: data.wantId,
-    fold: { status: FOLD_TEXT.staleConfirm },
+    fold: { status: FOLD_TEXT.staleConfirm, deal: true },
   };
 }
 
@@ -192,7 +196,7 @@ export const PEER_ENDED_TEXT = {
   closed: "이야기가 끝났어요",
 } as const;
 
-export type PeerEndedData = { itemKey: string; dealId: string; peerName: string; listingTitle: string; reason: keyof typeof PEER_ENDED_TEXT; peerSpecies?: Species; threadId?: string };
+export type PeerEndedData = { /** 접힌 줄 글의 끝만 이 이유로 쓴다 (카드의 ended 이유와 따로: 상대가 거래를 놓쳤을 때 "안 맞았어요") */ foldReason?: keyof typeof TALK_ENDED_TAIL; itemKey: string; dealId: string; peerName: string; listingTitle: string; reason: keyof typeof PEER_ENDED_TEXT; peerSpecies?: Species; threadId?: string };
 
 /**
  * 끝난 이야기 접힌 진행 카드 (DR-95): 거래 카드가 이어받거나(agreed) 이야기가 접혔을(mismatch, closed) 때 같은 errandId로 보낸다.
@@ -208,7 +212,7 @@ export function buildPeerEndedLive(errand: ErrandRecord, data: PeerEndedData): L
     doneText: "끝남",
     market: { dealId: data.dealId, ...(data.threadId === undefined ? {} : { threadId: data.threadId }), statusLabel: "끝남", peerName: data.peerName, ...(data.peerSpecies === undefined ? {} : { peerSpecies: data.peerSpecies }), ended: { reason: data.reason, text: PEER_ENDED_TEXT[data.reason] } },
     itemKey: data.itemKey,
-    fold: foldTalkEnded(data.peerName, data.reason),
+    fold: foldTalkEnded(data.peerName, data.foldReason ?? data.reason),
   };
 }
 
@@ -231,10 +235,10 @@ export function buildDealDoneCard(errand: ErrandRecord, data: DealDoneData): Con
       { label: seller ? "산 사람" : "판 사람", value: data.peerName },
     ],
     notes: [{ icon: "info", text: "별점은 상대 용이의 평판에 남아요", chain: false }],
+    title: data.title,
     itemKey: data.itemKey,
     fold: foldDone(data.side, data.priceAokrw),
     market: {
-      title: data.title,
       dealId: data.dealId,
       ...(data.receiptUrl === undefined ? {} : { receiptUrl: data.receiptUrl }),
       rateFor: withParticle(data.peerName, "과/와") + " 거래는 어땠어요?",

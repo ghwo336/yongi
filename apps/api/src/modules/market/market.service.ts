@@ -14,7 +14,7 @@ import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import type { ErrandRecord } from "../cards/errand-record";
 import { CardsService } from "../cards/cards.service";
-import { FOLD_TEXT, foldFunded, foldListed, foldSellerAgreed, slotsLabelOf } from "../cards/market-cards";
+import { FOLD_TEXT, foldDeal, foldFunded, foldListed, foldSellerAgreed, slotsLabelOf } from "../cards/market-cards";
 import type { PeerSummary } from "../cards/market-cards";
 import { ChainReader } from "../chain/chain-reader";
 import { ErrandsService } from "../errands/errands.service";
@@ -800,11 +800,26 @@ export class MarketService implements OnModuleInit {
   /** "안 팔래", "안 살래" (errand-actions의 decline이 부른다). 성사 전이면 거래를 접고 양쪽을 다시 연다. */
   async decline(errandId: string): Promise<void> {
     const deal = (await this.repo.dealBySellerErrand(errandId)) ?? (await this.repo.dealByBuyerErrand(errandId));
-    if (deal === undefined) return;
-    if (!["proposed", "seller_agreed"].includes(deal.status)) return;
+    if (deal === undefined || !["proposed", "seller_agreed"].includes(deal.status)) {
+      // 접을 거래가 없거나 이미 접혔다: 눌린 카드가 크게 남지 않게 누른 쪽 줄만 보낸다 (DR-98). 이미 진행된 거래(결제 뒤)는 줄을 바꾸지 않는다
+      if (deal === undefined || deal.status === "failed") await this.publishDeclinedRow(errandId);
+      return;
+    }
     // 누른 쪽 줄은 "안 팔기로 했어요", "안 사기로 했어요"가 대신한다 (DR-98)
     const bySeller = deal.sellerErrandId === errandId;
     await this.failDeal(await this.ctx(deal), ["proposed", "seller_agreed"], "declined", bySeller ? { seller: { status: FOLD_TEXT.sellerDeclined } } : { buyer: { status: FOLD_TEXT.buyerDeclined } });
+  }
+
+  /** 거래 없이 "안 팔래", "안 살래"가 눌렸다 (초안 그만두기, 이미 접힌 거래): 누른 쪽 줄만 보낸다. 물건이 없으면 보낼 줄도 없다. */
+  private async publishDeclinedRow(errandId: string): Promise<void> {
+    const errand = await this.mustErrand(errandId);
+    if (errand.kind === "sell") {
+      const l = await this.repo.listingByErrand(errandId);
+      if (l !== undefined) this.publishFold(errand, { itemKey: l.id, title: l.title, fold: { status: FOLD_TEXT.sellerDeclined } });
+    } else if (errand.kind === "buy") {
+      const w = await this.repo.wantByErrand(errandId);
+      if (w !== undefined) this.publishFold(errand, { itemKey: w.id, title: w.summary, fold: { status: FOLD_TEXT.buyerDeclined } });
+    }
   }
 
   /** 거래를 접고(failed) 양쪽 매물, 구하기, 심부름을 다시 연다. */
@@ -820,7 +835,8 @@ export class MarketService implements OnModuleInit {
     const copy = reason === "price" ? PUSH.failedPrice() : reason === "time" ? PUSH.failedTime() : reason === "expired" ? PUSH.failedExpired() : PUSH.failedDeclined();
     const line = reason === "price" ? PEER_SYSTEM_LINES.priceMismatch : reason === "time" ? PEER_SYSTEM_LINES.timeMismatch : reason === "expired" ? PEER_SYSTEM_LINES.expired : null;
     if (line !== null) await this.systemLine(ctx.deal.id, line);
-    await this.publishTalkEnded(ctx, reason === "price" ? "mismatch" : "closed", own);
+    // 값이나 시간이 안 맞아 접히면 "안 맞았어요" (peerStatusOf와 같은 구분). 구매자 결제 단계에서 접히면 판매자 줄도 거래가 안 됐다고 말한다 (DR-98)
+    await this.publishTalkEnded(ctx, reason === "price" || reason === "time" ? "mismatch" : "closed", own, ctx.deal.status === "seller_agreed" ? "mismatch" : undefined);
     await this.push(ctx.seller.userId, kind, "deal:" + ctx.deal.id + ":failed:seller", copy, ctx.seller.id);
     await this.push(ctx.buyer.userId, kind, "deal:" + ctx.deal.id + ":failed:buyer", copy, ctx.buyer.id);
     await this.jobs.enqueue(JOBS.match, "reopen", {});
@@ -1007,6 +1023,7 @@ export class MarketService implements OnModuleInit {
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], "listed");
     await this.repo.setWantStatus(ctx.want.id, ["matched"], "withdrawn");
     await this.apply(ctx.seller.id, { type: "market_reopened", source: "server" });
+    await this.publishTalkEnded(ctx, "closed"); // 결제한 구매자 카드가 크게 남지 않게 양쪽 줄을 바꾼다 (DR-98)
     await this.handleLatePayment(await this.ctx(moved));
   }
 
@@ -1074,7 +1091,10 @@ export class MarketService implements OnModuleInit {
     const ctx = await this.ctx(deal);
     if ((await this.escrowStatus(ctx)) !== 1) return;
     const sent = await this.sendCall(ctx, { fn: "refundUnshipped", ref: errandRefToBytes32(ctx.buyer.id) });
-    if (sent.result === "sent") this.alert("접힌 거래의 열린 에스크로를 구매자에게 돌려보냈다 deal=" + deal.id);
+    if (sent.result === "sent") {
+      this.alert("접힌 거래의 열린 에스크로를 구매자에게 돌려보냈다 deal=" + deal.id);
+      this.publishFold(ctx.buyer, this.itemOf(ctx, "buyer", foldDeal(FOLD_TEXT.refunded)));
+    }
   }
 
   private async onRefundUnopened(dealId: string): Promise<void> {
@@ -1094,6 +1114,7 @@ export class MarketService implements OnModuleInit {
     const sent = await this.sendCall(ctx, { fn: "refundUnopened", ref });
     if (sent.result === "sent") {
       this.alert("열지 않은 돈을 구매자에게 돌려보냈다 deal=" + dealId);
+      this.publishFold(ctx.buyer, this.itemOf(ctx, "buyer", foldDeal(FOLD_TEXT.refunded)));
       await this.push(ctx.buyer.userId, "deal_refunded", "deal:" + dealId + ":unopened-refunded", PUSH.refundedUnopened(deal.price ?? 0n), ctx.buyer.id);
     }
   }
@@ -1152,7 +1173,7 @@ export class MarketService implements OnModuleInit {
     const now = this.clock.nowMs();
     const moved = await this.repo.transition(ctx.deal.id, ["funded"], { status: "handed", handedAt: new Date(now) });
     if (moved === undefined) return;
-    this.publishFold(ctx.seller, this.itemOf(ctx, "seller", { status: FOLD_TEXT.handedSeller })); // 구매자는 받았어요를 누를 차례라 줄을 바꾸지 않는다
+    this.publishFold(ctx.seller, this.itemOf(ctx, "seller", foldDeal(FOLD_TEXT.handedSeller))); // 구매자는 받았어요를 누를 차례라 줄을 바꾸지 않는다
     await this.push(ctx.buyer.userId, "deal_handed", "deal:" + ctx.deal.id + ":handed", PUSH.handed(), ctx.buyer.id);
     await this.jobs.enqueue(JOBS.autoReceive, "deal:" + ctx.deal.id, { dealId: ctx.deal.id }, new Date(now + AUTO_RECEIVE_MS));
     // "못 받았어"가 먼저 와 있었으면 건넸어 직후 이의로 이어진다
@@ -1221,7 +1242,7 @@ export class MarketService implements OnModuleInit {
     await this.repo.insertDispute({ dealId: ctx.deal.id, reason, note, photoIds });
     await this.apply(ctx.seller.id, { type: "progressed", source: "user", substep: "disputed" });
     await this.apply(ctx.buyer.id, { type: "progressed", source: "user", substep: "disputed" });
-    this.publishFoldBoth(ctx, { status: FOLD_TEXT.checking });
+    this.publishFoldBoth(ctx, foldDeal(FOLD_TEXT.checking));
     await this.push(ctx.seller.userId, "deal_disputed", "deal:" + ctx.deal.id + ":disputed", PUSH.disputed(), ctx.seller.id);
   }
 
@@ -1279,7 +1300,7 @@ export class MarketService implements OnModuleInit {
     // 구매자 구하기는 다시 열지 않는다 (구매자 심부름은 환불 확정 뒤 cancelled, market.md). 환불 확정은 인덱서가 체인 로그로 판정한다.
     await this.repo.setWantStatus(ctx.want.id, ["matched"], "withdrawn");
     await this.apply(ctx.seller.id, { type: "market_closed", source: "job" });
-    this.publishFoldBoth(ctx, { status: FOLD_TEXT.refunded });
+    this.publishFoldBoth(ctx, foldDeal(FOLD_TEXT.refunded));
     const amount = ctx.deal.price ?? 0n;
     await this.push(ctx.buyer.userId, "deal_refunded", "deal:" + ctx.deal.id + ":refunded", why === "noShow" ? PUSH.refundedNoShow(amount) : PUSH.refundedResolved(amount), ctx.buyer.id);
   }
@@ -1462,6 +1483,11 @@ export class MarketService implements OnModuleInit {
         const last = (await this.peer.lines(threadId, mine.id)).filter((line) => line.from !== "system").slice(-1);
         if (last.length === 0) continue;
         const view = await this.peer.peerView(other.userId, "market");
+        // 보내기 직전에 거래 상태를 다시 본다: 기다리는 동안 성사 제안이나 확인이 지나갔으면 이 줄은 더 이상 이야기 중이 아니다 (늦은 줄이 거래 줄을 되돌리지 않게)
+        const status = (await this.mustDeal(thread.refId)).status;
+        if (status !== "matched" && status !== "proposed") return;
+        // 판매자는 성사 제안(proposed)이 오면 눌러야 할 확인 카드가 있다: 이야기 줄이 그 카드를 가리지 않게 보내지 않는다 (DR-98)
+        if (status === "proposed" && mine.id === ctx.seller.id) continue;
         const live = this.cards.peerTalkLive(await this.mustErrand(mine.id), {
           itemKey: mine.id === ctx.seller.id ? ctx.listing.id : ctx.want.id,
           dealId: ctx.deal.id,
@@ -1482,7 +1508,7 @@ export class MarketService implements OnModuleInit {
    * 용이끼리 진행 카드를 끝남 모양으로 접는다 (DR-95): 같은 errandId라 앱이 그 자리에서 바꾼다. 양쪽 대화에 보낸다.
    * 이야기가 없는 거래(옛 행)는 건너뛴다. 실패해도 거래 흐름을 멈추지 않는다.
    */
-  private async publishTalkEnded(ctx: Ctx, reason: "agreed" | "mismatch" | "closed", own: Partial<Record<Side, MarketFold>> = {}): Promise<void> {
+  private async publishTalkEnded(ctx: Ctx, reason: "agreed" | "mismatch" | "closed", own: Partial<Record<Side, MarketFold>> = {}, foldReason?: "mismatch"): Promise<void> {
     try {
       const thread = await this.peer.threadByRef("market", ctx.deal.id);
       for (const [mine, other] of [[ctx.seller, ctx.buyer], [ctx.buyer, ctx.seller]] as const) {
@@ -1502,6 +1528,7 @@ export class MarketService implements OnModuleInit {
           peerSpecies: view.species,
           listingTitle: ctx.listing.title,
           reason,
+          ...(foldReason === undefined ? {} : { foldReason }),
         });
         this.publish(mine.userId, { type: "live_card", live });
       }

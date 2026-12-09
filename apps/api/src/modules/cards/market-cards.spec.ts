@@ -11,9 +11,11 @@ describe("buildDealDoneCard", () => {
     const card = buildDealDoneCard(errand, { ...base, side: "seller", peerName: "별용이", receiptUrl: "https://explorer.test/tx/0x1" });
     expect(ConfirmCardSchema.parse(card)).toEqual(card);
     expect(card.action).toBe("none");
+    expect(card.title).toBe("에어팟 프로"); // 접힌 줄 제목 (market.title은 카드에 제목 줄을 그리므로 쓰지 않는다)
+    expect(card.fold).toEqual({ status: "팔았어요 · 85,000원", tone: "good", deal: true });
     expect(card.say).toBe("85,000원 들어왔어용!");
     expect(card.lines.map((l) => l.label)).toEqual(["판 물건", "받은 돈", "산 사람"]);
-    expect(card.market).toEqual({ title: "에어팟 프로", dealId: "d1", receiptUrl: "https://explorer.test/tx/0x1", rateFor: "별용이와 거래는 어땠어요?" });
+    expect(card.market).toEqual({ dealId: "d1", receiptUrl: "https://explorer.test/tx/0x1", rateFor: "별용이와 거래는 어땠어요?" });
   });
 
   it("구매자 카드: 같은 모양에 줄 글만 바뀌고, 받침 있는 이름은 과", () => {
