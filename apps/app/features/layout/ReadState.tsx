@@ -1,4 +1,4 @@
-import { PillButton, PulseDots, color, fontFamily, fontSize } from "@yongi/ui";
+import { PillButton, PulseDots, color, fontFamily, fontSize, useSkeletonGate } from "@yongi/ui";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -47,15 +47,20 @@ type ReadQuery = { isPending: boolean; isError: boolean; isFetching?: boolean; r
 
 /**
  * 화면 내용 자리의 읽기 상태 (StateLoading, StateFail 보드, 모든 읽기 화면이 같다): 데이터가 있으면 그것(캐시 포함, 표시 없음),
- * 없이 기다리면 300ms 뒤 점, 자동 재시도(읽기 3번)까지 실패하면 "불러오지 못했어요"와 "다시 시도".
+ * 없이 기다리면 300ms 뒤 점(`skeleton`을 주면 그 뼈대), 자동 재시도(읽기 3번)까지 실패하면 "불러오지 못했어요"와 "다시 시도".
  * 화면 틀(제목, 탭, 머리, 메뉴바)은 부르는 쪽이 그대로 둔다.
  */
-export function ReadState({ query, hasData, children }: { query: ReadQuery; hasData: boolean; children: ReactNode }) {
+export function ReadState({ query, hasData, skeleton, children }: { query: ReadQuery; hasData: boolean; skeleton?: ReactNode; children: ReactNode }) {
   // 다시 시도 중(실패 뒤 다시 읽는 중)도 처음 기다림과 같은 모양이다 (StateFail 보드 "다시 시도 중")
   const retrying = query.isError && query.isFetching === true;
-  const slow = useAfterDelay((query.isPending || retrying) && !hasData, LOADING_AFTER_MS);
+  const waiting = (query.isPending || retrying) && !hasData;
+  const slow = useAfterDelay(waiting, LOADING_AFTER_MS);
+  // 모양을 아는 목록은 가운데 점 대신 뼈대 (DR-91): 300ms를 넘어야 뜨고, 한 번 뜨면 데이터가 와도 최소 500ms 둔다
+  const holdSkeleton = useSkeletonGate(waiting && skeleton !== undefined);
+  if (skeleton !== undefined && holdSkeleton) return <>{skeleton}</>;
   if (hasData) return <>{children}</>;
   if (query.isError && !retrying) return <ContentFail onRetry={() => void query.refetch()} />;
+  if (skeleton !== undefined) return null;
   return slow ? <ContentLoading /> : null;
 }
 

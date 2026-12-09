@@ -109,17 +109,21 @@ describe("빈 상태 (ErrandsEmpty, ErrandsTabEmpty)", () => {
 });
 
 describe("기다림과 실패 (StateLoading, StateFail)", () => {
-  it("300ms 안에 끝나면 아무것도 안 보이고, 넘으면 틀은 그대로 점만 (글 없음)", async () => {
+  it("300ms 안에 끝나면 아무것도 안 보이고, 넘으면 틀은 그대로 뼈대 (점 없음, DR-91)", async () => {
     let release: () => void = () => undefined;
     await renderList(() => new Promise((resolve) => (release = () => resolve({ body: { errands: [lunch] } }))));
-    expect(screen.queryByTestId("content-loading")).toBeNull();
+    expect(screen.queryByTestId("errand-list-skeleton")).toBeNull();
     expect(screen.getByText("심부름")).toBeTruthy();
-    await waitFor(() => expect(screen.getByTestId("content-loading")).toBeTruthy());
-    expect(screen.getByLabelText("기다리는 중")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("errand-list-skeleton")).toBeTruthy());
+    expect(screen.getAllByTestId("skeleton", { hidden: true })).toHaveLength(6 * 5);
+    expect(screen.getByLabelText("불러오는 중")).toBeTruthy();
+    expect(screen.queryByTestId("content-loading")).toBeNull();
     expect(screen.getByText("심부름")).toBeTruthy();
     await act(async () => release());
+    // 한 번 뜬 뼈대는 최소 500ms 둔다
+    expect(screen.getByTestId("errand-list-skeleton")).toBeTruthy();
     await waitFor(() => expect(screen.getByText("점심, 김밥 외 1개")).toBeTruthy());
-    expect(screen.queryByTestId("content-loading")).toBeNull();
+    expect(screen.queryByTestId("errand-list-skeleton")).toBeNull();
   });
 
   it("실패하면 불러오지 못했어요와 다시 시도, 누르면 다시 읽는다", async () => {

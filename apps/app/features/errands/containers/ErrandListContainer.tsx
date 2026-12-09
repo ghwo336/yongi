@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 import type { ReactNode } from "react";
 import { errands as copy } from "../../../copy/Errands";
+import { ErrandListSkeleton } from "../../layout/ListSkeletons";
 import { ReadState } from "../../layout/ReadState";
 import { useTabPagerMomentum } from "../../layout/tab-pager/pager-context";
 import { useTabRepress } from "../../layout/tab-press";
@@ -100,8 +101,8 @@ export function ErrandListContainer() {
         <TabTitle title={copy.title} />
       </View>
       <SegmentTabs edge items={[...copy.tabs]} active={tab} onChange={(key) => setTab(key as ErrandTab)} />
-      <View style={[styles.content, errands === undefined ? styles.contentState : null]}>
-        <ReadState query={query} hasData={errands !== undefined}>
+      <View style={[styles.content, errands === undefined && query.isError && !query.isFetching ? styles.contentState : null]}>
+        <ReadState query={query} hasData={errands !== undefined} skeleton={<ErrandListSkeleton />}>
           {errands !== undefined && errands.length === 0 ? (
             species ? (
               <View style={styles.empty}>
