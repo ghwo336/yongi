@@ -30,13 +30,16 @@ export type MessageListProps<T> = {
    * 두 항목의 순서는 상관없다 (맞붙은 두 항목을 둘 다 본다). 없으면 모든 사이가 16.
    */
   sameMessage?: (a: T, b: T) => boolean;
+  /** 손을 뗀 뒤 목록이 관성으로 스크롤하는 동안 (탭 밀기가 이 동안 시작되지 않게 컨테이너가 알린다, DR-87). 멈추면 End. */
+  onMomentumScrollBegin?: () => void;
+  onMomentumScrollEnd?: () => void;
 };
 
 /** 맨 아래로 보는 경계 (ChatBottomFade 보드, DR-84) */
 export const AT_BOTTOM_EDGE = 4;
 
 /** 대화 목록. FlatList inverted라 아래부터 쌓이고, 카드와 말풍선을 섞어 그린다. 제네릭 (ChatItem은 앱이 가진다). */
-export function MessageList<T>({ items, renderItem, keyOf, onEndReached, announceOf, footer, listRef, onAtBottomChange, sameMessage }: MessageListProps<T>) {
+export function MessageList<T>({ items, renderItem, keyOf, onEndReached, announceOf, footer, listRef, onAtBottomChange, sameMessage, onMomentumScrollBegin, onMomentumScrollEnd }: MessageListProps<T>) {
   const atBottom = useRef(true);
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
     const next = event.nativeEvent.contentOffset.y <= AT_BOTTOM_EDGE;
@@ -75,6 +78,8 @@ export function MessageList<T>({ items, renderItem, keyOf, onEndReached, announc
       onEndReached={onEndReached}
       onScroll={onScroll}
       scrollEventThrottle={16}
+      {...(onMomentumScrollBegin !== undefined ? { onMomentumScrollBegin } : {})}
+      {...(onMomentumScrollEnd !== undefined ? { onMomentumScrollEnd } : {})}
       {...(footer !== undefined ? { ListFooterComponent: <>{footer}</> } : {})}
     />
   );

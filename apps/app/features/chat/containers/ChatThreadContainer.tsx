@@ -24,6 +24,7 @@ import { useKeyboardOpen } from "../../../lib/keyboard";
 import { useServices } from "../../../lib/services";
 import { useMe } from "../../me/hooks/use-me";
 import { useOnline } from "../../net/use-online";
+import { useTabPagerMomentum } from "../../layout/tab-pager/pager-context";
 import { useTabRepress } from "../../layout/tab-press";
 import { DOCK_HEIGHT, LIST_PART_BOTTOM_PAD, OPEN_LIST_GAP } from "../keyboard-layout";
 import { useChatDispatch, useChatItems, useLoadOlderChat } from "../hooks/use-chat-state";
@@ -59,6 +60,8 @@ export function ChatThreadContainer() {
   const online = useOnline();
   const older = useLoadOlderChat();
   const listRef = useRef<FlatList<Row>>(null);
+  // 관성 스크롤 중에는 탭 밀기가 시작되지 않는다 (DR-87)
+  const momentum = useTabPagerMomentum();
   // 대화 탭을 다시 누르면 맨 아래(마지막 메시지)로 (navigation.md "탭 다시 누름", 뒤집힌 목록이라 offset 0)
   useTabRepress("chat", () => listRef.current?.scrollToOffset({ offset: 0, animated: true }));
   const keyboardOpen = useKeyboardOpen();
@@ -92,6 +95,7 @@ export function ChatThreadContainer() {
       listRef={listRef}
       onEndReached={older.loadOlder}
       onAtBottomChange={setAtBottom}
+      {...momentum}
       footer={
         older.loading ? (
           <View style={styles.olderFooter}>
