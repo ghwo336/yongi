@@ -5,7 +5,7 @@ import { Icon } from "./Icon";
 
 describe("Icon", () => {
   test("이름마다 그림이 있다", () => {
-    expect(Object.keys(ICON_PATHS)).toHaveLength(59);
+    expect(Object.keys(ICON_PATHS)).toHaveLength(61);
   });
 
   test("접근성에서 숨긴다 (장식)", async () => {
@@ -24,5 +24,11 @@ describe("Icon", () => {
     await render(<Icon name="spark" size={14} color="muted" />);
     expect(screen.getByTestId("icon-spark", HIDDEN)).toBeTruthy();
     expect(ICON_PATHS.spark).toBeDefined();
+  });
+
+  test.each(["check-circle", "edit"] as const)("2026-12-09d 아이콘 %s (DR-71, DR-74)", async (name) => {
+    await render(<Icon name={name} size={24} />);
+    expect(screen.getByTestId(`icon-${name}`, HIDDEN)).toBeTruthy();
+    expect(ICON_PATHS[name]).toBeDefined();
   });
 });

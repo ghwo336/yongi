@@ -45,4 +45,8 @@ describe("Text, TextInput", () => {
     expect(fontFamilyFor("500")).toBe(`${font.family} 500`);
     expect(fontFamilyFor("800")).toBe(`${font.family} 700`);
   });
+
+  test("font.familyByWeight는 fontFamilyFor와 같은 이름 (DR-71)", () => {
+    for (const w of ["400", "500", "600", "700"] as const) expect(font.familyByWeight[w]).toBe(fontFamilyFor(w));
+  });
 });

@@ -64,5 +64,8 @@ export const ICON_NAMES = [
   "close",
   // 일하는 중 보이기 (DR-90, 2026-12-09): 생각하는 중
   "spark",
+  // 2026-12-09d (DR-71, DR-74)
+  "check-circle",
+  "edit",
 ] as const;
 export type IconName = (typeof ICON_NAMES)[number];
