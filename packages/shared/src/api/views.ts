@@ -43,6 +43,8 @@ export const LiveCardViewSchema = z.object({
   market: z
     .object({
       dealId: z.string().min(1),
+      /** 이 거래의 용이끼리 이야기 (대화 안 짧은 카드의 "이야기 보기"가 peer/[threadId]로 간다, DR-88) */
+      threadId: z.string().min(1).optional(),
       statusLabel: z.string(),
       peerName: z.string().optional(),
       /** 상대를 막을 때 쓰는 불투명한 값 (Y-25). */

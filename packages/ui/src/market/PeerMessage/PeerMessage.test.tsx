@@ -29,4 +29,12 @@ describe("PeerMessage", () => {
     expect(screen.getByLabelText("정품 맞나요?")).toBeTruthy();
     expect(screen.queryByText("별용이")).toBeNull();
   });
+
+  test("글은 카드 안 13/19, 이야기 화면(full) 15/22. 안쪽 9 13, 모서리 16", async () => {
+    const view = await render(<PeerMessage {...base} from="theirs" />);
+    expect(screen.getByText("정품 맞나요?")).toHaveStyle({ fontSize: 13, lineHeight: 19 });
+    expect(screen.getByText("정품 맞나요?").parent).toHaveStyle({ paddingVertical: 9, paddingHorizontal: 13, borderRadius: 16 });
+    await view.rerender(<PeerMessage {...base} from="theirs" size="full" />);
+    expect(screen.getByText("정품 맞나요?")).toHaveStyle({ fontSize: 15, lineHeight: 22 });
+  });
 });

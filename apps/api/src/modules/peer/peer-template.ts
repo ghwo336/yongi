@@ -1,4 +1,23 @@
-import type { ErrandKind, PeerMoney, PeerTemplateId, Reputation } from "@yongi/shared";
+import type { ErrandKind, PeerMoney, PeerSummaryView, PeerTemplateId, PeerThreadStatus, Reputation, Species } from "@yongi/shared";
+
+/**
+ * 용이끼리 탭이 한 이야기를 그리려고 템플릿 모듈에게 받는 재료 (Y-36). 보는 사람의 눈으로 본 것이고,
+ * 숨기는 값(최저가, 최고가)은 여기에 없다. `summary.lines`는 템플릿이 정하는 `{ label, value }` 글이라 peer는 값을 해석하지 않는다.
+ */
+export type PeerThreadFacts = {
+  /** 보는 사람 쪽 심부름 */
+  viewerErrandId: string;
+  /** 템플릿이 정한 내 역할 이름 */
+  role: string;
+  theirs: { name: string; species: Species };
+  status: PeerThreadStatus;
+  /** "중고 · 파는 중" (끝나면 "중고 · 팔았음", "중고 · 안 맞음") */
+  kindLabel: string;
+  /** 물건 이름. 목록 줄은 만날 곳이 있으면 " · {만날 곳}"을 붙인다 */
+  itemTitle: string;
+  place?: string;
+  summary: PeerSummaryView;
+};
 
 /**
  * 용이끼리 심부름 하나 = 템플릿 하나 (product/peer.md "템플릿 계약"). peer는 이 값만 보고 이름으로 분기하지 않는다.
@@ -24,4 +43,8 @@ export type PeerTemplate = {
    * 한쪽이 상대를 막으면 그 이야기의 말은 양쪽 어디로도 가지 않는다.
    */
   participantsOf?(refId: string): Promise<readonly [string, string] | undefined>;
+  /** 이 사용자가 참여한 이야기의 참조 id들 (용이끼리 탭 목록). 없으면 탭에 나오지 않는다. */
+  threadRefsOf?(userId: string): Promise<readonly string[]>;
+  /** 보는 사람의 눈으로 본 이야기 재료. 이 사용자가 참여자가 아니면 undefined (있는지 알 수 없게 같은 값). */
+  factsOf?(refId: string, viewerUserId: string): Promise<PeerThreadFacts | undefined>;
 };

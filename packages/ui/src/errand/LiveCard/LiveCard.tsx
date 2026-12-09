@@ -29,7 +29,11 @@ export type LiveCardProps = {
   onPress?: () => void;
   /** 안쪽 판 아래 가운데 글자 버튼 (웹 찾기의 "멈추기", DR-78). 아이콘 16 + 14/600 회색, 높이 40. */
   action?: LiveCardAction;
+  /** 맨 아래 글자 버튼 + 오른쪽 꺾쇠 (용이끼리 짧은 카드의 "이야기 보기", DR-88). 14/600, 높이 40, 꺾쇠 16 muted. 끝난 카드에도 남는다. */
+  footerAction?: LiveCardFooterAction;
 };
+
+export type LiveCardFooterAction = { label: string; onPress: () => void };
 
 export type LiveCardAction = { icon: IconName; label: string; onPress: () => void; busy?: boolean };
 
@@ -64,6 +68,7 @@ export function LiveCard({
   children,
   onPress,
   action,
+  footerAction,
 }: LiveCardProps) {
   const theme = useYongiTheme();
   const press = usePressScale();
@@ -150,6 +155,18 @@ export function LiveCard({
         >
           <Icon name={action.icon} size={ACTION_ICON} color="muted" />
           <Text style={styles.actionLabel}>{action.label}</Text>
+        </Pressable>
+      ) : null}
+      {footerAction ? (
+        <Pressable
+          testID="live-card-footer-action"
+          accessibilityRole="button"
+          accessibilityLabel={footerAction.label}
+          onPress={footerAction.onPress}
+          style={({ pressed }) => [styles.footerAction, pressed ? { opacity: opacity.pressed } : null]}
+        >
+          <Text style={styles.footerActionLabel}>{footerAction.label}</Text>
+          <Icon name="chevron" size={ACTION_ICON} color="muted" />
         </Pressable>
       ) : null}
     </Animated.View>

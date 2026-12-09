@@ -1,18 +1,22 @@
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
-import { AppError } from "@yongi/shared";
-import type { PeerLine, PeerTemplateId, PeerView, Species } from "@yongi/shared";
+import { AppError, formatDayLabel } from "@yongi/shared";
+import type { PeerLine, PeerListTab, PeerMessageView, PeerTemplateId, PeerThreadDetail, PeerThreadView, PeerThreadsResponse, PeerView, Species } from "@yongi/shared";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import { keyedHash } from "../../common/crypto";
 import { EVENTS } from "../../common/events";
-import type { AccountDeletedEvent, PeerTurnEvent } from "../../common/events";
+import type { AccountDeletedEvent, PeerLineEvent, PeerTurnEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { UsersService } from "../users/users.service";
 import { filterLine } from "./filter-line";
 import type { FilterResult } from "./filter-line";
-import type { PeerTemplate } from "./peer-template";
+import type { PeerTemplate, PeerThreadFacts } from "./peer-template";
+import { pageOf, sortThreads, tabOf, threadTitle } from "./peer-views";
 import { PeerRepository } from "./peer.repository";
+import type { LineRow } from "./peer.repository";
+import { CLOCK, systemClock } from "../../common/clock";
+import type { Clock } from "../../common/clock";
 
 export type ThreadView = { id: string; template: PeerTemplateId; refId: string; errandIds: string[] };
 export type SayFrom = { errandId: string | null; role: "yongi" | "person" | "system" };
@@ -33,6 +37,7 @@ export class PeerService {
     @Inject(UsersService) private readonly users: UsersService,
     @Inject(EventEmitter2) private readonly events: EventEmitter2,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Optional() @Inject(CLOCK) private readonly clock: Clock = systemClock,
   ) {}
 
   /** 템플릿 하나를 등록한다. 같은 이름을 두 번 등록하면 던진다. */
@@ -90,7 +95,9 @@ export class PeerService {
     if (await this.isThreadBlocked(thread)) return { text: "", filtered: false };
     const result = this.filterLine(text);
     if (result.text === "") return { text: "", filtered: false };
-    await this.repo.insertLine({ id: uuidv7(), threadId, fromErrandId: from.errandId, role: from.role, text: result.text, filtered: result.filtered });
+    const lineId = uuidv7();
+    await this.repo.insertLine({ id: lineId, threadId, fromErrandId: from.errandId, role: from.role, text: result.text, filtered: result.filtered });
+    this.events.emit(EVENTS.peerLine, { threadId, lineId } satisfies PeerLineEvent);
     const turn = options.turn ?? from.role === "yongi";
     if (turn && from.errandId !== null) {
       const to = thread.errandIds.find((id) => id !== from.errandId);
@@ -110,6 +117,104 @@ export class PeerService {
       text: r.text,
       at: r.at.getTime(),
     }));
+  }
+
+  // ============================================================ 용이끼리 탭 (Y-36)
+  /** 보는 사람의 눈으로 본 이야기 하나의 재료. 템플릿이 모르거나 참여자가 아니면 undefined. 막기가 걸린 이야기도 undefined (있는지 알 수 없다). */
+  async factsOf(thread: ThreadView, viewerUserId: string): Promise<PeerThreadFacts | undefined> {
+    const template = this.templates.get(thread.template);
+    if (template?.factsOf === undefined) return undefined;
+    const facts = await template.factsOf(thread.refId, viewerUserId);
+    if (facts === undefined || (await this.isThreadBlocked(thread))) return undefined;
+    return facts;
+  }
+
+  private messageView(row: LineRow, viewerErrandId: string, nowMs: number): PeerMessageView {
+    return {
+      id: row.id,
+      from: row.role === "system" ? "system" : row.fromErrandId === viewerErrandId ? "mine" : "theirs",
+      text: row.text,
+      atMs: row.at.getTime(),
+      dayLabel: formatDayLabel(row.at.getTime(), nowMs),
+    };
+  }
+
+  private threadView(row: { id: string; template: string; createdAt: Date }, facts: PeerThreadFacts, last: LineRow | undefined, nowMs: number): PeerThreadView {
+    const lastMessage = last === undefined ? undefined : this.messageView(last, facts.viewerErrandId, nowMs);
+    const updatedAtMs = last?.at.getTime() ?? row.createdAt.getTime();
+    return {
+      id: row.id,
+      errandId: facts.viewerErrandId,
+      kind: row.template as PeerTemplateId,
+      kindLabel: facts.kindLabel,
+      role: facts.role,
+      theirs: facts.theirs,
+      title: threadTitle(facts.itemTitle, facts.place),
+      ...(lastMessage === undefined ? {} : { lastMessage: { from: lastMessage.from, text: lastMessage.text, atMs: lastMessage.atMs } }),
+      status: facts.status,
+      updatedAtMs,
+      dateLabel: formatDayLabel(updatedAtMs, nowMs),
+    };
+  }
+
+  /**
+   * 용이끼리 탭 목록 (GET /peer/threads). 내가 참여한 이야기만, 템플릿이 준 재료로 그린다. 읽기만 한다.
+   * 진행 중은 내 확인 필요 먼저, 그다음 최근 순. `needsYou`는 탭과 상관없이 진행 중에 확인할 것이 있나 (메뉴바 점).
+   */
+  async listThreads(userId: string, tab: PeerListTab, cursor: string | undefined): Promise<PeerThreadsResponse> {
+    const nowMs = this.clock.nowMs();
+    const views: PeerThreadView[] = [];
+    for (const template of this.templates.values()) {
+      if (template.threadRefsOf === undefined) continue;
+      const rows = await this.repo.threadsByRefs(template.id, await template.threadRefsOf(userId));
+      const lasts = new Map((await this.repo.lastLines(rows.map((r) => r.id))).map((l) => [l.threadId, l]));
+      for (const row of rows) {
+        const facts = await this.factsOf({ id: row.id, template: row.template as PeerTemplateId, refId: row.refId, errandIds: row.errandIds as string[] }, userId);
+        if (facts !== undefined) views.push(this.threadView(row, facts, lasts.get(row.id), nowMs));
+      }
+    }
+    const needsYou = views.some((v) => v.status === "needs_you");
+    const page = pageOf(sortThreads(views.filter((v) => tabOf(v.status) === tab)), cursor);
+    return { threads: page.items, needsYou, ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }) };
+  }
+
+  /** 이야기 하나 (GET /peer/threads/:id). 내가 참여한 이야기가 아니면 없는 것과 같다. */
+  async threadDetail(userId: string, threadId: string): Promise<PeerThreadDetail> {
+    const row = await this.repo.findThread(threadId);
+    if (row === undefined) throw new AppError("NOT_FOUND", "이야기가 없다");
+    const thread: ThreadView = { id: row.id, template: row.template as PeerTemplateId, refId: row.refId, errandIds: row.errandIds as string[] };
+    const facts = await this.factsOf(thread, userId);
+    if (facts === undefined) throw new AppError("NOT_FOUND", "이야기가 없다");
+    const nowMs = this.clock.nowMs();
+    const lines = await this.repo.lines(threadId);
+    const last = lines[lines.length - 1];
+    return {
+      thread: this.threadView(row, facts, last, nowMs),
+      summary: facts.summary,
+      messages: lines.map((l) => this.messageView(l, facts.viewerErrandId, nowMs)),
+    };
+  }
+
+  /** 스트림이 쓴다: 줄 하나를 보는 사람의 눈으로 본 모양과 지금 상태. 참여자가 아니면 undefined. */
+  async streamViewOf(threadId: string, viewerUserId: string, lineId?: string): Promise<{ message?: PeerMessageView; status: PeerThreadView["status"] } | undefined> {
+    const row = await this.repo.findThread(threadId);
+    if (row === undefined) return undefined;
+    const facts = await this.factsOf({ id: row.id, template: row.template as PeerTemplateId, refId: row.refId, errandIds: row.errandIds as string[] }, viewerUserId);
+    if (facts === undefined) return undefined;
+    const line = lineId === undefined ? undefined : await this.repo.lineById(lineId);
+    return { status: facts.status, ...(line === undefined || line.threadId !== threadId ? {} : { message: this.messageView(line, facts.viewerErrandId, this.clock.nowMs()) }) };
+  }
+
+  /** 이 이야기에 참여한 두 사용자 (스트림이 누구에게 보낼지). 템플릿이 모르면 빈 목록. */
+  async participantsOfThread(threadId: string): Promise<readonly string[]> {
+    const row = await this.repo.findThread(threadId);
+    if (row === undefined) return [];
+    return (await this.templates.get(row.template as PeerTemplateId)?.participantsOf?.(row.refId)) ?? [];
+  }
+
+  /** 이 심부름이 참여한 이야기들 (상태가 바뀌었을 때). */
+  async threadIdsOfErrand(errandId: string): Promise<string[]> {
+    return (await this.repo.threadsOfErrand(errandId)).map((r) => r.id);
   }
 
   /** 상대에게 보이는 모습: 용이 이름, 종, 평판, 본인 인증됨. 실명, 번호, 지갑 주소는 없다. */

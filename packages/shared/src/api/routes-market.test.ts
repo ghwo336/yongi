@@ -91,8 +91,8 @@ describe("운영 요청", () => {
 describe("중고, 용이끼리, 운영 경로 목록 (api.md)", () => {
   const market: RouteDef[] = Object.values(MARKET_ROUTES);
   const admin: RouteDef[] = Object.values(ADMIN_ROUTES);
-  it("중고와 용이끼리 열여섯, 운영과 헬스 여덟", () => {
-    expect(market).toHaveLength(16);
+  it("중고와 용이끼리 열아홉, 운영과 헬스 여덟", () => {
+    expect(market).toHaveLength(19);
     expect(admin.map(routeKey).sort()).toEqual(
       [
         "api POST /admin/market/deals/:id/resolve", "api POST /admin/market/deals/:id/force-open", "api GET /health", "api GET /health/deep", "api GET /admin/numbers",
@@ -119,5 +119,46 @@ describe("Y-25 peerRef와 구독 그만두기", () => {
     const part = { receiptUrl: "https://x.test/tx/0x1", rateFor: "별용이와 거래는 어땠어요?", dealId: "d1" };
     expect(MarketCardPartSchema.parse(part)).toEqual(part);
     expect(MarketCardPartSchema.safeParse({ dealId: "" }).success).toBe(false);
+  });
+});
+
+describe("용이끼리 탭 경로 (Y-36, DR-88)", () => {
+  const thread = {
+    id: "t1", errandId: "e1", kind: "market" as const, kindLabel: "중고 · 파는 중", role: "seller", theirs: { name: "별용이", species: "star" as const },
+    title: "에어팟 프로 2세대 · 합정역", lastMessage: { from: "theirs" as const, text: "목요일 괜찮을까요?", atMs: 1 }, status: "talking" as const, updatedAtMs: 1, dateLabel: "오늘",
+  };
+  it("목록, 상세, 스트림은 읽기 경로 (GET, 세션)", () => {
+    for (const def of [MARKET_ROUTES.peerThreadsList, MARKET_ROUTES.peerThreadGet, MARKET_ROUTES.peerStream]) {
+      expect(def.method).toBe("GET");
+      expect(def.auth).toBe("session");
+    }
+    expect("sse" in MARKET_ROUTES.peerStream.response).toBe(true);
+    expect(pathParamNames(MARKET_ROUTES.peerThreadGet.path)).toEqual(["id"]);
+  });
+  it("목록 응답: 이야기, 확인 필요 여부, 다음 쪽", () => {
+    const res = { threads: [thread], needsYou: false };
+    expect(roundTrip(MARKET_ROUTES.peerThreadsList.response.schema, res)).toEqual(res);
+    expect(MARKET_ROUTES.peerThreadsList.query.safeParse({ status: "done" }).success).toBe(true);
+    expect(MARKET_ROUTES.peerThreadsList.query.safeParse({ status: "all" }).success).toBe(false);
+  });
+  it("이야기 응답에는 최저가, 최고가, 상대 id, 지갑 칸이 없다 (모르는 칸은 떨어진다)", () => {
+    const detail = {
+      thread, summary: { title: "에어팟", tag: "중고 · 내가 파는 중", lines: [{ label: "공개 가격", value: "180,000원" }], privateNote: "내 최저가는 상대 용이에게 보이지 않아요", floor: "100000", ceiling: "1" },
+      messages: [{ id: "m1", from: "theirs" as const, text: "네", atMs: 1, dayLabel: "오늘", wallet: "0x1", userId: "u2" }],
+    };
+    const parsed = MARKET_ROUTES.peerThreadGet.response.schema.parse(detail);
+    expect(JSON.stringify(parsed)).not.toMatch(/floor|ceiling|wallet|userId|최저가는 [0-9]/);
+    expect(Object.keys(parsed.summary).sort()).toEqual(["lines", "privateNote", "tag", "title"]);
+  });
+  it("요약 줄은 1~4줄", () => {
+    const schema = MARKET_ROUTES.peerThreadGet.response.schema.shape.summary;
+    expect(schema.safeParse({ title: "a", tag: "b", lines: [] }).success).toBe(false);
+    expect(schema.safeParse({ title: "a", tag: "b", lines: Array.from({ length: 5 }, () => ({ label: "a", value: "b" })) }).success).toBe(false);
+  });
+  it("스트림 사건은 말이나 상태 중 하나는 있어야 한다", () => {
+    const schema = MARKET_ROUTES.peerStream.response.sse;
+    expect(schema.safeParse({ threadId: "t1" }).success).toBe(false);
+    expect(schema.safeParse({ threadId: "t1", status: "needs_you" }).success).toBe(true);
+    expect(schema.safeParse({ threadId: "t1", message: { id: "m", from: "mine", text: "네", atMs: 1, dayLabel: "오늘" } }).success).toBe(true);
   });
 });

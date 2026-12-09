@@ -55,5 +55,6 @@ export const ICON_NAMES = [
   "stop",
   "alert",
   "smartphone",
+  "peers",
 ] as const;
 export type IconName = (typeof ICON_NAMES)[number];

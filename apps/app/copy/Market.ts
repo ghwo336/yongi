@@ -14,9 +14,8 @@ export const market = {
   /** DealDone */
   receipt: "마루 체인 영수증",
   starTemplate: "별 {n}개",
-  /** PeerTalk: 접힌 앞의 말, 가격 안내 */
-  olderTemplate: "앞의 말 {n}개",
-  priceNote: "가격은 서로 정한 범위 안에서만 맞춰요",
+  /** MainPeerCard: 짧은 카드 아래 "이야기 보기" (이야기 화면으로) */
+  openThread: "이야기 보기",
 } as const;
 
 /** PhotoStrip 칸 읽기 글: 올리는 중과 올린 칸은 "사진 {n}", 실패는 "사진 올리기 실패". */

@@ -10,7 +10,8 @@ import {
   ReputationSchema,
   WantViewSchema,
 } from "./market";
-import { IdParamsSchema, json, noContent } from "./route";
+import { PeerThreadDetailSchema, PeerThreadsQuerySchema, PeerThreadsResponseSchema, PeerEventSchema } from "./peer";
+import { IdParamsSchema, json, noContent, sse } from "./route";
 import type { RouteDef } from "./route";
 
 /** 중고(Y-17), 용이끼리 틀(Y-18), 운영과 헬스 경로 (api.md 사용자 API 표 아래쪽, 운영과 헬스). */
@@ -67,6 +68,12 @@ export const MARKET_ROUTES = {
   },
   marketDealRate: { server: "api", method: "POST", path: "/market/deals/:id/rate", auth: "session", params: IdParamsSchema, body: RateBodySchema, response: noContent },
   marketReputation: { server: "api", method: "GET", path: "/market/me/reputation", auth: "session", response: json(ReputationSchema) },
+  /** 용이끼리 탭 목록 (Y-36). 진행 중은 내 확인 필요 먼저, 각 최근 순. 읽기만 한다. */
+  peerThreadsList: { server: "api", method: "GET", path: "/peer/threads", auth: "session", query: PeerThreadsQuerySchema, response: json(PeerThreadsResponseSchema) },
+  /** 이야기 하나. 내가 참여한 이야기만 (아니면 없는 것과 같은 NOT_FOUND). */
+  peerThreadGet: { server: "api", method: "GET", path: "/peer/threads/:id", auth: "session", params: IdParamsSchema, response: json(PeerThreadDetailSchema) },
+  /** 말이 쌓이고 상태가 바뀔 때 오는 한 줄 (앱이 용이끼리 화면을 보여 줄 때 붙든다). */
+  peerStream: { server: "api", method: "GET", path: "/peer/stream", auth: "session", response: sse(PeerEventSchema) },
   peerBlocksList: { server: "api", method: "GET", path: "/peer/blocks", auth: "session", response: json(z.object({ blocked: z.array(PeerCandidateSchema) })) },
   peerBlocksAdd: { server: "api", method: "POST", path: "/peer/blocks", auth: "session", body: z.object({ peerRef: z.string().min(1) }), response: noContent },
   peerBlocksRemove: { server: "api", method: "DELETE", path: "/peer/blocks/:peerRef", auth: "session", params: PeerRefParamsSchema, response: noContent },

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-export type PressableTab = "chat" | "errands" | "perms" | "me";
+export type PressableTab = "chat" | "errands" | "peers" | "perms" | "me";
 
 const listeners = new Map<PressableTab, Set<() => void>>();
 

@@ -19,6 +19,7 @@ import { MASKED, containsRealName, filterLine } from "./filter-line";
 import type { FilteredText } from "./filter-line";
 import type { PeerTemplate } from "./peer-template";
 import { PeerController } from "./peer.controller";
+import { PeerFeed } from "./peer-feed";
 import { PeerRepository } from "./peer.repository";
 import { PeerService } from "./peer.service";
 
@@ -300,6 +301,7 @@ describe("막기 경로 (GET, POST, DELETE /peer/blocks)", () => {
         { provide: APP_CONFIG, useValue: testConfig() },
         PeerRepository,
         PeerService,
+        PeerFeed,
         { provide: UsersService, useValue: fakeUsers },
         { provide: EventEmitter2, useValue: new EventEmitter2() },
       ],

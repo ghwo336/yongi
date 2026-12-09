@@ -3,19 +3,19 @@ import { Keyboard } from "react-native";
 import { color, size } from "../../tokens";
 import { FloatingTabBar } from "./FloatingTabBar";
 
-const labels = { chat: "대화", errands: "심부름 내역", perms: "내 권한", me: "나" };
+const labels = { chat: "대화", errands: "심부름 내역", peers: "용이끼리", perms: "내 권한", me: "나" };
 
 describe("FloatingTabBar", () => {
-  test("탭 네 개, 지금 탭만 선택으로 읽힌다", async () => {
+  test("탭 다섯 개, 지금 탭만 선택으로 읽힌다", async () => {
     await render(<FloatingTabBar active="errands" onSelect={() => undefined} labels={labels} />);
-    expect(screen.getAllByRole("tab")).toHaveLength(4);
+    expect(screen.getAllByRole("tab")).toHaveLength(5);
     expect(screen.getByRole("tab", { name: "심부름 내역" })).toBeSelected();
     expect(screen.getByRole("tab", { name: "대화" })).not.toBeSelected();
   });
 
   test("지금 탭은 검정 알약, 칸은 48 x 44", async () => {
     await render(<FloatingTabBar active="chat" onSelect={() => undefined} labels={labels} />);
-    expect(screen.getByRole("tab", { name: "대화" })).toHaveStyle({
+    expect(screen.getByTestId("tab-chat")).toHaveStyle({
       backgroundColor: color.ink,
       width: size.tabItem[0],
       height: size.tabItem[1],
@@ -27,6 +27,28 @@ describe("FloatingTabBar", () => {
     await render(<FloatingTabBar active="chat" onSelect={onSelect} labels={labels} />);
     await userEvent.press(screen.getByRole("tab", { name: "내 권한" }));
     expect(onSelect).toHaveBeenCalledWith("perms");
+  });
+
+  test("순서는 대화, 심부름, 용이끼리, 권한, 나", async () => {
+    await render(<FloatingTabBar active="chat" onSelect={() => undefined} labels={labels} />);
+    expect(screen.getAllByRole("tab").map((tab) => tab.props.accessibilityLabel)).toEqual(["대화", "심부름 내역", "용이끼리", "내 권한", "나"]);
+  });
+
+  test("점은 badge 칸에만 있고 그 칸을 확인할 것 있음으로 읽는다", async () => {
+    await render(<FloatingTabBar active="chat" onSelect={() => undefined} labels={labels} badge="peers" badgeLabel="용이끼리, 확인할 것 있음" />);
+    expect(screen.getAllByTestId("tab-badge")).toHaveLength(1);
+    expect(screen.getByRole("tab", { name: "용이끼리, 확인할 것 있음" })).toBeTruthy();
+    expect(screen.getByTestId("tab-badge")).toHaveStyle({ width: 12, height: 12, borderColor: color.bg });
+  });
+
+  test("켜진 칸의 점 테두리는 ink", async () => {
+    await render(<FloatingTabBar active="peers" onSelect={() => undefined} labels={labels} badge="peers" />);
+    expect(screen.getByTestId("tab-badge")).toHaveStyle({ borderColor: color.ink });
+  });
+
+  test("점이 없으면 그리지 않는다", async () => {
+    await render(<FloatingTabBar active="peers" onSelect={() => undefined} labels={labels} />);
+    expect(screen.queryByTestId("tab-badge")).toBeNull();
   });
 
   test("키보드가 올라오면 숨기고 내려가면 다시 보인다", async () => {

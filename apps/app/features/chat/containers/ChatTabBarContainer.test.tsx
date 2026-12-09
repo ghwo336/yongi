@@ -14,10 +14,10 @@ function captureKeyboard(): (name: string) => void {
 }
 
 describe("ChatTabBarContainer", () => {
-  it("메뉴바 네 칸(시안 글)이 보이고, 키보드가 올라오면 숨는다", async () => {
+  it("메뉴바 다섯 칸(시안 글)이 보이고, 키보드가 올라오면 숨는다", async () => {
     const emit = captureKeyboard();
     await renderWithApp(<ChatTabBarContainer />, createTestApp());
-    for (const label of ["대화", "심부름 내역", "내 권한", "나"]) expect(screen.getByRole("tab", { name: label })).toBeTruthy();
+    for (const label of ["대화", "심부름 내역", "용이끼리", "내 권한", "나"]) expect(screen.getByRole("tab", { name: label })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "대화" })).toBeSelected();
     await act(async () => {
       emit("keyboardWillShow");

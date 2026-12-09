@@ -3,6 +3,7 @@ import { Text } from "react-native";
 import { YongiAvatar } from "../../yongi/YongiAvatar";
 import { Panel } from "../../base/Panel";
 import { SiteRow } from "../../web/SiteRow";
+import { PeerMessage } from "../../market/PeerMessage";
 import { CheckRow } from "../CheckRow";
 import { LiveCard } from "./LiveCard";
 import { styles } from "./LiveCard.styles";
@@ -80,4 +81,21 @@ export const Searching: Story = {
 /** 웹 멈춤: 시간 없음, 멈추기 없음 (WebCardStates 보드) */
 export const Stopped: Story = {
   args: { state: "stopped", icon: "globe", title: "웹에서 찾기 멈춤", sub: "1분이 넘게 걸렸어요", startedAtMs: undefined, children: sites },
+};
+
+/** 용이끼리 짧은 카드 (MainPeerCard, DR-88): 마지막 말 하나와 "이야기 보기" */
+export const PeerShort: Story = {
+  args: {
+    state: "waiting",
+    icon: "tag",
+    title: "별용이와 이야기 중",
+    sub: "에어팟 프로 2세대",
+    statusLabel: "진행 중",
+    children: (
+      <Panel tone="white">
+        <PeerMessage from="theirs" name="별용이" text="목요일 저녁 7시, 합정역 괜찮을까요?" mineSpecies="flower" theirsSpecies="star" />
+      </Panel>
+    ),
+    footerAction: { label: "이야기 보기", onPress: () => undefined },
+  },
 };

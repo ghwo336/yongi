@@ -3,6 +3,7 @@ export * from "./card";
 export * from "./chat-photos";
 export * from "./internal";
 export * from "./market";
+export * from "./peer";
 export * from "./route";
 export * from "./routes";
 export * from "./routes-account";

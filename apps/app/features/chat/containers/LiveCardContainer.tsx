@@ -1,8 +1,7 @@
 import { PRE_MONEY_STATUSES } from "@yongi/shared";
 import type { CardAction, ErrandStatus, LiveCardView } from "@yongi/shared";
-import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, OfflineLine, PeerMessage, PillButton, TextButton, TranscriptBubble, color, fontFamily, fontSize, radius } from "@yongi/ui";
+import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, OfflineLine, PeerMessage, PillButton, TranscriptBubble, color, fontFamily, fontSize, radius } from "@yongi/ui";
 import { useRouter } from "expo-router";
-import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { call } from "../../../copy/Call";
 import { offline } from "../../../copy/Offline";
@@ -25,8 +24,6 @@ import { StatusCardContainer } from "./StatusCardContainer";
 
 /** 카드 안 자막은 마지막 4줄만 (calls.md, 시안 줄 수). 전체는 상세 */
 const TRANSCRIPT_LINES = 4;
-/** 용이끼리 이야기는 마지막 6줄만 (peer-talk.md), 위에 "앞의 말 n개"로 펼친다 */
-const PEER_LINES = 6;
 /** 시안 목록 간격 (카드와 그 아래 띠, 안내 줄 사이) */
 const GAP = 10;
 
@@ -55,7 +52,6 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
   const idOf = (button: { label: string; action: CardAction }): string => "a:" + JSON.stringify([button.label, button.action]);
   const user = me.data?.user;
   const market = live.market;
-  const [expanded, setExpanded] = useState(false);
   // 상대 용이 종은 거래에서 읽는다 (진행 카드에는 이름만 있다). 읽기 전에는 내 종으로 둔다
   const deal = useDeal(market?.dealId);
   const theirsSpecies = deal.data?.peer.species ?? user?.species;
@@ -64,8 +60,10 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
   const lines = live.lines ?? [];
   const actions = live.actions ?? [];
   const peerLines = market?.lines ?? [];
-  const shownPeer = expanded ? peerLines : peerLines.slice(-PEER_LINES);
-  const olderCount = peerLines.length - shownPeer.length;
+  // 짧은 카드 (MainPeerCard, DR-88): 마지막 말 한 줄만. 전체 이야기는 "이야기 보기"로 이야기 화면에서 본다 (앞의 말 접기와 가격 안내 줄은 없어졌다)
+  const lastPeer = peerLines.filter((line) => line.from !== "system").slice(-1);
+  const shownPeer = lastPeer;
+  const threadId = market?.threadId;
   // 끝난 통화 요약 (CallDone 보드): 줄만 있고 맨 아래에 글자 버튼이 붙는 판
   const summary = lines.length > 0 && checks.length === 0 && transcript.length === 0 && market === undefined;
   const inside = frozen || transcript.length + checks.length + lines.length + actions.length + (market?.lines !== undefined ? 1 : 0) > 0;
@@ -87,10 +85,10 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
       {...(frozen ? { tag: offlineCopy.liveTag } : {})}
       {...(live.doneText !== undefined ? { doneLabel: live.doneText } : {})}
       onPress={() => router.push({ pathname: "/errands/[id]", params: { id: live.errandId } })}
+      {...(threadId !== undefined && market?.lines !== undefined ? { footerAction: { label: marketCopy.openThread, onPress: () => router.push({ pathname: "/peer/[threadId]", params: { threadId } }) } } : {})}
     >
       {inside ? (
         <View style={[styles.inside, summary ? styles.insideSummary : market !== undefined ? styles.insideMarket : null]}>
-          {olderCount > 0 ? <TextButton tone="muted" label={fill(marketCopy.olderTemplate, { n: String(olderCount) })} onPress={() => setExpanded(true)} /> : null}
           {shownPeer.map((line, index) => {
             if (line.from === "system") return <FactNote key={"p" + String(index)} tone="muted" size={12} text={line.text} />;
             const before = shownPeer[index - 1];
@@ -110,7 +108,6 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
               ))}
             </View>
           ) : null}
-          {market?.lines !== undefined ? <FactNote icon="lock" tone="muted" size={12} text={marketCopy.priceNote} /> : null}
           {frozen ? <OfflineLine text={market !== undefined ? offlineCopy.liveMarketLine : offlineCopy.banner} /> : null}
           {market !== undefined && actions.length > 0 ? (
             // 중고 거래 진행 카드의 버튼 줄 (DealHandoff 보드): 둘이 반씩, 사이 8. 첫째는 주 버튼, 나머지는 흰 알약
