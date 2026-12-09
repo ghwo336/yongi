@@ -27,6 +27,8 @@ export const market = {
   starTemplate: "별 {n}개",
   /** MainPeerCard: 짧은 카드 아래 "이야기 보기" (이야기 화면으로) */
   openThread: "이야기 보기",
+  /** CardFold 읽기 글 (DR-98): "제목, 상태" 뒤에 화면 읽기가 "버튼"을 붙인다. 상태 글의 가운뎃점은 쉼표로 읽는다 */
+  foldLabelTemplate: "{title}, {status}",
 } as const;
 
 /** PhotoStrip 칸 읽기 글: 올리는 중과 올린 칸은 "사진 {n}", 실패는 "사진 올리기 실패". */

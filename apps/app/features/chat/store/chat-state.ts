@@ -344,8 +344,9 @@ function addEvent(state: ChatState, eventId: string, event: StoredChatEvent): Ch
   if (isCardEvent(event) && state.busy !== undefined && state.busy.errandId === errandId) {
     return { ...state, held: [...state.held, { eventId, event }], lastEventId: bigger(state.lastEventId, eventId) };
   }
-  if (event.type === "live_card") {
-    const index = state.items.findIndex((item) => item.kind !== "user" && item.event.type === "live_card" && item.event.live.errandId === event.live.errandId);
+  // 중고 접힌 줄(itemKey가 있는 진행 카드, DR-98)은 제자리에서 바꾸지 않고 새 사건으로 쌓는다: 같은 물건의 옛 줄을 빼고 맨 아래에 그리는 것은 그리는 쪽이 한다 (market-fold.ts)
+  if (event.type === "live_card" && event.live.itemKey === undefined) {
+    const index = state.items.findIndex((item) => item.kind !== "user" && item.event.type === "live_card" && item.event.live.itemKey === undefined && item.event.live.errandId === event.live.errandId);
     const same = state.items[index];
     if (same && same.kind !== "user") {
       // 위로 넘겨 받은 옛 쪽의 같은 심부름 진행 카드가 더 새로운 것을 덮지 않는다 (진행 중이 다녀옴 위에 되살아나지 않게)
