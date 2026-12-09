@@ -1,4 +1,4 @@
-import { ACTIVATE_DISTANCE, decideActivation, dragPosition, isTabSwipeDisabled, releaseTarget, settleDuration, startsInScreenEdge } from "./tab-swipe";
+import { ACTIVATE_DISTANCE, decideActivation, dragPosition, isTabSwipeDisabled, releaseTarget, settleDuration } from "./tab-swipe";
 import type { TabSwipeFlags } from "./tab-swipe";
 
 const W = 400;
@@ -18,14 +18,13 @@ describe("시작 판정", () => {
   it("왼쪽으로도 같다", () => expect(decideActivation(-20, 3)).toBe("activate"));
 });
 
-describe("가장자리 20", () => {
-  it("안쪽에서 시작하면 시작하지 않는다", () => {
-    expect(startsInScreenEdge(19, W)).toBe(true);
-    expect(startsInScreenEdge(381, W)).toBe(true);
+describe("가장자리 (DR-99)", () => {
+  it("가장자리 20 빼기가 없다: 시작 판정은 손가락을 댄 자리를 묻지 않는다", () => {
+    expect(decideActivation(30, 3)).toBe("activate");
   });
-  it("20 밖이면 된다", () => {
-    expect(startsInScreenEdge(20, W)).toBe(false);
-    expect(startsInScreenEdge(380, W)).toBe(false);
+  it("첫 탭에서 오른쪽, 끝 탭에서 왼쪽으로 세게 밀어도 제자리다 (뒤로 가지 않는다)", () => {
+    expect(releaseTarget(0, 300, 900, W, 5)).toBe(0);
+    expect(releaseTarget(4, -300, -900, W, 5)).toBe(4);
   });
 });
 

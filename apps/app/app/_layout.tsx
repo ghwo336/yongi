@@ -78,6 +78,8 @@ export default function RootLayout() {
           <StatusBar style="dark" />
           {__DEV__ && process.env.EXPO_PUBLIC_DEV_FIXTURES === "1" ? <DevWatcherLazy /> : null}
           <Stack screenOptions={{ headerShown: false }}>
+            {/* DR-99: 탭 화면(메뉴바가 보이는 다섯 화면)에는 뒤가 없다. iOS 뒤로 쓸기를 끈다 (가장자리 쓸기는 탭 밀기 몫) */}
+            <Stack.Screen name="(tabs)" options={{ gestureEnabled: false }} />
             {/* Y-27: iOS 쓸어 닫기는 표시 방식 변경이 필요해 DR-52 대기 */}
             <Stack.Screen name="sign" options={{ presentation: "fullScreenModal", gestureEnabled: false }} />
             <Stack.Screen name="grant/[serviceId]" options={SHEET} />

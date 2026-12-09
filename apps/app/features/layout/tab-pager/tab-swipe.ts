@@ -15,8 +15,6 @@ export const RETURN_MS = 200;
 /** 끝 탭에서 더 밀기: 손가락의 1/3, 최대 40 */
 export const EDGE_RESISTANCE = 1 / 3;
 export const EDGE_MAX = 40;
-/** 화면 양 가장자리 20은 OS 뒤로 쓸기 몫이라 밀기가 시작되지 않는다 */
-export const SCREEN_EDGE = 20;
 
 /** 밀기가 꺼지는 때 (DECISIONS.md 1번). 글을 고르는 중은 읽을 API가 없어 키보드 열림과 입력칸 초점이 갈음한다. */
 export type TabSwipeFlags = {
@@ -34,12 +32,6 @@ export type TabSwipeFlags = {
 export function isTabSwipeDisabled(flags: TabSwipeFlags): boolean {
   "worklet";
   return flags.keyboardOpen || flags.inputFocused || flags.overlayOpen || flags.momentum || flags.screenReader || flags.settling;
-}
-
-/** 손가락을 댄 자리가 가장자리 20 안이면 시작하지 않는다 */
-export function startsInScreenEdge(x: number, width: number): boolean {
-  "worklet";
-  return x < SCREEN_EDGE || x > width - SCREEN_EDGE;
 }
 
 export type ActivationDecision = "wait" | "activate" | "fail";

@@ -29,7 +29,9 @@ export function ChatMenuContainer() {
   const go = (path: "/me/services" | "/perms"): void => {
     if (working.current) return;
     router.dismiss();
-    router.push(path);
+    // 내 권한은 탭이라 쌓지 않고 탭으로 간다 (DR-99, 탭 위에 쌓인 탭 화면이 없어야 한다)
+    if (path === "/perms") router.navigate(path);
+    else router.push(path);
   };
 
   const stopAll = async (): Promise<void> => {

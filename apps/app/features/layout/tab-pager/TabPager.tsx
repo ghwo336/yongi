@@ -7,7 +7,7 @@ import { GestureDetector, GestureStateManager, usePanGesture } from "react-nativ
 import Animated, { Easing, cancelAnimation, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { PagerContext } from "./pager-context";
 import type { Pager } from "./pager-context";
-import { decideActivation, dragPosition, isTabSwipeDisabled, releaseTarget, settleDuration, startsInScreenEdge } from "./tab-swipe";
+import { decideActivation, dragPosition, isTabSwipeDisabled, releaseTarget, settleDuration } from "./tab-swipe";
 import type { TabSwipeFlags } from "./tab-swipe";
 
 const INITIAL_FLAGS: TabSwipeFlags = { keyboardOpen: false, inputFocused: false, overlayOpen: false, momentum: false, screenReader: false, settling: false };
@@ -77,7 +77,7 @@ export function TabPager({ count, children }: { count: number; children: ReactNo
     onTouchesDown: (event) => {
       "worklet";
       const touch = event.allTouches[0];
-      if (event.numberOfTouches !== 1 || touch === undefined || off.value || zoneTouch.value || startsInScreenEdge(touch.absoluteX, width.value)) {
+      if (event.numberOfTouches !== 1 || touch === undefined || off.value || zoneTouch.value) {
         GestureStateManager.fail(event.handlerTag);
         return;
       }
