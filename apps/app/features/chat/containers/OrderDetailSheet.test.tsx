@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type { ConfirmCard, OptionDetail, StoredChatEvent } from "@yongi/shared";
+import { color } from "@yongi/ui";
 import { renderChatHarness, item } from "../../../testing/chat";
 import { mockRouter, resetRouter } from "../../../testing/router";
 import { useOnlineStore } from "../../net/use-online";
@@ -126,6 +127,8 @@ describe("주문 옵션 시트 (OrderDetail, DR-70)", () => {
     await waitFor(() => expect(app.mockApi.count("GET /api/errands/e1/order-options")).toBe(2));
     expect(mockRouter.back).not.toHaveBeenCalled();
     expect(app.mockApi.count("POST /api/errands/e1/order-options")).toBe(1);
+    // DR-101: 버튼 위에 실패 한 줄, 다시 누르면 사라지고 다시 시도한다
+    expect(screen.getByText("담지 못했어요. 다시 눌러 주세요")).toHaveStyle({ fontSize: 13, color: color.danger });
     // 대화의 카드는 그대로 (옛 값)
     expect(screen.getByText("테스트 분식집에서 7,000원이에용. 이대로 다녀올까용?", HIDDEN)).toBeTruthy();
   });
@@ -149,6 +152,13 @@ describe("주문 카드의 글자 버튼 (DR-70)", () => {
   it("editOptions가 없는 카드에는 글자 버튼이 없다", async () => {
     const plain = [item("e00", { type: "user", text: "시킴" }), item("e01", { type: "confirm_card", card: payCard("7,000원", "t", false) } as StoredChatEvent)];
     await renderChatHarness(<ChatThreadContainer />, { history: plain });
+    await waitFor(() => expect(screen.getByText("다녀와")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "옵션 바꾸기" })).toBeNull();
+  });
+
+  it("hasOptions가 거짓인 카드(옵션 없는 메뉴)에는 editOptions가 있어도 글자 버튼을 숨긴다 (DR-101)", async () => {
+    const none = [item("e00", { type: "user", text: "시킴" }), item("e01", { type: "confirm_card", card: { ...payCard("7,000원", "t"), hasOptions: false } } as StoredChatEvent)];
+    await renderChatHarness(<ChatThreadContainer />, { history: none });
     await waitFor(() => expect(screen.getByText("다녀와")).toBeTruthy());
     expect(screen.queryByRole("button", { name: "옵션 바꾸기" })).toBeNull();
   });

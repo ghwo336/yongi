@@ -216,6 +216,13 @@ describe("주문 옵션 바꾸기 길 (DR-70)", () => {
     expect(ConfirmCardSchema.parse({ ...base, editOptions: { label: "옵션 바꾸기" } }).editOptions).toEqual({ label: "옵션 바꾸기" });
     expect(ConfirmCardSchema.safeParse({ ...base, editOptions: {} }).success).toBe(false);
   });
+
+  it("hasOptions는 선택이고 불리언만 받는다 (DR-101)", () => {
+    const base = { errandId: "e1", action: "pay" as const, variant: "pay" as const, say: "담을까용?", lines: [], notes: [], consentToken: "t", expiresAtMs: 1 };
+    expect(ConfirmCardSchema.parse({ ...base, hasOptions: false }).hasOptions).toBe(false);
+    expect(ConfirmCardSchema.parse(base).hasOptions).toBeUndefined();
+    expect(ConfirmCardSchema.safeParse({ ...base, hasOptions: "no" }).success).toBe(false);
+  });
 });
 
 describe("ConfirmCard 중고 카드 접기 (DR-98)", () => {

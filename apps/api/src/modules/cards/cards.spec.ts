@@ -216,6 +216,19 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
       expect(svc.view(sub).title).toBe("아침 커피 구독");
     });
 
+    it("주문 카드: 고를 옵션이 없는 메뉴(hasOptions false)는 옵션 바꾸기 버튼이 없고 hasOptions가 카드에 간다 (DR-101)", async () => {
+      const orderQuote = (extra: { hasOptions?: boolean }) => quote({ quoteParams: { kind: "order", qty: 1, optionIds: [] }, ...extra });
+      const none = await svc.confirm(await errand({ status: "awaiting_confirm", quote: orderQuote({ hasOptions: false }) }, { status: "awaiting_confirm" }), "pay");
+      expect(none.editOptions).toBeUndefined();
+      expect(none.hasOptions).toBe(false);
+      const some = await svc.confirm(await errand({ status: "awaiting_confirm", quote: orderQuote({ hasOptions: true }) }, { status: "awaiting_confirm" }), "pay");
+      expect(some.editOptions).toEqual({ label: "옵션 바꾸기" });
+      expect(some.hasOptions).toBe(true);
+      const old = await svc.confirm(await errand({ status: "awaiting_confirm", quote: orderQuote({}) }, { status: "awaiting_confirm" }), "pay");
+      expect(old.editOptions).toEqual({ label: "옵션 바꾸기" }); // 옛 심부름은 있는 것으로 본다
+      expect(old.hasOptions).toBeUndefined();
+    });
+
     it("열차: 견적 글에서 열차 칸, 날짜, 좌석, 합계 (Train 보드), 상세 제목 '서울 → 부산'과 결제 줄 (TrainTicket 보드)", async () => {
       const trainQuote = quote({
         title: "KTX",
