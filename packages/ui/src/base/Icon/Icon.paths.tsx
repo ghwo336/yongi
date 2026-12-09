@@ -7,7 +7,9 @@ import type { IconName } from "@yongi/shared";
  * shared에 이름이 들어가면 이 줄은 줄어든다 (합집합이라 겹쳐도 오류가 없다).
  */
 export type PhotoIconName = "image" | "camera" | "cameraOff" | "refresh" | "close";
-export type UiIconName = IconName | PhotoIconName;
+/** 일하는 중 보이기 (DR-90, 2026-12-09): 새 이름 spark (생각하는 중). 같은 이유로 ui 안에서 잇는다. */
+export type WaitIconName = "spark";
+export type UiIconName = IconName | PhotoIconName | WaitIconName;
 
 /**
  * 선 아이콘 그림. 시안 보드의 SVG(viewBox 24)에서 뽑은 것만 둔다.
@@ -294,4 +296,5 @@ export const ICON_PATHS: Record<UiIconName, () => ReactElement> = {
     </>
   ),
   close: () => <Path d="M7 7l10 10M17 7L7 17" />,
+  spark: () => <Path d="M12 4v4M12 16v4M4 12h4M16 12h4M6.5 6.5l2.5 2.5M15 15l2.5 2.5M6.5 17.5 9 15M15 9l2.5-2.5" />,
 };

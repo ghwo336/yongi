@@ -24,3 +24,5 @@ export const WithChildren: Story = { args: { children: <Text>안에 들어가는
 export const WithFootnote: Story = {
   args: { from: "me", text: "조금만 기다려 달라고 전해 줘", speakerLabel: "나", footnote: "가게에 전했어요" },
 };
+/** 기다림 (DR-90): 글 없이 점 8 x 3 꽃색만 */
+export const Waiting: Story = { args: { text: "", waiting: true, waitingLabel: "꽃용이가 답을 쓰는 중" } };
