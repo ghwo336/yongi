@@ -24,6 +24,8 @@ export const ChatMessageBodySchema = z
     text: z.string(),
     clientMessageId: z.string().min(1),
     contextErrandId: z.string().min(1).optional(),
+    /** 상대 물음(`peer_question`의 questionId)에 하는 답이다 (DR-102). 서버가 내 거래의 열린 물음인지 보고, 맞으면 걸러서 상대에게 전한다. 닫혔거나 바뀌었으면 MARKET_QUESTION_CLOSED. 모델은 이 말을 보지 않는다. */
+    replyTo: z.string().min(1).max(80).optional(),
     /** 먼저 올린 사진 (`POST /chat/photos`의 photoId). 내 사진이고 아직 어떤 말에도 안 붙은 것만 (1~4장). 같은 clientMessageId로 다시 보내면 첫 결과 그대로 (멱등). */
     photoIds: z.array(z.string().uuid()).min(1).max(CHAT_PHOTO_MAX_PER_MESSAGE).optional(),
   })

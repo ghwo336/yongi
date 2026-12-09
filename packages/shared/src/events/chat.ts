@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CardButtonSchema, ConfirmCardSchema } from "../api/card";
 import { CHAT_PHOTO_MAX_PER_MESSAGE, ChatPhotoViewSchema } from "../api/chat-photos";
 import { ErrandViewSchema, LiveCardViewSchema, SuggestionViewSchema } from "../api/views";
+import { Species } from "../domain/status";
 import { AppErrorCode } from "../errors/codes";
 import { ConnectCardSchema, WriteCardSchema, WriteResultSchema } from "./write";
 
@@ -65,6 +66,20 @@ const writeCardEvent = z.object({ type: z.literal("write_card"), card: WriteCard
 const connectCardEvent = z.object({ type: z.literal("connect_card"), card: ConnectCardSchema });
 const writeResultEvent = z.object({ type: z.literal("write_result"), result: WriteResultSchema });
 /**
+ * 상대 용이가 판매자(나)에게 한 물음 인용 카드 (Y-39, DR-102). 저장하고 모델 기록에서는 뺀다 (상대가 쓴 글이라 용이 말이 아니다).
+ * `questionId`는 이 물음을 가리키는 불투명한 값: `POST /chat/messages`의 `replyTo`로 돌려보내면 그 말이 이 물음의 답이 된다.
+ * `text`는 300자에서 자른다 (거르기를 거친 글, 그냥 글).
+ */
+export const PEER_QUESTION_TEXT_MAX_CHARS = 300;
+const peerQuestionEvent = z.object({
+  type: z.literal("peer_question"),
+  questionId: z.string().min(1).max(80),
+  peerName: z.string().min(1),
+  peerSpecies: Species,
+  itemTitle: z.string(),
+  text: z.string().max(PEER_QUESTION_TEXT_MAX_CHARS),
+});
+/**
  * 이 답이 끝났다. `messageId` = 이 답을 저장한 say의 eventId.
  * 멈추기(DR-90)로 끝났으면 `stopped: true`이고 `messageId`가 없다 (쓰던 글은 저장하지 않았다. 이미 저장한 카드는 남아 있다).
  */
@@ -94,6 +109,7 @@ export const ChatEventSchema = z.discriminatedUnion("type", [
   writeCardEvent,
   writeResultEvent,
   connectCardEvent,
+  peerQuestionEvent,
   doneEvent,
 ]);
 export type ChatEvent = z.infer<typeof ChatEventSchema>;
@@ -112,6 +128,7 @@ export const StoredChatEventSchema = z.discriminatedUnion("type", [
   writeCardEvent,
   writeResultEvent,
   connectCardEvent,
+  peerQuestionEvent,
 ]);
 export type StoredChatEvent = z.infer<typeof StoredChatEventSchema>;
 
@@ -135,6 +152,8 @@ export const UserMessageSchema = z.object({
   text: z.string(),
   clientMessageId: z.string().min(1).optional(),
   via: z.literal("interject").optional(),
+  /** 상대 물음에 하는 답이다 (`peer_question`의 questionId, DR-102). 기록에서 이 값으로 인용 카드의 "답을 전했어요"를 다시 그린다. */
+  replyTo: z.string().min(1).max(80).optional(),
   /** 사람이 멈추기를 눌러 이 말의 답이 멈췄다 (DR-94, 기록에서만 채워진다): 다시 열어도 내 말풍선 아래 "멈췄어요". 앱의 60초 포기(giveUp)는 남기지 않는다. */
   stopped: z.literal(true).optional(),
   /** 이 말에 붙은 사진 (기록에서만 채워진다. 보낼 때는 `POST /chat/messages`의 photoIds). `url: null` = 보관 기간이 지남. */
@@ -159,6 +178,7 @@ export const ChatHistoryItemSchema = z.object({
     writeCardEvent,
     writeResultEvent,
     connectCardEvent,
+    peerQuestionEvent,
     UserMessageSchema,
   ]),
 });

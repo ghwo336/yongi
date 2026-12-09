@@ -56,6 +56,8 @@ describe("대화와 심부름 요청", () => {
     const body = { text: "점심 시켜 줘", clientMessageId: "cm1", contextErrandId: "e1" };
     expect(roundTrip(ChatMessageBodySchema, body)).toEqual(body);
     expect(ChatMessageBodySchema.safeParse({ text: "", clientMessageId: "x" }).success).toBe(false);
+    expect(ChatMessageBodySchema.parse({ text: "네", clientMessageId: "x", replyTo: "deal-1.1" }).replyTo).toBe("deal-1.1");
+    expect(ChatMessageBodySchema.safeParse({ text: "네", clientMessageId: "x", replyTo: "" }).success).toBe(false);
   });
   it("answer: optionId 또는 text", () => {
     expect(roundTrip(AnswerBodySchema, { optionId: "a" })).toEqual({ optionId: "a" });
