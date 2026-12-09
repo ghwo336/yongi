@@ -114,7 +114,7 @@ const sellDraftBase = {
     { tone: "strong" as const, label: "보여 줄 가격", value: "95,000원" },
     { label: "최저가", value: "80,000원" },
     { label: "만나는 곳", value: "합정역 근처" },
-    { label: "시간", value: "평일 10:00~18:00" },
+    { label: "시간", value: "평일 19:00~21:00" },
   ],
   notes: [{ icon: "lock" as const, text: "최저가는 나만 봐요. 상대 용이에게는 안 보여요", chain: false }],
   action: "peer" as const,
@@ -252,7 +252,30 @@ function photoScenario(name: string): ChatScenario | undefined {
       return { history: [item({ type: "user", text: "안 쓰는 에어팟 팔아 줘. 8만 원 밑으로는 안 팔래" }), item(confirm(sellDraftNoPhoto))] };
     case "market-time-window":
       // 시간대 있음 (DR-97): 중고 카드 "시간" 줄은 24시간 범위 "평일 10:00~18:00"
-      return { history: [item({ type: "user", text: "안 쓰는 에어팟 팔아 줘. 8만 원 밑으로는 안 팔래" }), item(confirm(sellDraftFromChat))] };
+      return { history: [item({ type: "user", text: "안 쓰는 에어팟 팔아 줘. 8만 원 밑으로는 안 팔래" }), item(confirm({ ...sellDraftFromChat, lines: sellDraftFromChat.lines.map((l) => (l.label === "시간" ? { ...l, value: "평일 10:00~18:00" } : l)) }))] };
+    case "order-card":
+    case "order-card-updated": {
+      const updated = name === "order-card-updated";
+      const total = updated ? "10,000원" : "9,000원";
+      return {
+        history: [
+          item({ type: "user", text: "점심 제육덮밥 하나" }),
+          item(
+            confirm(
+              card({
+                say: "테스트 분식집에서 " + total + "이에용. 이대로 다녀올까용?",
+                lines: [{ label: "제육덮밥", value: "9,000원" }, ...(updated ? [{ label: "곱빼기", value: "1,000원" }] : []), { label: "합계", value: total, tone: "strong", divider: true }],
+                primary: { label: "다녀와", action: { do: "confirm" } },
+                secondary: { label: "바꿀래", action: { do: "focus" } },
+                editOptions: { label: "옵션 바꾸기" },
+                consentToken: updated ? "otok2" : "otok1",
+                expiresAtMs: 4102444800000,
+              }),
+            ),
+          ),
+        ],
+      };
+    }
     case "sell-draft-from-chat":
       return { history: [item({ type: "user", text: "이거 팔아 줘. 8만 원 밑으로는 안 팔래", photos: [photoOf("menu", "ph1"), photoOf("jacket", "ph2")] }), item(confirm(sellDraftFromChat))] };
     case "photo-injection":

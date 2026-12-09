@@ -18,6 +18,7 @@ export const color = {
   black: "#000000",
   pressOverlay: "rgba(30,35,32,0.06)",
   skeleton: "#E9EBEE",
+  photoWait: "#EEF0F2",
 } as const;
 
 export const species = {

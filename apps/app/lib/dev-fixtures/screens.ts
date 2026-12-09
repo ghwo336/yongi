@@ -166,6 +166,7 @@ const PEER_DONE = (): PeerThreadView[] => [
   peerThread({ id: "t3", kindLabel: "중고 · 팔았음", title: "닌텐도 스위치 · 성수동", status: "sold", updatedAtMs: Date.now() - 4 * 86_400_000, dateLabel: "12월 5일", lastMessage: { from: "mine", text: "감사합니다. 잘 쓰세요.", atMs: Date.now() - 4 * 86_400_000 } }),
   peerThread({ id: "t8", kindLabel: "중고 · 샀음", role: "buyer", title: "책상 램프 · 연남동", status: "bought", theirs: { name: "물용이", species: "water" }, updatedAtMs: Date.now() - 5 * 86_400_000, dateLabel: "12월 4일", lastMessage: { from: "mine", text: "잘 받았어요. 고마워요.", atMs: Date.now() - 5 * 86_400_000 } }),
   peerThread({ id: "t9", kindLabel: "중고 · 안 맞음", title: "러닝화 270 · 건대입구", status: "mismatch", updatedAtMs: Date.now() - 7 * 86_400_000, dateLabel: "12월 2일", lastMessage: { from: "theirs", text: "가격이 안 맞아서 어려울 것 같아요.", atMs: Date.now() - 7 * 86_400_000 } }),
+  peerThread({ id: "t10", kindLabel: "중고 · 환불", title: "캠핑 의자 · 성수역", status: "refunded", updatedAtMs: Date.now() - 8 * 86_400_000, dateLabel: "12월 1일", lastMessage: { from: "system", text: "환불됐어요", atMs: Date.now() - 8 * 86_400_000 } }),
   peerThread({ id: "t4", kindLabel: "중고 · 안 맞음", theirs: { name: "숲용이", species: "forest" }, status: "closed", updatedAtMs: Date.now() - 6 * 86_400_000, dateLabel: "12월 3일", lastMessage: { from: "theirs", text: "이번엔 어렵겠어요.", atMs: Date.now() - 6 * 86_400_000 } }),
 ];
 const m = (id: string, from: "mine" | "theirs" | "system", text: string, ago = 0) => ({ id, from, text, atMs: Date.now() - ago, dayLabel: "오늘" });
@@ -188,6 +189,20 @@ const PEER_THREADS: Record<string, PeerThreadDetail> = {
     summary: { title: "에어팟 프로 2세대", tag: "중고 · 안 맞음", lines: [{ label: "공개 가격", value: "180,000원" }, { label: "상태", value: "이야기가 끝났어요" }], privateNote: "내 최저가는 상대 용이에게 보이지 않아요" },
     messages: [{ ...m("c1", "theirs", "이번엔 어렵겠어요.", 6 * 86_400_000), dayLabel: "12월 3일" }],
   },
+};
+
+const WON = 10n ** 18n;
+const ORDER_DETAIL = {
+  kind: "order",
+  title: "제육덮밥",
+  sub: "9,000원",
+  rows: [],
+  baseAokrw: (9_000n * WON).toString(),
+  options: [
+    { id: "x", label: "곱빼기", price: "+1,000원", amountAokrw: (1_000n * WON).toString(), checked: true, available: true },
+    { id: "egg", label: "계란후라이", price: "+1,000원", amountAokrw: (1_000n * WON).toString(), checked: false, available: true },
+    { id: "soup", label: "국물 추가", price: "+500원", amountAokrw: (500n * WON).toString(), checked: false, available: true },
+  ],
 };
 
 export function screenReply(method: string, pathname: string, query: URLSearchParams, scene: string): unknown {
@@ -217,6 +232,8 @@ export function screenReply(method: string, pathname: string, query: URLSearchPa
   if (method === "GET" && dealOne) return deal("received", "buyer");
   const optionOne = /^\/errands\/[^/]+\/options\/([^/]+)$/.exec(p);
   if (method === "GET" && optionOne) return optionDetail(optionOne[1] ?? "", area === "option" ? variant : undefined);
+  // 주문 옵션 시트 (OrderDetail, DR-70)
+  if (method === "GET" && /^\/errands\/[^/]+\/order-options$/.test(p)) return ORDER_DETAIL;
   if (method === "GET" && p === "/peer/blocks") return { blocked: [] };
   if (method === "GET" && p === "/peer/threads") {
     const peers = area === "peers" ? variant : undefined;
