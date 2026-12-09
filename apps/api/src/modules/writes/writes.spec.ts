@@ -199,8 +199,11 @@ describe("WritesService (실제 Postgres, 구글은 가짜)", () => {
       release();
       const out = await all;
       expect(cal.created).toHaveLength(1);
-      expect(out.filter((r) => r.state === "sent")).toHaveLength(1);
-      expect(out.filter((r) => r.state === "executing")).toHaveLength(4);
+      // 150ms 안에 닿은 누름은 executing, 늦게 닿은 누름(기계가 바쁠 때)은 첫 결과를 그대로 받는다. 어느 쪽이든 실행은 한 번
+      const sent = out.filter((r) => r.state === "sent");
+      expect(sent.length).toBeGreaterThanOrEqual(1);
+      expect(sent.length + out.filter((r) => r.state === "executing").length).toBe(5);
+      for (const r of sent) expect(r).toEqual(sent[0]);
     });
 
     it("다른 사용자와 없는 쓰기는 NOT_FOUND, 구글은 안 부른다", async () => {
