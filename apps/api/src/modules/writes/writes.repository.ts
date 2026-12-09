@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { and, desc, eq, gt, inArray } from "drizzle-orm";
 import { DB } from "../../db/db.module";
-import type { Db } from "../../db/db.module";
+import type { Db, DbTx } from "../../db/db.module";
 import { writes } from "../../db/schema";
 
 export type WriteRow = typeof writes.$inferSelect;
@@ -34,9 +34,10 @@ export class WritesRepository {
   /**
    * 서비스를 부르기 직전: 한 번만 성공한다 (조건부 갱신). 카드가 떠 있거나(proposed), 앞서 실패, 결과 모름이고 사람이 다시 누른 것만 실행 중으로 간다.
    * `resultAt`은 시작 시각으로 쓴다 (실행 중에 멈춘 행을 가려내는 데).
+   * `tx`가 있으면 그 트랜잭션에서 한다 (확인 토큰을 쓰는 것과 한 덩어리로 되돌려진다).
    */
-  async markExecuting(id: string, at: Date): Promise<boolean> {
-    const rows = await this.db
+  async markExecuting(id: string, at: Date, tx?: DbTx): Promise<boolean> {
+    const rows = await (tx ?? this.db)
       .update(writes)
       .set({ state: "executing", resultAt: at, errorText: null })
       .where(and(eq(writes.id, id), inArray(writes.state, ["proposed", "failed", "unknown"])))

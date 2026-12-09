@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
-import { StyleSheet } from "react-native";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ComponentRef, MutableRefObject, ReactNode } from "react";
+import { AccessibilityInfo, StyleSheet } from "react-native";
 import Animated, { cancelAnimation, useAnimatedStyle } from "react-native-reanimated";
 import type { SharedValue } from "react-native-reanimated";
 
@@ -16,6 +16,8 @@ export type Pager = {
   /** 이 손길이 밀기를 쓰면 안 되는 자리(PhotoStrip, 입력창, 메뉴바)에서 시작했다 */
   zoneTouch: SharedValue<boolean>;
   setMomentum: (on: boolean) => void;
+  /** 밀기로 탭이 바뀌는 중이다 (새 탭 화면이 화면 읽기 초점을 가져간다, 메뉴바 누름으로 바뀔 때는 켜지 않는다) */
+  swiped: MutableRefObject<boolean>;
   register: (current: { index: number; go: (index: number) => void }) => void;
 };
 
@@ -45,15 +47,22 @@ export function TabPagerSync({ index, go }: { index: number; go: (index: number)
 export function TabPagerScene({ index, focused, children }: { index: number; focused: boolean; children: ReactNode }) {
   const pager = useContext(PagerContext);
   const [ready, setReady] = useState(focused);
+  const host = useRef<ComponentRef<typeof Animated.View>>(null);
   useEffect(() => {
     if (ready) return undefined;
     const task = setTimeout(() => setReady(true), PRELOAD_DELAY_MS);
     return () => clearTimeout(task);
   }, [ready]);
   if (focused && !ready) setReady(true);
+  // 밀기로 넘어왔으면 화면 읽기 초점을 이 탭 맨 위(제목)로 옮긴다 (motion.md "탭 사이 밀기" 화면 읽기)
+  useEffect(() => {
+    if (!focused || !pager?.swiped.current) return;
+    pager.swiped.current = false;
+    if (host.current) AccessibilityInfo.sendAccessibilityEvent(host.current, "focus");
+  }, [focused, pager]);
   const style = useAnimatedStyle(() => (pager ? { transform: [{ translateX: (index - pager.position.value) * pager.width.value }] } : {}));
   return (
-    <Animated.View aria-hidden={!focused} style={[styles.scene, style]}>
+    <Animated.View ref={host} aria-hidden={!focused} style={[styles.scene, style]}>
       {ready ? children : null}
     </Animated.View>
   );

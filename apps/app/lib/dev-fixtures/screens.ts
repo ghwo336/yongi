@@ -148,7 +148,7 @@ const peerThread = (patch: Partial<PeerThreadView> & { id: string }): PeerThread
   kindLabel: "중고 · 파는 중",
   role: "seller",
   theirs: { name: "별용이", species: "star" },
-  title: "에어팟 프로 2세대",
+  title: "에어팟 프로 2세대 · 합정역",
   status: "talking",
   updatedAtMs: Date.now(),
   dateLabel: "12월 9일",
@@ -156,12 +156,12 @@ const peerThread = (patch: Partial<PeerThreadView> & { id: string }): PeerThread
 });
 /** PeerList, PeerStates 보드의 줄 (진행 중: 내 확인 필요 하나, 이야기 중 둘 / 끝남: 거래했어요, 이야기가 끝났어요) */
 const PEER_LIVE = (): PeerThreadView[] => [
-  peerThread({ id: "t2", kindLabel: "중고 · 사는 중", role: "buyer", theirs: { name: "물용이", species: "water" }, title: "아이패드 에어 5세대", status: "needs_you", updatedAtMs: Date.now() - 3 * MINUTE, lastMessage: { from: "theirs", text: "그럼 42만 원에 할게요.", atMs: Date.now() - 3 * MINUTE } }),
+  peerThread({ id: "t2", kindLabel: "중고 · 사는 중", role: "buyer", theirs: { name: "물용이", species: "water" }, title: "아이패드 에어 5세대 · 홍대입구역", status: "needs_you", updatedAtMs: Date.now() - 3 * MINUTE, lastMessage: { from: "theirs", text: "그럼 42만 원에 할게요.", atMs: Date.now() - 3 * MINUTE } }),
   peerThread({ id: "t1", lastMessage: { from: "theirs", text: "목요일 저녁 7시, 합정역 괜찮을까요?", atMs: Date.now() } }),
   peerThread({ id: "t5", theirs: { name: "숲용이", species: "forest" }, updatedAtMs: Date.now() - 12 * MINUTE, lastMessage: { from: "mine", text: "상자와 충전 케이블 다 있어요.", atMs: Date.now() - 12 * MINUTE } }),
 ];
 const PEER_DONE = (): PeerThreadView[] => [
-  peerThread({ id: "t3", kindLabel: "중고 · 팔았음", title: "닌텐도 스위치", status: "done_deal", updatedAtMs: Date.now() - 4 * 86_400_000, dateLabel: "12월 5일", lastMessage: { from: "mine", text: "감사합니다. 잘 쓰세요.", atMs: Date.now() - 4 * 86_400_000 } }),
+  peerThread({ id: "t3", kindLabel: "중고 · 팔았음", title: "닌텐도 스위치 · 성수동", status: "done_deal", updatedAtMs: Date.now() - 4 * 86_400_000, dateLabel: "12월 5일", lastMessage: { from: "mine", text: "감사합니다. 잘 쓰세요.", atMs: Date.now() - 4 * 86_400_000 } }),
   peerThread({ id: "t4", kindLabel: "중고 · 안 맞음", theirs: { name: "숲용이", species: "forest" }, status: "done_off", updatedAtMs: Date.now() - 6 * 86_400_000, dateLabel: "12월 3일", lastMessage: { from: "theirs", text: "이번엔 어렵겠어요.", atMs: Date.now() - 6 * 86_400_000 } }),
 ];
 const m = (id: string, from: "mine" | "theirs" | "system", text: string, ago = 0) => ({ id, from, text, atMs: Date.now() - ago, dayLabel: "오늘" });

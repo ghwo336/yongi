@@ -8,7 +8,7 @@ import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
 import { decryptText, encryptText, keyedHash } from "../../common/crypto";
 import { EVENTS } from "../../common/events";
-import type { AccountDeletedEvent, ErrandChangedEvent, PeerTurnEvent } from "../../common/events";
+import type { AccountDeletedEvent, ErrandChangedEvent, PeerLineEvent, PeerTurnEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
@@ -1312,6 +1312,43 @@ export class MarketService implements OnModuleInit {
       if (thread !== undefined) await this.peer.say(thread.id, { errandId: null, role: "system" }, text);
     } catch (error) {
       this.logger.warn("이야기 시스템 줄 실패 deal=" + dealId + ": " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+
+  private talkQueue: Promise<void> = Promise.resolve();
+
+  /** 용이끼리 이야기에 줄이 적히면 양쪽 대화의 짧은 진행 카드를 새 마지막 말로 바꾼다 (DR-88). 줄 적기를 기다리게 하지 않는다. */
+  @OnEvent(EVENTS.peerLine)
+  onPeerLine(event: PeerLineEvent): void {
+    this.talkQueue = this.talkQueue.then(() => this.publishTalk(event.threadId));
+  }
+
+  /**
+   * 진행 카드 (같은 errandId면 앱이 그 자리에서 바꾼다): 제목 상대 이름, 상대 종, threadId, 마지막 말 하나.
+   * 줄은 이미 한계 가격을 가린 글이고, 이 카드에도 최저가와 최고가는 없다. 매칭 직후와 성사가 제안 중일 때만 (그 뒤는 거래 카드들이 이어받는다).
+   */
+  async publishTalk(threadId: string): Promise<void> {
+    try {
+      const thread = await this.peer.thread(threadId);
+      if (thread.template !== "market") return;
+      const ctx = await this.ctx(await this.mustDeal(thread.refId));
+      if (ctx.deal.status !== "matched" && ctx.deal.status !== "proposed") return;
+      for (const [mine, other] of [[ctx.seller, ctx.buyer], [ctx.buyer, ctx.seller]] as const) {
+        const last = (await this.peer.lines(threadId, mine.id)).filter((line) => line.from !== "system").slice(-1);
+        if (last.length === 0) continue;
+        const view = await this.peer.peerView(other.userId, "market");
+        const live = this.cards.peerTalkLive(await this.mustErrand(mine.id), {
+          dealId: ctx.deal.id,
+          threadId,
+          peerName: view.yongiName,
+          peerSpecies: view.species,
+          listingTitle: ctx.listing.title,
+          lines: last,
+        });
+        this.publish(mine.userId, { type: "live_card", live });
+      }
+    } catch (error) {
+      this.logger.warn("용이끼리 진행 카드 실패 thread=" + threadId + ": " + (error instanceof Error ? error.message : String(error)));
     }
   }
 

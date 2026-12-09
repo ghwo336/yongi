@@ -255,7 +255,7 @@ export function chatScenario(name: string): ChatScenario {
       history: [
         item({ type: "user", text: "안 쓰는 에어팟 팔아 줘" }),
         item(say("에어팟 올렸어용. 찾는 사람이 나오면 알려 드릴게용.")),
-        item({ type: "live_card", live: { errandId: "e-t1", state: "waiting", icon: "tag", title: "별용이와 이야기 중", sub: "에어팟 프로 2세대", market: { dealId: "d1", statusLabel: "진행 중", peerName: "별용이", threadId: "t1", lines: [{ from: "theirs", text: "목요일 저녁 7시, 합정역 괜찮을까요?", at: 1 }] } } }),
+        item({ type: "live_card", live: { errandId: "e-t1", state: "waiting", icon: "tag", title: "별용이와 이야기 중", sub: "에어팟 프로 2세대", market: { dealId: "d1", statusLabel: "진행 중", peerName: "별용이", peerSpecies: "star", threadId: "t1", lines: [{ from: "theirs", text: "목요일 저녁 7시, 합정역 괜찮을까요?", at: 1 }] } } }),
       ],
     };
   }

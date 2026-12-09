@@ -52,9 +52,9 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
   const idOf = (button: { label: string; action: CardAction }): string => "a:" + JSON.stringify([button.label, button.action]);
   const user = me.data?.user;
   const market = live.market;
-  // 상대 용이 종은 거래에서 읽는다 (진행 카드에는 이름만 있다). 읽기 전에는 내 종으로 둔다
-  const deal = useDeal(market?.dealId);
-  const theirsSpecies = deal.data?.peer.species ?? user?.species;
+  // 상대 용이 종은 진행 카드에 실려 온다 (DR-88). 옛 카드에는 없어 그때만 거래에서 읽고, 그것도 없으면 내 종으로 둔다
+  const deal = useDeal(market?.peerSpecies === undefined ? market?.dealId : undefined);
+  const theirsSpecies = market?.peerSpecies ?? deal.data?.peer.species ?? user?.species;
   const checks = live.checks ?? [];
   const transcript = (live.transcript ?? []).slice(-TRANSCRIPT_LINES);
   const lines = live.lines ?? [];

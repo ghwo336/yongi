@@ -29,6 +29,7 @@ export function ChatTabBarContainer({ active = "chat", onSelect }: { active?: Ta
         badge={peerNeeds ? "peers" : undefined}
         badgeLabel={home.peersBadgeLabel}
         labels={home.tabLabels}
+        positionLabel={home.tabPosition}
         onSelect={(tab) => {
           if (AVAILABLE_TABS.includes(tab)) onSelect?.(tab);
         }}

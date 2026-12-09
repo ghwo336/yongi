@@ -7,6 +7,7 @@ import { keyedHash, randomToken } from "../../common/crypto";
 import { uuidv7 } from "../../common/ids";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
+import type { DbTx } from "../../db/db.module";
 import { JobsService } from "../jobs/jobs.service";
 import { ConsentRepository } from "./consent.repository";
 
@@ -84,11 +85,12 @@ export class ConsentService implements OnModuleInit {
 
   /**
    * `consume`과 같고, 토큰을 쓴 것으로 적은 같은 트랜잭션(토큰 행 잠금) 안에서 `then`을 한 번 돌린다.
-   * `then`이 던지면 토큰 사용도 되돌려진다. 같은 토큰의 다른 누름은 잠금이 풀린 뒤에야 읽으므로 `then`의 결과를 반드시 본다.
+   * `then`은 그 트랜잭션(`tx`)을 받는다: 같이 묶을 DB 갱신은 반드시 이 `tx`로 한다 (다른 연결로 하면 `then` 뒤에 실패해도 되돌려지지 않는다).
+   * `then`이 던지거나 이어지는 커밋이 실패하면 토큰 사용도 되돌려진다. 같은 토큰의 다른 누름은 잠금이 풀린 뒤에야 읽으므로 `then`의 결과를 반드시 본다.
    */
-  async consumeThen<T>(token: string, input: ConsumeInput, then: () => Promise<T>): Promise<{ consentId: string; action: ConsentAction; value: T }> {
+  async consumeThen<T>(token: string, input: ConsumeInput, then: (tx: DbTx) => Promise<T>): Promise<{ consentId: string; action: ConsentAction; value: T }> {
     const tokenHash = keyedHash(this.config.sessionSecret, "consent", token);
-    return this.repo.withLockedToken(tokenHash, async (row, markUsed) => {
+    return this.repo.withLockedToken(tokenHash, async (row, markUsed, tx) => {
       const sameTarget =
         row !== undefined &&
         ("writeId" in input
@@ -107,7 +109,7 @@ export class ConsentService implements OnModuleInit {
       const now = this.clock.nowMs();
       if (row.expiresAt.getTime() <= now) throw new AppError("CONSENT_EXPIRED", "확인 시간이 지났다");
       await markUsed(new Date(now));
-      return { consentId: row.id, action: row.action as ConsentAction, value: await then() };
+      return { consentId: row.id, action: row.action as ConsentAction, value: await then(tx) };
     });
   }
 

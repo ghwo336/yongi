@@ -29,6 +29,17 @@ describe("MessageList", () => {
     expect(typeof listRef.current?.scrollToOffset).toBe("function");
   });
 
+  test("관성 스크롤 시작과 끝을 알린다 (탭 밀기 막기용)", async () => {
+    const begin = jest.fn();
+    const end = jest.fn();
+    await render(<MessageList items={items} keyOf={(item) => item.id} renderItem={(item) => <Text>{item.text}</Text>} onMomentumScrollBegin={begin} onMomentumScrollEnd={end} />);
+    await fireEvent(screen.getByTestId("message-list"), "momentumScrollBegin");
+    expect(begin).toHaveBeenCalledTimes(1);
+    expect(end).not.toHaveBeenCalled();
+    await fireEvent(screen.getByTestId("message-list"), "momentumScrollEnd");
+    expect(end).toHaveBeenCalledTimes(1);
+  });
+
   test("비어 있어도 뜬다", async () => {
     await render(<MessageList items={[]} keyOf={(item: Item) => item.id} renderItem={(item: Item) => <Text>{item.text}</Text>} />);
     expect(screen.getByTestId("message-list")).toBeTruthy();

@@ -10,6 +10,8 @@ import * as schema from "./schema";
 export const PG_POOL = "PG_POOL";
 export const DB = "DB";
 export type Db = NodePgDatabase<typeof schema>;
+/** 트랜잭션 안에서 쓰는 DB 손잡이 (`db.transaction`의 tx). 저장소 메서드가 선택적으로 받아 한 트랜잭션에 묶는다. */
+export type DbTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type DbPool = pg.Pool;
 
 export function createDb(pool: pg.Pool): Db {

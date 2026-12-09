@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
-import { StyleSheet, View } from "react-native";
+import { AccessibilityInfo, StyleSheet, View } from "react-native";
 import { PagerContext, TabPagerScene, TabPagerSync, useTabPagerMomentum, useTabPagerZone } from "./pager-context";
 import type { Pager } from "./pager-context";
 
@@ -10,6 +10,7 @@ function makePager(overrides: Partial<Pager> = {}): Pager {
     currentIndex: { value: 1 },
     zoneTouch: { value: false },
     setMomentum: jest.fn(),
+    swiped: { current: false },
     register: jest.fn(),
     ...overrides,
   } as unknown as Pager;
@@ -22,6 +23,31 @@ function Zoned() {
 }
 
 describe("탭 틀 부품", () => {
+  it("밀기로 넘어온 탭은 화면 읽기 초점을 가져오고, 메뉴바 누름으로 넘어온 탭은 가져오지 않는다", async () => {
+    const send = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent").mockImplementation(() => undefined);
+    try {
+      const pager = makePager();
+      const scene = (focused: boolean) => (
+        <PagerContext.Provider value={pager}>
+          <TabPagerScene index={1} focused={focused}>
+            <View testID="page" />
+          </TabPagerScene>
+        </PagerContext.Provider>
+      );
+      const { rerender } = await render(scene(false));
+      await rerender(scene(true)); // 메뉴바 누름: swiped 꺼짐
+      expect(send).not.toHaveBeenCalled();
+      await rerender(scene(false));
+      pager.swiped.current = true; // 밀기로 넘어감
+      await rerender(scene(true));
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]?.[1]).toBe("focus");
+      expect(pager.swiped.current).toBe(false); // 한 번만
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   it("화면은 (번호 - 위치) * 폭만큼 옆으로 있다", async () => {
     const pager = makePager();
     await render(

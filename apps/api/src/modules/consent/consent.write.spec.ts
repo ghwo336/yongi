@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb } from "../../../test/db";
 import type { TestDb } from "../../../test/db";
@@ -117,6 +118,30 @@ describe("ConsentService 쓰기 확인 (action write, 실제 Postgres)", () => {
     await svc.expireWrite(w);
     expect(await svc.hasLiveWrite(w)).toBe(false);
     await expect(svc.consume(token, { userId: userA, writeId: w, payloadHash: "p1", action: "write" })).rejects.toMatchObject({ code: "CONSENT_EXPIRED" });
+  });
+
+  it("consumeThen: then은 토큰을 쓴 같은 트랜잭션(tx)을 받는다. then이 tx로 쓴 갱신은 then이 던지면 토큰 사용과 함께 되돌려진다", async () => {
+    const writeId = randomUUID();
+    const { token } = await issueWrite(writeId);
+    const input = { userId: userA, writeId, payloadHash: "p1", action: "write" } as const;
+    await expect(
+      svc.consumeThen(token, input, async (tx) => {
+        await tx.execute(sql`update writes set state = 'executing' where id = ${writeId}`);
+        throw new Error("그다음 실패");
+      }),
+    ).rejects.toThrow("그다음 실패");
+    expect((await t.pool.query("select state from writes where id = $1", [writeId])).rows[0].state).toBe("proposed");
+    expect((await t.pool.query("select used_at from consents where write_id = $1 and token_hash <> ''", [writeId])).rows.every((r) => r.used_at === null)).toBe(true);
+    // 같은 토큰으로 다시 하면 그대로 되고, 이번에는 둘 다 남는다
+    const done = await svc.consumeThen(token, input, async (tx) => {
+      await tx.execute(sql`update writes set state = 'executing' where id = ${writeId}`);
+      // 같은 트랜잭션 밖(다른 연결)에서는 아직 안 보인다 (커밋 전)
+      expect((await t.pool.query("select state from writes where id = $1", [writeId])).rows[0].state).toBe("proposed");
+      return "ok";
+    });
+    expect(done.value).toBe("ok");
+    expect((await t.pool.query("select state from writes where id = $1", [writeId])).rows[0].state).toBe("executing");
+    await expect(svc.consume(token, input)).rejects.toMatchObject({ code: "CONSENT_USED" });
   });
 
   it("DB도 막는다: 대상이 둘이거나 없거나 행동과 대상 종류가 어긋난 행은 못 넣는다", async () => {
