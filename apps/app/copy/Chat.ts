@@ -1,5 +1,4 @@
-import type { ActivityKind } from "@yongi/shared";
-import type { UiIconName } from "@yongi/ui";
+import type { ActivityKind, IconName } from "@yongi/shared";
 
 /**
  * 일하는 중 보이기 (DR-90, design/_incoming/2026-12-09/DECISIONS.md 2절과 보드). 하는 일 글은 이 목록에서만 고른다 (모델 글은 쓰지 않는다).
@@ -25,4 +24,4 @@ export const chatWait = {
     calendar: { icon: "calendar", label: "일정 보는 중" },
     photo: { icon: "image", label: "사진 보는 중" },
   },
-} as const satisfies { activities: Record<ActivityKind, { icon: UiIconName; label: string }> } & Record<string, unknown>;
+} as const satisfies { activities: Record<ActivityKind, { icon: IconName; label: string }> } & Record<string, unknown>;

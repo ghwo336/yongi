@@ -3,13 +3,13 @@ import { AccessibilityInfo, Platform, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { Text } from "../../Text";
 import { Icon } from "../../base/Icon";
-import type { UiIconName } from "../../base/Icon/Icon.paths";
+import type { IconName } from "@yongi/shared";
 import { PulseDots } from "../../base/PulseDots";
 import { FADE_MS, ICON, styles } from "./WorkLine.styles";
 
 export type WorkLineProps = {
   /** 하는 일 목록의 아이콘 (DECISIONS.md 2절). 앱이 kind마다 고른다 */
-  icon: UiIconName;
+  icon: IconName;
   /** "웹에서 찾는 중". 앱 copy 목록의 글만 (모델이 쓴 글을 넣지 않는다) */
   label: string;
   /** 오래 걸릴 때(8초) 둘째 줄: "시간이 조금 걸리고 있어요. 그만하려면 멈추기를 눌러 주세요." */

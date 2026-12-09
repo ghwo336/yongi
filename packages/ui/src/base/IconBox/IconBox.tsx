@@ -1,12 +1,12 @@
 import { View } from "react-native";
-import type { UiIconName } from "../Icon/Icon.paths";
+import type { IconName } from "@yongi/shared";
 import { color } from "../../tokens";
 import { Icon } from "../Icon";
 import { useYongiTheme } from "../theme";
 import { ICON_IN_BOX, ICON_IN_BOX_LARGE, styles } from "./IconBox.styles";
 
 export type IconBoxProps = {
-  icon: UiIconName;
+  icon: IconName;
   tone?: "white" | "gray" | "accent";
   /** 48은 시트 머리 (PhotoCameraDenied: 모서리 14, 아이콘 24) */
   size?: 36 | 40 | 44 | 48;

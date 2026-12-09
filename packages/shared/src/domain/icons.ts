@@ -56,5 +56,13 @@ export const ICON_NAMES = [
   "alert",
   "smartphone",
   "peers",
+  // 사진 보내기 (DR-86, 2026-12-08c)
+  "image",
+  "camera",
+  "cameraOff",
+  "refresh",
+  "close",
+  // 일하는 중 보이기 (DR-90, 2026-12-09): 생각하는 중
+  "spark",
 ] as const;
 export type IconName = (typeof ICON_NAMES)[number];

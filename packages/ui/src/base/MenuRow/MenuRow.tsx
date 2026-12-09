@@ -1,14 +1,14 @@
 
 import { Text } from "../../Text";
 import { PressableRow } from "../../press";
-import type { UiIconName } from "../Icon/Icon.paths";
+import type { IconName } from "@yongi/shared";
 import { size } from "../../tokens";
 import { Icon } from "../Icon";
 import { useYongiTheme } from "../theme";
 import { styles } from "./MenuRow.styles";
 
 export type MenuRowProps = {
-  icon: UiIconName;
+  icon: IconName;
   label: string;
   value?: string;
   valueTone?: "muted" | "accent";
