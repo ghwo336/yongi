@@ -1,4 +1,4 @@
-// 서버 모듈 29개 (structure.md 모듈 표 순서). AppModule이 이 목록을 그대로 import한다.
+// 서버 모듈 30개 (structure.md 모듈 표 순서). AppModule이 이 목록을 그대로 import한다.
 import { HealthModule } from "./health/health.module";
 import { AuthModule } from "./auth/auth.module";
 import { PouchiModule } from "./pouchi/pouchi.module";
@@ -14,6 +14,7 @@ import { AgentsModule } from "./agents/agents.module";
 import { WalletModule } from "./wallet/wallet.module";
 import { IndexerModule } from "./indexer/indexer.module";
 import { MocksModule } from "./mocks/mocks.module";
+import { ChatPhotosModule } from "./chat/chat-photos.module";
 import { ChatModule } from "./chat/chat.module";
 import { AgentModule } from "./agent/agent.module";
 import { ErrandsModule } from "./errands/errands.module";
@@ -45,6 +46,7 @@ export const FEATURE_MODULES = [
   WalletModule,
   IndexerModule,
   MocksModule,
+  ChatPhotosModule,
   ChatModule,
   AgentModule,
   ErrandsModule,

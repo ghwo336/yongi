@@ -3,6 +3,7 @@ import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import { CallsModule } from "../calls/calls.module";
 import { CardsModule } from "../cards/cards.module";
+import { ChatPhotosModule } from "../chat/chat-photos.module";
 import { ConnectorsModule } from "../connectors/connectors.module";
 import { ErrandActionsModule } from "../errand-actions/errand-actions.module";
 import { ErrandsModule } from "../errands/errands.module";
@@ -24,11 +25,11 @@ import { permsLimitsSource } from "./tools/perms-limits";
 import { AgentToolsRegistrar, LIMITS_SOURCE } from "./tools/register";
 
 /**
- * LLM 계획 루프와 도구. 의존: connectors, errands, errand-actions, perms, users, calls, market, peer, cards, subscriptions, writes.
+ * LLM 계획 루프와 도구. 의존: connectors, errands, errand-actions, perms, users, calls, market, peer, cards, subscriptions, writes, chat-photos.
  * LlmProvider는 LLM_PROVIDER 설정이 고른다 (recorded, openai. 허용 값 밖이면 config가 이미 뜨지 않는다).
  */
 @Module({
-  imports: [ConnectorsModule, ErrandsModule, ErrandActionsModule, PermsModule, UsersModule, CallsModule, MarketModule, PeerModule, CardsModule, SubscriptionsModule, WritesModule],
+  imports: [ConnectorsModule, ErrandsModule, ErrandActionsModule, PermsModule, UsersModule, CallsModule, MarketModule, PeerModule, CardsModule, SubscriptionsModule, WritesModule, ChatPhotosModule],
   providers: [
     AgentService,
     AgentToolRegistry,
