@@ -9,12 +9,9 @@ import { useTabsBack } from "../../features/layout/use-tabs-back";
 import { useErrandSync } from "../../features/chat/hooks/use-errand-sync";
 import { usePeerSync } from "../../features/peers/hooks/use-peers";
 import { useResultHaptics } from "../../features/chat/hooks/use-result-haptics";
+import { HREF_OF, ROUTE_OF, sceneIndexOf, TAB_ORDER, tabOfRoute, type TabKey } from "../../features/layout/tab-order";
 
-const ROUTE_OF = { chat: "index", errands: "errands", peers: "peers", perms: "perms", me: "me" } as const;
-const HREF_OF = { chat: "/", errands: "/errands", peers: "/peers", perms: "/perms", me: "/me" } as const;
-type TabKey = keyof typeof ROUTE_OF;
-const TAB_ORDER = Object.keys(ROUTE_OF) as TabKey[];
-const TAB_OF = (route: string | undefined): TabKey => TAB_ORDER.find((tab) => ROUTE_OF[tab] === (route ?? "index")) ?? "chat";
+const TAB_OF = tabOfRoute;
 
 /** 메뉴바: 지금 탭은 주소에서 읽고, 누르면 그 탭 주소로 간다. 지금 탭을 다시 누르면 그 탭이 맨 위(대화는 맨 아래)로 스크롤한다. */
 function TabBarHost() {
@@ -59,7 +56,7 @@ export default function TabsLayout() {
   return (
     <TabPager count={TAB_ORDER.length}>
       <Tabs>
-        <TabSlot detachInactiveScreens={false} renderFn={(descriptor, { index, isFocused }) => <TabPagerScene key={descriptor.route.key} index={index} focused={isFocused}>{descriptor.render()}</TabPagerScene>} />
+        <TabSlot detachInactiveScreens={false} renderFn={(descriptor, { isFocused }) => <TabPagerScene key={descriptor.route.key} index={sceneIndexOf(descriptor.route.name)} focused={isFocused}>{descriptor.render()}</TabPagerScene>} />
         <TabList style={{ display: "none" }}>
           {TAB_ORDER.map((tab) => (
             <TabTrigger key={tab} name={ROUTE_OF[tab]} href={HREF_OF[tab]} />
