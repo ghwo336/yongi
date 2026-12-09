@@ -1359,6 +1359,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(buyer.threads.filter((x) => x.errandId === w.buyErrand)).toMatchObject([{ role: "buyer", status: "talking", kindLabel: "중고 · 사는 중", theirs: { name: "꽃용이", species: "flower" } }]);
       const thread = (await w.peer.threadByRef("market", (await w.dealOf()).id)) as { id: string };
       const detail = await w.peer.threadDetail(w.sellerUser, thread.id);
+      expect(detail.thread.title).toBe("에어팟 프로 2세대 · 합정"); // 이야기 화면 머리도 같은 제목
       expect(detail.summary).toMatchObject({
         title: "에어팟 프로 2세대",
         tag: "중고 · 내가 파는 중",
