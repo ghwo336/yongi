@@ -80,6 +80,20 @@ describe("PressableRow (목록 줄)", () => {
     expect(screen.getByTestId("r")).not.toHaveStyle({ transform: [{ scale: motion.press.scale }] });
   });
 
+  test("덮개는 줄의 모서리를 따른다 (테두리 안쪽)", async () => {
+    await render(
+      <PressableRow testID="r" onPress={() => undefined} style={{ borderRadius: 20, borderWidth: 2 }}>
+        <Text>가</Text>
+      </PressableRow>,
+    );
+    expect(screen.getByTestId("press-overlay")).toHaveStyle({ borderRadius: 18 });
+  });
+
+  test("모서리가 없는 줄의 덮개도 모서리 0", async () => {
+    await view();
+    expect(screen.getByTestId("press-overlay")).toHaveStyle({ borderRadius: 0 });
+  });
+
   test("덮개는 눌림을 가로채지 않는다", async () => {
     await view();
     expect(screen.getByTestId("press-overlay").props.pointerEvents).toBe("none");
