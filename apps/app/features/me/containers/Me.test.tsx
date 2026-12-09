@@ -178,11 +178,14 @@ describe("용이 이름 바꾸기 (RenameYongi)", () => {
     return { app, ...view };
   }
 
-  it("용이 바꾸기 화면의 이름 바꾸기 줄은 /me/rename으로 간다", async () => {
+  it("용이 바꾸기 화면 맨 위 그룹의 이름 줄(edit 아이콘, 지금 이름, chevron)은 /me/rename으로 간다 (DR-74)", async () => {
     const app = createTestApp({ handlers: { "GET /api/me": { body: ME } } });
     await renderWithApp(<SpeciesContainer />, app, { me: ME });
-    await waitFor(() => expect(screen.getByRole("button", { name: /이름 바꾸기/ })).toBeTruthy());
-    await fireEvent.press(screen.getByRole("button", { name: /이름 바꾸기/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "이름, 꽃용이" })).toBeTruthy());
+    expect(screen.getByTestId("icon-edit", { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.getByTestId("icon-chevron", { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.queryByText("이름 바꾸기")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "이름, 꽃용이" }));
     expect(mockRouter.push).toHaveBeenCalledWith("/me/rename");
   });
 

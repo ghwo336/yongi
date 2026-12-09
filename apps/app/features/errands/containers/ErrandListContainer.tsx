@@ -90,6 +90,7 @@ export function ErrandListContainer() {
         {...(errand.amount !== undefined ? { amount: errand.amount } : {})}
         status={errand.statusTag}
         struck={errand.struck}
+        {...(errand.amountTag !== undefined ? { amountTag: errand.amountTag.label } : {})}
         onPress={() => open(errand.id)}
       />
     );

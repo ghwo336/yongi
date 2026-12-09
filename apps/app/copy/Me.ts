@@ -29,8 +29,8 @@ export const speciesScreen = {
 
 /** RenameYongi 보드 (design/_incoming/2026-12-07/RenameYongi.dc.html, DR-65). 용이 바꾸기 안의 "이름 바꾸기" 줄에서 들어온다. */
 export const renameYongi = {
-  /** 용이 바꾸기 화면 안 줄 (값은 지금 이름) */
-  row: "이름 바꾸기",
+  /** 용이 바꾸기 화면 맨 위 줄 (값은 지금 이름, DR-74) */
+  row: "이름",
   title: "용이 이름",
   back: "뒤로",
   label: "이름",
