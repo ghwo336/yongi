@@ -779,6 +779,22 @@ export class MarketService implements OnModuleInit {
   }
 
   /**
+   * 인용 카드의 물음 상태 (DR-105). `answered`는 호출한 쪽이 알려 준다 (판매자가 이 물음에 `replyTo`로 보낸 말이 대화에 있다: 어느 기기에서 답했든 같다).
+   * - 답했으면 answered.
+   * - 그 물음이 지금도 이 거래의 열린 물음이고(열린 때가 같다) 24시간 안이고 거래가 끝나지 않았으면 open.
+   * - 그 밖(기한 지남, 거래 끝, 다른 물음으로 바뀜, 거래가 없어짐)은 closed.
+   */
+  async ownerQuestionStatus(questionId: string, answered: boolean): Promise<"open" | "answered" | "closed"> {
+    if (answered) return "answered";
+    const parsed = parseOwnerQuestionId(questionId);
+    if (parsed === undefined) return "closed";
+    const deal = await this.repo.deal(parsed.dealId);
+    if (deal === undefined || deal.ownerQuestion === null || deal.ownerQuestionAt === null) return "closed";
+    if (deal.ownerQuestionAt.getTime() !== parsed.at || deal.ownerQuestionAt < this.ownerQuestionSince() || CLOSED_DEAL_STATUSES.includes(deal.status as never)) return "closed";
+    return "open";
+  }
+
+  /**
    * 판매자 용이가 모르는 것을 판매자에게 묻는다: 물음을 열고(거래에 하나) 푸시를 보내고 판매자 대화에 용이 물음 말풍선을 싣는다 (그 판매 심부름에 묶는다).
    * - `asked`: 새로 열었다. 호출한 쪽이 이야기에 "확인해 볼게요" 줄을 적는다.
    * - `already_open`: 이미 열린 물음이 있다 (다시 묻지 않는다: 푸시도 말풍선도 더 만들지 않는다).
@@ -803,7 +819,7 @@ export class MarketService implements OnModuleInit {
     // 판매자 대화: 용이 말풍선(원문 없음) 다음에 인용 카드 (원문). 인용 카드는 모델 기록에 들어가지 않는다 (DR-102)
     const peer = await this.peer.peerView(ctx.buyer.userId, "market");
     this.publish(ctx.seller.userId, { type: "say", messageId: uuidv7(), text: OWNER_ASK_BUBBLE(ctx.listing.title, peer.yongiName), errandId: ctx.seller.id });
-    this.publish(ctx.seller.userId, { type: "peer_question", questionId: ownerQuestionId(dealId, at.getTime()), peerName: peer.yongiName, peerSpecies: peer.species, itemTitle: ctx.listing.title, text: Array.from(clean).slice(0, PEER_QUESTION_TEXT_MAX_CHARS).join("") });
+    this.publish(ctx.seller.userId, { type: "peer_question", questionId: ownerQuestionId(dealId, at.getTime()), peerName: peer.yongiName, peerSpecies: peer.species, itemTitle: ctx.listing.title, text: Array.from(clean).slice(0, PEER_QUESTION_TEXT_MAX_CHARS).join(""), status: "open" });
     return "asked";
   }
 
@@ -1325,6 +1341,8 @@ export class MarketService implements OnModuleInit {
 
   private async markReceived(ctx: Ctx, actor: string | null): Promise<void> {
     if (ctx.deal.status === "received") return;
+    // 판매자가 아직 건넸어를 누르지 않았다 (돈은 그대로 맡겨져 있다): 기한이 지난 것과 다른 이유 코드 (DR-106)
+    if (ctx.deal.status === "funded") throw new AppError("MARKET_DEAL_NOT_HANDED", "판매자가 아직 건넸어를 누르지 않았다. 누르면 알려 준다");
     if (ctx.deal.status !== "handed") throw new AppError("MARKET_DEAL_EXPIRED", "지금은 받았어를 누를 수 없다");
     const sent = await this.sendCall(ctx, { fn: "markReceived", ref: errandRefToBytes32(ctx.buyer.id) });
     if (sent.result === "sent") await this.settleReceived(ctx, actor);
@@ -1425,6 +1443,7 @@ export class MarketService implements OnModuleInit {
       const ctx = { ...base, deal };
       const errand = await this.mustErrand(side === "seller" ? ctx.seller.id : ctx.buyer.id);
       const thumb = (await this.photoRefs((ctx.listing.photoIds as string[]).slice(0, 1)))[0];
+      const peerName = side === "buyer" && !handed ? (await this.peer.peerView(ctx.seller.userId, "market")).yongiName : undefined;
       const live = this.cards.dealDayLive(errand, {
         side,
         itemKey: side === "seller" ? ctx.listing.id : ctx.want.id,
@@ -1435,6 +1454,7 @@ export class MarketService implements OnModuleInit {
         meetAtMs: deal.meetAt.getTime(),
         nowMs: this.clock.nowMs(),
         ...(handed ? { handed } : {}),
+        ...(peerName === undefined ? {} : { peerName }),
         ...(thumb === undefined ? {} : { thumb }),
       });
       this.publish(errand.userId, { type: "live_card", live });

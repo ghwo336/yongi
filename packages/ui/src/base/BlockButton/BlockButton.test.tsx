@@ -38,7 +38,7 @@ describe("BlockButton", () => {
 
   test("시안 ComponentStates: 비활성은 회색 바탕, 진행 중은 바탕 그대로에 점 3개", async () => {
     await render(<BlockButton label="가" onPress={() => undefined} disabled />);
-    expect(button()).toHaveStyle({ backgroundColor: color.surface });
+    expect(button()).toHaveStyle({ backgroundColor: color.skeleton });
     expect(screen.queryAllByTestId("block-dot")).toHaveLength(0);
     await render(<BlockButton label="나" onPress={() => undefined} busy />);
     expect(screen.getByRole("button", { name: "나" })).toHaveStyle({ backgroundColor: color.ink });
@@ -49,7 +49,7 @@ describe("BlockButton", () => {
     const { rerender } = await render(<BlockButton label="주문하기" onPress={() => undefined} />);
     expect(screen.getByRole("button", { name: "주문하기" })).toHaveStyle({ shadowOpacity: 1 });
     await rerender(<BlockButton label="주문하기" disabled onPress={() => undefined} />);
-    expect(screen.getByRole("button", { name: "주문하기" })).toHaveStyle({ shadowOpacity: 0, backgroundColor: color.surface });
+    expect(screen.getByRole("button", { name: "주문하기" })).toHaveStyle({ shadowOpacity: 0, backgroundColor: color.skeleton });
   });
 
   test("leading 그림은 글 왼쪽에 놓이고 버튼 이름은 글만", async () => {

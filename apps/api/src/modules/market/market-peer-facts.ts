@@ -30,7 +30,9 @@ export const PEER_COPY = {
   kind: {
     seller: { live: "중고 · 파는 중", deal: "중고 · 팔았음" },
     buyer: { live: "중고 · 사는 중", deal: "중고 · 샀음" },
-    off: "중고 · 안 맞음",
+    /** DR-104: 종류 줄 상태 글. 값이나 조건이 안 맞음 / 기한이나 그만으로 이야기 끝 */
+    mismatch: "중고 · 안 맞음",
+    closed: "중고 · 이야기 끝",
     /** 환불로 끝난 거래 (DR-101): 파는 쪽, 사는 쪽 같은 글 */
     refunded: "중고 · 환불됨",
   },
@@ -50,7 +52,9 @@ const isDealt = (status: PeerThreadStatus): boolean => status === "sold" || stat
 
 export function kindLabelOf(side: PeerSide, status: PeerThreadStatus): string {
   if (status === "refunded") return PEER_COPY.kind.refunded;
-  return isOff(status) ? PEER_COPY.kind.off : isDealt(status) ? PEER_COPY.kind[side].deal : PEER_COPY.kind[side].live;
+  if (status === "mismatch") return PEER_COPY.kind.mismatch;
+  if (status === "closed") return PEER_COPY.kind.closed;
+  return isDealt(status) ? PEER_COPY.kind[side].deal : PEER_COPY.kind[side].live;
 }
 
 export type PeerSummaryInput = {

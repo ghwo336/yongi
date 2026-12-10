@@ -1,4 +1,4 @@
-import { PRE_MONEY_STATUSES } from "@yongi/shared";
+import { PRE_MONEY_STATUSES, nameForms } from "@yongi/shared";
 import type { CardAction, ErrandStatus, LiveCardView } from "@yongi/shared";
 import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, OfflineLine, PeerMessage, PillButton, TranscriptBubble, color, fontFamily, fontSize, radius } from "@yongi/ui";
 import { useRouter } from "expo-router";
@@ -70,6 +70,7 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
   const summary = lines.length > 0 && checks.length === 0 && transcript.length === 0 && market === undefined;
   const inside = frozen || transcript.length + checks.length + lines.length + actions.length + (live.foot !== undefined ? 1 : 0) + (market?.lines !== undefined ? 1 : 0) > 0;
 
+  const notHanded = market !== undefined && market.peerName !== undefined && actions.some((button) => state.cards[keyOf(idOf(button))]?.notice === "not_handed");
   const lifeOf = (button: string) => cardLife(state, keyOf(button));
   const inactive = (action: CardAction, button: string): boolean => {
     const life = lifeOf(button);
@@ -145,6 +146,12 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
               );
             })
           )}
+          {notHanded ? (
+            // 건네기 전에 받았어 (DR-106, DevAnswers1210): 카드는 그대로, 버튼 아래 info 한 줄 (빨강 아님)
+            <View style={styles.notice}>
+              <FactNote icon="info" tone="muted" size={12} wrap text={fill(marketCopy.notHandedTemplate, { subject: nameForms(market?.peerName ?? "").subject })} />
+            </View>
+          ) : null}
           {live.foot !== undefined ? (
             // 거래 날 큰 카드 맨 아래 방패 줄 (DevAnswers1209f 판매자 타일: 글 12 muted, 옆 4)
             <View style={styles.foot}>
@@ -193,6 +200,8 @@ const styles = StyleSheet.create({
   inside: { backgroundColor: color.bg, borderRadius: radius.cardInner, padding: 10, gap: 6 },
   insideMarket: { gap: 8 },
   foot: { paddingHorizontal: 4 },
+  /** DevAnswers1210: 버튼 아래 안내, 안쪽 가로 4 */
+  notice: { paddingHorizontal: 4 },
   insideSummary: { paddingTop: 12, paddingHorizontal: 14, paddingBottom: 0, gap: 4 },
   lines: { gap: 8 },
   summaryLines: { gap: 8, paddingTop: 2, paddingHorizontal: 4 },

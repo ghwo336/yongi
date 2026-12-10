@@ -283,6 +283,46 @@ describe("성사 확인과 거래 진행 (DealSeller, DealBuyer, DealHandoff, De
     await waitFor(() => expect(app.mockApi.count("POST /api/market/deals/d1/not-received")).toBe(1));
   });
 
+  const buyerDay = (handed: boolean): StoredChatEvent =>
+    dealLive({
+      big: true,
+      market: { dealId: "d1", statusLabel: "진행 중", ...(handed ? {} : { peerName: "별용이" }) },
+      checks: handed ? [{ state: "pass", text: "돈 맡겨 둠 (마루 체인)" }, { state: "pass", text: "판매자가 건넸어요" }, { state: "wait", text: "받으면 알려 주세요" }] : [{ state: "pass", text: "돈 맡겨 둠 (마루 체인)" }, { state: "wait", text: "받으면 알려 주세요" }],
+      actions: [{ label: "받았어", action: { do: "market", op: "received", dealId: "d1" } }, { label: "못 받았어", action: { do: "market", op: "not_received", dealId: "d1" } }],
+    });
+
+  it("건네기 전에 받았어(MARKET_DEAL_NOT_HANDED): 카드는 그대로, 버튼 아래 info 한 줄 (빨강 아님), 판매자가 건넨 새 카드가 오면 줄이 사라진다 (DR-106)", async () => {
+    const { app, push } = await renderChatHarness(<ChatThreadContainer />, {
+      history: base(buyerDay(false)),
+      handlers: { "POST /api/market/deals/d1/received": { status: 409, body: { error: { code: "MARKET_DEAL_NOT_HANDED", message: "x" } } } },
+    });
+    const line = '별용이가 아직 "건넸어"를 누르지 않았어요. 누르면 알려 드릴게요. 돈은 그대로 맡겨 둬요';
+    await waitFor(() => expect(screen.getByRole("button", { name: "받았어" })).toBeTruthy());
+    expect(screen.queryByText(line)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "받았어" }));
+    await waitFor(() => expect(screen.getByText(line)).toBeTruthy());
+    expect(app.mockApi.count("POST /api/market/deals/d1/received")).toBe(1);
+    // 카드는 그대로 (버튼 둘 살아 있고, 같은 글), 기한이 지났다는 글은 없다
+    expect(screen.getByRole("button", { name: "받았어" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "못 받았어" })).toBeTruthy();
+    expect(screen.queryByText(/기한/)).toBeNull();
+    expect(screen.getByText(line)).toHaveStyle({ fontSize: 12 });
+    await push(buyerDay(true), "e02");
+    await waitFor(() => expect(screen.getByText("판매자가 건넸어요")).toBeTruthy());
+    expect(screen.queryByText(line)).toBeNull();
+  });
+
+  it("다른 거절(기한 지남 MARKET_DEAL_EXPIRED)에는 건네기 전 줄이 없다", async () => {
+    await renderChatHarness(<ChatThreadContainer />, {
+      history: base(buyerDay(false)),
+      handlers: { "POST /api/market/deals/d1/received": { status: 409, body: { error: { code: "MARKET_DEAL_EXPIRED", message: "x" } } } },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "받았어" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "받았어" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "받았어" })).not.toBeDisabled());
+    expect(screen.queryByText(/건넸어"를 누르지/)).toBeNull();
+  });
+
   it("DealHandoff(판매자): 건넸어 하나", async () => {
     const { app } = await renderChatHarness(<ChatThreadContainer />, {
       history: base(dealLive({ actions: [{ label: "건넸어", action: { do: "market", op: "handed", dealId: "d1" } }] })),

@@ -44,7 +44,7 @@ import { useChatNavStore } from "../store/chat-nav-store";
 import { restoreOf } from "../store/fix-restore";
 import { usePhotoTrayStore } from "../store/photo-tray-store";
 import { useDraftStore } from "../store/draft-store";
-import { answeredQuestionIds, cardLife, errandIdOf, isCardEvent } from "../store/chat-state";
+import { answeredQuestionIds, cardLife, closedQuestionIds, errandIdOf, isCardEvent } from "../store/chat-state";
 import { useScrollStore } from "../store/scroll-store";
 import { planMarketFolds } from "../store/market-fold";
 import type { FoldDecision } from "../store/market-fold";
@@ -196,6 +196,7 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
   const rows: Row[] = [];
   let pausedPlaced = false;
   const answeredQuestions = answeredQuestionIds(state);
+  const closedQuestions = closedQuestionIds(state);
   for (const [index, item] of state.items.entries()) {
     // 중고 카드 접기 (DR-98): 물건마다 마지막 사건 하나만 그린다. 옛 사건은 빠지고, 지금 눌러야 할 카드만 크게, 나머지는 한 줄
     const decision = item.kind === "user" ? undefined : folds.plan.get(index);
@@ -236,7 +237,7 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
       // 질문 아래 선택지 줄은 그 뒤에 내 말이 오면 이미 답한 것이다 (눌리지 않는다)
       const answer = state.items.slice(index + 1).find((later) => later.kind === "user");
       const answered = answer !== undefined;
-      const node = eventNode(item.key, item.event, yongiName, item.key === revealKey, answered, view.flashKey, answer?.kind === "user" ? answer.text : undefined, answeredQuestions);
+      const node = eventNode(item.key, item.event, yongiName, item.key === revealKey, answered, view.flashKey, answer?.kind === "user" ? answer.text : undefined, answeredQuestions, closedQuestions);
       if (node) rows.push({ key: item.key, node: decision?.mode === "big" ? <MarketFoldRow big>{node}</MarketFoldRow> : node });
     }
   }
@@ -250,7 +251,7 @@ function threadRows(state: ChatState, yongiName: string, paused: PausedErrand | 
   return rows.reverse();
 }
 
-function eventNode(key: string, event: StoredChatEvent, yongiName: string, reveal = false, answered = false, flashKey?: string, answerText?: string, answeredQuestions?: ReadonlySet<string>): ReactNode {
+function eventNode(key: string, event: StoredChatEvent, yongiName: string, reveal = false, answered = false, flashKey?: string, answerText?: string, answeredQuestions?: ReadonlySet<string>, closedQuestions?: ReadonlySet<string>): ReactNode {
   switch (event.type) {
     case "say":
       return <Bubble from="yongi" text={event.text} speakerLabel={yongiName} {...(reveal ? { reveal: true } : {})} />;
@@ -278,7 +279,7 @@ function eventNode(key: string, event: StoredChatEvent, yongiName: string, revea
     case "connect_card":
       return <ConnectCardContainer itemKey={key} card={event.card} />;
     case "peer_question":
-      return <PeerQuoteContainer event={event} answered={answeredQuestions?.has(event.questionId) === true} />;
+      return <PeerQuoteContainer event={event} answered={answeredQuestions?.has(event.questionId) === true} closed={closedQuestions?.has(event.questionId) === true} />;
     case "write_result":
       return null; // 결과는 그 쓰기 카드가 바뀌는 것으로 보인다 (WriteCardContainer)
     default:

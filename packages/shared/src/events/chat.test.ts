@@ -171,13 +171,20 @@ describe("chatTextLength: 코드 포인트로 센다", () => {
 });
 
 describe("상대 물음 인용 카드 (peer_question, DR-102)", () => {
-  const quote: ChatEvent = { type: "peer_question", questionId: "deal-1.1733700000000", peerName: "별용이", peerSpecies: "star", itemTitle: "에어팟 프로 2세대", text: "혹시 정품 영수증도 같이 주실 수 있나요?" };
+  const quote: ChatEvent = { type: "peer_question", questionId: "deal-1.1733700000000", peerName: "별용이", peerSpecies: "star", itemTitle: "에어팟 프로 2세대", text: "혹시 정품 영수증도 같이 주실 수 있나요?", status: "open" };
 
   it("저장되는 사건이고 기록에도 실린다", () => {
     expect(roundTrip(ChatEventSchema, quote)).toEqual(quote);
     expect(roundTrip(StoredChatEventSchema, quote as never)).toEqual(quote);
     const item: ChatHistoryItem = { eventId: "e1", atMs: 1, event: quote as ChatHistoryItem["event"] };
     expect(roundTrip(ChatHistoryItemSchema, item)).toEqual(item);
+  });
+
+  it("물음 상태 open, answered, closed (DR-105): 옛 저장 사건에는 없고 읽으면 open이 된다, 모르는 값은 거절", () => {
+    for (const status of ["open", "answered", "closed"] as const) expect(ChatEventSchema.parse({ ...quote, status })).toMatchObject({ status });
+    const { status: _omit, ...old } = quote as ChatEvent & { status: string };
+    expect(ChatEventSchema.parse(old)).toMatchObject({ status: "open" });
+    expect(ChatEventSchema.safeParse({ ...quote, status: "expired" }).success).toBe(false);
   });
 
   it("글은 300자까지, 이름과 questionId는 비어 있을 수 없다", () => {

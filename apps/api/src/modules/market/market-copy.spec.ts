@@ -1,7 +1,7 @@
 import { wonToAokrw } from "@yongi/shared";
 import { describe, expect, it } from "vitest";
 import { PEER_SYSTEM_LINES, PUSH } from "./market-copy";
-import { kindLabelOf, peerStatusOf } from "./market-peer-facts";
+import { PEER_COPY, kindLabelOf, peerStatusOf } from "./market-peer-facts";
 
 const won = (n: number): bigint => wonToAokrw(BigInt(n));
 
@@ -36,6 +36,13 @@ describe("용이끼리 종류 줄 (DR-101)", () => {
     expect(kindLabelOf("seller", peerStatusOf("seller", "refunded"))).toBe("중고 · 환불됨");
     expect(kindLabelOf("buyer", peerStatusOf("buyer", "refunded"))).toBe("중고 · 환불됨");
     expect(kindLabelOf("buyer", "talking")).toBe("중고 · 사는 중");
+  });
+
+  it("종류 줄 상태 글: 안 맞음, 이야기 끝, 환불됨 (DR-104), 요약 역할 꼬리는 그대로", () => {
+    expect(kindLabelOf("seller", "mismatch")).toBe("중고 · 안 맞음");
+    expect(kindLabelOf("buyer", "closed")).toBe("중고 · 이야기 끝");
+    expect(kindLabelOf("seller", "refunded")).toBe("중고 · 환불됨");
+    expect(PEER_COPY.tag.seller.deal).toBe("중고 · 내가 팔았음");
   });
 
   it("기한이 지나 접힌 이야기는 closed (이야기가 끝났어요)", () => {

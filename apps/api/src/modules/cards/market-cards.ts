@@ -288,6 +288,8 @@ export type DealDayData = {
   thumb?: PhotoRef;
   /** 사는 쪽: 판매자가 건넸다 (받았어, 못 받았어 버튼이 열린다) */
   handed?: boolean;
+  /** 사는 쪽: 판매자 용이 이름. 건네기 전에 받았어를 눌렀을 때 버튼 아래 "{상대}가 아직 건넸어를 누르지 않았어요" 줄에 쓴다 (DR-106) */
+  peerName?: string;
 };
 
 /**
@@ -320,7 +322,7 @@ export function buildDealDayLive(errand: ErrandRecord, data: DealDayData): LiveC
     icon: "tag",
     title: head,
     sub: data.title + ", " + formatWon(data.priceAokrw),
-    market: { dealId: data.dealId, statusLabel: seller && today ? "오늘" : "진행 중" },
+    market: { dealId: data.dealId, statusLabel: seller && today ? "오늘" : "진행 중", ...(!seller && data.peerName !== undefined ? { peerName: data.peerName } : {}) },
     checks,
     actions,
     ...(seller ? { foot: "건네고 3일이 지나면 돈이 들어와요" } : {}),

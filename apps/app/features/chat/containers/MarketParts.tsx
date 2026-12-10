@@ -1,5 +1,5 @@
 import type { ConfirmCard } from "@yongi/shared";
-import { HoldMeter, PhotoStrip, StarRating, TagChip, TextButton, VerifiedMark, color, fontFamily, fontSize } from "@yongi/ui";
+import { HoldMeter, PhotoStrip, RateGroup, StarRating, TagChip, TextButton, VerifiedMark, color, fontFamily, fontSize } from "@yongi/ui";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -104,11 +104,25 @@ export function HoldPart({ hold }: { hold: { startedAtMs: number; endsAtMs: numb
  * 별점 물음 (DealDone, 판 밖, 내 중고 거래 상세의 별점 줄). 물음 글은 서버가 조사까지 맞춰 쓴 것 그대로, 거래는 `dealId`. 누른 별까지 바로 채우고 바로 보낸다 (확인 버튼 없음). 실패하면 빈 별로 돌아간다.
  * 별점은 서버가 기억한다 (DR-103): 이미 준 별점(`myRating`)이면 그 별을 채워 보이고 다시 매기지 않는다. 정산 끝 카드가 접히는 것은 서버가 보내는 줄이 한다 (앱이 따로 기억하지 않는다).
  */
-export function RatePart({ dealId, question, myRating }: { dealId: string | undefined; question: string; myRating?: number }) {
+export function RatePart({ dealId, question, myRating, group }: { dealId: string | undefined; question: string; myRating?: number; /** 내 중고 거래 상세의 별점 묶음 (DR-106): 따로 묶은 모양과 안내 글, 매긴 뒤 한 줄. 없으면 대화 카드 안의 별점 줄 */ group?: { hint: string; doneLabel: string } }) {
   const deal = useDealAction();
   const online = useOnline();
   const [value, setValue] = useState<0 | 1 | 2 | 3 | 4 | 5>(myRating === undefined ? 0 : (myRating as 1 | 2 | 3 | 4 | 5));
   const sending = useRef(false);
+  const rateNow = (stars: 1 | 2 | 3 | 4 | 5): void => {
+    if (sending.current || dealId === undefined) return;
+    sending.current = true;
+    setValue(stars); // 누른 별까지 바로 채운다
+    deal
+      .rate(dealId, stars)
+      .catch(() => setValue(0)) // 실패하면 빈 별로 돌아간다 (실패 알림은 보드에 없다, 보고)
+      .finally(() => {
+        sending.current = false;
+      });
+  };
+  if (group !== undefined) {
+    return <RateGroup value={value} question={question} hint={group.hint} doneLabel={group.doneLabel} disabled={!online || dealId === undefined} starLabel={(n) => fill(copy.starTemplate, { n: String(n) })} onRate={rateNow} />;
+  }
   return (
     <View style={styles.rate}>
       <Text style={styles.rateText}>{question}</Text>
@@ -116,17 +130,7 @@ export function RatePart({ dealId, question, myRating }: { dealId: string | unde
         value={value}
         disabled={!online || dealId === undefined || value > 0}
         starLabel={(n) => fill(copy.starTemplate, { n: String(n) })}
-        onRate={(stars) => {
-          if (sending.current || dealId === undefined) return;
-          sending.current = true;
-          setValue(stars); // 누른 별까지 바로 채운다
-          deal
-            .rate(dealId, stars)
-            .catch(() => setValue(0)) // 실패하면 빈 별로 돌아간다 (실패 알림은 보드에 없다, 보고)
-            .finally(() => {
-              sending.current = false;
-            });
-        }}
+        onRate={rateNow}
       />
     </View>
   );

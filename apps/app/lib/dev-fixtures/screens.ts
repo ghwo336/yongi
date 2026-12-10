@@ -167,7 +167,7 @@ const PEER_DONE = (): PeerThreadView[] => [
   peerThread({ id: "t8", kindLabel: "중고 · 샀음", role: "buyer", title: "책상 램프 · 연남동", status: "bought", theirs: { name: "물용이", species: "water" }, updatedAtMs: Date.now() - 5 * 86_400_000, dateLabel: "12월 4일", lastMessage: { from: "mine", text: "잘 받았어요. 고마워요.", atMs: Date.now() - 5 * 86_400_000 } }),
   peerThread({ id: "t9", kindLabel: "중고 · 안 맞음", title: "러닝화 270 · 건대입구", status: "mismatch", updatedAtMs: Date.now() - 7 * 86_400_000, dateLabel: "12월 2일", lastMessage: { from: "theirs", text: "가격이 안 맞아서 어려울 것 같아요.", atMs: Date.now() - 7 * 86_400_000 } }),
   peerThread({ id: "t10", kindLabel: "중고 · 환불", title: "캠핑 의자 · 성수역", status: "refunded", updatedAtMs: Date.now() - 8 * 86_400_000, dateLabel: "12월 1일", lastMessage: { from: "system", text: "환불됐어요", atMs: Date.now() - 8 * 86_400_000 } }),
-  peerThread({ id: "t4", kindLabel: "중고 · 안 맞음", theirs: { name: "숲용이", species: "forest" }, status: "closed", updatedAtMs: Date.now() - 6 * 86_400_000, dateLabel: "12월 3일", lastMessage: { from: "theirs", text: "이번엔 어렵겠어요.", atMs: Date.now() - 6 * 86_400_000 } }),
+  peerThread({ id: "t4", kindLabel: "중고 · 이야기 끝", theirs: { name: "숲용이", species: "forest" }, status: "closed", updatedAtMs: Date.now() - 6 * 86_400_000, dateLabel: "12월 3일", lastMessage: { from: "theirs", text: "이번엔 어렵겠어요.", atMs: Date.now() - 6 * 86_400_000 } }),
 ];
 const m = (id: string, from: "mine" | "theirs" | "system", text: string, ago = 0) => ({ id, from, text, atMs: Date.now() - ago, dayLabel: "오늘" });
 const PEER_THREADS: Record<string, PeerThreadDetail> = {

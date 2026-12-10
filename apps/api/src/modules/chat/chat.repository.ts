@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, asc, desc, eq, gt, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { chatMessages } from "../../db/schema";
@@ -64,6 +64,17 @@ export class ChatRepository {
   /** `since` 뒤의 것을 오래된 순서로. */
   async after(userId: string, since: string, limit: number): Promise<ChatRow[]> {
     return this.db.select().from(chatMessages).where(and(eq(chatMessages.userId, userId), gt(chatMessages.id, since))).orderBy(asc(chatMessages.id)).limit(limit);
+  }
+
+  /** 이 사용자가 `replyTo`로 보낸 말이 있는 물음 id들 (인용 카드의 "답을 전했어요", 어느 기기에서 보냈든 같다). 저장된 말만 센다 (실패한 답은 저장되지 않는다). */
+  async repliedQuestionIds(userId: string, questionIds: readonly string[]): Promise<Set<string>> {
+    if (questionIds.length === 0) return new Set();
+    const replyTo = sql<string>`${chatMessages.contentJson}->>'replyTo'`;
+    const rows = await this.db
+      .select({ replyTo })
+      .from(chatMessages)
+      .where(and(eq(chatMessages.userId, userId), eq(chatMessages.role, "user"), inArray(replyTo, [...questionIds])));
+    return new Set(rows.map((r) => r.replyTo));
   }
 
   async removeAllOf(userId: string): Promise<void> {

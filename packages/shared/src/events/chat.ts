@@ -71,6 +71,13 @@ const writeResultEvent = z.object({ type: z.literal("write_result"), result: Wri
  * `text`는 300자에서 자른다 (거르기를 거친 글, 그냥 글).
  */
 export const PEER_QUESTION_TEXT_MAX_CHARS = 300;
+/**
+ * 물음의 상태 (DR-105): open 아직 답하지 않았고 열려 있다, answered 내가(어느 기기에서든) 이미 답했다,
+ * closed 답 없이 닫혔다 (24시간이 지났거나 거래가 끝났거나 다른 물음으로 바뀌었다). 서버가 정하고, 기록과 이어받기에서 다시 계산해 준다.
+ * 저장된 옛 사건에는 없다 (읽을 때 open으로 채우고 서버가 다시 계산한다).
+ */
+export const PeerQuestionStatusSchema = z.enum(["open", "answered", "closed"]);
+export type PeerQuestionStatus = z.infer<typeof PeerQuestionStatusSchema>;
 const peerQuestionEvent = z.object({
   type: z.literal("peer_question"),
   questionId: z.string().min(1).max(80),
@@ -78,6 +85,7 @@ const peerQuestionEvent = z.object({
   peerSpecies: Species,
   itemTitle: z.string(),
   text: z.string().max(PEER_QUESTION_TEXT_MAX_CHARS),
+  status: PeerQuestionStatusSchema.default("open"),
 });
 /**
  * 이 답이 끝났다. `messageId` = 이 답을 저장한 say의 eventId.
