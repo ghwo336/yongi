@@ -1947,6 +1947,9 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(buyer).toMatchObject({ big: true, itemKey: w.want.id });
       expect(buyer?.actions?.map((a) => a.label)).toEqual(["받았어", "못 받았어"]); // 만나는 날 0시부터 두 버튼 (건네기 전 못 받았어는 서버가 표시만 한다)
       expect(buyer?.checks?.map((c) => c.text)).toEqual(["돈 맡겨 둠 (마루 체인)", "받으면 알려 주세요"]);
+      // 건네기 전에 받았어를 눌렀을 때 버튼 아래 줄에 쓸 판매자 용이 이름이 사는 쪽 카드에 실린다 (DR-106). 판매자 카드에는 없다
+      expect((buyer?.market as { peerName?: string } | undefined)?.peerName).toBe("꽃용이");
+      expect((seller?.market as { peerName?: string } | undefined)?.peerName).toBeUndefined();
       // 건넨 뒤나 다른 상태에서는 다시 보내지 않는다
       published.length = 0;
       await w.market.handed(w.sellerUser, deal.id);

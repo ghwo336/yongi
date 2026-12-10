@@ -25,6 +25,11 @@ export const market = {
   /** DealDone */
   receipt: "마루 체인 영수증",
   starTemplate: "별 {n}개",
+  /** 건네기 전에 받았어 (DR-106, MARKET_DEAL_NOT_HANDED): 카드는 그대로, 버튼 아래 info 한 줄. {subject} = 상대 용이 이름 + 이/가 */
+  notHandedTemplate: '{subject} 아직 "건넸어"를 누르지 않았어요. 누르면 알려 드릴게요. 돈은 그대로 맡겨 둬요',
+  /** 내 중고 거래 상세의 별점 묶음 (DR-106, DevAnswers1210): 안내 "별점은 {name}의 평판에 남아요", 매긴 뒤 한 줄 "내 별점" */
+  rateHintTemplate: "별점은 {name}의 평판에 남아요",
+  rateDoneLabel: "내 별점",
   /** MainPeerCard: 짧은 카드 아래 "이야기 보기" (이야기 화면으로) */
   openThread: "이야기 보기",
   /** CardFold 읽기 글 (DR-98): "제목, 상태" 뒤에 화면 읽기가 "버튼"을 붙인다. 상태 글의 가운뎃점은 쉼표로 읽는다 */

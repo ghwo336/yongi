@@ -17,7 +17,8 @@ export type ChatItem =
   | { kind: "local"; key: string; eventId?: undefined; anchor?: string; event: StoredChatEvent };
 
 /** 카드 하나의 눌림 기록. 수명은 이 기록과 목록 순서로 `cardLife`가 정한다. */
-export type CardUse = { pressedLabel?: string; used?: boolean; expired?: boolean };
+/** `notice`: 눌렀더니 서버가 이유를 알려 카드 아래 한 줄로 보이는 것 (not_handed = 건네기 전에 받았어, MARKET_DEAL_NOT_HANDED, DR-106). 같은 심부름의 새 진행 카드가 오면 지운다 */
+export type CardUse = { pressedLabel?: string; used?: boolean; expired?: boolean; notice?: "not_handed" };
 export type CardBusy = { key: string; errandId: string; button: string };
 export type HeldEvent = { eventId: string; event: StoredChatEvent };
 
@@ -100,6 +101,8 @@ export type ChatAction =
   /** 버튼을 눌렀다. busy가 참이면 이 버튼이 진행 중 (다른 버튼은 비활성) */
   | { type: "pressed"; key: string; errandId: string; button: string; label: string; busy: boolean }
   /** 눌러서 시작한 일이 끝났다: used 씀, expired 지남(새 카드), live 그대로 살아 있음(실패, 서명 취소), keep 누른 글을 남기고 살아 있음(open) */
+  /** 눌렀더니 서버가 이유를 알렸다 (카드는 그대로): 카드 아래 한 줄 */
+  | { type: "cardNotice"; key: string; notice: "not_handed" }
   | { type: "pressEnd"; key: string; outcome: "used" | "expired" | "live" | "keep" }
   /** 응답으로 받은 카드를 대화에 넣는다 */
   | { type: "localCard"; event: StoredChatEvent }
@@ -271,6 +274,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       delete signCancelled[action.errandId];
       return { ...state, cards, signCancelled, ...(action.busy ? { busy: { key: action.key, errandId: action.errandId, button: action.button } } : {}) };
     }
+    case "cardNotice":
+      return { ...state, cards: { ...state.cards, [action.key]: { ...state.cards[action.key], notice: action.notice } } };
     case "pressEnd":
       return releaseBusy(endPress(state, action.key, action.outcome));
     case "localCard": {
@@ -366,7 +371,16 @@ function addEvent(state: ChatState, eventId: string, event: StoredChatEvent): Ch
       if (same.kind === "event" && eventId <= (same.latestEventId ?? same.eventId)) return state;
       const items = [...state.items];
       items[index] = same.kind === "event" ? { ...same, event, latestEventId: eventId } : { kind: "event", key: eventId, eventId, event };
-      return { ...state, items: normalize(items), lastEventId: bigger(state.lastEventId, eventId) };
+      // 새 진행 카드(예: 판매자가 건넸어를 눌러 받았어 차례가 된 카드)가 오면 옛 카드 아래 이유 줄은 지운다 (DR-106)
+      const cards = { ...state.cards };
+      for (const key of Object.keys(cards)) {
+        const use = cards[key];
+        if (use?.notice !== undefined && key.startsWith("live:" + event.live.errandId + ":")) {
+          const { notice: _gone, ...rest } = use;
+          cards[key] = rest;
+        }
+      }
+      return { ...state, items: normalize(items), cards, lastEventId: bigger(state.lastEventId, eventId) };
     }
   }
   // 심부름이 취소로 끝났다(예: 회차를 안 눌러 저절로 건너뜀): 그 심부름의 아직 안 쓴 카드는 지남 (서버가 정한 만료, CardStates 보드)

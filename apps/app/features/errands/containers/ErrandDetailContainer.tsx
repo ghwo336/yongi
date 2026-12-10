@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { common } from "../../../copy/common";
 import { detail as copy } from "../../../copy/Detail";
+import { market } from "../../../copy/Market";
 import { fill } from "../../../lib/fill";
 import { useDraftStore } from "../../chat/store/draft-store";
 import { DetailSkeleton } from "../../layout/ListSkeletons";
@@ -54,35 +55,37 @@ export function ErrandDetailContainer({ id }: { id: string }) {
                   ))}
                 </View>
               ) : null}
-              {data.errand.detail && (data.errand.detail.train !== undefined || data.errand.detail.lines.length > 0 || data.errand.detail.condition !== undefined || data.errand.detail.refund !== undefined || data.receipt !== undefined || data.refundReceipt !== undefined) ? (
-                <View style={styles.panel}>
-                  <View style={styles.panelInner}>
-                    {data.errand.detail.train ? (
-                      <>
-                        <View style={styles.trainLeg}>
-                          <TrainLeg size="lg" dep={data.errand.detail.train.dep} arr={data.errand.detail.train.arr} trainType={data.errand.detail.train.trainType} depLabel={common.trainDep} arrLabel={common.trainArr} />
-                        </View>
-                        <Divider />
-                      </>
-                    ) : null}
-                    {data.errand.detail.lines.map((line, index) => (
-                      <KvRow key={String(index)} label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />
-                    ))}
-                    {data.errand.detail.refund !== undefined ? <GoodKvRow label={data.errand.detail.refund.label} value={data.errand.detail.refund.value} /> : null}
-                    {data.errand.detail.condition !== undefined ? <Text style={styles.condition}>{data.errand.detail.condition}</Text> : null}
-                    {data.refundReceipt !== undefined ? (
-                      // 환불된 심부름 (DetailRefund, DR-49): 결제 영수증 줄 다음에 환불 영수증 줄. 결제 영수증이 없으면 환불 영수증 줄만
-                      <>
-                        {data.receipt !== undefined ? <ReceiptLink label={copy.payReceiptLink} onPress={() => router.push({ pathname: "/errands/[id]/receipt", params: { id } })} /> : null}
-                        <ReceiptLink label={copy.refundReceiptLink} onPress={() => router.push({ pathname: "/errands/[id]/receipt", params: { id, kind: "refund" } })} />
-                      </>
-                    ) : data.receipt !== undefined ? (
-                      <TextButton icon="shield" tone="ink" topBorder label={common.receiptLink} onPress={() => router.push({ pathname: "/errands/[id]/receipt", params: { id } })} />
-                    ) : null}
+              <View style={styles.panelGroup}>
+                {data.errand.detail && (data.errand.detail.train !== undefined || data.errand.detail.lines.length > 0 || data.errand.detail.condition !== undefined || data.errand.detail.refund !== undefined || data.receipt !== undefined || data.refundReceipt !== undefined) ? (
+                  <View style={styles.panel}>
+                    <View style={styles.panelInner}>
+                      {data.errand.detail.train ? (
+                        <>
+                          <View style={styles.trainLeg}>
+                            <TrainLeg size="lg" dep={data.errand.detail.train.dep} arr={data.errand.detail.train.arr} trainType={data.errand.detail.train.trainType} depLabel={common.trainDep} arrLabel={common.trainArr} />
+                          </View>
+                          <Divider />
+                        </>
+                      ) : null}
+                      {data.errand.detail.lines.map((line, index) => (
+                        <KvRow key={String(index)} label={line.label} value={line.value} {...(line.tone !== undefined ? { tone: line.tone } : {})} />
+                      ))}
+                      {data.errand.detail.refund !== undefined ? <GoodKvRow label={data.errand.detail.refund.label} value={data.errand.detail.refund.value} /> : null}
+                      {data.errand.detail.condition !== undefined ? <Text style={styles.condition}>{data.errand.detail.condition}</Text> : null}
+                      {data.refundReceipt !== undefined ? (
+                        // 환불된 심부름 (DetailRefund, DR-49): 결제 영수증 줄 다음에 환불 영수증 줄. 결제 영수증이 없으면 환불 영수증 줄만
+                        <>
+                          {data.receipt !== undefined ? <ReceiptLink label={copy.payReceiptLink} onPress={() => router.push({ pathname: "/errands/[id]/receipt", params: { id } })} /> : null}
+                          <ReceiptLink label={copy.refundReceiptLink} onPress={() => router.push({ pathname: "/errands/[id]/receipt", params: { id, kind: "refund" } })} />
+                        </>
+                      ) : data.receipt !== undefined ? (
+                        <TextButton icon="shield" tone="ink" topBorder label={common.receiptLink} onPress={() => router.push({ pathname: "/errands/[id]/receipt", params: { id } })} />
+                      ) : null}
+                    </View>
                   </View>
-                </View>
-              ) : null}
-              {data.errand.kind === "sell" || data.errand.kind === "buy" ? <DealRateRow errandId={id} /> : null}
+                ) : null}
+                {data.errand.kind === "sell" || data.errand.kind === "buy" ? <DealRateRow errandId={id} /> : null}
+              </View>
             </ScrollView>
             <View style={styles.actions}>
               {data.cancellable ? (
@@ -105,13 +108,21 @@ export function ErrandDetailContainer({ id }: { id: string }) {
 
 /**
  * 내 중고 거래 상세의 별점 줄 (DR-103): 정산이 끝난 거래면 정산 끝 카드와 같은 별점 물음. 거기서도 매길 수 있고, 준 별점은 서버가 기억해 채워 보인다.
- * 시안 보드에 이 줄의 자리와 모양이 없어 기존 RatePart를 판 아래에 그대로 둔 임시다 (디자인 요청 대기).
+ * 자리와 모양은 DevAnswers1210 "거래 상세 별점" (DR-106): 정산 패널 바로 아래 따로 묶음, 매긴 뒤에는 한 줄 "내 별점".
  */
 function DealRateRow({ errandId }: { errandId: string }) {
   const mine = useMarketMine();
   const deal = mine.data?.deals.find((d) => d.errandId === errandId && d.status === "released");
   if (deal?.rateFor === undefined) return null;
-  return <RatePart key={deal.id + ":" + String(deal.myRating ?? 0)} dealId={deal.id} question={deal.rateFor} {...(deal.myRating !== undefined ? { myRating: deal.myRating } : {})} />;
+  return (
+    <RatePart
+      key={deal.id + ":" + String(deal.myRating ?? 0)}
+      dealId={deal.id}
+      question={deal.rateFor}
+      group={{ hint: fill(market.rateHintTemplate, { name: deal.peer.yongiName }), doneLabel: market.rateDoneLabel }}
+      {...(deal.myRating !== undefined ? { myRating: deal.myRating } : {})}
+    />
+  );
 }
 
 // DR-34: 임시. 화면 틀과 제목, 설명 부품이 packages/ui에 생기면 이 스타일은 없어진다 (시안 보드 Detail 값 그대로).
@@ -125,6 +136,8 @@ const styles = StyleSheet.create({
   /** 시안 Detail, TrainTicket: 회색 판 모서리 20 (Panel 부품은 18이라 여기서 그린다), 안쪽 14 / 16, 사이 10 */
   panel: { backgroundColor: color.surface, borderRadius: radius.card, paddingVertical: 14, paddingHorizontal: 16 },
   panelInner: { gap: 10 },
+  /** DR-106: 정산 패널과 바로 아래 별점 묶음 사이 12 (화면 칸 사이 24 안에서 한 덩어리) */
+  panelGroup: { gap: 12 },
   /** 시안 TrainTicket: 열차 줄 padding 2 0 4 */
   trainLeg: { paddingTop: 2, paddingBottom: 4 },
   /** 시안 TrainTicket: 연습 예매 글 위 4 */

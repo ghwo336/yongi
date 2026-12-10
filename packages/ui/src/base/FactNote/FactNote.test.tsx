@@ -36,6 +36,12 @@ describe("FactNote", () => {
     expect(screen.getByText("여러 줄")).toHaveStyle({ lineHeight: 18 });
   });
 
+  test("wrap: 줄 높이 17, 아이콘 13, 사이 6, 아이콘은 첫 줄 맨 위에 맞춘다 (DevAnswers1210)", async () => {
+    await render(<FactNote text="두 줄로 넘어가는 안내" icon="info" wrap />);
+    expect(screen.getByText("두 줄로 넘어가는 안내")).toHaveStyle({ lineHeight: 17, fontSize: 12 });
+    expect(screen.getByTestId("icon-info", HIDDEN).props.width).toBe(13);
+  });
+
   test("align center: 글이 가운데 맞춤 (DR-31)", async () => {
     await render(<FactNote text="가운데" align="center" />);
     expect(screen.getByText("가운데")).toHaveStyle({ textAlign: "center" });

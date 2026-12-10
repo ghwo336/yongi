@@ -269,7 +269,9 @@ export function useCardAction(errandId: string) {
               return;
             }
             end("used");
-          } catch {
+          } catch (error) {
+            // 건네기 전에 받았어 (DR-106): 카드는 그대로, 버튼 아래에 이유 한 줄 (빨강 아님). 판매자가 건넸어를 누르면 알려 준다
+            if (action.op === "received" && error instanceof AppError && error.code === "MARKET_DEAL_NOT_HANDED") dispatch({ type: "cardNotice", key: press.cardKey, notice: "not_handed" });
             end("live");
           }
           return;

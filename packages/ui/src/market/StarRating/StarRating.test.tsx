@@ -30,4 +30,12 @@ describe("StarRating", () => {
     await userEvent.press(screen.getByRole("radio", { name: "별 5개" }));
     expect(onRate).not.toHaveBeenCalled();
   });
+
+  test("compact: 별 26, 사이 14, 칸은 별 크기고 누름 영역은 hitSlop으로 채운다 (DevAnswers1210)", async () => {
+    await render(<StarRating compact value={2} onRate={() => undefined} starLabel={starLabel} />);
+    expect(screen.getByTestId("star-rating")).toHaveStyle({ gap: 14 });
+    const star = screen.getByRole("radio", { name: "별 3개" });
+    expect(star).toHaveStyle({ width: 26, height: 26 });
+    expect(star.props.hitSlop).toEqual({ top: 9, bottom: 9, left: 7, right: 7 });
+  });
 });

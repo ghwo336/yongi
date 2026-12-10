@@ -18,3 +18,5 @@ export const Filled4: Story = { args: { value: 4 } };
 export const Filled5: Story = { args: { value: 5 } };
 /** 보내는 중, 씀 (비활성) */
 export const Disabled: Story = { args: { value: 4, disabled: true } };
+/** 거래 상세 별점 묶음용 (별 26, 사이 14) */
+export const Compact: Story = { args: { value: 0, compact: true } };

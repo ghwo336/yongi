@@ -1443,6 +1443,7 @@ export class MarketService implements OnModuleInit {
       const ctx = { ...base, deal };
       const errand = await this.mustErrand(side === "seller" ? ctx.seller.id : ctx.buyer.id);
       const thumb = (await this.photoRefs((ctx.listing.photoIds as string[]).slice(0, 1)))[0];
+      const peerName = side === "buyer" && !handed ? (await this.peer.peerView(ctx.seller.userId, "market")).yongiName : undefined;
       const live = this.cards.dealDayLive(errand, {
         side,
         itemKey: side === "seller" ? ctx.listing.id : ctx.want.id,
@@ -1453,6 +1454,7 @@ export class MarketService implements OnModuleInit {
         meetAtMs: deal.meetAt.getTime(),
         nowMs: this.clock.nowMs(),
         ...(handed ? { handed } : {}),
+        ...(peerName === undefined ? {} : { peerName }),
         ...(thumb === undefined ? {} : { thumb }),
       });
       this.publish(errand.userId, { type: "live_card", live });

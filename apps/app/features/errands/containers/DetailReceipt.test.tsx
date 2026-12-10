@@ -70,15 +70,26 @@ describe("내 중고 거래 상세의 별점 줄 (DR-103)", () => {
   it("정산이 끝난 거래면 별점 물음 줄, 거기서 매기면 서버로 보낸다", async () => {
     const app = await renderIt(<ErrandDetailContainer id="e1" />, { body: { errand: sold, cancellable: false } }, { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [deal({})] } }, "POST /api/market/deals/d1/rate": { status: 204 } });
     await waitFor(() => expect(screen.getByText("별용이와 거래는 어땠어요?")).toBeTruthy());
+    expect(screen.getByText("별점은 별용이의 평판에 남아요")).toBeTruthy();
     await act(async () => {
       await fireEvent.press(screen.getByRole("radio", { name: "별 4개" }));
     });
     expect(app.app.mockApi.count("POST /api/market/deals/d1/rate")).toBe(1);
   });
 
-  it("이미 준 별점은 채워 보이고 다시 매기지 않는다", async () => {
-    await renderIt(<ErrandDetailContainer id="e1" />, { body: { errand: sold, cancellable: false } }, { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [deal({ myRating: 5 })] } } });
-    await waitFor(() => expect(screen.getByRole("radio", { name: "별 5개" })).toBeDisabled());
+  it("이미 준 별점은 한 줄 묶음 \"내 별점\" + 작은 별이고 다시 매길 수 없다 (DR-106)", async () => {
+    await renderIt(<ErrandDetailContainer id="e1" />, { body: { errand: sold, cancellable: false } }, { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [deal({ myRating: 4 })] } } });
+    await waitFor(() => expect(screen.getByText("내 별점")).toBeTruthy());
+    expect(screen.getAllByTestId("rate-star-filled")).toHaveLength(4);
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByText("별용이와 거래는 어땠어요?")).toBeNull();
+  });
+
+  it("별점 묶음은 정산 패널 바로 아래 따로 묶음이다 (사이 12)", async () => {
+    await renderIt(<ErrandDetailContainer id="e1" />, { body: { errand: sold, receipt, cancellable: false } }, { "GET /api/market/mine": { body: { listings: [], wants: [], deals: [deal({})] } } });
+    await waitFor(() => expect(screen.getByTestId("rate-group")).toBeTruthy());
+    const group = screen.getByTestId("rate-group");
+    expect(group.parent?.props.style).toMatchObject({ gap: 12 });
   });
 
   it("정산 전 거래나 중고가 아닌 심부름에는 별점 줄이 없다", async () => {

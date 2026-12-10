@@ -12,6 +12,8 @@ type Story = StoryObj<typeof meta>;
 
 /** 멈췄어요 */
 export const Stopped: Story = {};
+/** 닫힌 물음에 답함 (DR-105): 같은 muted 한 줄, 빨강 아님, 다시 보내기 없음 */
+export const ClosedQuestion: Story = { args: { kind: "stopped", label: "이미 닫힌 물음이라 전하지 못했어요" } };
 /** 답을 받지 못했어요 · 다시 보내기 */
 export const Failed: Story = { args: { kind: "failed", label: "답을 받지 못했어요", retryLabel: "다시 보내기", onRetry: () => undefined } };
 /** 다시 보내기 비활성 (끊김) */
