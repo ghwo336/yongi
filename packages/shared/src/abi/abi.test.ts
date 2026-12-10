@@ -80,7 +80,7 @@ describe("marketEscrowAbi", () => {
     const events = marketEscrowAbi
       .filter((item) => item.type === "event")
       .map((item) => item.name);
-    for (const name of ["DealOpened", "Shipped", "Received", "Released", "Disputed", "Resolved", "Refunded", "Settled", "OperatorSet", "ResolverSet"]) {
+    for (const name of ["DealOpened", "Shipped", "Received", "Released", "Disputed", "Resolved", "Refunded", "Settled", "Rescheduled", "CancelledBySeller", "OperatorSet", "ResolverSet"]) {
       expect(events).toContain(name);
     }
   });
@@ -99,6 +99,8 @@ describe("marketEscrowAbi", () => {
       "resolve",
       "settleByBoth",
       "refundUnopened",
+      "reschedule",
+      "cancelBySeller",
     ]) {
       expect(fns).toContain(name);
     }

@@ -154,7 +154,42 @@ export class ChainReader {
       });
       return { status, seller, amount, shipByMs: secToMs(shipBy) };
     },
+    /**
+     * 배포된 에스크로가 "못 만났어"(reschedule, cancelBySeller)를 아는가: 새 상수 MAX_RESCHEDULES()를 읽어 본다. 읽히면 true (한 번 읽으면 기억한다).
+     * 옛 컨트랙트라 함수가 없으면 false (사용자 동작을 보내기 전에 막는다). 연결 문제 같은 그 밖의 오류는 그대로 던진다.
+     */
+    supportsNotMet: async (): Promise<boolean> => {
+      if (this.notMetSupported) return true;
+      try {
+        await this.client.readContract({ address: this.marketEscrowAddress(), abi: MARKET_ESCROW_ABI, functionName: "MAX_RESCHEDULES" });
+        this.notMetSupported = true;
+        return true;
+      } catch (error) {
+        if (error instanceof BaseError && error.walk((e) => e instanceof ContractFunctionRevertedError || (e as { name?: string }).name === "ContractFunctionZeroDataError") !== null) return false;
+        throw error;
+      }
+    },
+    /**
+     * 이 거래가 판매자가 접어서(CancelledBySeller) 환불됐나: 최근 `lookbackBlocks` 블록의 로그를 본다. 찾으면 true, 그 범위에 없으면 false, 읽지 못하면 undefined (호출한 쪽이 다른 근거로 정한다).
+     * 환불 사유를 DB 표시 두 개(노쇼, 판매자 접기)가 겹쳐 가를 수 없을 때만 부른다.
+     */
+    cancelledBySeller: async (errandRef: Hex, lookbackBlocks = 20_000n): Promise<boolean | undefined> => {
+      try {
+        const latest = await this.client.getBlockNumber();
+        const floor = latest > lookbackBlocks ? latest - lookbackBlocks : 0n;
+        for (let to = latest; to >= floor; to -= MAX_LOG_BLOCK_RANGE) {
+          const from = to > MAX_LOG_BLOCK_RANGE + floor ? to - MAX_LOG_BLOCK_RANGE + 1n : floor;
+          const logs = await this.client.getContractEvents({ address: this.marketEscrowAddress(), abi: MARKET_ESCROW_ABI, eventName: "CancelledBySeller", args: { errandRef }, fromBlock: from, toBlock: to });
+          if (logs.length > 0) return true;
+          if (from === floor) break;
+        }
+        return false;
+      } catch {
+        return undefined;
+      }
+    },
   };
+  private notMetSupported = false;
 
   readonly router = {
     serviceStatus: async (wallet: Address, serviceId: ServiceId): Promise<RouterServiceStatus> => {

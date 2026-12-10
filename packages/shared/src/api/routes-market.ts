@@ -33,6 +33,14 @@ export const DisputeBodySchema = z.object({
   photoIds: z.array(z.string().min(1)).optional(),
 });
 
+/** 판매자 "못 만났어"의 두 갈래 (Y-40): reschedule = 다시 잡기(돈은 맡겨 둔 채 용이끼리 새 날), cancel = 거래 접기(구매자에게 전액 환불). */
+export const NotMetBodySchema = z.object({
+  choice: z.enum(["reschedule", "cancel"]),
+  /** 누른 사람이 본 거래의 `rescheduleCount`. 서버의 값과 다르면(그 사이 새 날이 잡혔다, 같은 누름이 다시 왔다) 아무것도 하지 않고 지금 거래를 그대로 돌려준다. */
+  round: z.number().int().nonnegative(),
+});
+export type NotMetChoice = z.infer<typeof NotMetBodySchema>["choice"];
+
 export const RateBodySchema = z.object({
   stars: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
 });
@@ -61,6 +69,12 @@ export const MARKET_ROUTES = {
   /** 구매자 "받았어". markReceived, 3일 시작. */
   marketDealReceived: { server: "api", method: "POST", path: "/market/deals/:id/received", auth: "session", params: IdParamsSchema, response: dealOut },
   marketDealNotReceived: { server: "api", method: "POST", path: "/market/deals/:id/not-received", auth: "session", params: IdParamsSchema, response: dealOut },
+  /**
+   * 판매자 "못 만났어" (Y-40), 판매자만, funded일 때만 (아니면 MARKET_DEAL_EXPIRED). 같은 선택을 다시 보내면 지금 거래를 그대로 돌려준다 (멱등).
+   * reschedule: 용이끼리 새 날을 맞춘다 (돈은 에스크로에 그대로, 48시간 안에 안 잡히면 서버가 접고 환불). 두 번 다시 잡았으면 MARKET_RESCHEDULE_LIMIT.
+   * cancel: 서버가 운영자 키로 cancelBySeller를 보내고 구매자에게 전액 환불 (돈은 구매자 쪽으로만 움직인다). 체인이 거절하면 거래는 그대로이고 오류, 자동으로 다시 보내지 않는다.
+   */
+  marketDealNotMet: { server: "api", method: "POST", path: "/market/deals/:id/not-met", auth: "session", params: IdParamsSchema, body: NotMetBodySchema, response: dealOut },
   /** 받은 뒤 3일 안, 구매자만. MARKET_DISPUTE_CLOSED. */
   marketDealDispute: {
     server: "api", method: "POST", path: "/market/deals/:id/dispute", auth: "session", params: IdParamsSchema,

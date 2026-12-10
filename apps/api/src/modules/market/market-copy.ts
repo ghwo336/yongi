@@ -44,6 +44,14 @@ export const PUSH = {
   handed: (): PushCopy => ({ title: "건넸대요", body: '판매자가 건넸다고 눌렀어요. 받았으면 "받았어"를 눌러 주세요.' }),
   /** 판매자 노쇼 환불, 구매자에게. */
   refundedNoShow: (amountAokrw: bigint): PushCopy => ({ title: "돌려받았어요", body: "판매자가 건네지 않아 " + formatWon(amountAokrw) + "을 돌려받았어요." }),
+  /** 판매자가 못 만났다며 거래를 접거나, 새 날이 48시간 안에 안 잡혀 접었다. 구매자에게 (표에 없음, 임시, Y-40). */
+  refundedSellerCancel: (amountAokrw: bigint): PushCopy => ({ title: "돌려받았어요", body: "판매자와 만나지 못해 거래를 접고 " + formatWon(amountAokrw) + "을 돌려받았어요." }),
+  /** 새 날이 48시간 안에 안 잡혀 접었다. 판매자에게 (표에 없음, 임시, Y-40). */
+  notMetExpired: (): PushCopy => ({ title: "거래를 접었어요", body: "새 날이 잡히지 않아 거래를 접고 돈은 구매자에게 돌려줬어요." }),
+  /** 판매자가 못 만났다고 해서 용이끼리 새 날을 맞추는 중. 구매자에게 (표에 없음, 임시, Y-40). */
+  notMet: (): PushCopy => ({ title: "못 만났대요", body: "용이가 새 날을 맞춰 볼게요. 돈은 그대로 맡겨 둬요." }),
+  /** 새 날이 잡힘. 구매자에게 (표에 없음, 임시, Y-40). */
+  rescheduled: (meetAtMs: number, area: string): PushCopy => ({ title: "새 날이 잡혔어요", body: formatKstDate(meetAtMs) + " " + placeOf(area) + "만나요. 돈은 그대로 맡겨 둬요." }),
   /** 운영자 판정으로 구매자에게 환불 (표에 없음, 임시). */
   refundedResolved: (amountAokrw: bigint): PushCopy => ({ title: "돌려받았어요", body: "운영자가 확인해서 " + formatWon(amountAokrw) + "을 돌려받았어요." }),
   /** 열리지 않은 거래의 결제 환불. */

@@ -21,7 +21,7 @@ const KEY_NAME = "ESCROW_OPERATOR_PRIVATE_KEY"; // verify-allow: R2 환경 변�
 /**
  * 에스크로 운영자 (Y-17, 테스트넷 전용). 운영자 키는 환경에서만 오고(config) 로그, DB, 응답에 나가지 않는다.
  * 서버가 체인에 서명해 보내는 곳은 이 클래스의 `send` 하나다 (CLAUDE.md 2의 좁은 예외: 사용자 돈이 아니라 에스크로 방향 표시).
- * 받는 곳은 설정한 에스크로 주소 하나로 고정되고, 보내는 데이터는 `encodeEscrowCall`이 만든 에스크로 함수 일곱뿐이다.
+ * 받는 곳은 설정한 에스크로 주소 하나로 고정되고, 보내는 데이터는 `encodeEscrowCall`이 만든 에스크로 함수 아홉뿐이다 (reschedule, cancelBySeller 포함).
  */
 @Injectable()
 export class EscrowOperator implements EscrowPort {

@@ -24,6 +24,8 @@ export const AppRouteSchema = z.enum([
   "grant/[serviceId]",
   "perms/[serviceId]",
   "market/dispute/[id]",
+  /** 판매자 거래 날 카드의 "못 만났어" 시트 (Y-40, 다시 잡기 또는 거래 접기) */
+  "market/not-met/[id]",
   "me/market",
 ]);
 export type AppRoute = z.infer<typeof AppRouteSchema>;

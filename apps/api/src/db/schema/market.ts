@@ -111,6 +111,12 @@ export const deals = pgTable(
     latePaymentAt: timestamp("late_payment_at", { withTimezone: true }),
     /** 우리가 노쇼 환불(refundUnshipped)을 보내려 한 때. 체인 환불이 이 표시 없이 왔으면(합의 환불 settleByBoth 등) 노쇼가 아니다. */
     shipRefundAttemptedAt: timestamp("ship_refund_attempted_at", { withTimezone: true }),
+    /** 판매자가 "못 만났어"에서 "다시 잡기"를 누른 때 (Y-40). 있으면 새 날이 잡힐 때까지(최대 48시간) 거래는 funded로 남고 돈은 에스크로에 그대로 있다. 새 날이 잡히거나 접히면 비운다. */
+    notMetAt: timestamp("not_met_at", { withTimezone: true }),
+    /** 새 날을 다시 잡은 횟수 (체인 reschedule 횟수와 같다. 한도는 에스크로 MAX_RESCHEDULES). 약속 알림 작업이 옛 약속의 것인지 가르는 값이기도 하다. */
+    rescheduleCount: integer("reschedule_count").notNull().default(0),
+    /** 판매자가 "거래 접기"(cancelBySeller)를 보내려 한 때 (또는 48시간이 지나 우리가 접으려 한 때). 체인 환불이 이 표시와 함께 왔을 때만 판매자가 접은 환불로 본다. */
+    sellerCancelAt: timestamp("seller_cancel_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

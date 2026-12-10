@@ -210,6 +210,35 @@ export class MarketRepository {
     return row;
   }
 
+  /**
+   * "다시 잡기"를 눌렀는데 새 날이 아직 없다 (Y-40): funded이고 아직 안 눌렀을 때만 한 번 표시한다. 이미 눌렸으면 undefined (같은 누름이 두 번 와도 한 번).
+   */
+  async markNotMet(id: string, at: Date): Promise<DealRow | undefined> {
+    const [row] = await this.db
+      .update(deals)
+      .set({ notMetAt: at, notReceivedAt: null, updatedAt: new Date() }) // 판매자가 못 만났다고 하면 구매자의 앞선 "못 받았어" 표시는 새 날에 이어지지 않는다 (건넸어가 자동 이의로 이어지지 않게)
+      .where(and(eq(deals.id, id), eq(deals.status, "funded"), sql`${deals.notMetAt} is null`))
+      .returning();
+    return row;
+  }
+
+  /**
+   * 새 날을 기록한다 (Y-40): funded일 때만. 약속과 건넬 기한을 바꾸고 못 만남 표시를 비우고 횟수를 하나 올린다. 읽은 횟수(`expectCount`)가 그대로일 때만 되므로 같은 일이 두 번 와도 한 번만 반영된다.
+   */
+  async applyReschedule(id: string, expectCount: number, patch: { meetAt: Date; shipBy: Date }): Promise<DealRow | undefined> {
+    const [row] = await this.db
+      .update(deals)
+      .set({ meetAt: patch.meetAt, shipBy: patch.shipBy, notMetAt: null, notReceivedAt: null, rescheduleCount: expectCount + 1, updatedAt: new Date() })
+      .where(and(eq(deals.id, id), eq(deals.status, "funded"), eq(deals.rescheduleCount, expectCount)))
+      .returning();
+    return row;
+  }
+
+  /** 접기를 보냈다는 표시를 지운다. 거래가 아직 funded일 때만 (그 사이 다른 길로 환불됐으면 표시를 남겨 접은 환불로 맞춘다). */
+  async clearSellerCancelIfFunded(id: string): Promise<void> {
+    await this.db.update(deals).set({ sellerCancelAt: null, updatedAt: new Date() }).where(and(eq(deals.id, id), eq(deals.status, "funded")));
+  }
+
   async setDeal(id: string, patch: Partial<typeof deals.$inferInsert>): Promise<void> {
     await this.db.update(deals).set({ ...patch, updatedAt: new Date() }).where(eq(deals.id, id));
   }
