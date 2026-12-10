@@ -45,6 +45,19 @@ export const marketEscrowAbi = [
   },
   {
     "type": "function",
+    "name": "LATE_RESCHEDULE_LIMIT",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MAX_RESCHEDULES",
     "inputs": [],
     "outputs": [

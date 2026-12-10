@@ -50,6 +50,8 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
 
     /// 한 거래에서 운영자가 건넬 기한을 뒤로 미룰 수 있는 횟수 (Y-40 다시 잡기). 넘으면 BadTerms.
     uint8 public constant MAX_RESCHEDULES = 2;
+    /// 기한(shipBy)이 지난 뒤 이 시간까지만 미룰 수 있다. 그보다 오래 지난 거래는 이미 누구나 환불시킬 수 있는 거래라 운영자가 되살리지 못한다 (BadTerms).
+    uint64 public constant LATE_RESCHEDULE_LIMIT = 48 hours;
 
     bytes32 public constant SETTLE_TYPEHASH = keccak256("Settle(bytes32 errandRef,bool toSeller,uint64 deadline)");
 
@@ -190,7 +192,7 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
 
     // ------------------------------------------------------------ 못 만났어: 다시 잡기, 판매자가 접기 (Y-40)
     /// 운영자만, 돈은 움직이지 않는다. 검사 순서: 1 운영자인가(NotParty), 2 Funded 인가(WrongState),
-    /// 3 새 기한이 지금 기한보다 뒤이고 지금보다 뒤이고 지금부터 30일 이내인가(BadTerms), 4 횟수 한도(MAX_RESCHEDULES) 안인가(BadTerms).
+    /// 3 새 기한이 지금 기한보다 뒤이고 지금보다 뒤이고 지금부터 30일 이내인가(BadTerms), 4 기한이 지난 지 48시간 이내인가(BadTerms), 5 횟수 한도(MAX_RESCHEDULES) 안인가(BadTerms).
     /// 기한이 이미 지났어도 Funded 인 동안은 미룰 수 있다: 누군가 refundUnshipped 를 먼저 부르면 그쪽이 이기고(환불, 이 호출은 WrongState),
     /// 이 호출이 먼저면 새 기한까지 환불이 TooEarly 로 막힌다. 새 기한이 이미 지난 시각이면 거래가 바로 환불 가능해지므로 막는다(BadTerms).
     /// 판매자는 부를 수 없다 (스스로 기한을 늘려 돈을 묶지 못하게).
@@ -199,6 +201,7 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
         Deal storage d = deals[errandRef];
         if (d.status != STATUS_FUNDED) revert WrongState();
         if (newShipBy <= d.shipBy || newShipBy <= block.timestamp || newShipBy > block.timestamp + MAX_SHIP_WINDOW) revert BadTerms();
+        if (block.timestamp > uint256(d.shipBy) + LATE_RESCHEDULE_LIMIT) revert BadTerms();
         uint8 count = rescheduleCount[errandRef];
         if (count >= MAX_RESCHEDULES) revert BadTerms();
         uint64 old = d.shipBy;

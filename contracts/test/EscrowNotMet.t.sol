@@ -128,6 +128,25 @@ contract EscrowNotMetTest is EscrowBase {
         escrow.refundUnshipped(REF);
     }
 
+    /// 기한이 지난 지 48시간까지만 미룰 수 있다 (경계 포함). 그 뒤에는 되살리지 못한다.
+    function test_reschedule_lateLimit_48hAfterShipBy() public {
+        _funded(); // shipBy = T0 + 1 day
+        vm.warp(T0 + 1 days + 48 hours);
+        vm.prank(operator);
+        escrow.reschedule(REF, uint64(T0 + 5 days));
+        assertEq(_shipBy(REF), T0 + 5 days);
+    }
+
+    function test_reschedule_lateLimit_tooLate_BadTerms_refundStillOpen() public {
+        _funded();
+        vm.warp(T0 + 1 days + 48 hours + 1);
+        vm.prank(operator);
+        vm.expectRevert(MarketEscrow.BadTerms.selector);
+        escrow.reschedule(REF, uint64(T0 + 5 days));
+        escrow.refundUnshipped(REF);
+        assertEq(_status(REF), escrow.STATUS_REFUNDED());
+    }
+
     /// 경주: 기한이 지난 뒤 누가 먼저 환불하면 reschedule 은 WrongState, 돈은 구매자에게 돌아가 있다.
     function test_reschedule_raceWithRefundUnshipped_refundWins() public {
         _funded();
