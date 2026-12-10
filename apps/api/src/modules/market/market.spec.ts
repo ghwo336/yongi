@@ -19,7 +19,7 @@ import { PeerService } from "../peer/peer.service";
 import type { UsersService } from "../users/users.service";
 import { MARKET_ESCROW_ABI } from "../chain/abi";
 import { encodeEscrowCall } from "./escrow-port";
-import { AUTO_RECEIVE_MS, CONFIRM_WINDOW_MS, FUND_MARGIN_MS, HOLD_MS, JOBS, MAX_DEALS_PER_LISTING_PER_DAY, MAX_DRAFTS_PER_DAY, MAX_PHOTOS_PER_HOUR, MIN_LEAD_MS, MarketService, ORPHAN_PHOTO_AFTER_MS, RATE_NUDGE_MS, REFUND_UNOPENED_AFTER_MS, SHIP_GRACE_MS, ownerQuestionId } from "./market.service";
+import { AUTO_RECEIVE_MS, CONFIRM_WINDOW_MS, FUND_MARGIN_MS, HOLD_MS, JOBS, MAX_DEALS_PER_LISTING_PER_DAY, MAX_DRAFTS_PER_DAY, MAX_PHOTOS_PER_HOUR, MIN_LEAD_MS, MarketService, ORPHAN_PHOTO_AFTER_MS, OWNER_QUESTION_TTL_MS, RATE_NUDGE_MS, REFUND_UNOPENED_AFTER_MS, SHIP_GRACE_MS, ownerQuestionId } from "./market.service";
 import { DEMO_SELLER_IDS } from "../../demo-peers/roster";
 import { MarketRepository } from "./market.repository";
 import { marketQuoteHash } from "./market-terms";
@@ -618,6 +618,24 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect((await w.dealOf()).status).toBe("funded");
     });
 
+    it("건네기 전에 받았어는 MARKET_DEAL_NOT_HANDED (기한 지남과 다른 코드), 거래와 체인은 그대로, 건넨 뒤에는 받았어가 되고 구매자는 푸시를 받는다 (DR-106)", async () => {
+      const w = await funded();
+      const id = (await w.dealOf()).id;
+      await expect(w.market.received(w.buyerUser, id)).rejects.toMatchObject({ code: "MARKET_DEAL_NOT_HANDED" });
+      expect((await w.dealOf()).status).toBe("funded");
+      expect(w.escrow.calls.map((c) => c.fn)).toEqual(["open"]);
+      expect(w.push.sent.filter((p) => p.kind === "deal_handed")).toHaveLength(0);
+      await w.market.handed(w.sellerUser, id);
+      expect(w.push.sent.filter((p) => p.kind === "deal_handed").map((p) => p.userId)).toEqual([w.buyerUser]);
+      expect((await w.market.received(w.buyerUser, id)).status).toBe("received");
+      // 이미 받은 거래를 다시 누르면 그대로 성공 (funded가 아니라 NOT_HANDED가 아니다), 끝난 거래는 기한 지남 코드
+      const w2 = await funded();
+      const id2 = (await w2.dealOf()).id;
+      w2.setNow(SLOT_MS + SHIP_GRACE_MS + 1000);
+      await w2.jobs.run(JOBS.shipBy, { dealId: id2 });
+      await expect(w2.market.received(w2.buyerUser, id2)).rejects.toMatchObject({ code: "MARKET_DEAL_EXPIRED" });
+    });
+
     it("받았어: markReceived, 받은 시각부터 3일, 정산 작업이 +3일에 걸린다", async () => {
       const w = await funded();
       const id = (await w.dealOf()).id;
@@ -971,6 +989,29 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(w.push.sent.filter((p) => p.kind === "market_question")).toHaveLength(1);
       expect(said.filter((e) => e.event.type === "say" && e.userId === w.sellerUser)).toHaveLength(1);
       expect(await w.market.ownerQuestionOf(id)).toBe("배터리 효율이 몇 퍼센트인가요?");
+    });
+
+    it("물음 상태 (DR-105): 열려 있으면 open, 답한 말이 있으면 answered, 24시간이 지나거나 다른 물음으로 바뀌었거나 거래가 끝났으면 closed", async () => {
+      const w = await matched();
+      const id = (await w.dealOf()).id;
+      await w.market.askOwner(id, "박스도 있나요?");
+      const q = await qid(w, id);
+      expect(await w.market.ownerQuestionStatus(q, false)).toBe("open");
+      expect(await w.market.ownerQuestionStatus(q, true)).toBe("answered");
+      expect(await w.market.ownerQuestionStatus("not-a-question-id", false)).toBe("closed");
+      // 24시간이 지나면 닫힘
+      w.setNow(T0 + OWNER_QUESTION_TTL_MS + 1000);
+      expect(await w.market.ownerQuestionStatus(q, false)).toBe("closed");
+      // 새 물음이 열리면 옛 물음은 닫힘, 새 물음은 open
+      expect(await w.market.askOwner(id, "충전기도 있나요?")).toBe("asked");
+      const q2 = await qid(w, id);
+      expect(q2).not.toBe(q);
+      expect(await w.market.ownerQuestionStatus(q, false)).toBe("closed");
+      expect(await w.market.ownerQuestionStatus(q2, false)).toBe("open");
+      // 판매자가 답하면(물음이 지워짐) 답한 말이 없는 쪽에서는 closed, 있는 쪽에서는 answered
+      expect((await relay(w, w.sellerUser, q2, "네 있어요")).status).toBe("written");
+      expect(await w.market.ownerQuestionStatus(q2, false)).toBe("closed");
+      expect(await w.market.ownerQuestionStatus(q2, true)).toBe("answered");
     });
 
     it("물음 글이 거르기에 걸리거나(연락처) 가격, 한계, 연락처를 묻는 글이면 열지 않는다 (unavailable). 용량 같은 숫자 질문은 연다", async () => {

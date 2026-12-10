@@ -99,13 +99,13 @@ export class ChatService {
     if (query.cursor !== undefined && query.since !== undefined) throw new AppError("VALIDATION", "cursor와 since는 같이 쓸 수 없다", { field: "since" });
     if (query.since !== undefined) {
       const rows = await this.repo.after(userId, mustBeEventId(query.since, "since"), HISTORY_SINCE_LIMIT);
-      return { messages: await this.withPhotoUrls(userId, rows.map(toItem)) };
+      return { messages: await this.withQuestionStatus(userId, await this.withPhotoUrls(userId, rows.map(toItem))) };
     }
     const cursor = query.cursor === undefined ? undefined : mustBeEventId(query.cursor, "cursor");
     const rows = await this.repo.latest(userId, cursor, HISTORY_PAGE_SIZE + 1);
     const page = rows.slice(0, HISTORY_PAGE_SIZE);
     const oldest = page.at(-1);
-    return { messages: await this.withPhotoUrls(userId, page.map(toItem).reverse()), ...(rows.length > HISTORY_PAGE_SIZE && oldest !== undefined ? { nextCursor: oldest.id } : {}) };
+    return { messages: await this.withQuestionStatus(userId, await this.withPhotoUrls(userId, page.map(toItem).reverse())), ...(rows.length > HISTORY_PAGE_SIZE && oldest !== undefined ? { nextCursor: oldest.id } : {}) };
   }
 
   /** 사용자 말에 붙은 사진의 주소를 채운다 (저장된 말에는 id, w, h만 있다). 보관 기간이 지난 사진은 `url: null`. */
@@ -114,6 +114,24 @@ export class ChatService {
     for (const item of items) {
       if (item.event.type === "user" && item.event.photos !== undefined) out.push({ ...item, event: { ...item.event, photos: await this.photos.viewsOf(userId, item.event.photos) } });
       else out.push({ ...item, event: await this.market.resignPhotoUrls(item.event) }); // 매물 사진 주소는 5분짜리라 읽을 때마다 새로 서명한다 (DR-103)
+    }
+    return out;
+  }
+
+  /**
+   * 상대 물음 인용 카드(`peer_question`)의 상태를 지금 값으로 다시 계산한다 (DR-105: open, answered, closed).
+   * 저장된 사건의 값은 보낼 때의 값(open)이라 읽을 때마다 바꾼다. answered는 내가 `replyTo`로 보낸 말이 대화에 있을 때 (다른 기기에서 답해도 같다).
+   */
+  private async withQuestionStatus<T extends { event: { type: string } }>(userId: string, items: T[]): Promise<T[]> {
+    const quoteOf = (item: T): Extract<ChatEvent, { type: "peer_question" }> | undefined => (item.event.type === "peer_question" ? (item.event as Extract<ChatEvent, { type: "peer_question" }>) : undefined);
+    const ids = items.flatMap((item) => quoteOf(item)?.questionId ?? []);
+    if (ids.length === 0) return items;
+    const answered = await this.repo.repliedQuestionIds(userId, ids);
+    const out: T[] = [];
+    for (const item of items) {
+      const quote = quoteOf(item);
+      if (quote === undefined) out.push(item);
+      else out.push({ ...item, event: { ...quote, status: await this.market.ownerQuestionStatus(quote.questionId, answered.has(quote.questionId)) } });
     }
     return out;
   }
@@ -452,7 +470,7 @@ export class ChatService {
       if (row.role !== "yongi") continue;
       items.push({ eventId: row.id, event: await this.market.resignPhotoUrls(ChatEventSchema.parse(row.contentJson)) });
     }
-    return items;
+    return await this.withQuestionStatus(userId, items);
   }
 
   /** 다른 모듈(errand-actions 등)이 낸 대화 사건을 저장하고 스트림에 보낸다 (그 모듈은 chat을 import할 수 없다). */
