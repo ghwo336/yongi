@@ -1,6 +1,6 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { API_ROUTES } from "@yongi/shared";
-import type { DisputeReason, PhotoRef } from "@yongi/shared";
+import type { DisputeReason, NotMetChoice, PhotoRef } from "@yongi/shared";
 import { useCallback } from "react";
 import { forgetIdempotencyKey, idempotencyKeyFor } from "../../../lib/idempotency";
 import { uploadPart } from "../../../lib/photos";
@@ -30,7 +30,7 @@ export function useReputation() {
 }
 
 /**
- * 거래 버튼들 (건넸어, 받았어, 못 받았어, 이의, 별점, 매물/구하기 내리기). 돈이 움직이는 것이 아니고 서명이 없다 (서버가 상태를 바꾼다).
+ * 거래 버튼들 (건넸어, 받았어, 못 받았어, 못 만났어, 이의, 별점, 매물/구하기 내리기). 돈이 움직이는 것이 아니고 서명이 없다 (서버가 상태를 바꾼다).
  * 같은 버튼을 사람이 다시 누르면 같은 키 (waiting-and-failure.md). 서버가 답하면 키를 지운다. 자동 재시도 없음.
  */
 export function useDealAction() {
@@ -56,6 +56,8 @@ export function useDealAction() {
     handed: (dealId: string) => run("deal-handed:" + dealId, (key) => api.call(API_ROUTES.marketDealHanded, { params: { id: dealId }, idempotencyKey: key })),
     received: (dealId: string) => run("deal-received:" + dealId, (key) => api.call(API_ROUTES.marketDealReceived, { params: { id: dealId }, idempotencyKey: key })),
     notReceived: (dealId: string) => run("deal-not-received:" + dealId, (key) => api.call(API_ROUTES.marketDealNotReceived, { params: { id: dealId }, idempotencyKey: key })),
+    /** 판매자 "못 만났어" (Y-40): reschedule = 다시 잡기, cancel = 거래 접기(구매자에게 전액 환불). 같은 선택을 사람이 다시 누르면 같은 키 (서버도 같은 선택은 멱등). 화면(시트)은 시안 대기. */
+    notMet: (dealId: string, choice: NotMetChoice) => run("deal-not-met:" + dealId + ":" + choice, (key) => api.call(API_ROUTES.marketDealNotMet, { params: { id: dealId }, body: { choice }, idempotencyKey: key })),
     dispute: (dealId: string, body: { reason: DisputeReason; note?: string; photoIds?: string[] }) =>
       run("deal-dispute:" + dealId + ":" + JSON.stringify(body), (key) => api.call(API_ROUTES.marketDealDispute, { params: { id: dealId }, body, idempotencyKey: key })),
     rate: (dealId: string, stars: 1 | 2 | 3 | 4 | 5) => run("deal-rate:" + dealId, (key) => api.call(API_ROUTES.marketDealRate, { params: { id: dealId }, body: { stars }, idempotencyKey: key })),
