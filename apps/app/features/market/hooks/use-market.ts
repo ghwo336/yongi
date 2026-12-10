@@ -56,8 +56,8 @@ export function useDealAction() {
     handed: (dealId: string) => run("deal-handed:" + dealId, (key) => api.call(API_ROUTES.marketDealHanded, { params: { id: dealId }, idempotencyKey: key })),
     received: (dealId: string) => run("deal-received:" + dealId, (key) => api.call(API_ROUTES.marketDealReceived, { params: { id: dealId }, idempotencyKey: key })),
     notReceived: (dealId: string) => run("deal-not-received:" + dealId, (key) => api.call(API_ROUTES.marketDealNotReceived, { params: { id: dealId }, idempotencyKey: key })),
-    /** 판매자 "못 만났어" (Y-40): reschedule = 다시 잡기, cancel = 거래 접기(구매자에게 전액 환불). 같은 선택을 사람이 다시 누르면 같은 키 (서버도 같은 선택은 멱등). 화면(시트)은 시안 대기. */
-    notMet: (dealId: string, choice: NotMetChoice) => run("deal-not-met:" + dealId + ":" + choice, (key) => api.call(API_ROUTES.marketDealNotMet, { params: { id: dealId }, body: { choice }, idempotencyKey: key })),
+    /** 판매자 "못 만났어" (Y-40): reschedule = 다시 잡기, cancel = 거래 접기(구매자에게 전액 환불). `round` = 보고 있던 거래의 rescheduleCount (서버 값과 다르면 서버는 아무것도 하지 않고 지금 거래를 돌려준다). 같은 선택을 사람이 다시 누르면 같은 키. 화면(시트)은 시안 대기. */
+    notMet: (dealId: string, choice: NotMetChoice, round: number) => run("deal-not-met:" + dealId + ":" + choice + ":" + String(round), (key) => api.call(API_ROUTES.marketDealNotMet, { params: { id: dealId }, body: { choice, round }, idempotencyKey: key })),
     dispute: (dealId: string, body: { reason: DisputeReason; note?: string; photoIds?: string[] }) =>
       run("deal-dispute:" + dealId + ":" + JSON.stringify(body), (key) => api.call(API_ROUTES.marketDealDispute, { params: { id: dealId }, body, idempotencyKey: key })),
     rate: (dealId: string, stars: 1 | 2 | 3 | 4 | 5) => run("deal-rate:" + dealId, (key) => api.call(API_ROUTES.marketDealRate, { params: { id: dealId }, body: { stars }, idempotencyKey: key })),

@@ -1941,7 +1941,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(seller).toMatchObject({ big: true, state: "waiting", title: "오늘 오후 7:00, 합정", itemKey: w.listing.id, foot: "건네고 3일이 지나면 돈이 들어와요", market: { statusLabel: "오늘" } });
       expect(seller?.sub).toBe("에어팟 프로 2세대, " + formatWon(won(MIDDLE_WON)));
       expect(seller?.checks).toEqual([{ state: "pass", text: "돈 맡겨 둠 (마루 체인)" }, { state: "wait", text: "만나서 건네면 눌러 주세요" }]);
-      expect(seller?.actions).toEqual([{ label: "건넸어", action: { do: "market", op: "handed", dealId: deal.id } }, { label: "못 만났어", action: { do: "open", to: "market/not-met/[id]", id: deal.id } }]); // "못 만났어"는 서버 동작이 없어 싣지 않는다
+      expect(seller?.actions).toEqual([{ label: "건넸어", action: { do: "market", op: "handed", dealId: deal.id } }]); // "못 만났어"는 서버 동작이 없어 싣지 않는다
       expect(seller?.thumb?.id).toBe(w.photo?.id);
       const buyer = published.find((p) => p.userId === w.buyerUser)?.event.live;
       expect(buyer).toMatchObject({ big: true, itemKey: w.want.id });
@@ -2125,14 +2125,14 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     const folds = (pubs: Pub[], userId: string): string[] => pubs.filter((p) => p.userId === userId && p.event.type === "live_card" && p.event.live?.fold !== undefined && p.event.live.big !== true).map((p) => p.event.live?.fold?.status as string);
     const says = (pubs: Pub[], userId: string): string[] => pubs.filter((p) => p.userId === userId && p.event.type === "say").map((p) => p.event.text as string);
 
-    it("판매자 거래 날 카드에 못 만났어 버튼이 시트를 연다 (open), 건넸어는 그대로", async () => {
+    it("시트 화면(DR-107) 전까지 판매자 거래 날 카드에 못 만났어 버튼을 싣지 않는다 (건넸어만)", async () => {
       const w = await funded();
       const pubs = capture(w);
       const deal = await w.dealOf();
       w.setNow(SLOT_MS - 2 * HOUR);
       await w.jobs.run(JOBS.dealDay, { dealId: deal.id });
       const seller = pubs.find((p) => p.userId === w.sellerUser && p.event.type === "live_card" && p.event.live?.big === true);
-      expect(seller?.event.live?.actions?.map((a) => a.label)).toEqual(["건넸어", "못 만났어"]);
+      expect(seller?.event.live?.actions?.map((a) => a.label)).toEqual(["건넸어"]);
     });
 
     it("다시 잡기: 새 날이 있으면 체인 reschedule(새 약속 + 1시간), DB 약속과 기한, 작업 다시 걸기, 돈은 그대로 funded", async () => {
@@ -2141,7 +2141,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const deal = await w.dealOf();
       const ref = errandRefToBytes32(w.buyErrand);
       w.setNow(SLOT_MS + 30 * 60_000);
-      const view = await w.market.notMet(w.sellerUser, deal.id, "reschedule");
+      const view = await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
       expect(view.status).toBe("funded");
       const after = await w.dealOf();
       expect(after.status).toBe("funded");
@@ -2169,7 +2169,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const w = await funded({ slots: [SLOT, SLOT2] });
       const deal = await w.dealOf();
       w.setNow(SLOT_MS + 30 * 60_000);
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule");
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
       w.setNow(SLOT_MS + SHIP_GRACE_MS + 1000); // 옛 기한이 지났다
       await w.jobs.run(JOBS.shipBy, { dealId: deal.id });
       expect((await w.dealOf()).status).toBe("funded");
@@ -2193,19 +2193,21 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const w = await funded({ slots: [SLOT, SLOT2, slot3, slot4] });
       const deal = await w.dealOf();
       w.setNow(SLOT_MS + 30 * 60_000);
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule");
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule"); // 같은 누름 (1분 안)
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
+      // 같은 누름이 다시 왔다 (아직 round 0을 보고 있다): 서버는 이미 1이라 아무것도 하지 않고 지금 거래를 돌려준다
+      const again = await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
+      expect(again.rescheduleCount).toBe(1);
       expect(w.escrow.calls.filter((c) => c.fn === "reschedule")).toHaveLength(1);
       expect((await w.dealOf()).rescheduleCount).toBe(1);
       w.setNow(SLOT2_MS + 30 * 60_000);
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule");
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 1);
       expect((await w.dealOf()).rescheduleCount).toBe(2);
       expect((await w.dealOf()).meetAt?.getTime()).toBe(Date.parse(slot3));
       w.setNow(Date.parse(slot3) + 30 * 60_000);
-      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule")).rejects.toMatchObject({ code: "MARKET_RESCHEDULE_LIMIT" });
+      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule", 2)).rejects.toMatchObject({ code: "MARKET_RESCHEDULE_LIMIT" });
       expect(w.escrow.calls.filter((c) => c.fn === "reschedule")).toHaveLength(2);
       expect((await w.dealOf()).status).toBe("funded");
-      await w.market.notMet(w.sellerUser, deal.id, "cancel");
+      await w.market.notMet(w.sellerUser, deal.id, "cancel", 2);
       expect((await w.dealOf()).status).toBe("refunded");
     });
 
@@ -2214,7 +2216,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const pubs = capture(w);
       const deal = await w.dealOf();
       w.setNow(SLOT_MS + 30 * 60_000);
-      const view = await w.market.notMet(w.sellerUser, deal.id, "reschedule");
+      const view = await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
       expect(view.status).toBe("funded");
       const waiting = await w.dealOf();
       expect(waiting.notMetAt?.getTime()).toBe(SLOT_MS + 30 * 60_000);
@@ -2226,7 +2228,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const expire = w.jobs.enqueued.find((j) => j.name === JOBS.notMetExpire);
       expect(expire?.runAt?.getTime()).toBe(SLOT_MS + 30 * 60_000 + NOT_MET_WINDOW_MS);
       expect(w.jobs.options.get(JOBS.notMetExpire)?.retryLimit).toBe(0);
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule");
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
       expect(w.jobs.enqueued.filter((j) => j.name === JOBS.notMetExpire)).toHaveLength(1);
       expect(says(pubs, w.sellerUser)).toHaveLength(1);
       // 기다리는 동안 건넬 기한 작업과 거래 날 카드는 아무것도 하지 않는다
@@ -2244,7 +2246,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const deal = await w.dealOf();
       const at = SLOT_MS + 30 * 60_000;
       w.setNow(at);
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule");
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
       w.setNow(at + NOT_MET_WINDOW_MS - 1000);
       await w.jobs.run(JOBS.notMetExpire, { dealId: deal.id });
       expect((await w.dealOf()).status).toBe("funded");
@@ -2268,7 +2270,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const deal = await w.dealOf();
       const at = SLOT_MS + 30 * 60_000;
       w.setNow(at);
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule");
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
       w.setNow(at + NOT_MET_WINDOW_MS + 1000);
       await w.market.runReconcile();
       expect((await w.dealOf()).status).toBe("refunded");
@@ -2279,10 +2281,10 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const w = await funded();
       const deal = await w.dealOf();
       w.setNow(SLOT_MS + 30 * 60_000);
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule");
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
       expect((await w.dealOf()).notMetAt).not.toBeNull();
       await t.pool.query("update listings set slots_json = $2::jsonb where id = $1", [w.listing.id, JSON.stringify([SLOT, SLOT2])]);
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule");
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
       const after = await w.dealOf();
       expect(after.notMetAt).toBeNull();
       expect(after.meetAt?.getTime()).toBe(SLOT2_MS);
@@ -2294,7 +2296,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const pubs = capture(w);
       const deal = await w.dealOf();
       w.setNow(SLOT_MS + 30 * 60_000);
-      const view = await w.market.notMet(w.sellerUser, deal.id, "cancel");
+      const view = await w.market.notMet(w.sellerUser, deal.id, "cancel", 0);
       expect(view.status).toBe("refunded");
       const after = await w.dealOf();
       expect(after.status).toBe("refunded");
@@ -2305,7 +2307,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(w.push.sent.filter((p) => p.kind === "deal_refunded").map((p) => p.userId)).toEqual([w.buyerUser]);
       expect(w.push.sent.find((p) => p.kind === "deal_refunded")).toMatchObject({ title: "돌려받았어요", body: "판매자와 만나지 못해 거래를 접고 " + formatWon(after.price as bigint) + "을 돌려받았어요." });
       expect((await w.market.reputation(w.sellerUser)).noShows).toBe(0);
-      await w.market.notMet(w.sellerUser, deal.id, "cancel");
+      await w.market.notMet(w.sellerUser, deal.id, "cancel", 0);
       expect(w.escrow.calls.filter((c) => c.fn === "cancelBySeller")).toHaveLength(1);
       // 기한이 지난 뒤 shipBy 작업이 와도 다시 환불하지 않는다
       w.setNow(SLOT_MS + 5 * HOUR);
@@ -2317,8 +2319,8 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const w = await funded();
       const deal = await w.dealOf();
       w.setNow(SLOT_MS + 30 * 60_000);
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule");
-      await w.market.notMet(w.sellerUser, deal.id, "cancel");
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
+      await w.market.notMet(w.sellerUser, deal.id, "cancel", 0);
       expect((await w.dealOf()).status).toBe("refunded");
     });
 
@@ -2326,15 +2328,15 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const w = await funded({ slots: [SLOT, SLOT2] });
       const deal = await w.dealOf();
       const before = w.escrow.calls.length;
-      await expect(w.market.notMet(w.buyerUser, deal.id, "cancel")).rejects.toMatchObject({ code: "FORBIDDEN" });
-      await expect(w.market.notMet(w.buyerUser, deal.id, "reschedule")).rejects.toMatchObject({ code: "FORBIDDEN" });
-      await expect(w.market.notMet(await insertUser(t.db), deal.id, "cancel")).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(w.market.notMet(w.buyerUser, deal.id, "cancel", 0)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(w.market.notMet(w.buyerUser, deal.id, "reschedule", 0)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(w.market.notMet(await insertUser(t.db), deal.id, "cancel", 0)).rejects.toMatchObject({ code: "FORBIDDEN" });
       expect(w.escrow.calls).toHaveLength(before);
       await w.market.handed(w.sellerUser, deal.id);
-      await expect(w.market.notMet(w.sellerUser, deal.id, "cancel")).rejects.toMatchObject({ code: "MARKET_DEAL_EXPIRED" });
-      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule")).rejects.toMatchObject({ code: "MARKET_DEAL_EXPIRED" });
+      await expect(w.market.notMet(w.sellerUser, deal.id, "cancel", 0)).rejects.toMatchObject({ code: "MARKET_DEAL_EXPIRED" });
+      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule", 0)).rejects.toMatchObject({ code: "MARKET_DEAL_EXPIRED" });
       const w2 = await agreed();
-      await expect(w2.market.notMet(w2.sellerUser, (await w2.dealOf()).id, "cancel")).rejects.toMatchObject({ code: "MARKET_DEAL_EXPIRED" });
+      await expect(w2.market.notMet(w2.sellerUser, (await w2.dealOf()).id, "cancel", 0)).rejects.toMatchObject({ code: "MARKET_DEAL_EXPIRED" });
     });
 
     it("체인이 거절하면 거래는 그대로, 오류가 가고, 자동으로 다시 보내지 않는다. 사람이 다시 누르면 된다 (취소, 다시 잡기)", async () => {
@@ -2342,13 +2344,13 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const deal = await w.dealOf();
       w.setNow(SLOT_MS + 30 * 60_000);
       w.escrow.failNext = new AppError("INTERNAL", "에스크로 WrongState");
-      await expect(w.market.notMet(w.sellerUser, deal.id, "cancel")).rejects.toMatchObject({ code: "INTERNAL" });
+      await expect(w.market.notMet(w.sellerUser, deal.id, "cancel", 0)).rejects.toMatchObject({ code: "INTERNAL" });
       const kept = await w.dealOf();
       expect(kept.status).toBe("funded");
       expect(kept.sellerCancelAt).toBeNull();
       expect(w.escrow.attempts).toBe(2); // 열기 + 접기 한 번, 다시 보내지 않았다
       w.escrow.failNext = new AppError("INTERNAL", "에스크로 BadTerms");
-      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule")).rejects.toMatchObject({ code: "INTERNAL" });
+      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule", 0)).rejects.toMatchObject({ code: "INTERNAL" });
       const still = await w.dealOf();
       expect(still.status).toBe("funded");
       expect(still.rescheduleCount).toBe(0);
@@ -2356,7 +2358,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(still.meetAt?.getTime()).toBe(SLOT_MS);
       await w.market.runReconcile(); // 점검이 돌아도 다시 보내지 않는다
       expect(w.escrow.calls.filter((c) => c.fn === "reschedule" || c.fn === "cancelBySeller")).toHaveLength(0);
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule");
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
       expect((await w.dealOf()).rescheduleCount).toBe(1);
     });
 
@@ -2366,7 +2368,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const deal = await w.dealOf();
       w.setNow(SLOT_MS + 30 * 60_000);
       w.escrow.unknownNext = { applied: true };
-      const view = await w.market.notMet(w.sellerUser, deal.id, "cancel");
+      const view = await w.market.notMet(w.sellerUser, deal.id, "cancel", 0);
       expect(view.status).toBe("funded");
       expect(w.escrow.attempts).toBe(2);
       expect((await w.dealOf()).sellerCancelAt).not.toBeNull();
@@ -2385,11 +2387,11 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const deal = await w.dealOf();
       w.setNow(SLOT_MS + 30 * 60_000);
       w.escrow.unknownNext = { applied: true };
-      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule")).rejects.toMatchObject({ code: "INTERNAL" });
+      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule", 0)).rejects.toMatchObject({ code: "INTERNAL" });
       expect((await w.dealOf()).rescheduleCount).toBe(0);
       expect(w.escrow.rescheduleCount.get(errandRefToBytes32(w.buyErrand))).toBe(1);
       // 체인이 앞서 있는 것은 맞추기(align)가 따라간다
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule");
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
       const after = await w.dealOf();
       expect(after.rescheduleCount).toBe(1);
       expect(after.meetAt?.getTime()).toBe(SLOT2_MS);
@@ -2401,13 +2403,166 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const w = await funded();
       const deal = await w.dealOf();
       w.setNow(SLOT_MS + 30 * 60_000);
-      await w.market.notMet(w.sellerUser, deal.id, "reschedule");
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
       await w.market.handed(w.sellerUser, deal.id);
       const after = await w.dealOf();
       expect(after.status).toBe("handed");
       expect(after.notMetAt).toBeNull();
       await w.jobs.run(JOBS.notMetExpire, { dealId: deal.id });
       expect((await w.dealOf()).status).toBe("handed");
+    });
+
+    it("구매자가 먼저 못 받았어를 눌렀어도 새 날이 잡히면 그 표시가 지워져, 새 날 건넸어가 자동 이의로 이어지지 않는다", async () => {
+      const w = await funded({ slots: [SLOT, SLOT2] });
+      const deal = await w.dealOf();
+      w.setNow(SLOT_MS + 30 * 60_000);
+      await w.market.notReceived(w.buyerUser, deal.id);
+      expect((await w.dealOf()).notReceivedAt).not.toBeNull();
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
+      expect((await w.dealOf()).notReceivedAt).toBeNull();
+      w.setNow(SLOT2_MS + 10 * 60_000);
+      await w.market.handed(w.sellerUser, deal.id);
+      expect((await w.dealOf()).status).toBe("handed");
+      expect(w.escrow.calls.map((c) => c.fn)).not.toContain("dispute");
+    });
+
+    it("기다리는 표시(markNotMet)도 구매자의 먼저 눌린 못 받았어를 지운다, 서로 다른 말은 운영 알림으로 남는다", async () => {
+      const alerts: string[] = [];
+      const spy = vi.spyOn(Logger.prototype, "error").mockImplementation((m: unknown) => void alerts.push(String(m)));
+      try {
+        const w = await funded();
+        const deal = await w.dealOf();
+        w.setNow(SLOT_MS + 30 * 60_000);
+        await w.market.notReceived(w.buyerUser, deal.id);
+        await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
+        const after = await w.dealOf();
+        expect(after.notMetAt).not.toBeNull();
+        expect(after.notReceivedAt).toBeNull();
+        expect(alerts.some((a) => a.includes("못 받았다고 했고") && a.includes("못 만났다고"))).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("만나는 날 0시(KST) 전에는 누를 수 없다 (MARKET_DEAL_EXPIRED), 체인은 받지 않는다", async () => {
+      const w = await funded({ slots: [SLOT, SLOT2] });
+      const deal = await w.dealOf();
+      w.setNow(SLOT_MS - 20 * HOUR); // 전날 23시 KST
+      await expect(w.market.notMet(w.sellerUser, deal.id, "cancel", 0)).rejects.toMatchObject({ code: "MARKET_DEAL_EXPIRED" });
+      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule", 0)).rejects.toMatchObject({ code: "MARKET_DEAL_EXPIRED" });
+      expect(w.escrow.calls.filter((c) => c.fn === "reschedule" || c.fn === "cancelBySeller")).toHaveLength(0);
+      expect((await w.dealOf()).status).toBe("funded");
+    });
+
+    it("배포된 에스크로가 못 만났어를 모르면 SERVICE_UNAVAILABLE, 호출도 DB 변경도 없다", async () => {
+      const w = await funded({ slots: [SLOT, SLOT2] });
+      const deal = await w.dealOf();
+      w.setNow(SLOT_MS + 30 * 60_000);
+      w.escrow.supportsNotMet = false;
+      const before = w.escrow.attempts;
+      await expect(w.market.notMet(w.sellerUser, deal.id, "cancel", 0)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule", 0)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+      expect(w.escrow.attempts).toBe(before);
+      const kept = await w.dealOf();
+      expect(kept.status).toBe("funded");
+      expect(kept.sellerCancelAt).toBeNull();
+      expect(kept.notMetAt).toBeNull();
+      expect(kept.rescheduleCount).toBe(0);
+    });
+
+    it("48시간 안에는 노쇼 환불을 막지만, 48시간이 지나 접기가 계속 실패하면 기존 노쇼 환불로 돈이 갇히지 않는다", async () => {
+      const alerts: string[] = [];
+      const spy = vi.spyOn(Logger.prototype, "error").mockImplementation((m: unknown) => void alerts.push(String(m)));
+      try {
+        const w = await funded();
+        const deal = await w.dealOf();
+        const at = SLOT_MS + 30 * 60_000;
+        w.setNow(at);
+        await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
+        w.setNow(at + NOT_MET_WINDOW_MS - 1000);
+        await w.jobs.run(JOBS.shipBy, { dealId: deal.id });
+        await w.market.runReconcile();
+        expect((await w.dealOf()).status).toBe("funded");
+        w.setNow(at + NOT_MET_WINDOW_MS + 1000);
+        const ref = errandRefToBytes32(w.buyErrand);
+        const orig = w.escrow.send.bind(w.escrow);
+        w.escrow.send = async (call) => {
+          if (call.fn === "cancelBySeller" && call.ref === ref) throw new AppError("INTERNAL", "에스크로 접기 실패"); // 접기가 계속 실패한다
+          return await orig(call);
+        };
+        await w.market.runReconcile();
+        const done = await w.dealOf();
+        expect(done.status).toBe("refunded");
+        expect(w.escrow.calls.filter((c) => c.fn !== "open" && "ref" in c && c.ref === ref).map((c) => c.fn)).toEqual(["refundUnshipped"]);
+        expect(alerts.some((a) => a.includes("48시간이 지났는데 접지 못했다"))).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("동시에 다른 길이 먼저 환불했으면 접기가 체인에서 거절돼도 성공으로 돌려준다 (접기 표시는 남고 환불 이유는 판매자 접기)", async () => {
+      const w = await funded();
+      const pubs = capture(w);
+      const deal = await w.dealOf();
+      const ref = errandRefToBytes32(w.buyErrand);
+      w.setNow(SLOT_MS + 30 * 60_000);
+      const orig = w.escrow.send.bind(w.escrow);
+      w.escrow.send = async (call) => {
+        if (call.fn === "cancelBySeller") {
+          w.escrow.state.set(ref, 6); // 그 사이 다른 길이 환불했다
+          throw new AppError("INTERNAL", "에스크로 WrongState");
+        }
+        return await orig(call);
+      };
+      const view = await w.market.notMet(w.sellerUser, deal.id, "cancel", 0);
+      expect(view.status).toBe("refunded");
+      const after = await w.dealOf();
+      expect(after.status).toBe("refunded");
+      expect(after.sellerCancelAt).not.toBeNull();
+      expect(after.noShow).toBe(false);
+      expect(folds(pubs, w.sellerUser).at(-1)).toBe("거래를 접었어요 · 돌려줬어요");
+    });
+
+    it("체인 환불을 맞출 때 노쇼 환불과 접기를 둘 다 시도했으면 체인 로그(CancelledBySeller)가 이유를 가른다", async () => {
+      for (const bySeller of [false, true]) {
+        const w = await funded();
+        const deal = await w.dealOf();
+        const ref = errandRefToBytes32(w.buyErrand);
+        await t.pool.query("update deals set ship_refund_attempted_at = now(), seller_cancel_at = now() where id = $1", [deal.id]);
+        w.escrow.state.set(ref, 6);
+        if (bySeller) w.escrow.cancelled.add(ref);
+        await w.jobs.run(JOBS.reconcile, {});
+        const after = await w.dealOf();
+        expect(after.status).toBe("refunded");
+        expect(after.noShow).toBe(!bySeller);
+      }
+    });
+
+    it("자동 접기의 결과를 처음에 몰랐어도 나중에 맞출 때 판매자에게 접었다는 푸시가 간다", async () => {
+      const w = await funded();
+      const deal = await w.dealOf();
+      const at = SLOT_MS + 30 * 60_000;
+      w.setNow(at);
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
+      w.setNow(at + NOT_MET_WINDOW_MS);
+      w.escrow.unknownNext = { applied: true };
+      await w.jobs.run(JOBS.notMetExpire, { dealId: deal.id });
+      expect((await w.dealOf()).status).toBe("funded");
+      await w.jobs.run(JOBS.reconcile, {});
+      expect((await w.dealOf()).status).toBe("refunded");
+      expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "deal_refunded")).toMatchObject({ title: "거래를 접었어요" });
+    });
+
+    it("새 날 후보는 30일 경계에 여유를 둔다 (29일 안만)", async () => {
+      const far = new Date(SLOT_MS + 30 * 24 * HOUR).toISOString();
+      const w = await funded({ slots: [SLOT, far] });
+      const deal = await w.dealOf();
+      w.setNow(SLOT_MS + 30 * 60_000);
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
+      const after = await w.dealOf();
+      expect(after.rescheduleCount).toBe(0);
+      expect(after.notMetAt).not.toBeNull();
+      expect(w.escrow.calls.map((c) => c.fn)).not.toContain("reschedule");
     });
   });
 

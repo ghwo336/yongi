@@ -87,6 +87,8 @@ export const DealViewSchema = z.object({
   meetAt: z.number().int().nonnegative().optional(),
   place: z.string().optional(),
   holdEndsAt: z.number().int().nonnegative().optional(),
+  /** 새 날을 다시 잡은 횟수 (판매자 "못 만났어"의 `round`, Y-40). 옛 서버에는 없다 (0으로 본다). */
+  rescheduleCount: z.number().int().nonnegative().optional(),
   lines: z.array(PeerLineSchema),
   /** 정산이 끝난 거래의 별점 물음 글 ("별용이와 거래는 어땠어요?", 조사까지 서버가 맞춘다). 정산 전에는 없다 (내 중고 거래 상세의 별점 줄, DR-103). */
   rateFor: z.string().optional(),

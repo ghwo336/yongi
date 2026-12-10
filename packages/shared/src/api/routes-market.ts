@@ -34,7 +34,11 @@ export const DisputeBodySchema = z.object({
 });
 
 /** 판매자 "못 만났어"의 두 갈래 (Y-40): reschedule = 다시 잡기(돈은 맡겨 둔 채 용이끼리 새 날), cancel = 거래 접기(구매자에게 전액 환불). */
-export const NotMetBodySchema = z.object({ choice: z.enum(["reschedule", "cancel"]) });
+export const NotMetBodySchema = z.object({
+  choice: z.enum(["reschedule", "cancel"]),
+  /** 누른 사람이 본 거래의 `rescheduleCount`. 서버의 값과 다르면(그 사이 새 날이 잡혔다, 같은 누름이 다시 왔다) 아무것도 하지 않고 지금 거래를 그대로 돌려준다. */
+  round: z.number().int().nonnegative(),
+});
 export type NotMetChoice = z.infer<typeof NotMetBodySchema>["choice"];
 
 export const RateBodySchema = z.object({

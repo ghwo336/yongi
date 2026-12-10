@@ -110,10 +110,11 @@ describe("중고, 용이끼리, 운영 경로 목록 (api.md)", () => {
 
 describe("Y-40 판매자 못 만났어", () => {
   it("선택은 reschedule과 cancel 둘뿐이고, 판매자 경로는 세션이다", () => {
-    expect(roundTrip(MARKET_ROUTES.marketDealNotMet.body, { choice: "reschedule" })).toEqual({ choice: "reschedule" });
-    expect(roundTrip(MARKET_ROUTES.marketDealNotMet.body, { choice: "cancel" })).toEqual({ choice: "cancel" });
-    expect(MARKET_ROUTES.marketDealNotMet.body.safeParse({ choice: "refund" }).success).toBe(false);
+    expect(roundTrip(MARKET_ROUTES.marketDealNotMet.body, { choice: "reschedule", round: 0 })).toEqual({ choice: "reschedule", round: 0 });
+    expect(roundTrip(MARKET_ROUTES.marketDealNotMet.body, { choice: "cancel", round: 2 })).toEqual({ choice: "cancel", round: 2 });
+    expect(MARKET_ROUTES.marketDealNotMet.body.safeParse({ choice: "refund", round: 0 }).success).toBe(false);
     expect(MARKET_ROUTES.marketDealNotMet.body.safeParse({}).success).toBe(false);
+    expect(MARKET_ROUTES.marketDealNotMet.body.safeParse({ choice: "cancel" }).success).toBe(false); // round 없음
     expect(MARKET_ROUTES.marketDealNotMet.path).toBe("/market/deals/:id/not-met");
     expect(AppRouteSchema.safeParse("market/not-met/[id]").success).toBe(true);
   });

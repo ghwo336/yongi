@@ -115,8 +115,6 @@ export const deals = pgTable(
     notMetAt: timestamp("not_met_at", { withTimezone: true }),
     /** 새 날을 다시 잡은 횟수 (체인 reschedule 횟수와 같다. 한도는 에스크로 MAX_RESCHEDULES). 약속 알림 작업이 옛 약속의 것인지 가르는 값이기도 하다. */
     rescheduleCount: integer("reschedule_count").notNull().default(0),
-    /** 새 날을 마지막으로 잡은 때. 같은 "다시 잡기"가 응답을 못 받아 다시 눌려도 두 번 잡히지 않게 짧은 시간 동안 같은 누름으로 본다. */
-    rescheduledAt: timestamp("rescheduled_at", { withTimezone: true }),
     /** 판매자가 "거래 접기"(cancelBySeller)를 보내려 한 때 (또는 48시간이 지나 우리가 접으려 한 때). 체인 환불이 이 표시와 함께 왔을 때만 판매자가 접은 환불로 본다. */
     sellerCancelAt: timestamp("seller_cancel_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

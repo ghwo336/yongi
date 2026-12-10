@@ -95,9 +95,9 @@ describe("market 경로 (가짜 서비스)", () => {
       ["handed", "u1"], ["received", "u1"], ["notReceived", "u1"], ["rate", "u1"], ["withdrawListing", "u1"], ["withdrawWant", "u1"],
     ]);
     // 판매자 못 만났어 (Y-40): 사용자, 거래, 선택을 서비스에 넘기고 모르는 선택은 400
-    await callRoute(app, API_ROUTES.marketDealNotMet, { token: "tok", params: { id: "d1" }, body: { choice: "cancel" } });
-    expect(seen.filter(([n]) => n === "notMet").map(([, a]) => a)).toEqual([["u1", "d1", "cancel"]]);
-    expect((await app.call("POST", "/market/deals/d1/not-met", { token: "tok", body: { choice: "dispute" } })).status).toBe(400);
+    await callRoute(app, API_ROUTES.marketDealNotMet, { token: "tok", params: { id: "d1" }, body: { choice: "cancel", round: 1 } });
+    expect(seen.filter(([n]) => n === "notMet").map(([, a]) => a)).toEqual([["u1", "d1", "cancel", 1]]);
+    expect((await app.call("POST", "/market/deals/d1/not-met", { token: "tok", body: { choice: "dispute", round: 0 } })).status).toBe(400);
     expect((await app.call("POST", "/market/deals/d1/not-met", { token: "tok", body: {} })).status).toBe(400);
     const closed = await app.call("POST", "/market/deals/d1/dispute", { token: "tok", body: { reason: "broken" } });
     expect(closed.status).toBeGreaterThanOrEqual(400);

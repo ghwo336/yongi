@@ -1,5 +1,5 @@
 {
-  "id": "e52008ae-2bd2-4279-82b4-71e1b2c8a1cc",
+  "id": "ba25b351-d0ec-41a1-a916-29739b412ee2",
   "prevId": "25857f43-74ea-4520-98fe-5b456ee72d48",
   "version": "7",
   "dialect": "postgresql",
@@ -1584,12 +1584,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
-        },
-        "rescheduled_at": {
-          "name": "rescheduled_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         },
         "seller_cancel_at": {
           "name": "seller_cancel_at",

@@ -80,8 +80,8 @@ export class MarketController {
   }
 
   @Api(API_ROUTES.marketDealNotMet)
-  notMet(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.marketDealNotMet) p: Id, @RouteBody(API_ROUTES.marketDealNotMet) b: { choice: "reschedule" | "cancel" }): Promise<DealView> {
-    return this.market.notMet(user.userId, p.id, b.choice);
+  notMet(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.marketDealNotMet) p: Id, @RouteBody(API_ROUTES.marketDealNotMet) b: { choice: "reschedule" | "cancel"; round: number }): Promise<DealView> {
+    return this.market.notMet(user.userId, p.id, b.choice, b.round);
   }
 
   @Api(API_ROUTES.marketDealDispute)
