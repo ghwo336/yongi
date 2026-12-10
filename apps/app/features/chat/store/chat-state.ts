@@ -483,3 +483,15 @@ export function answeredQuestionIds(state: ChatState): Set<string> {
   }
   return ids;
 }
+
+/**
+ * 닫힌 물음에 답을 보냈다가 거절당한 물음의 id들 (DR-105, MARKET_QUESTION_CLOSED): 내 말에 `replyTo`와 note "closed"가 붙은 것.
+ * 이 세션 안에서 인용 카드를 바로 closed 모양으로 바꾸는 데 쓴다 (다시 열면 서버가 물음 상태를 closed로 준다).
+ */
+export function closedQuestionIds(state: ChatState): Set<string> {
+  const ids = new Set<string>();
+  for (const item of state.items) {
+    if (item.kind === "user" && item.replyTo !== undefined && item.note === "closed") ids.add(item.replyTo);
+  }
+  return ids;
+}

@@ -55,7 +55,7 @@ describe("QuoteCard", () => {
   });
 
   test("답함이면 버튼 자리가 check(13, good, 선 2.2) + 12 muted 글이고 답하기는 없다", async () => {
-    await render(<QuoteCard {...base} answered={{ label: "답을 별용이에게 전했어요" }} />);
+    await render(<QuoteCard {...base} status="answered" statusLabel="답을 별용이에게 전했어요" />);
     expect(screen.queryByRole("button", { name: "답하기" })).toBeNull();
     expect(screen.getByText("답을 별용이에게 전했어요")).toHaveStyle({ fontSize: 12, color: color.muted });
     const check = screen.getByTestId("icon-check", HIDDEN);
@@ -63,6 +63,26 @@ describe("QuoteCard", () => {
     expect(check.props.stroke).toBe(color.good);
     expect(check.props.strokeWidth).toBe(2.2);
     expect(screen.getByLabelText("답을 별용이에게 전했어요")).toBeTruthy();
+  });
+
+  test("닫힘이면 버튼 자리가 clock(13, muted, 선 1.8) + 12 muted 글이고 답하기는 없다. 본문과 얼굴은 그대로 (DR-105)", async () => {
+    await render(<QuoteCard {...base} status="closed" statusLabel="물음이 닫혔어요. 답하지 않아도 돼요" />);
+    expect(screen.queryByRole("button", { name: "답하기" })).toBeNull();
+    expect(screen.queryByTestId("icon-check", HIDDEN)).toBeNull();
+    expect(screen.getByText("물음이 닫혔어요. 답하지 않아도 돼요")).toHaveStyle({ fontSize: 12, color: color.muted });
+    const clock = screen.getByTestId("icon-clock", HIDDEN);
+    expect(clock.props.width).toBe(13);
+    expect(clock.props.stroke).toBe(color.muted);
+    expect(clock.props.strokeWidth).toBe(1.8);
+    expect(screen.getByLabelText("물음이 닫혔어요. 답하지 않아도 돼요")).toBeTruthy();
+    expect(screen.getByText(base.text)).toBeTruthy();
+    expect(screen.getByTestId("yongi-avatar", HIDDEN)).toBeTruthy();
+  });
+
+  test("open이면 상태 글이 있어도 답하기 버튼이다", async () => {
+    await render(<QuoteCard {...base} status="open" statusLabel="안 보인다" />);
+    expect(screen.getByRole("button", { name: "답하기" })).toBeTruthy();
+    expect(screen.queryByText("안 보인다")).toBeNull();
   });
 
   test("긴 물음은 300자에서 자른다 (코드 포인트)", async () => {

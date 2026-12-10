@@ -347,6 +347,8 @@ export function useSendMessage() {
           return false;
         }
         if (code === "MARKET_QUESTION_CLOSED") {
+          // 닫힌 물음에 한 답 (DR-105): 말풍선 아래 한 줄, 답하는 중 띠를 걷고, 인용 카드는 closed 모양이 된다 (replyClosed)
+          if (useDraftStore.getState().replyTo?.questionId === replyTo) useDraftStore.getState().setReplyTo(undefined);
           dispatch({ type: "replyClosed", clientMessageId });
           resendable.delete(clientMessageId);
           return false;

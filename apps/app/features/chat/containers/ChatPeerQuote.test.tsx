@@ -1,5 +1,6 @@
 // design: AskSellerQuote.dc.html 2026-12-09f
 // design: DevAnswers1209f.dc.html 2026-12-09f
+// design: DevAnswers1210.dc.html 2026-12-10
 import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type { ChatEvent, ChatHistoryItem } from "@yongi/shared";
 import { SseHttpError } from "../../../lib/sse";
@@ -21,7 +22,7 @@ const QUESTION_ID = "deal-1.1733700000000";
 const quote: ChatHistoryItem = {
   eventId: "00000000-0000-7000-8000-000000000002",
   atMs: 2,
-  event: { type: "peer_question", questionId: QUESTION_ID, peerName: "별용이", peerSpecies: "star", itemTitle: "에어팟 프로 2세대", text: "혹시 정품 영수증도 같이 주실 수 있나요?" },
+  event: { type: "peer_question", questionId: QUESTION_ID, peerName: "별용이", peerSpecies: "star", itemTitle: "에어팟 프로 2세대", text: "혹시 정품 영수증도 같이 주실 수 있나요?", status: "open" },
 };
 const bubble: ChatHistoryItem = {
   eventId: "00000000-0000-7000-8000-000000000001",
@@ -126,7 +127,7 @@ describe("상대 물음 인용 카드 (DR-102)", () => {
     expect(screen.queryByText("답을 별용이에게 전했어요")).toBeNull();
   });
 
-  it("닫힌 물음(MARKET_QUESTION_CLOSED)이면 내 말풍선 아래 한 줄이고 다시 보내기가 없다. 카드는 답함이 되지 않는다", async () => {
+  it("닫힌 물음(MARKET_QUESTION_CLOSED)이면 내 말풍선 아래 한 줄이고 다시 보내기가 없다. 띠는 걷히고 인용 카드는 닫힘 모양이 된다 (DR-105)", async () => {
     await renderQuote([bubble, quote], async () => {
       throw new SseHttpError(409, { code: "MARKET_QUESTION_CLOSED" });
     });
@@ -136,6 +137,18 @@ describe("상대 물음 인용 카드 (DR-102)", () => {
     await waitFor(() => expect(screen.getByText("이미 닫힌 물음이라 전하지 못했어요")).toBeTruthy());
     expect(screen.queryByRole("button", { name: "다시 보내기" })).toBeNull();
     expect(screen.queryByText("답을 별용이에게 전했어요")).toBeNull();
+    expect(screen.queryByTestId("composer-reply-band")).toBeNull();
+    expect(useDraftStore.getState().replyTo).toBeUndefined();
+    await waitFor(() => expect(screen.getByText("물음이 닫혔어요. 답하지 않아도 돼요")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "답하기" })).toBeNull();
+  });
+
+  it("서버가 준 물음 상태: answered(다른 기기에서 답함)는 전했어요, closed(기한 지남)는 닫혔어요, 둘 다 답하기가 없다 (DR-105)", async () => {
+    const other = (id: string, status: "answered" | "closed"): ChatHistoryItem => ({ ...quote, eventId: "00000000-0000-7000-8000-00000000000" + id, event: { ...(quote.event as Extract<ChatEvent, { type: "peer_question" }>), questionId: "deal-2." + id, status } });
+    await renderQuote([bubble, other("5", "answered"), other("6", "closed")]);
+    await waitFor(() => expect(screen.getByText("답을 별용이에게 전했어요")).toBeTruthy());
+    expect(screen.getByText("물음이 닫혔어요. 답하지 않아도 돼요")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "답하기" })).toBeNull();
   });
 
   it("다른 실패는 보통 말처럼 답을 받지 못했어요 + 다시 보내기이고, 다시 보내면 같은 replyTo와 같은 clientMessageId로 간다", async () => {
