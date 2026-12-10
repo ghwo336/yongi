@@ -42,7 +42,7 @@ export const PeerThreadViewSchema = z.object({
   errandId: z.string().min(1),
   /** 템플릿 id */
   kind: PeerTemplateId,
-  /** "중고 · 파는 중", 환불로 끝나면 "중고 · 환불됨", 거래가 끝나면 "중고 · 팔았음", "중고 · 샀음", 접히면 "중고 · 안 맞음" */
+  /** "중고 · 파는 중", 환불로 끝나면 "중고 · 환불됨", 거래가 끝나면 "중고 · 팔았음", "중고 · 샀음", 값이 안 맞으면 "중고 · 안 맞음", 기한이나 그만이면 "중고 · 이야기 끝" (DR-104) */
   kindLabel: z.string(),
   /** 템플릿이 정한 내 역할 이름 (중고: buyer, seller) */
   role: z.string().min(1),

@@ -144,6 +144,7 @@ describe("ConfirmCard", () => {
     const onPress = jest.fn();
     const { rerender } = await render(<ConfirmCard say="안내" primary={{ label: "다녀와", onPress: jest.fn() }} secondary={{ label: "바꿀래", onPress: jest.fn() }} textButton={{ label: "옵션 바꾸기", onPress }} />);
     await userEvent.press(screen.getByRole("button", { name: "옵션 바꾸기" }));
+    expect(screen.getByTestId("confirm-card-text-button")).toHaveStyle({ marginTop: -6 });
     expect(onPress).toHaveBeenCalledTimes(1);
     await rerender(<ConfirmCard say="안내" primary={{ label: "다녀와", onPress: jest.fn() }} textButton={{ label: "옵션 바꾸기", onPress, disabled: true }} />);
     await userEvent.press(screen.getByRole("button", { name: "옵션 바꾸기" }));

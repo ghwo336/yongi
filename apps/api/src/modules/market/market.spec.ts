@@ -1740,7 +1740,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       await w.market.decline(w.sellErrand);
       expect((await w.dealOf()).failReason).toBe("declined");
       for (const [user, errand] of [[w.sellerUser, w.sellErrand], [w.buyerUser, w.buyErrand]] as const) {
-        expect((await w.peer.listThreads(user, "done", undefined)).threads.filter((x) => x.errandId === errand)).toMatchObject([{ status: "closed", kindLabel: "중고 · 안 맞음" }]);
+        expect((await w.peer.listThreads(user, "done", undefined)).threads.filter((x) => x.errandId === errand)).toMatchObject([{ status: "closed", kindLabel: "중고 · 이야기 끝" }]);
       }
       const w2 = await matched();
       await t.pool.query("update deals set status = 'failed', fail_reason = null where id = $1", [(await w2.dealOf()).id]); // 이유를 적기 전에 접힌 옛 행

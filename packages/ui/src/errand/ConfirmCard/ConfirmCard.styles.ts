@@ -31,8 +31,8 @@ export const styles = StyleSheet.create({
   slot: { flexGrow: 1, flexBasis: "auto" },
   result: { flexDirection: "row", alignItems: "center", gap: s6 },
   resultLabel: { fontSize: fontSize.sub2, color: color.muted, fontWeight: weight.regular },
-  /** DR-89: 버튼 아래 가운데 12 muted */
-  textButton: { alignItems: "center" },
+  /** DR-104: 껍데기 사이 10은 두고 위 -6, 카드 버튼과 4 (시안대로) */
+  textButton: { alignItems: "center", marginTop: -6 },
   buttonNote: { alignSelf: "center", fontSize: fontSize.small, lineHeight: lineHeight.tight, color: color.muted, textAlign: "center" },
   signCancel: { fontSize: fontSize.small, lineHeight: lineHeight.tight, color: color.muted, paddingHorizontal: s2 },
 });

@@ -26,8 +26,8 @@ export const styles = StyleSheet.create({
   primary: { backgroundColor: color.ink, ...SHADOW },
   danger: { backgroundColor: color.danger },
   label: { fontSize: fontSize.block, fontWeight: weight.semibold, color: color.bg },
-  /** 시안 ComponentStates: 비활성은 회색 바탕 + 흐린 글, 그림자 없음 */
-  disabled: { backgroundColor: color.surface, ...NO_SHADOW },
+  /** DR-104: 꺼진 채운 버튼 바탕 #E9EBEE (PillButton과 같다), 흐린 글, 그림자 없음 */
+  disabled: { backgroundColor: color.skeleton, ...NO_SHADOW },
   labelDisabled: { color: color.chevron },
   /** 진행 중: 글 0.7 + 점 3개 (7, 사이 4, 글과 사이 10, 투명도 .9 .6 .3) */
   leading: { marginRight: s6, alignItems: "center", justifyContent: "center" },
