@@ -30,6 +30,8 @@ const ALL_CALLS: EscrowCall[] = [
   { fn: "refundUnopened", ref: REF },
   { fn: "resolve", ref: REF, toSeller: true },
   { fn: "resolve", ref: REF, toSeller: false },
+  { fn: "cancelBySeller", ref: REF },
+  { fn: "reschedule", ref: REF, newShipBy: 1_800_086_400 },
 ];
 
 /** 서명한 거래를 받아 적는 가짜 노드. */

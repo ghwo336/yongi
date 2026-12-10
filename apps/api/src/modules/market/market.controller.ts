@@ -79,6 +79,11 @@ export class MarketController {
     return this.market.notReceived(user.userId, p.id);
   }
 
+  @Api(API_ROUTES.marketDealNotMet)
+  notMet(@CurrentUser() user: AuthUser, @RouteParams(API_ROUTES.marketDealNotMet) p: Id, @RouteBody(API_ROUTES.marketDealNotMet) b: { choice: "reschedule" | "cancel" }): Promise<DealView> {
+    return this.market.notMet(user.userId, p.id, b.choice);
+  }
+
   @Api(API_ROUTES.marketDealDispute)
   dispute(
     @CurrentUser() user: AuthUser,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AppRouteSchema } from "./card";
 import { MarketCardPartSchema } from "./market";
 import { ADMIN_ROUTES, AdminNumberCreateBodySchema, DisputeBodySchema, MARKET_ROUTES, PatchListingBodySchema, RateBodySchema } from "./routes-market";
 import { pathParamNames, routeKey } from "./route";
@@ -91,8 +92,8 @@ describe("운영 요청", () => {
 describe("중고, 용이끼리, 운영 경로 목록 (api.md)", () => {
   const market: RouteDef[] = Object.values(MARKET_ROUTES);
   const admin: RouteDef[] = Object.values(ADMIN_ROUTES);
-  it("중고와 용이끼리 열아홉, 운영과 헬스 여덟", () => {
-    expect(market).toHaveLength(19);
+  it("중고와 용이끼리 스물, 운영과 헬스 여덟", () => {
+    expect(market).toHaveLength(20);
     expect(admin.map(routeKey).sort()).toEqual(
       [
         "api POST /admin/market/deals/:id/resolve", "api POST /admin/market/deals/:id/force-open", "api GET /health", "api GET /health/deep", "api GET /admin/numbers",
@@ -104,6 +105,17 @@ describe("중고, 용이끼리, 운영 경로 목록 (api.md)", () => {
     for (const d of [...market, ...admin]) if (pathParamNames(d.path).length > 0) expect(d.params).toBeDefined();
     for (const d of market) expect(d.auth).toBe("session");
     for (const d of admin) if (d.path !== "/health") expect(d.auth).toBe("admin");
+  });
+});
+
+describe("Y-40 판매자 못 만났어", () => {
+  it("선택은 reschedule과 cancel 둘뿐이고, 판매자 경로는 세션이다", () => {
+    expect(roundTrip(MARKET_ROUTES.marketDealNotMet.body, { choice: "reschedule" })).toEqual({ choice: "reschedule" });
+    expect(roundTrip(MARKET_ROUTES.marketDealNotMet.body, { choice: "cancel" })).toEqual({ choice: "cancel" });
+    expect(MARKET_ROUTES.marketDealNotMet.body.safeParse({ choice: "refund" }).success).toBe(false);
+    expect(MARKET_ROUTES.marketDealNotMet.body.safeParse({}).success).toBe(false);
+    expect(MARKET_ROUTES.marketDealNotMet.path).toBe("/market/deals/:id/not-met");
+    expect(AppRouteSchema.safeParse("market/not-met/[id]").success).toBe(true);
   });
 });
 

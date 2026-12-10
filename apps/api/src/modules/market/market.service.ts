@@ -1,8 +1,8 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { OnModuleInit } from "@nestjs/common";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
-import { AppError, PEER_QUESTION_TEXT_MAX_CHARS, aokrwToString, errandRefToBytes32, explorer, kstDayStartMs } from "@yongi/shared";
-import type { ChatEvent, DealStatus, DealView, ErrandEvent, ListingView, MarketFold, MarketTerms, PhotoRef, Reputation, WantView } from "@yongi/shared";
+import { AppError, PEER_QUESTION_TEXT_MAX_CHARS, aokrwToString, errandRefToBytes32, explorer, kstDayStartMs, withParticle } from "@yongi/shared";
+import type { ChatEvent, DealStatus, DealView, ErrandEvent, ListingView, MarketFold, MarketTerms, NotMetChoice, PhotoRef, Reputation, WantView } from "@yongi/shared";
 import type { Hex } from "viem";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
@@ -14,7 +14,7 @@ import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import type { ErrandRecord } from "../cards/errand-record";
 import { CardsService } from "../cards/cards.service";
-import { FOLD_TEXT, foldBuyerAgreed, foldDeal, foldDone, foldFunded, foldListed, foldSellerAgreed, rateQuestion, slotsLabelOf } from "../cards/market-cards";
+import { FOLD_TEXT, foldBuyerAgreed, foldDeal, foldDone, foldFunded, foldListed, foldSellerAgreed, foldTalking, rateQuestion, slotsLabelOf } from "../cards/market-cards";
 import type { PeerSummary } from "../cards/market-cards";
 import { ChainReader } from "../chain/chain-reader";
 import { ErrandsService } from "../errands/errands.service";
@@ -55,6 +55,8 @@ export const JOBS = {
   refundUnopened: "deal.refundUnopened",
   /** 만나는 날 0시(KST)에 거래 날 큰 카드를 보낸다 (DR-103) */
   dealDay: "deal.dealDay",
+  /** 판매자 "못 만났어 > 다시 잡기" 48시간 뒤: 새 날이 안 잡혔으면 접고 구매자에게 환불 (Y-40) */
+  notMetExpire: "deal.notMetExpire",
   /** 정산 3일 뒤 별점을 안 매겼으면 줄 끝에 "별점 남기기"를 붙인다 (DR-103) */
   rateNudge: "deal.rateNudge",
   reconcile: "market.reconcile",
@@ -67,6 +69,14 @@ const DAY_MS = 24 * HOUR;
 const MASKED_LINE = MASKED;
 export const CONFIRM_WINDOW_MS = 2 * HOUR; // 판매자 확인 2시간, 구매자 결제 2시간 (market.md)
 export const SHIP_GRACE_MS = HOUR; // 건넬 기한 = 약속 시각 + 1시간
+/** "다시 잡기"를 누른 뒤 새 날이 안 잡히면 이만큼 지나 거래를 접고 환불한다 (Y-40). */
+export const NOT_MET_WINDOW_MS = 48 * HOUR;
+/** 새 약속은 지금부터 이 뒤여야 한다 (양쪽이 알림을 보고 준비할 시간). */
+export const RESCHEDULE_MIN_LEAD_MS = 2 * HOUR;
+/** 한 거래에서 새 날을 잡을 수 있는 횟수 (에스크로 MAX_RESCHEDULES와 같다). */
+export const MAX_RESCHEDULES = 2;
+/** 같은 "다시 잡기" 누름이 응답을 못 받아 다시 와도 두 번 잡지 않는 시간. */
+const RESCHEDULE_DUP_MS = 60_000;
 export const AUTO_RECEIVE_MS = HOUR; // 건넸어 뒤 1시간 동안 구매자가 아무것도 안 누르면 받음
 /** 판매자가 이 시간 안에 답하지 않은 물음은 닫힌 것으로 본다 (24시간). */
 export const OWNER_QUESTION_TTL_MS = 24 * HOUR;
@@ -113,6 +123,9 @@ type Ctx = { deal: DealRow; listing: ListingRow; want: WantRow; seller: ErrandRe
 
 export type ListingDraftInput = { title: string; body: string; photoIds: string[]; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slots: string[]; category: string };
 export type WantDraftInput = { summary: string; conditions: string[]; ceilingAokrw: bigint; area: string; category: string };
+
+/** 새 날을 잡은 횟수에 따른 작업, 알림 키의 꼬리 (첫 약속은 옛 키 그대로). */
+const roundTail = (round: number): string => (round === 0 ? "" : ":r" + String(round));
 
 /** 제목 비교용 (저장 때의 한 줄 정리 뒤에 부른다): 유니코드 NFC, 대소문자와 모든 공백 차이를 없앤다. */
 export const normalizeTitle = (title: string): string => title.normalize("NFC").toLowerCase().replace(/\s+/g, "");
@@ -201,9 +214,11 @@ export class MarketService implements OnModuleInit {
     });
     this.jobs.register(JOBS.match, async () => void (await this.runMatch()), { cron: "* * * * *" });
     this.jobs.register(JOBS.confirmTimeout, async (p: { dealId: string; stage: Side }) => this.onConfirmTimeout(p.dealId, p.stage), { retryLimit: 0 });
-    this.jobs.register(JOBS.remind, async (p: { dealId: string }) => this.onRemind(p.dealId), { retryLimit: 0 });
-    this.jobs.register(JOBS.meetNow, async (p: { dealId: string }) => this.onMeetNow(p.dealId), { retryLimit: 0 });
-    this.jobs.register(JOBS.dealDay, async (p: { dealId: string }) => this.onDealDay(p.dealId), { retryLimit: 0 });
+    // round = 그 작업을 건 때의 새 날 횟수. 새 날을 잡으면 옛 약속의 작업이 남아 있어도 건너뛴다 (없으면 0)
+    this.jobs.register(JOBS.remind, async (p: { dealId: string; round?: number }) => this.onRemind(p.dealId, p.round ?? 0), { retryLimit: 0 });
+    this.jobs.register(JOBS.meetNow, async (p: { dealId: string; round?: number }) => this.onMeetNow(p.dealId, p.round ?? 0), { retryLimit: 0 });
+    this.jobs.register(JOBS.dealDay, async (p: { dealId: string; round?: number }) => this.onDealDay(p.dealId, p.round ?? 0), { retryLimit: 0 });
+    this.jobs.register(JOBS.notMetExpire, async (p: { dealId: string }) => this.onNotMetExpire(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.rateNudge, async (p: { dealId: string }) => this.onRateNudge(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.shipBy, async (p: { dealId: string }) => this.onShipBy(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.autoReceive, async (p: { dealId: string }) => this.onAutoReceive(p.dealId), { retryLimit: 0 });
@@ -1021,7 +1036,11 @@ export class MarketService implements OnModuleInit {
   }
 
   private async escrowStatus(ctx: Ctx): Promise<number> {
-    return (await this.chain.escrow.deal(errandRefToBytes32(ctx.buyer.id))).status;
+    return (await this.escrowDeal(ctx)).status;
+  }
+
+  private async escrowDeal(ctx: Ctx): Promise<{ status: number; shipByMs: number }> {
+    return await this.chain.escrow.deal(errandRefToBytes32(ctx.buyer.id));
   }
 
   /**
@@ -1048,8 +1067,17 @@ export class MarketService implements OnModuleInit {
     const db = RANK[deal.status];
     if (db === undefined) return deal;
     const ctx = await this.ctx(deal);
-    const chain = await this.escrowStatus(ctx);
-    if (chain === db) return deal;
+    const onChain = await this.escrowDeal(ctx);
+    const chain = onChain.status;
+    if (chain === db) {
+      // 새 날 잡기(reschedule)가 체인에 올라갔는데 DB를 못 옮겼다 (결과를 몰랐던 호출): 기한이 체인이 앞서 있으면 DB가 따라간다. 약속은 기한 - 1시간이다 (기한 = 약속 + 1시간으로만 만든다)
+      if (chain === 1 && deal.shipBy !== null && onChain.shipByMs > deal.shipBy.getTime()) {
+        this.alert("체인의 건넬 기한이 DB보다 뒤다 (새 날 잡기가 올라갔다) deal=" + dealId + ": DB를 맞춘다");
+        await this.settleRescheduled(ctx, onChain.shipByMs - SHIP_GRACE_MS, Math.floor(onChain.shipByMs / 1000));
+        return await this.mustDeal(dealId);
+      }
+      return deal;
+    }
     if (chain < db) {
       this.alert("DB가 체인보다 앞서 있다 deal=" + dealId + " db=" + deal.status + " chain=" + String(chain));
       return deal;
@@ -1070,7 +1098,7 @@ export class MarketService implements OnModuleInit {
           await this.settleFunded(c, null);
           break;
         case "funded":
-          if (chain === 6) await this.settleRefunded(c, c.deal.shipRefundAttemptedAt !== null ? "noShow" : "other");
+          if (chain === 6) await this.settleRefunded(c, c.deal.shipRefundAttemptedAt !== null ? "noShow" : c.deal.sellerCancelAt !== null ? "sellerCancel" : "other");
           else await this.settleHanded(c);
           break;
         case "handed":
@@ -1300,6 +1328,9 @@ export class MarketService implements OnModuleInit {
     if (deal.status === "seller_agreed") {
       const buyer = await this.errands.find(deal.buyerErrandId);
       if (buyer !== null && buyer.status === "waiting_external") await this.fund(dealId); // 결제가 끝났는데 아직 못 열었다
+    } else if (deal.status === "funded" && deal.notMetAt !== null) {
+      // 새 날을 기다리는 중: 48시간이 지났으면 접는다 (작업이 못 돌았을 때의 안전망). 그 전에는 새 날을 자동으로 다시 시도하지 않는다 (사람이 "다시 잡기"를 다시 눌러야 한다)
+      if (now >= deal.notMetAt.getTime() + NOT_MET_WINDOW_MS) await this.onNotMetExpire(dealId);
     } else if (deal.status === "funded" && deal.shipBy !== null && now > deal.shipBy.getTime()) {
       await this.onShipBy(dealId);
     } else if (deal.status === "handed" && deal.handedAt !== null && now >= deal.handedAt.getTime() + AUTO_RECEIVE_MS) {
@@ -1322,7 +1353,7 @@ export class MarketService implements OnModuleInit {
 
   private async settleHanded(ctx: Ctx): Promise<void> {
     const now = this.clock.nowMs();
-    const moved = await this.repo.transition(ctx.deal.id, ["funded"], { status: "handed", handedAt: new Date(now) });
+    const moved = await this.repo.transition(ctx.deal.id, ["funded"], { status: "handed", handedAt: new Date(now), notMetAt: null });
     if (moved === undefined) return;
     await this.publishFold(ctx.seller, this.itemOf(ctx, "seller", foldDeal(FOLD_TEXT.handedSeller)));
     await this.publishDealDay(ctx, "buyer"); // 구매자는 받았어요를 누를 차례라 큰 카드가 온다 (DR-103)
@@ -1402,6 +1433,130 @@ export class MarketService implements OnModuleInit {
     await this.push(ctx.seller.userId, "deal_disputed", "deal:" + ctx.deal.id + ":disputed", PUSH.disputed(), ctx.seller.id);
   }
 
+  // ============================================================ 판매자 "못 만났어" (Y-40)
+  /**
+   * 판매자 "못 만났어" 시트의 두 갈래. 판매자만, funded일 때만. 돈은 구매자 쪽으로만 움직인다 (cancel은 구매자에게 전액 환불).
+   * 체인 호출이 거절되면(WrongState, 운영자 키 없음 등) 거래는 그대로이고 오류를 올린다. 자동으로 다시 보내지 않고 사람이 다시 누를 때만 다시 한다.
+   * 상태가 같은 선택은 멱등이다: 이미 접힌(refunded) 거래에 cancel, 이미 기다리는 중(notMetAt)인 거래에 reschedule은 지금 거래를 그대로 돌려준다.
+   */
+  async notMet(userId: string, dealId: string, choice: NotMetChoice): Promise<DealView> {
+    const ctx = await this.ctx(await this.align(dealId));
+    if (ctx.seller.userId !== userId) throw new AppError("FORBIDDEN", "판매자만 누를 수 있다");
+    if (choice === "cancel") await this.cancelBySeller(ctx, "seller");
+    else await this.startReschedule(ctx);
+    return await this.dealView(userId, await this.mustDeal(dealId));
+  }
+
+  /** 거래 접기: 서버가 운영자 키로 cancelBySeller (컨트랙트가 구매자에게만 보낸다). `expired`는 48시간이 지나 우리가 접는 것. */
+  private async cancelBySeller(ctx: Ctx, by: "seller" | "expired"): Promise<void> {
+    if (ctx.deal.status === "refunded" && ctx.deal.sellerCancelAt !== null) return; // 이미 접었다 (같은 누름이 다시 왔다)
+    if (ctx.deal.status !== "funded") throw new AppError("MARKET_DEAL_EXPIRED", "지금은 거래를 접을 수 없다");
+    // 보내기 전에 표시한다: 보낸 뒤 DB가 실패하거나 결과를 몰라도 체인 환불이 오면 판매자가 접은 환불로 맞춘다. 체인이 거절하면 지운다
+    if (ctx.deal.sellerCancelAt === null) await this.repo.setDeal(ctx.deal.id, { sellerCancelAt: new Date(this.clock.nowMs()) });
+    let sent;
+    try {
+      sent = await this.sendCall(ctx, { fn: "cancelBySeller", ref: errandRefToBytes32(ctx.buyer.id) });
+    } catch (error) {
+      await this.repo.setDeal(ctx.deal.id, { sellerCancelAt: null });
+      throw error;
+    }
+    if (sent.result === "sent") await this.settleRefunded(ctx, by === "seller" ? "sellerCancel" : "notMetExpired");
+  }
+
+  /**
+   * 다시 잡기: 용이끼리 새 날을 맞춘다 (판매자의 매물 시간 중 지금부터 2시간 뒤 이후, 옛 약속보다 뒤의 가장 이른 것, propose와 같은 규칙). 돈은 에스크로에 그대로다.
+   * 새 날이 있으면 바로 체인 reschedule(건넬 기한 = 새 약속 + 1시간)과 DB를 옮긴다. 없으면 48시간 시계를 걸고 기다린다: 그 안에 안 잡히면 notMetExpire가 접고 환불한다.
+   */
+  private async startReschedule(ctx: Ctx): Promise<void> {
+    const deal = ctx.deal;
+    if (deal.status !== "funded") throw new AppError("MARKET_DEAL_EXPIRED", "지금은 다시 잡을 수 없다");
+    const now = this.clock.nowMs();
+    if (deal.rescheduledAt !== null && now - deal.rescheduledAt.getTime() < RESCHEDULE_DUP_MS) return; // 방금 잡았다 (같은 누름이 다시 왔다)
+    if (deal.notMetAt === null && deal.rescheduleCount >= MAX_RESCHEDULES) throw new AppError("MARKET_RESCHEDULE_LIMIT", "새 날은 거래마다 두 번까지 잡을 수 있다. 거래를 접을 수는 있다");
+    const next = this.pickNewSlot(ctx);
+    if (next !== null) {
+      // 체인이 먼저다: 거절되면 DB도 대화도 그대로이고 오류가 간다
+      await this.rescheduleTo(ctx, next);
+      return;
+    }
+    if (deal.notMetAt !== null) return; // 이미 기다리는 중이고 아직 새 날이 없다
+    const marked = await this.repo.markNotMet(deal.id, new Date(now));
+    if (marked === undefined) return;
+    await this.publishNotMetTalk(ctx);
+    await this.sayNewDate(ctx);
+    await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + deal.id + ":notmet:" + String(deal.rescheduleCount), PUSH.notMet(), ctx.buyer.id);
+    await this.jobs.enqueue(JOBS.notMetExpire, "deal:" + deal.id + ":notmet:" + String(now), { dealId: deal.id }, new Date(now + NOT_MET_WINDOW_MS));
+  }
+
+  /** 판매자 대화의 용이 말 "{상대}와 새 날을 맞춰 볼게용." (DevAnswers1210). */
+  private async sayNewDate(ctx: Ctx): Promise<void> {
+    const peerName = (await this.peer.peerView(ctx.buyer.userId, "market")).yongiName;
+    this.publish(ctx.seller.userId, { type: "say", messageId: uuidv7(), text: withParticle(peerName, "과/와") + " 새 날을 맞춰 볼게용.", errandId: ctx.seller.id });
+  }
+
+  /** 양쪽 대화에 "{상대}와 이야기 중" 줄 (같은 물건의 옛 줄 자리에 선다). */
+  private async publishNotMetTalk(ctx: Ctx): Promise<void> {
+    for (const [mine, other, side] of [[ctx.seller, ctx.buyer, "seller"], [ctx.buyer, ctx.seller, "buyer"]] as const) {
+      const name = (await this.peer.peerView(other.userId, "market")).yongiName;
+      await this.publishFold(mine, this.itemOf(ctx, side, { ...foldTalking(name), deal: true }, true));
+    }
+  }
+
+  /** 새 약속 후보: 판매자의 매물 시간 중 지금부터 2시간 뒤 이후이고 옛 약속과 지금 기한보다 뒤인 가장 이른 것. 건넬 기한(+1시간)은 지금부터 30일 안이어야 한다. 없으면 null. */
+  private pickNewSlot(ctx: Ctx): number | null {
+    const now = this.clock.nowMs();
+    const after = Math.max(now + RESCHEDULE_MIN_LEAD_MS, ctx.deal.meetAt?.getTime() ?? 0);
+    const times = (ctx.listing.slotsJson as string[])
+      .map((slot) => parseSlot(slot))
+      .filter((t): t is number => t !== null && t > after && t + SHIP_GRACE_MS <= now + MAX_SHIP_AHEAD_MS && (ctx.deal.shipBy === null || t + SHIP_GRACE_MS > ctx.deal.shipBy.getTime()))
+      .sort((a, b) => a - b);
+    return times[0] ?? null;
+  }
+
+  /** 새 날로 옮긴다: 체인 reschedule(이미 그 기한이면 보내지 않는다) 다음 DB. 결과를 모르면 오류로 알리고 사람이 다시 누르게 한다 (같은 날이 다시 골라지면 체인 기한을 읽어 중복으로 보내지 않는다). */
+  private async rescheduleTo(ctx: Ctx, meetAtMs: number): Promise<void> {
+    const newShipBy = Math.floor((meetAtMs + SHIP_GRACE_MS) / 1000);
+    const onChain = await this.escrowDeal(ctx);
+    if (onChain.status !== 1) {
+      await this.align(ctx.deal.id); // 체인이 앞서 있으면 DB를 맞춘다
+      throw new AppError("MARKET_DEAL_EXPIRED", "거래 상태가 바뀌어 다시 잡을 수 없다");
+    }
+    if (onChain.shipByMs < newShipBy * 1000) {
+      const sent = await this.sendCall(ctx, { fn: "reschedule", ref: errandRefToBytes32(ctx.buyer.id), newShipBy });
+      if (sent.result === "unknown") throw new AppError("INTERNAL", "새 날을 잡았는지 아직 알 수 없다. 잠시 뒤 다시 눌러 달라");
+    }
+    await this.settleRescheduled(ctx, meetAtMs, newShipBy);
+  }
+
+  /** DB에 새 날을 적고 약속 알림과 기한 작업을 새 약속으로 다시 건다 (키에 횟수를 붙여 옛 작업과 겹치지 않게). 줄을 새 날로 바꾸고 구매자에게 알린다. */
+  private async settleRescheduled(ctx: Ctx, meetAtMs: number, newShipBySec: number): Promise<void> {
+    const now = this.clock.nowMs();
+    const wasWaiting = ctx.deal.notMetAt !== null;
+    const moved = await this.repo.applyReschedule(ctx.deal.id, ctx.deal.rescheduleCount, { meetAt: new Date(meetAtMs), shipBy: new Date(newShipBySec * 1000), at: new Date(now) });
+    if (moved === undefined) return;
+    const round = moved.rescheduleCount;
+    const key = "deal:" + ctx.deal.id + roundTail(round);
+    const payload = { dealId: ctx.deal.id, round };
+    await this.jobs.enqueue(JOBS.remind, key, payload, new Date(Math.max(now, meetAtMs - MEET_REMIND_MS)));
+    await this.jobs.enqueue(JOBS.meetNow, key, payload, new Date(Math.max(now, meetAtMs)));
+    await this.jobs.enqueue(JOBS.shipBy, key, { dealId: ctx.deal.id }, new Date(newShipBySec * 1000 + 1000));
+    await this.jobs.enqueue(JOBS.dealDay, key, payload, new Date(Math.max(now, kstDayStartMs(meetAtMs))));
+    const next: Ctx = { ...ctx, deal: moved };
+    if (!wasWaiting) {
+      // 바로 새 날이 잡혔다: 용이 말은 기다리는 경우와 같다 (대화에 먼저 말하고 줄이 새 날로 바뀐다)
+      await this.sayNewDate(ctx);
+    }
+    await this.publishFoldBoth(next, foldFunded(meetAtMs, ctx.listing.area));
+    await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + ctx.deal.id + ":rescheduled" + roundTail(round), PUSH.rescheduled(meetAtMs, ctx.listing.area), ctx.buyer.id);
+  }
+
+  /** 새 날을 기다린 지 48시간: 아직 funded이고 기다리는 중이면 접고 구매자에게 환불한다 (cancelBySeller). 작업이 일찍 돌았으면(옛 누름의 작업) 건너뛴다. */
+  private async onNotMetExpire(dealId: string): Promise<void> {
+    const deal = await this.align(dealId);
+    if (deal.status !== "funded" || deal.notMetAt === null || this.clock.nowMs() < deal.notMetAt.getTime() + NOT_MET_WINDOW_MS) return;
+    await this.cancelBySeller(await this.ctx(deal), "expired");
+  }
+
   async rate(userId: string, dealId: string, stars: number): Promise<void> {
     const ctx = await this.ctx(await this.mustDeal(dealId));
     if (ctx.deal.status !== "released") throw new AppError("VALIDATION", "정산이 끝난 거래만 별점을 줄 수 있다");
@@ -1421,9 +1576,11 @@ export class MarketService implements OnModuleInit {
    * 거래 날 큰 카드 (DR-103): 만나는 날 0시(KST)부터 판매자에게 "건넸어", 사는 쪽에게 "판매자가 건넸어요" 기다림 줄.
    * 건넨 뒤(handed)에는 사는 쪽 큰 카드를 건넸어 순간에 이미 보냈다. 그 밖의 상태(환불, 이의, 정산)는 보내지 않는다. 같은 작업이 다시 돌아도 같은 카드라 앱이 하나로 그린다.
    */
-  private async onDealDay(dealId: string): Promise<void> {
+  private async onDealDay(dealId: string, round = 0): Promise<void> {
     const deal = await this.repo.deal(dealId);
     if (deal === undefined || deal.status !== "funded") return;
+    // 옛 약속의 작업이거나, 판매자가 못 만났다며 새 날을 기다리는 중이면 큰 카드를 다시 띄우지 않는다 (Y-40)
+    if (round !== deal.rescheduleCount || deal.notMetAt !== null) return;
     const ctx = await this.ctx(deal);
     await this.publishDealDay(ctx, "seller");
     await this.publishDealDay(ctx, "buyer");
@@ -1475,21 +1632,23 @@ export class MarketService implements OnModuleInit {
     }
   }
 
-  private async onRemind(dealId: string): Promise<void> {
+  private async onRemind(dealId: string, round = 0): Promise<void> {
     const deal = await this.repo.deal(dealId);
-    if (deal === undefined || (deal.status !== "funded" && deal.status !== "handed")) return;
+    if (deal === undefined || (deal.status !== "funded" && deal.status !== "handed") || round !== deal.rescheduleCount) return;
     const ctx = await this.ctx(deal);
-    await this.push(ctx.seller.userId, "deal_meet_soon", "deal:" + dealId + ":soon:seller", PUSH.meetSoon(ctx.listing.title, ctx.listing.area), ctx.seller.id);
-    await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + dealId + ":soon:buyer", PUSH.meetSoon(ctx.listing.title, ctx.listing.area), ctx.buyer.id);
+    const tail = roundTail(round); // 새 날마다 알림 키가 달라야 한 번씩 간다
+    await this.push(ctx.seller.userId, "deal_meet_soon", "deal:" + dealId + ":soon:seller" + tail, PUSH.meetSoon(ctx.listing.title, ctx.listing.area), ctx.seller.id);
+    await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + dealId + ":soon:buyer" + tail, PUSH.meetSoon(ctx.listing.title, ctx.listing.area), ctx.buyer.id);
   }
 
   /** 약속 시각: 건넸어와 받았어를 누르라고 양쪽에 알린다 (건넬 기한은 약속 + 1시간). */
-  private async onMeetNow(dealId: string): Promise<void> {
+  private async onMeetNow(dealId: string, round = 0): Promise<void> {
     const deal = await this.repo.deal(dealId);
-    if (deal === undefined || (deal.status !== "funded" && deal.status !== "handed")) return;
+    if (deal === undefined || (deal.status !== "funded" && deal.status !== "handed") || round !== deal.rescheduleCount) return;
     const ctx = await this.ctx(deal);
-    await this.push(ctx.seller.userId, "deal_meet_soon", "deal:" + dealId + ":now:seller", PUSH.meetNow(), ctx.seller.id);
-    await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + dealId + ":now:buyer", PUSH.meetNow(), ctx.buyer.id);
+    const tail = roundTail(round);
+    await this.push(ctx.seller.userId, "deal_meet_soon", "deal:" + dealId + ":now:seller" + tail, PUSH.meetNow(), ctx.seller.id);
+    await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + dealId + ":now:buyer" + tail, PUSH.meetNow(), ctx.buyer.id);
   }
 
   /** 건넬 기한(약속 + 1시간)이 지났는데 건넸어가 없다: 누구나 부르는 환불 → 구매자에게 돌아가고 판매자는 노쇼. 구매자 구하기는 다시 열지 않는다. */
@@ -1498,6 +1657,8 @@ export class MarketService implements OnModuleInit {
     if (failed?.status === "failed") return await this.refundFailedFunded(failed); // 접혔는데 체인에서는 열린 거래
     const deal = await this.align(dealId);
     if (deal.status !== "funded" || deal.shipBy === null || this.clock.nowMs() <= deal.shipBy.getTime()) return;
+    // 판매자가 못 만났다고 했다 (Y-40): 노쇼가 아니다. 새 날이 잡히면 기한이 미뤄지고, 48시간 안에 안 잡히면 notMetExpire가 접는다
+    if (deal.notMetAt !== null) return;
     const ctx = await this.ctx(deal);
     // 우리가 노쇼 환불을 보낸다는 표시: 이 표시 없이 체인 환불이 오면(합의 환불 등) 노쇼가 아니다
     if (deal.shipRefundAttemptedAt === null) await this.repo.setDeal(dealId, { shipRefundAttemptedAt: new Date(this.clock.nowMs()) });
@@ -1512,7 +1673,7 @@ export class MarketService implements OnModuleInit {
     if (sent.result === "sent") await this.settleRefunded(ctx, "noShow");
   }
 
-  private async settleRefunded(ctx: Ctx, why: "noShow" | "resolved" | "other"): Promise<void> {
+  private async settleRefunded(ctx: Ctx, why: "noShow" | "resolved" | "other" | "sellerCancel" | "notMetExpired"): Promise<void> {
     const noShow = why === "noShow";
     const moved = await this.repo.transition(ctx.deal.id, ["funded", "disputed"], { status: "refunded", noShow });
     if (moved === undefined) return;
@@ -1520,9 +1681,16 @@ export class MarketService implements OnModuleInit {
     // 구매자 구하기는 다시 열지 않는다 (구매자 심부름은 환불 확정 뒤 cancelled, market.md). 환불 확정은 인덱서가 체인 로그로 판정한다.
     await this.repo.setWantStatus(ctx.want.id, ["matched"], "withdrawn");
     await this.apply(ctx.seller.id, { type: "market_closed", source: "job" });
-    await this.publishFoldBoth(ctx, foldDeal(FOLD_TEXT.refunded));
+    const byNotMet = why === "sellerCancel" || why === "notMetExpired";
+    if (byNotMet) {
+      // 판매자 줄은 "거래를 접었어요 · 돌려줬어요" (Y-40), 구매자 줄은 보통 환불 줄
+      await this.publishFold(ctx.seller, this.itemOf(ctx, "seller", foldDeal(FOLD_TEXT.cancelledBySeller)));
+      await this.publishFold(ctx.buyer, this.itemOf(ctx, "buyer", foldDeal(FOLD_TEXT.refunded)));
+    } else await this.publishFoldBoth(ctx, foldDeal(FOLD_TEXT.refunded));
     const amount = ctx.deal.price ?? 0n;
-    await this.push(ctx.buyer.userId, "deal_refunded", "deal:" + ctx.deal.id + ":refunded", why === "noShow" ? PUSH.refundedNoShow(amount) : PUSH.refundedResolved(amount), ctx.buyer.id);
+    const buyerPush = why === "noShow" ? PUSH.refundedNoShow(amount) : byNotMet ? PUSH.refundedSellerCancel(amount) : PUSH.refundedResolved(amount);
+    await this.push(ctx.buyer.userId, "deal_refunded", "deal:" + ctx.deal.id + ":refunded", buyerPush, ctx.buyer.id);
+    if (why === "notMetExpired") await this.push(ctx.seller.userId, "deal_refunded", "deal:" + ctx.deal.id + ":refunded:seller", PUSH.notMetExpired(), ctx.seller.id);
   }
 
   private async onAutoReceive(dealId: string): Promise<void> {

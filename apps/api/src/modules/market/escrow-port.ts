@@ -4,13 +4,15 @@ import type { MarketTerms } from "@yongi/shared";
 import { MARKET_ESCROW_ABI } from "../chain/abi";
 
 /**
- * MarketEscrow 호출 (escrow.md). 서버 운영자 키가 대신 보내는 상태 바꾸기: 열기, 건넸어, 받았어, 이의, 풀기, 노쇼 환불, 판정.
+ * MarketEscrow 호출 (escrow.md). 서버 운영자 키가 대신 보내는 상태 바꾸기: 열기, 건넸어, 받았어, 이의, 풀기, 노쇼 환불, 판정, 다시 잡기(reschedule), 판매자가 접기(cancelBySeller, Y-40).
  * 운영자도 판정자도 받는 주소와 금액을 정하지 못한다 (컨트랙트가 방향만 받는다). 이 파일은 호출 모양(calldata)만 만든다.
  */
 export type EscrowCall =
   | { fn: "open"; terms: MarketTerms }
-  | { fn: "markShipped" | "markReceived" | "dispute" | "release" | "refundUnshipped" | "refundUnopened"; ref: Hex }
-  | { fn: "resolve"; ref: Hex; toSeller: boolean };
+  | { fn: "markShipped" | "markReceived" | "dispute" | "release" | "refundUnshipped" | "refundUnopened" | "cancelBySeller"; ref: Hex }
+  | { fn: "resolve"; ref: Hex; toSeller: boolean }
+  /** 건넬 기한을 새 값(유닉스 초)으로 미룬다. 돈은 움직이지 않는다 (컨트랙트가 운영자만, Funded만, 횟수 한도를 지킨다). */
+  | { fn: "reschedule"; ref: Hex; newShipBy: number };
 
 export function encodeEscrowCall(call: EscrowCall): Hex {
   switch (call.fn) {
@@ -22,6 +24,8 @@ export function encodeEscrowCall(call: EscrowCall): Hex {
       });
     case "resolve":
       return encodeFunctionData({ abi: MARKET_ESCROW_ABI, functionName: "resolve", args: [call.ref, call.toSeller] });
+    case "reschedule":
+      return encodeFunctionData({ abi: MARKET_ESCROW_ABI, functionName: "reschedule", args: [call.ref, BigInt(call.newShipBy)] });
     default:
       return encodeFunctionData({ abi: MARKET_ESCROW_ABI, functionName: call.fn, args: [call.ref] });
   }

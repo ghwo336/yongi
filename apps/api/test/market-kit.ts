@@ -84,6 +84,9 @@ export class FakeEscrow implements EscrowPort {
   readonly calls: EscrowCall[] = [];
   readonly state = new Map<string, number>();
   readonly unopenedRefunded = new Set<string>();
+  /** reschedule로 바뀐 건넬 기한(초)과 횟수 (거래마다) */
+  readonly shipBy = new Map<string, number>();
+  readonly rescheduleCount = new Map<string, number>();
   failNext: Error | null = null;
   unknownNext: { applied: boolean } | null = null;
   /** 보낸 호출 수(실패와 알 수 없음 포함). */
@@ -124,6 +127,18 @@ export class FakeEscrow implements EscrowPort {
         if (s !== 0) bad();
         this.unopenedRefunded.add(ref);
         break;
+      case "cancelBySeller":
+        if (s !== 1) bad();
+        this.state.set(ref, 6);
+        break;
+      case "reschedule": {
+        if (s !== 1) bad();
+        const count = this.rescheduleCount.get(ref) ?? 0;
+        if (count >= 2 || call.newShipBy <= (this.shipBy.get(ref) ?? 0)) throw new AppError("INTERNAL", "에스크로 BadTerms");
+        this.rescheduleCount.set(ref, count + 1);
+        this.shipBy.set(ref, call.newShipBy);
+        break;
+      }
       case "resolve":
         if (s !== 4) bad();
         this.state.set(ref, call.toSeller ? 5 : 6);
@@ -156,7 +171,7 @@ export type FakePayment = { status: "none" | "paid" | "refunded"; paidAtMs: numb
 export function fakeChain(escrow: FakeEscrow): { chain: ChainReader; payments: Map<string, FakePayment> } {
   const payments = new Map<string, FakePayment>();
   const chain = {
-    escrow: { deal: async (ref: Hex) => ({ status: escrow.state.get(ref) ?? 0, seller: "0x" as Hex, amount: 0n, shipByMs: 0 }) },
+    escrow: { deal: async (ref: Hex) => ({ status: escrow.state.get(ref) ?? 0, seller: "0x" as Hex, amount: 0n, shipByMs: (escrow.shipBy.get(ref) ?? 0) * 1000 }) },
     router: {
       payment: async (ref: Hex) => {
         const p = payments.get(ref);

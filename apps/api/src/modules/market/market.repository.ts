@@ -210,6 +210,30 @@ export class MarketRepository {
     return row;
   }
 
+  /**
+   * "다시 잡기"를 눌렀는데 새 날이 아직 없다 (Y-40): funded이고 아직 안 눌렀을 때만 한 번 표시한다. 이미 눌렸으면 undefined (같은 누름이 두 번 와도 한 번).
+   */
+  async markNotMet(id: string, at: Date): Promise<DealRow | undefined> {
+    const [row] = await this.db
+      .update(deals)
+      .set({ notMetAt: at, updatedAt: new Date() })
+      .where(and(eq(deals.id, id), eq(deals.status, "funded"), sql`${deals.notMetAt} is null`))
+      .returning();
+    return row;
+  }
+
+  /**
+   * 새 날을 기록한다 (Y-40): funded일 때만. 약속과 건넬 기한을 바꾸고 못 만남 표시를 비우고 횟수를 하나 올린다. 읽은 횟수(`expectCount`)가 그대로일 때만 되므로 같은 일이 두 번 와도 한 번만 반영된다.
+   */
+  async applyReschedule(id: string, expectCount: number, patch: { meetAt: Date; shipBy: Date; at: Date }): Promise<DealRow | undefined> {
+    const [row] = await this.db
+      .update(deals)
+      .set({ meetAt: patch.meetAt, shipBy: patch.shipBy, notMetAt: null, rescheduledAt: patch.at, rescheduleCount: expectCount + 1, updatedAt: new Date() })
+      .where(and(eq(deals.id, id), eq(deals.status, "funded"), eq(deals.rescheduleCount, expectCount)))
+      .returning();
+    return row;
+  }
+
   async setDeal(id: string, patch: Partial<typeof deals.$inferInsert>): Promise<void> {
     await this.db.update(deals).set({ ...patch, updatedAt: new Date() }).where(eq(deals.id, id));
   }
