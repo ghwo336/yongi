@@ -1097,9 +1097,16 @@ export class MarketService implements OnModuleInit {
     const cancel = (): "sellerCancel" | "notMetExpired" => (d.notMetAt !== null && d.sellerCancelAt !== null && d.sellerCancelAt.getTime() >= d.notMetAt.getTime() + NOT_MET_WINDOW_MS ? "notMetExpired" : "sellerCancel");
     if (d.shipRefundAttemptedAt !== null && d.sellerCancelAt !== null) {
       const byCancel = await this.chain.escrow.cancelledBySeller(errandRefToBytes32(ctx.buyer.id));
-      return byCancel === true ? cancel() : "noShow";
+      if (byCancel === undefined) {
+        // 로그를 읽지 못했다: 정직한 판매자에게 노쇼를 남기지 않는다. 사람이 본다
+        this.alert("환불 이유를 체인 로그로 가르지 못했다 deal=" + d.id + ": 노쇼로 기록하지 않고 기타로 둔다");
+        return "other";
+      }
+      if (byCancel) return cancel();
+      return d.notMetAt !== null ? "notMetExpired" : "noShow";
     }
-    if (d.shipRefundAttemptedAt !== null) return "noShow";
+    // 못 만났어로 기다리던 거래의 환불은 판매자 노쇼가 아니다 (48시간 뒤 노쇼 환불 길로 이어진 경우 포함)
+    if (d.shipRefundAttemptedAt !== null) return d.notMetAt !== null ? "notMetExpired" : "noShow";
     return d.sellerCancelAt !== null ? cancel() : "other";
   }
 
@@ -1348,13 +1355,16 @@ export class MarketService implements OnModuleInit {
       // 새 날을 기다리는 중 (48시간 안): 새 날을 자동으로 다시 시도하지 않는다 (사람이 "다시 잡기"를 다시 눌러야 한다)
     } else if (deal.status === "funded" && deal.notMetAt !== null) {
       // 48시간이 지났다: 접는다 (작업이 못 돌았을 때의 안전망). 접기가 실패하면 알리고, 건넬 기한이 지났으면 기존 노쇼 환불 길로 이어진다 (돈이 갇히지 않게)
+      let threw = false;
       try {
         await this.onNotMetExpire(dealId);
       } catch (error) {
+        threw = true;
         this.alert("48시간이 지났는데 접지 못했다 deal=" + dealId + ": " + (error instanceof Error ? error.message : String(error)));
       }
+      // 접기 결과를 몰랐으면(접기 표시가 남아 있고 던지지 않았다) 같은 순회에서 노쇼 환불을 보내지 않는다: 다음 점검이 체인을 다시 읽는다
       const left = await this.repo.deal(dealId);
-      if (left?.status === "funded" && left.shipBy !== null && now > left.shipBy.getTime()) await this.onShipBy(dealId);
+      if ((threw || left?.sellerCancelAt === null) && left?.status === "funded" && left.shipBy !== null && now > left.shipBy.getTime()) await this.onShipBy(dealId);
     } else if (deal.status === "funded" && deal.shipBy !== null && now > deal.shipBy.getTime()) {
       await this.onShipBy(dealId);
     } else if (deal.status === "handed" && deal.handedAt !== null && now >= deal.handedAt.getTime() + AUTO_RECEIVE_MS) {
@@ -1472,6 +1482,8 @@ export class MarketService implements OnModuleInit {
     if (choice === "reschedule" && round !== ctx.deal.rescheduleCount) return await this.dealView(userId, ctx.deal);
     // 거래 날 카드가 나타나는 때(만나는 날 0시 KST)부터만 (그 전에는 누를 카드가 없다)
     if (ctx.deal.meetAt === null || this.clock.nowMs() < kstDayStartMs(ctx.deal.meetAt.getTime())) throw new AppError("MARKET_DEAL_EXPIRED", "만나는 날이 되기 전에는 누를 수 없다");
+    // 건넬 기한이 지났으면 노쇼 환불 길이다 (판매자의 늦은 못 만났어로 돈이 묶이지 않게)
+    if (ctx.deal.shipBy !== null && this.clock.nowMs() > ctx.deal.shipBy.getTime()) throw new AppError("MARKET_DEAL_EXPIRED", "건넬 기한이 지나 못 만났어를 누를 수 없다");
     // 에스크로가 이 동작을 아는지 먼저 본다 (옛 컨트랙트면 호출하지 않는다)
     if (!(await this.chain.escrow.supportsNotMet())) throw new AppError("SERVICE_UNAVAILABLE", "배포된 에스크로가 아직 못 만났어를 지원하지 않는다");
     // 구매자가 이미 "못 받았어"를 눌렀는데 판매자는 못 만났다고 한다: 서로 다른 말이라 운영 알림으로 남긴다 (돈은 구매자 쪽으로만 가므로 처리는 그대로)
@@ -1707,7 +1719,8 @@ export class MarketService implements OnModuleInit {
       await this.repo.setDeal(dealId, { shipRefundAttemptedAt: null });
       throw error;
     }
-    if (sent.result === "sent") await this.settleRefunded(ctx, "noShow");
+    // 못 만났어로 기다리다 48시간 뒤 이어진 환불은 노쇼가 아니다 (판매자에게 공개 노쇼를 남기지 않고, 접었다는 푸시가 간다)
+    if (sent.result === "sent") await this.settleRefunded(ctx, deal.notMetAt !== null ? "notMetExpired" : "noShow");
   }
 
   private async settleRefunded(ctx: Ctx, why: "noShow" | "resolved" | "other" | "sellerCancel" | "notMetExpired"): Promise<void> {
