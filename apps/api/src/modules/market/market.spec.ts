@@ -18,6 +18,7 @@ import { PeerRepository } from "../peer/peer.repository";
 import { PeerService } from "../peer/peer.service";
 import type { UsersService } from "../users/users.service";
 import { MARKET_ESCROW_ABI } from "../chain/abi";
+import { EscrowUnknownError } from "./escrow-port";
 import { encodeEscrowCall } from "./escrow-port";
 import { AUTO_RECEIVE_MS, CONFIRM_WINDOW_MS, FUND_MARGIN_MS, HOLD_MS, JOBS, MAX_DEALS_PER_LISTING_PER_DAY, MAX_DRAFTS_PER_DAY, MAX_PHOTOS_PER_HOUR, MIN_LEAD_MS, MarketService, NOT_MET_WINDOW_MS, ORPHAN_PHOTO_AFTER_MS, OWNER_QUESTION_TTL_MS, RATE_NUDGE_MS, REFUND_UNOPENED_AFTER_MS, SHIP_GRACE_MS, ownerQuestionId } from "./market.service";
 import { DEMO_SELLER_IDS } from "../../demo-peers/roster";
@@ -98,7 +99,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       await market.open(buyErrand);
     }
     return {
-      market, errands, peer, jobs, push, escrow, payments: fc.payments, store, turns, cards, repo, emitter, sellerUser, buyerUser, sellErrand, buyErrand, listing, want, photo,
+      market, errands, peer, jobs, push, escrow, payments: fc.payments, chain: fc.chain, store, turns, cards, repo, emitter, sellerUser, buyerUser, sellErrand, buyErrand, listing, want, photo,
       setNow: (ms: number) => { now = ms; },
       now: () => now,
       async state(errandId: string) { const e = await errands.find(errandId); return e === null ? null : { status: e.status, substep: e.substep }; },
@@ -2494,6 +2495,9 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
         const done = await w.dealOf();
         expect(done.status).toBe("refunded");
         expect(w.escrow.calls.filter((c) => c.fn !== "open" && "ref" in c && c.ref === ref).map((c) => c.fn)).toEqual(["refundUnshipped"]);
+        expect(done.noShow).toBe(false); // 정직한 판매자에게 공개 노쇼를 남기지 않는다
+        expect((await w.market.reputation(w.sellerUser)).noShows).toBe(0);
+        expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "deal_refunded")).toMatchObject({ title: "거래를 접었어요" });
         expect(alerts.some((a) => a.includes("48시간이 지났는데 접지 못했다"))).toBe(true);
       } finally {
         spy.mockRestore();
@@ -2551,6 +2555,62 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       await w.jobs.run(JOBS.reconcile, {});
       expect((await w.dealOf()).status).toBe("refunded");
       expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "deal_refunded")).toMatchObject({ title: "거래를 접었어요" });
+    });
+
+    it("접기 결과를 몰랐으면(unknown) 같은 순회에서 노쇼 환불을 보내지 않고, 다음 점검이 체인을 읽어 맞춘다", async () => {
+      const w = await funded();
+      const deal = await w.dealOf();
+      const ref = errandRefToBytes32(w.buyErrand);
+      const at = SLOT_MS + 30 * 60_000;
+      w.setNow(at);
+      await w.market.notMet(w.sellerUser, deal.id, "reschedule", 0);
+      w.setNow(at + NOT_MET_WINDOW_MS + 1000);
+      const orig = w.escrow.send.bind(w.escrow);
+      let first = true;
+      w.escrow.send = async (call) => {
+        if (call.fn === "cancelBySeller" && call.ref === ref && first) {
+          first = false;
+          w.escrow.state.set(ref, 6);
+          w.escrow.cancelled.add(ref);
+          throw new EscrowUnknownError(call.fn);
+        }
+        return await orig(call);
+      };
+      await w.market.runReconcile();
+      expect(w.escrow.calls.map((c) => c.fn).filter((f) => f === "refundUnshipped")).toHaveLength(0);
+      await w.market.runReconcile();
+      const after = await w.dealOf();
+      expect(after.status).toBe("refunded");
+      expect(after.noShow).toBe(false);
+    });
+
+    it("환불 이유를 체인 로그로 읽지 못하면 노쇼로 기록하지 않고 기타로 두고 알린다", async () => {
+      const alerts: string[] = [];
+      const spy = vi.spyOn(Logger.prototype, "error").mockImplementation((m: unknown) => void alerts.push(String(m)));
+      try {
+        const w = await funded();
+        const deal = await w.dealOf();
+        const ref = errandRefToBytes32(w.buyErrand);
+        await t.pool.query("update deals set ship_refund_attempted_at = now(), seller_cancel_at = now() where id = $1", [deal.id]);
+        w.escrow.state.set(ref, 6);
+        w.chain.escrow.cancelledBySeller = async () => undefined;
+        await w.jobs.run(JOBS.reconcile, {});
+        const after = await w.dealOf();
+        expect(after.status).toBe("refunded");
+        expect(after.noShow).toBe(false);
+        expect(alerts.some((a) => a.includes("환불 이유를 체인 로그로 가르지 못했다"))).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("건넬 기한이 지난 뒤에는 못 만났어를 받지 않는다 (MARKET_DEAL_EXPIRED), 노쇼 환불 길이다", async () => {
+      const w = await funded({ slots: [SLOT, SLOT2] });
+      const deal = await w.dealOf();
+      w.setNow(SLOT_MS + SHIP_GRACE_MS + 1000);
+      await expect(w.market.notMet(w.sellerUser, deal.id, "cancel", 0)).rejects.toMatchObject({ code: "MARKET_DEAL_EXPIRED" });
+      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule", 0)).rejects.toMatchObject({ code: "MARKET_DEAL_EXPIRED" });
+      expect(w.escrow.calls.filter((c) => c.fn === "reschedule" || c.fn === "cancelBySeller")).toHaveLength(0);
     });
 
     it("새 날 후보는 30일 경계에 여유를 둔다 (29일 안만)", async () => {
