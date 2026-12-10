@@ -48,6 +48,9 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
     /// 열지 않은 결제는 이 시간이 지나면 누구나 구매자에게 돌려줄 수 있다.
     uint64 public constant UNOPENED_REFUND_AFTER = 7 days;
 
+    /// 한 거래에서 운영자가 건넬 기한을 뒤로 미룰 수 있는 횟수 (Y-40 다시 잡기). 넘으면 BadTerms.
+    uint8 public constant MAX_RESCHEDULES = 2;
+
     bytes32 public constant SETTLE_TYPEHASH = keccak256("Settle(bytes32 errandRef,bool toSeller,uint64 deadline)");
 
     // ------------------------------------------------------------ 상태
@@ -55,6 +58,8 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
     address public operator; // 서버 운영자 키: 건넸어, 받았어, 이의 (방향만)
     address public resolver; // 판정자: resolve (방향만)
     mapping(bytes32 => Deal) public deals; // key = errandRef
+    /// 다시 잡은 횟수. Deal 구조체에 넣지 않은 까닭: deals() 읽기 모양(튜플)을 그대로 두어 앞서 배포된 ABI 와 서버, 시험이 깨지지 않게.
+    mapping(bytes32 => uint8) public rescheduleCount;
 
     // ------------------------------------------------------------ 이벤트
     event DealOpened(bytes32 indexed errandRef, address indexed buyer, address indexed seller, uint128 amount, uint64 shipBy, bytes32 listingHash);
@@ -65,6 +70,8 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
     event Resolved(bytes32 indexed errandRef, address indexed by, bool toSeller);
     event Refunded(bytes32 indexed errandRef, address indexed buyer, uint128 amount);
     event Settled(bytes32 indexed errandRef, bool toSeller);
+    event Rescheduled(bytes32 indexed errandRef, uint64 oldShipBy, uint64 newShipBy, uint8 count);
+    event CancelledBySeller(bytes32 indexed errandRef, address indexed by);
     event OperatorSet(address indexed operator);
     event ResolverSet(address indexed resolver);
 
@@ -179,6 +186,36 @@ contract MarketEscrow is Ownable2Step, ReentrancyGuard, EIP712 {
         catch {
             revert TransferFailed();
         }
+    }
+
+    // ------------------------------------------------------------ 못 만났어: 다시 잡기, 판매자가 접기 (Y-40)
+    /// 운영자만, 돈은 움직이지 않는다. 검사 순서: 1 운영자인가(NotParty), 2 Funded 인가(WrongState),
+    /// 3 새 기한이 지금 기한보다 뒤이고 지금보다 뒤이고 지금부터 30일 이내인가(BadTerms), 4 횟수 한도(MAX_RESCHEDULES) 안인가(BadTerms).
+    /// 기한이 이미 지났어도 Funded 인 동안은 미룰 수 있다: 누군가 refundUnshipped 를 먼저 부르면 그쪽이 이기고(환불, 이 호출은 WrongState),
+    /// 이 호출이 먼저면 새 기한까지 환불이 TooEarly 로 막힌다. 새 기한이 이미 지난 시각이면 거래가 바로 환불 가능해지므로 막는다(BadTerms).
+    /// 판매자는 부를 수 없다 (스스로 기한을 늘려 돈을 묶지 못하게).
+    function reschedule(bytes32 errandRef, uint64 newShipBy) external {
+        if (msg.sender != operator) revert NotParty();
+        Deal storage d = deals[errandRef];
+        if (d.status != STATUS_FUNDED) revert WrongState();
+        if (newShipBy <= d.shipBy || newShipBy <= block.timestamp || newShipBy > block.timestamp + MAX_SHIP_WINDOW) revert BadTerms();
+        uint8 count = rescheduleCount[errandRef];
+        if (count >= MAX_RESCHEDULES) revert BadTerms();
+        uint64 old = d.shipBy;
+        d.shipBy = newShipBy;
+        rescheduleCount[errandRef] = count + 1;
+        emit Rescheduled(errandRef, old, newShipBy, count + 1);
+    }
+
+    /// 판매자(또는 운영자)가 거래를 접는다. 돈은 구매자에게 전액, 판매자와 운영자에게는 갈 수 없다.
+    /// 검사 순서: 1 Funded 인가(WrongState), 2 판매자 또는 운영자인가(NotParty). 효과 뒤 Router.refund (TransferFailed).
+    /// 기한(shipBy) 전후와 상관없이 부를 수 있다.
+    function cancelBySeller(bytes32 errandRef) external nonReentrant {
+        Deal storage d = deals[errandRef];
+        if (d.status != STATUS_FUNDED) revert WrongState();
+        if (msg.sender != d.seller && msg.sender != operator) revert NotParty();
+        emit CancelledBySeller(errandRef, msg.sender);
+        _refundBuyer(errandRef, d);
     }
 
     // ------------------------------------------------------------ 이의, 판정, 합의
