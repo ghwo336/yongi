@@ -7,7 +7,8 @@ import { DEFAULT_ICON_SIZE, DEFAULT_ICON_STROKE, ICON_VIEW_BOX } from "./Icon.st
 
 export type IconProps = {
   name: IconName;
-  size?: 12 | 13 | 14 | 15 | 16 | 18 | 20 | 21 | 22 | 24 | 26 | 34;
+  /** 28, 30: 용이 소개 영상의 실패 alert, 멈춤 가운데 play (IntroVideoStates 보드, DR-113) */
+  size?: 12 | 13 | 14 | 15 | 16 | 18 | 20 | 21 | 22 | 24 | 26 | 28 | 30 | 34;
   color?: ColorToken;
   strokeWidth?: number;
 };
