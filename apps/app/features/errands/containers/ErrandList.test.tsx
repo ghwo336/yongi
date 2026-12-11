@@ -85,6 +85,65 @@ describe("심부름 내역 (Errands)", () => {
   });
 });
 
+describe("중고 줄과 종류 꼬리표 (DR-110, ErrandsMarket 보드)", () => {
+  const market = (id: string, over: Partial<ErrandView> & { needsYou?: boolean; changedAtMs?: number; threadId?: string; stage?: NonNullable<ErrandView["market"]>["stage"] }): ErrandView => {
+    const { needsYou, changedAtMs, threadId, stage, ...rest } = over;
+    return {
+      ...base,
+      id,
+      kind: "sell",
+      status: "waiting_external",
+      icon: "tag",
+      kindLabel: "중고 팔기",
+      title: "물건 " + id,
+      sub: "사려는 사람 찾는 중 · 2일째",
+      amount: "40,000원",
+      statusTag: { label: "찾는 중", tone: "muted", shape: "dot" },
+      market: { side: "seller", stage: stage ?? "searching", needsYou: needsYou ?? false, changedAtMs: changedAtMs ?? 0, ...(threadId === undefined ? {} : { threadId }) },
+      ...rest,
+    };
+  };
+  const needs = market("m1", { title: "마우스 MX Master 3S", sub: "물용이와 82,000원에 맞췄어요", amount: "82,000원", statusTag: { label: "내 확인 필요", tone: "accent", shape: "pill" }, stage: "agreed", needsYou: true, changedAtMs: 1, thumb: { id: "p1", url: "https://x.test/p1.jpg", w: 10, h: 10 } });
+  const haggling = market("m2", { title: "에어팟 프로 2세대", sub: "별용이와 흥정 중 · 상대 80,000원", amount: "95,000원", statusTag: { label: "흥정 중", tone: "muted", shape: "dot" }, stage: "haggling", changedAtMs: 30, threadId: "t9" });
+  const waiting = market("m3", { title: "캠핑 의자 2개", changedAtMs: 20 });
+  const want = market("m4", { kind: "buy", icon: "search", kindLabel: "중고 구하기", title: "닌텐도 스위치 OLED", sub: "파는 사람 찾는 중 · 5일째", amount: "30만 원까지", changedAtMs: 10 });
+  const liveOrder: ErrandView = { ...running, kindLabel: "예약" };
+
+  it("하는 중 탭: 진행 카드가 위 (묶음 제목 없음), 그 아래 중고 묶음. 중고는 내 확인 필요 먼저, 그다음 최근 바뀐 순", () => {
+    const rows = toRows([waiting, want, haggling, liveOrder, needs], "running");
+    expect(rows.map((row) => (row.kind === "label" ? "# " + row.text : row.errand.id))).toEqual(["e4", "# 중고", "m1", "m2", "m3", "m4"]);
+    // 줄 사이 선은 마지막 줄 빼고
+    expect(rows.filter((row) => row.kind === "errand" && row.errand.market !== undefined).map((row) => row.kind === "errand" && row.divider === true)).toEqual([true, true, true, false]);
+  });
+
+  it("전체 탭은 지금처럼 하는 중 묶음과 날짜 묶음 (중고 줄도 날짜 묶음 안)", () => {
+    expect(toRows([liveOrder, needs, lunch], "all").map((row) => (row.kind === "label" ? "# " + row.text : row.errand.id))).toEqual(["# 하는 중", "e4", "# 오늘", "m1", "e1"]);
+  });
+
+  it("줄과 진행 카드에 종류 꼬리표, 중고 줄은 사진, 가격, 꼬리표 모양. 심부름 제목이 없다", async () => {
+    await renderList(({ url }) => ({ body: { errands: url.searchParams.get("tab") === "running" ? [liveOrder, needs, haggling, want] : [lunch] } }));
+    await waitFor(() => expect(screen.getByText("점심, 김밥 외 1개")).toBeTruthy());
+    await fireEvent.press(screen.getAllByText("하는 중")[0]!);
+    await waitFor(() => expect(screen.getByText("마우스 MX Master 3S")).toBeTruthy());
+    expect(screen.getByText("중고")).toBeTruthy();
+    expect(screen.getAllByTestId("kind-tag")).toHaveLength(4);
+    for (const text of ["예약", "중고 팔기", "중고 구하기", "30만 원까지", "물용이와 82,000원에 맞췄어요", "별용이와 흥정 중 · 상대 80,000원"]) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+    expect(screen.getByTestId("errand-status-pill")).toBeTruthy();
+    expect(screen.getAllByTestId("errand-status-dot")).toHaveLength(2);
+    expect(screen.getAllByTestId("errand-thumb")).toHaveLength(1);
+    expect(screen.queryByText("심부름", { exact: true })).toBeTruthy(); // 화면 제목뿐
+  });
+
+  it("흥정 중 줄을 누르면 그 용이끼리 이야기, 다른 중고 줄은 상세", async () => {
+    await renderList({ body: { errands: [haggling, waiting] } });
+    await waitFor(() => expect(screen.getByText("에어팟 프로 2세대")).toBeTruthy());
+    await fireEvent.press(screen.getByLabelText(/에어팟 프로 2세대/));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/peer/[threadId]", params: { threadId: "t9" } });
+    await fireEvent.press(screen.getByLabelText(/캠핑 의자 2개/));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/errands/[id]", params: { id: "m3" } });
+  });
+});
+
 describe("빈 상태 (ErrandsEmpty, ErrandsTabEmpty)", () => {
   it("전체 탭이 비었으면 안내와 시키러 가기 (대화 탭으로)", async () => {
     await renderList({ body: { errands: [] } });

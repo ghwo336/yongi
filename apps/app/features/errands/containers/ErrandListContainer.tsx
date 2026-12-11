@@ -13,22 +13,36 @@ import { useMe } from "../../me/hooks/use-me";
 import { useErrands, usePrefetchErrand } from "../hooks/use-errands";
 import type { ErrandTab } from "../hooks/use-errands";
 
-type Row = { key: string; kind: "label"; text: string } | { key: string; kind: "errand"; errand: ErrandView };
+type Row = { key: string; kind: "label"; text: string; market?: boolean } | { key: string; kind: "errand"; errand: ErrandView; divider?: boolean };
+
+/** 중고 줄 순서 (DR-110): 내 확인 필요가 맨 위, 그다음 최근 바뀐 순 */
+function byMarketOrder(a: ErrandView, b: ErrandView): number {
+  const need = Number(b.market?.needsYou === true) - Number(a.market?.needsYou === true);
+  return need !== 0 ? need : (b.market?.changedAtMs ?? 0) - (a.market?.changedAtMs ?? 0);
+}
 
 /**
  * 묶음 제목 넣기: 하는 중(`live`가 있는 행)은 "하는 중" 아래 모으고, 나머지는 `dayLabel`이 연달아 같은 행끼리 한 묶음 (서버 순서).
  * 글은 서버 것 그대로 (`dayLabel`). "하는 중"만 시안 글이다.
+ * 하는 중 탭 (DR-110, ErrandsMarket 보드): 묶음 제목 없이 짧은 심부름 진행 카드가 위, 그 아래 묶음 제목 "중고"와 중고 줄 (사이 선).
+ * 그 밖의 줄(진행 카드도 중고도 아닌 것)은 그 아래 날짜 묶음으로.
  */
-export function toRows(errands: ErrandView[]): Row[] {
+export function toRows(errands: ErrandView[], tab: ErrandTab = "all"): Row[] {
   const rows: Row[] = [];
   const live = errands.filter((errand) => errand.live !== undefined);
+  const running = tab === "running";
   if (live.length > 0) {
-    rows.push({ key: "label:running", kind: "label", text: copy.runningLabel });
+    if (!running) rows.push({ key: "label:running", kind: "label", text: copy.runningLabel });
     for (const errand of live) rows.push({ key: errand.id, kind: "errand", errand });
+  }
+  const market = running ? errands.filter((errand) => errand.live === undefined && errand.market !== undefined).sort(byMarketOrder) : [];
+  if (market.length > 0) {
+    rows.push({ key: "label:market", kind: "label", text: copy.marketLabel, market: true });
+    market.forEach((errand, i) => rows.push({ key: errand.id, kind: "errand", errand, divider: i < market.length - 1 }));
   }
   let last: string | undefined;
   for (const errand of errands) {
-    if (errand.live !== undefined) continue;
+    if (errand.live !== undefined || market.includes(errand)) continue;
     if (errand.dayLabel !== last) {
       rows.push({ key: "label:" + errand.id, kind: "label", text: errand.dayLabel });
       last = errand.dayLabel;
@@ -55,9 +69,14 @@ export function ErrandListContainer() {
   useTabRepress("errands", () => listRef.current?.scrollToOffset({ offset: 0, animated: true }));
   const species = me.data?.user.species;
   const errands = query.data?.pages.flatMap((page) => page.errands);
-  const open = (id: string): void => {
-    prefetch(id);
-    router.push({ pathname: "/errands/[id]", params: { id } });
+  const open = (errand: ErrandView): void => {
+    // 흥정 중인 중고 줄은 그 용이끼리 이야기 화면 (DR-110). 그 밖은 내 심부름 상세
+    if (errand.market?.threadId !== undefined) {
+      router.push({ pathname: "/peer/[threadId]", params: { threadId: errand.market.threadId } });
+      return;
+    }
+    prefetch(errand.id);
+    router.push({ pathname: "/errands/[id]", params: { id: errand.id } });
   };
 
   const render = (row: Row): ReactNode => {
@@ -69,6 +88,7 @@ export function ErrandListContainer() {
           compact
           state="paying"
           icon={errand.icon}
+          {...(errand.kindLabel !== undefined ? { kindTag: errand.kindLabel } : {})}
           title={errand.title}
           sub={errand.sub}
           startedAtMs={errand.live.startedAtMs}
@@ -78,20 +98,22 @@ export function ErrandListContainer() {
               <Text style={styles.noteText}>{errand.live.note}</Text>
             </>
           }
-          onPress={() => open(errand.id)}
+          onPress={() => open(errand)}
         />
       );
     }
     return (
       <ErrandRow
         icon={errand.icon}
+        {...(errand.kindLabel !== undefined ? { kindLabel: errand.kindLabel } : {})}
+        {...(errand.thumb !== undefined ? { thumbUrl: errand.thumb.url } : {})}
         title={errand.title}
         sub={errand.sub}
         {...(errand.amount !== undefined && !(errand.status === "cancelled" && errand.amountTag === undefined) ? { amount: errand.amount } : {})}
         status={errand.statusTag}
         struck={errand.struck}
         {...(errand.amountTag !== undefined ? { amountTag: errand.amountTag.label } : {})}
-        onPress={() => open(errand.id)}
+        onPress={() => open(errand)}
       />
     );
   };
@@ -119,9 +141,11 @@ export function ErrandListContainer() {
               ref={listRef}
               testID="errand-list"
               {...momentum}
-              data={errands ? toRows(errands) : []}
+              data={errands ? toRows(errands, tab) : []}
               keyExtractor={(row) => row.key}
-              renderItem={({ item, index }) => <View style={item.kind === "label" ? [styles.label, index > 0 ? styles.labelGap : null] : item.errand.live !== undefined ? styles.live : null}>{render(item)}</View>}
+              renderItem={({ item, index }) => (
+                <View style={item.kind === "label" ? [styles.label, index > 0 ? (item.market === true ? styles.marketLabelGap : styles.labelGap) : null] : item.errand.live !== undefined ? styles.live : item.divider === true ? styles.divider : null}>{render(item)}</View>
+              )}
               contentContainerStyle={styles.list}
               refreshControl={<RefreshControl refreshing={query.isRefetching && !query.isFetchingNextPage} onRefresh={() => void query.refetch()} />}
               onEndReached={() => {
@@ -157,6 +181,9 @@ const styles = StyleSheet.create({
   /** 시안 Errands: 묶음 제목 13 / 600 회색 (SectionLabel 회색은 400이라 여기서 그린다) */
   labelText: { fontFamily: fontFamilyFor("600"), fontSize: fontSize.sub2, color: color.muted },
   labelGap: { paddingTop: 18 },
+  /** 시안 ErrandsMarket: 진행 카드 아래 묶음 제목 "중고" 위 14, 중고 줄 사이 선 1 line */
+  marketLabelGap: { paddingTop: 14 },
+  divider: { borderBottomWidth: 1, borderBottomColor: color.line },
   live: { paddingTop: 6 },
   footer: { alignItems: "center", paddingVertical: 16 },
   noteText: { fontFamily, fontSize: fontSize.sub2, color: color.muted },
