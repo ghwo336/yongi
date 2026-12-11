@@ -98,7 +98,39 @@ export const ErrandViewSchema = z.object({
   sub: z.string(),
   /** 표시 글 ("9,000원"). */
   amount: z.string().optional(),
-  statusTag: z.object({ label: z.string(), tone: z.enum(["muted", "danger", "accent"]) }),
+  /**
+   * shape (DR-110, 2026-12-11b): dot이면 글 앞에 점 6 ("찾는 중", "흥정 중"), pill이면 꽃색 글에 연한 바탕 모서리 8 ("내 확인 필요").
+   * 없으면 지금처럼 글만. 옛 앱은 이 칸을 모르고 글만 그린다.
+   */
+  statusTag: z.object({ label: z.string(), tone: z.enum(["muted", "danger", "accent"]), shape: z.enum(["dot", "pill"]).optional() }),
+  /** 제목 앞 종류 꼬리표 글 ("중고 팔기", "주문", "예약", DR-110). 서버가 준다. 없으면(옛 서버) 꼬리표를 그리지 않는다. */
+  kindLabel: z.string().min(1).optional(),
+  /** 왼쪽 사진 (중고 매물 사진 한 장, DR-110). 없으면 `icon` 상자. 서명된 주소라 시간이 지나면 못 쓴다. */
+  thumb: PhotoRefSchema.optional(),
+  /**
+   * 중고 줄 (DR-110, DR-112): 판매, 구매 심부름에만. 하는 중 탭의 "중고" 묶음과 순서(내 확인 필요 먼저, 그다음 최근 바뀐 순), 누르면 갈 곳, 상세의 내리기를 정한다.
+   * 진행 카드(`live`)는 중고 줄에 없다 (타이머 없음).
+   */
+  market: z
+    .object({
+      side: z.enum(["seller", "buyer"]),
+      /** 지금 단계: searching 상대 찾는 중, haggling 흥정 중, agreed 맞춤(확인 기다림), funded 돈 맡김, dealday 거래 날, handed 건넴, checking 판정 중, done 끝, withdrawn 내림, closed 그 밖에 닫힘 */
+      stage: z.enum(["draft", "searching", "haggling", "agreed", "funded", "dealday", "handed", "checking", "done", "withdrawn", "closed"]),
+      /** 내가 눌러야 할 것이 있다 (꽃색 꼬리표, 하는 중 맨 위) */
+      needsYou: z.boolean(),
+      /** 최근 바뀐 때 (하는 중 순서) */
+      changedAtMs: z.number().int().nonnegative(),
+      /** 흥정 중이면 그 용이끼리 이야기 (누르면 이야기 화면) */
+      threadId: z.string().min(1).optional(),
+      /** 상세 "매물 내리기", "구하기 그만두기" (DR-112). 시트 제목과 본문은 서버 글 (조사, 상대 이름). 없으면 버튼이 없다 */
+      withdraw: z
+        .object({ listingId: z.string().min(1).optional(), wantId: z.string().min(1).optional(), title: z.string().min(1), body: z.string().min(1) })
+        .refine((w) => (w.listingId === undefined) !== (w.wantId === undefined), { message: "매물이나 구하기 하나" })
+        .optional(),
+      /** 성사 제안 뒤라 내릴 수 없다 (상세 버튼 자리에 자물쇠 줄, DR-112) */
+      withdrawLocked: z.literal(true).optional(),
+    })
+    .optional(),
   /** 환불된 심부름의 보조 꼬리표 ("환불됨"). 앱은 good 글에 goodTint 바탕으로 그리고 금액은 muted 취소선 (2026-12-09d DECISIONS 12절, DR-33을 바꿈). tone 값은 옛 앱 호환으로 muted 그대로. */
   amountTag: z.object({ label: z.string(), tone: z.literal("muted") }).optional(),
   struck: z.boolean(),

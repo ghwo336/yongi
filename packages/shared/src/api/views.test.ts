@@ -13,7 +13,8 @@ import {
   SuggestionViewSchema,
   WalletViewSchema,
 } from "./views";
-import { MarketCardPartSchema } from "./market";
+import { MarketCardPartSchema, PeerLineSchema } from "./market";
+import { PeerMessageViewSchema, PeerThreadStatusSchema, PeerThreadsResponseSchema } from "./peer";
 
 function roundTrip<T>(schema: { parse(v: unknown): T }, value: T): T {
   return schema.parse(JSON.parse(JSON.stringify(value)));
@@ -167,5 +168,44 @@ describe("중고 카드 접기 후속 (DR-103)", () => {
     expect(MarketCardPartSchema.safeParse({ myRating: 5 }).success).toBe(true);
     expect(MarketCardPartSchema.safeParse({ myRating: 0 }).success).toBe(false);
     expect(MarketCardPartSchema.safeParse({ myRating: 6 }).success).toBe(false);
+  });
+});
+
+describe("중고 줄과 용이끼리 흥정 계약 (2026-12-11b, DR-109 ~ 112)", () => {
+  it("ErrandView 중고 줄: 종류 꼬리표, 사진, 점 꼬리표, 내리기", () => {
+    const v = {
+      id: "e1", kind: "sell" as const, status: "waiting_external" as const, icon: "tag" as const, title: "마우스 MX Master 3S", sub: "물용이와 82,000원에 맞췄어요",
+      amount: "82,000원", statusTag: { label: "내 확인 필요", tone: "accent" as const, shape: "pill" as const }, struck: false, dayLabel: "오늘", kindLabel: "중고 팔기",
+      thumb: { id: "p1", url: "https://x/p1", w: 10, h: 10 },
+      market: { side: "seller" as const, stage: "agreed" as const, needsYou: true, changedAtMs: 1, withdrawLocked: true as const },
+    };
+    expect(roundTrip(ErrandViewSchema, v)).toEqual(v);
+    // 옛 모양 (새 칸 없음)도 그대로 읽힌다
+    const { kindLabel: _k, thumb: _t, market: _m, ...old } = v;
+    expect(ErrandViewSchema.parse({ ...old, statusTag: { label: "다녀옴", tone: "muted" } }).kindLabel).toBeUndefined();
+  });
+
+  it("내리기는 매물이나 구하기 하나만", () => {
+    const base = { id: "e1", kind: "sell" as const, status: "waiting_external" as const, icon: "tag" as const, title: "t", sub: "s", statusTag: { label: "찾는 중", tone: "muted" as const, shape: "dot" as const }, struck: false, dayLabel: "오늘" };
+    const market = { side: "seller" as const, stage: "searching" as const, needsYou: false, changedAtMs: 1 };
+    expect(ErrandViewSchema.safeParse({ ...base, market: { ...market, withdraw: { listingId: "l1", title: "t를 내릴까요?", body: "b" } } }).success).toBe(true);
+    expect(ErrandViewSchema.safeParse({ ...base, market: { ...market, withdraw: { listingId: "l1", wantId: "w1", title: "t", body: "b" } } }).success).toBe(false);
+    expect(ErrandViewSchema.safeParse({ ...base, market: { ...market, withdraw: { title: "t", body: "b" } } }).success).toBe(false);
+  });
+
+  it("용이끼리: 흥정 중 상태, 제시가 칩, 시스템 줄 모양, 상대 찾는 중 줄", () => {
+    expect(PeerThreadStatusSchema.parse("haggling")).toBe("haggling");
+    const m = { id: "m1", from: "theirs" as const, text: "박스가 없어서 조금 깎아 주실 수 있나요?", atMs: 1, dayLabel: "오늘", offer: { price: "80,000원", past: true as const } };
+    expect(roundTrip(PeerMessageViewSchema, m)).toEqual(m);
+    const s = { id: "m2", from: "system" as const, text: "꽃용이가 85,000원을 받아들였어요", atMs: 2, dayLabel: "오늘", icon: "check" as const, tone: "good" as const };
+    expect(roundTrip(PeerMessageViewSchema, s)).toEqual(s);
+    const w = { errandId: "e1", kind: "sell" as const, title: "캠핑 의자 2개", sub: "중고 팔기 · 40,000원", daysLabel: "2일째", updatedAtMs: 1 };
+    expect(PeerThreadsResponseSchema.parse({ threads: [], needsYou: false, waiting: [w] }).waiting).toEqual([w]);
+    expect(PeerThreadsResponseSchema.parse({ threads: [], needsYou: false }).waiting).toBeUndefined();
+  });
+
+  it("중고 대화 줄의 제시가와 내리기 카드의 판 안 메모", () => {
+    expect(PeerLineSchema.parse({ from: "mine", text: "90,000원은 받고 싶어요", at: 1, offer: { price: "90,000원" } }).offer?.price).toBe("90,000원");
+    expect(MarketCardPartSchema.parse({ noteInside: true }).noteInside).toBe(true);
   });
 });
