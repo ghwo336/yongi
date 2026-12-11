@@ -1,6 +1,6 @@
 import { PRE_MONEY_STATUSES, nameForms } from "@yongi/shared";
 import type { CardAction, ErrandStatus, LiveCardView } from "@yongi/shared";
-import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, OfflineLine, PeerMessage, PillButton, TranscriptBubble, color, fontFamily, fontSize, radius } from "@yongi/ui";
+import { CheckRow, FactNote, HandoffBar, KvRow, LiveCard, OfflineLine, PeerMessage, PillButton, TextButton, TranscriptBubble, color, fontFamily, fontSize, radius } from "@yongi/ui";
 import { useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { call } from "../../../copy/Call";
@@ -114,20 +114,17 @@ function LiveCardBody({ live, state: cardState, frozen }: { live: LiveCardView; 
           ) : null}
           {frozen ? <OfflineLine text={market !== undefined ? offlineCopy.liveMarketLine : offlineCopy.banner} /> : null}
           {market !== undefined && actions.length > 0 ? (
-            // 중고 거래 진행 카드의 버튼 줄 (DealHandoff 보드): 둘이 반씩, 사이 8. 첫째는 주 버튼, 나머지는 흰 알약
+            // 중고 거래 진행 카드의 버튼 줄: 둘이 반씩, 사이 8. 첫째는 주 알약, 나머지는 글자 버튼 15 muted 높이 44
+            // (판매자 "못 만났어", 구매자 "못 받았어": DevAnswers1209f, DevAnswers1210 보드, 2026-12-11b DECISIONS 5절 "알약 아님, 같은 자리 같은 꼴")
             <View style={styles.buttons}>
               {actions.map((button, index) => {
                 const id = idOf(button);
+                const busy = lifeOf(id).busyButton === id;
+                const disabled = inactive(button.action, id);
+                const onPress = () => void run(button.action, { cardKey: keyOf(id), button: id, label: button.label });
                 return (
                   <View key={id} style={styles.slot}>
-                    <PillButton
-                      kind={index === 0 ? "primary" : "plain"}
-                      size="md"
-                      label={button.label}
-                      busy={lifeOf(id).busyButton === id}
-                      disabled={inactive(button.action, id)}
-                      onPress={() => void run(button.action, { cardKey: keyOf(id), button: id, label: button.label })}
-                    />
+                    {index === 0 ? <PillButton kind="primary" size="md" label={button.label} busy={busy} disabled={disabled} onPress={onPress} /> : <TextButton tone="muted" label={button.label} busy={busy} disabled={disabled} onPress={onPress} />}
                   </View>
                 );
               })}

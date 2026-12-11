@@ -51,6 +51,27 @@ export const dispute = {
   labelSuffix: "이의",
 } as const;
 
+/**
+ * 판매자 "못 만났어" 시트 (Y-40, DR-107): 보드 DevAnswers1210 "판매자 못 만났어"(시트 전체), MarketWithdrawStates 6번(ActionRow 두 줄), 7번(거래 접기 확인) 타일.
+ * 틀의 빈칸은 조사까지 붙인 값: {peerWith} "별용이와", {peer} "별용이", {mineSubject} "꽃용이가", {amountTopic} "85,000원은", {amountObject} "85,000원을".
+ * {peer}는 상대(구매자) 용이, {mine}은 내(판매자) 용이 이름, 금액은 맡겨 둔 거래 금액.
+ */
+export const notMet = {
+  titleTemplate: "{peerWith} 못 만났나요?",
+  bodyTemplate: "맡겨 둔 {amountTopic} 아직 그대로예요.",
+  rescheduleTitle: "다시 잡기",
+  rescheduleSubTemplate: "{mineSubject} {peerWith} 새 날을 맞춰요. 돈은 그대로 맡겨 둬요",
+  foldTitle: "거래 접기",
+  foldSubTemplate: "{peer}에게 {amountObject} 모두 돌려줘요",
+  /** 시트 맨 아래 12 muted (DevAnswers1210) */
+  windowNote: "48시간 안에 새 날이 안 잡히면 거래를 접고 돌려줘요.",
+  /** 거래 접기 확인 (Cancel 시트 꼴, MarketWithdrawStates 7번 타일) */
+  foldConfirmTitleTemplate: "{amountObject} {peer}에게 모두 돌려줄까요?",
+  foldConfirmBody: "거래를 접고 맡겨 둔 돈을 돌려줘요. 되돌릴 수 없어요.",
+  foldConfirm: "돌려줘",
+  foldCancel: "안 할래요",
+} as const;
+
 /** MyMarket 보드 */
 export const myMarket = {
   title: "중고 거래",
