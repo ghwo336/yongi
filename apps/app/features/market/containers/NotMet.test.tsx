@@ -173,15 +173,15 @@ describe("판매자 못 만났어 시트 (Y-40, DR-107)", () => {
   });
 
   it("보내는 중에 거래가 바뀌고(건넴) 보내기가 다른 오류로 끝나면 빈 시트를 남기지 않고 닫는다 (한 번)", async () => {
-    let qc: { invalidateQueries: (f: { queryKey: readonly unknown[] }) => Promise<void> } | undefined;
+    const qc: { current?: { invalidateQueries: (f: { queryKey: readonly unknown[] }) => Promise<void> } } = {};
     const view = await renderIt({
       "POST /api/market/deals/d1/not-met": async () => {
         view.app.mockApi.on("GET /api/market/deals/d1", { body: deal({ status: "handed" }) });
-        await qc?.invalidateQueries({ queryKey: dealKey("d1") });
+        await qc.current?.invalidateQueries({ queryKey: dealKey("d1") });
         return { status: 500, body: { error: { code: "INTERNAL", message: "x" } } };
       },
     });
-    qc = view.queryClient;
+    qc.current = view.queryClient;
     await waitFor(() => expect(screen.getByRole("button", { name: RESCHEDULE })).not.toBeDisabled());
     await fireEvent.press(screen.getByRole("button", { name: RESCHEDULE }));
     await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
