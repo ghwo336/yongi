@@ -6,7 +6,7 @@ import type { ToolDeps } from "./tool";
  * 중고 매물 내리기, 구하기 그만두기 확인 카드 (DR-112, 카드만). 이 도구는 아무것도 내리지 않는다: 카드를 띄울 뿐이고, 내리기는 사용자가 카드의
  * "내려 줘"를 누른 뒤에만 앱이 사용자 세션으로 한다 (매물 관리 화면의 내리기와 같은 길, 돈은 움직이지 않는다). 사용자 말의 차례에만 있다 (용이끼리 차례에는 없다).
  * 심부름 id는 모델이 정하지 못한다: 지금 사용자의 열린 매물, 구하기 중 하나여야 하고, 하나뿐이면 생략할 수 있다.
- * 성사 제안 뒤의 거래는 못 내린다 (LOCKED): 모델은 판매자에게 "못 만났어", 구매자에게 "못 받았어"를 알려 준다.
+ * 성사 제안 뒤의 거래는 못 내린다 (LOCKED). 돈을 맡기기 전이면 안 팔래, 안 살래나 확인 기한으로 끝난다고, 맡긴 뒤면 판매자에게 "못 만났어", 구매자에게 "못 받았어"를 알려 준다.
  */
 export function marketTakedownCardTool(deps: ToolDeps) {
   return defineTool({
@@ -22,11 +22,24 @@ export function marketTakedownCardTool(deps: ToolDeps) {
       }
       if (out.error === "NONE") return { result: { error: "NONE", message: "내릴 매물이나 구하기가 없다. 사용자에게 알린다" } };
       if (out.error === "CHOOSE_ONE") return { result: { error: "CHOOSE_ONE", message: "어느 것을 내릴지 사용자에게 묻는다", candidates: out.candidates ?? [] } };
+      if (out.phase === "closed") return { result: { error: "LOCKED", message: "이 거래는 이미 끝나서 내릴 것이 없다. 사용자에게 알린다" } };
+      if (out.phase === "agreed") {
+        // 돈을 맡기기 전 (성사 제안과 결제 사이): 못 만났어, 못 받았어 길이 아니다
+        const ends =
+          out.myTurn === true
+            ? out.side === "seller"
+              ? "확인 카드의 \"안 팔래\"를 누르면 거래가 끝나고, 그 뒤 매물을 내릴 수 있다고 알려 준다"
+              : "결제 확인 카드의 \"안 살래\"를 누르면 거래가 끝나고, 그 뒤 구하기를 그만둘 수 있다고 알려 준다"
+            : out.side === "seller"
+              ? "구매자가 \"안 살래\"를 누르거나 확인 기한(2시간)이 지나면 거래가 끝나고, 그 뒤 매물을 내릴 수 있다고 알려 준다"
+              : "판매자가 \"안 팔래\"를 누르거나 확인 기한(2시간)이 지나면 거래가 끝나고, 그 뒤 구하기를 그만둘 수 있다고 알려 준다";
+        return { result: { error: "LOCKED", message: "성사 제안이 오가는 중이라 지금은 내릴 수 없다. 돈은 아직 맡겨지지 않았다. " + ends } };
+      }
       const how =
         out.side === "buyer"
           ? "물건을 못 받았으면 진행 카드의 \"못 받았어\"를 누르면 된다고 알려 준다"
           : "구매자를 못 만났으면 진행 카드의 \"못 만났어\"를 누르면 된다고 알려 준다";
-      return { result: { error: "LOCKED", message: "거래가 시작돼서 내릴 수 없다. 돈이 이미 맡겨졌거나 확인 중이다. " + how } };
+      return { result: { error: "LOCKED", message: "돈이 맡겨진 거래라 내릴 수 없다. " + how } };
     },
   });
 }

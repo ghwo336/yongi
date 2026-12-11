@@ -245,6 +245,15 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
         expect(locked.market?.withdraw).toBeUndefined();
         expect(locked.market?.threadId).toBeUndefined();
       });
+
+      it("서버가 닫은 환불 줄: 닫힌 줄 꼬리표, 부제 환불됐어요, 환불된 심부름은 환불됨 보조 꼬리표", async () => {
+        const e = { ...(await buy()), status: "cancelled" as const, refunded: true };
+        const v = svc.view(e, { market: { ...base, side: "buyer", stage: "closed", refunded: true, withdrawable: false, listingId: undefined, wantId: "w1" } });
+        expect(ErrandViewSchema.safeParse(v).success).toBe(true);
+        expect(v).toMatchObject({ sub: "환불됐어요", statusTag: { label: "취소됨" }, amountTag: { label: "환불됨" } });
+        expect(JSON.stringify(v)).not.toContain("내렸어요");
+        expect(svc.view(await sell(), { market: base }).amountTag).toBeUndefined();
+      });
     });
 
     it("견적이 없으면 제목은 심부름, 상세는 줄을 견적에서 만든다 (detail은 요청할 때만)", async () => {

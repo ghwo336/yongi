@@ -47,6 +47,11 @@ export class MarketRepository {
     return row;
   }
 
+  async listingsByIds(ids: readonly string[]): Promise<ListingRow[]> {
+    if (ids.length === 0) return [];
+    return await this.db.select().from(listings).where(inArray(listings.id, [...ids]));
+  }
+
   async listingByErrand(errandId: string): Promise<ListingRow | undefined> {
     const [row] = await this.db.select().from(listings).where(eq(listings.errandId, errandId));
     return row;

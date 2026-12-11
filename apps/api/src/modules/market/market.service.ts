@@ -16,7 +16,7 @@ import type { ErrandRecord } from "../cards/errand-record";
 import { CardsService } from "../cards/cards.service";
 import { FOLD_TEXT, buildTakedownCard, foldBuyerAgreed, foldDeal, foldDone, foldFunded, foldListed, foldSellerAgreed, foldTalking, rateQuestion, slotsLabelOf } from "../cards/market-cards";
 import type { PeerSummary } from "../cards/market-cards";
-import { ceilingText, daysLabel } from "../cards/market-view";
+import { ceilingText, daysLabel, daysSinceOpened } from "../cards/market-view";
 import type { MarketErrandFacts, MarketStage } from "../cards/market-view";
 import type { LineMeta } from "../peer/peer.repository";
 import { ChainReader } from "../chain/chain-reader";
@@ -2200,38 +2200,55 @@ export class MarketService implements OnModuleInit {
     const out = new Map<string, MarketErrandFacts>();
     const mine = errands.filter((e) => e.userId === userId && (e.kind === "sell" || e.kind === "buy"));
     if (mine.length === 0) return out;
-    const ids = new Set(mine.map((e) => e.id));
-    const [ls, ws] = await Promise.all([this.repo.listingsOfUser(userId), this.repo.wantsOfUser(userId)]);
-    const deals = await this.repo.dealsOfErrands([...ids]);
-    const latest = (errandId: string, side: Side): DealRow | undefined =>
-      deals.filter((d) => (side === "seller" ? d.sellerErrandId : d.buyerErrandId) === errandId).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    const [ls, ws, deals] = await Promise.all([this.repo.listingsOfUser(userId), this.repo.wantsOfUser(userId), this.repo.dealsOfErrands(mine.map((e) => e.id))]);
     const now = this.clock.nowMs();
-    for (const errand of mine) {
-      try {
-        const side: Side = errand.kind === "sell" ? "seller" : "buyer";
-        const listing = side === "seller" ? ls.find((l) => l.errandId === errand.id) : undefined;
-        const want = side === "buyer" ? ws.find((w) => w.errandId === errand.id) : undefined;
-        if (listing === undefined && want === undefined) continue;
-        const facts = await this.errandFactOf(errand, side, listing, want, latest(errand.id, side), now);
-        out.set(errand.id, facts);
-      } catch (error) {
-        this.logger.warn("중고 줄 재료를 못 만들었다 errand=" + errand.id + " " + (error instanceof Error ? error.message : String(error)));
-      }
-    }
+    // 쿼리를 심부름마다 차례로 하지 않는다: 먼저 거래, 매물을 묶어 정하고, 사진은 한 번에, 나머지(상대, 이야기, 상대 제시가)는 심부름끼리 나란히 묻는다
+    const plans = mine.flatMap((errand) => {
+      const side: Side = errand.kind === "sell" ? "seller" : "buyer";
+      const listing = side === "seller" ? ls.find((l) => l.errandId === errand.id) : undefined;
+      const want = side === "buyer" ? ws.find((w) => w.errandId === errand.id) : undefined;
+      if (listing === undefined && want === undefined) return [];
+      const own = (listing ?? want) as ListingRow | WantRow;
+      const ofErrand = deals.filter((d) => (side === "seller" ? d.sellerErrandId : d.buyerErrandId) === errand.id).sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime());
+      const latest = ofErrand[0];
+      const live = latest !== undefined && !["failed", "refunded"].includes(latest.status) && (own.status === "matched" || own.status === "sold" || own.status === "bought");
+      return [{ errand, side, listing, want, own, deals: ofErrand, current: live ? latest : undefined }];
+    });
+    const dealListings = new Map(
+      (await this.repo.listingsByIds([...new Set(plans.flatMap((p) => (p.side === "buyer" && p.current !== undefined ? [p.current.listingId] : [])))])).map((l) => [l.id, l]),
+    );
+    const listingOf = (p: (typeof plans)[number]): ListingRow | undefined => (p.current === undefined || p.side === "seller" ? p.listing : dealListings.get(p.current.listingId));
+    const firstPhotos = [...new Set(plans.flatMap((p) => ((listingOf(p)?.photoIds as string[] | undefined) ?? []).slice(0, 1)))];
+    const photos = new Map((await this.photoRefs(firstPhotos)).map((r) => [r.id, r]));
+    const settled = await Promise.allSettled(
+      plans.map(async (p) => {
+        const dealListing = listingOf(p);
+        const firstPhoto = ((dealListing?.photoIds as string[] | undefined) ?? [])[0];
+        return await this.errandFactOf(p, dealListing, firstPhoto === undefined ? undefined : photos.get(firstPhoto), now);
+      }),
+    );
+    settled.forEach((r, i) => {
+      const errandId = (plans[i] as (typeof plans)[number]).errand.id;
+      if (r.status === "fulfilled") out.set(errandId, r.value);
+      else this.logger.warn("중고 줄 재료를 못 만들었다 errand=" + errandId + " " + (r.reason instanceof Error ? r.reason.message : String(r.reason)));
+    });
     return out;
   }
 
-  private async errandFactOf(errand: ErrandRecord, side: Side, listing: ListingRow | undefined, want: WantRow | undefined, deal: DealRow | undefined, now: number): Promise<MarketErrandFacts> {
-    const own = side === "seller" ? (listing as ListingRow) : (want as WantRow);
+  private async errandFactOf(
+    p: { errand: ErrandRecord; side: Side; listing: ListingRow | undefined; want: WantRow | undefined; own: ListingRow | WantRow; deals: readonly DealRow[]; current: DealRow | undefined },
+    dealListing: ListingRow | undefined,
+    thumb: PhotoRef | undefined,
+    now: number,
+  ): Promise<MarketErrandFacts> {
+    const { errand, side, listing, want, own, current } = p;
     const ownStatus = own.status;
-    const live = deal !== undefined && !["failed", "refunded"].includes(deal.status) && (ownStatus === "matched" || ownStatus === "sold" || ownStatus === "bought");
-    const current = live ? deal : undefined;
-    const stage = this.marketStage(side, ownStatus, current, errand, now);
-    const dealListing = current === undefined ? listing : side === "seller" ? listing : await this.repo.listing(current.listingId);
-    const other = current === undefined ? undefined : await this.peer.peerView(side === "seller" ? await this.buyerUserOf(current) : await this.sellerUserOf(current), "market");
-    const thumbs = dealListing === undefined ? [] : await this.photoRefs((dealListing.photoIds as string[]).slice(0, 1));
-    const thread = current === undefined ? undefined : await this.peer.threadByRef("market", current.id);
-    const theirOffer = stage === "haggling" && current !== undefined ? await this.repo.latestOffer(current.id, side === "seller" ? "buyer" : "seller") : undefined;
+    const stage = this.marketStage(side, ownStatus, current, p.deals, errand, now);
+    const [other, thread, theirOffer] = await Promise.all([
+      current === undefined ? undefined : (side === "seller" ? this.buyerUserOf(current) : this.sellerUserOf(current)).then((u) => this.peer.peerView(u, "market")),
+      current === undefined ? undefined : this.peer.threadByRef("market", current.id),
+      stage === "haggling" && current !== undefined ? this.repo.latestOffer(current.id, side === "seller" ? "buyer" : "seller") : undefined,
+    ]);
     const agreed = current !== undefined && current.status !== "matched" && current.price !== null;
     const price: { priceAokrw?: bigint; ceiling?: boolean } = agreed
       ? { priceAokrw: current.price as bigint }
@@ -2253,12 +2270,13 @@ export class MarketService implements OnModuleInit {
       ...(current?.place == null ? {} : { place: current.place }),
       openedAtMs: own.createdAt.getTime(),
       changedAtMs: changed,
-      ...(thumbs[0] === undefined ? {} : { thumb: thumbs[0] }),
+      ...(thumb === undefined ? {} : { thumb }),
       ...(thread === undefined ? {} : { threadId: thread.id }),
       ...(listing === undefined ? {} : { listingId: listing.id }),
       ...(want === undefined ? {} : { wantId: want.id }),
       withdrawable: open && stage !== "withdrawn" && stage !== "closed",
       locked,
+      ...(stage === "closed" && (errand.refunded === true || p.deals.some((d) => d.status === "refunded" || (side === "buyer" && d.latePaymentAt !== null))) ? { refunded: true as const } : {}),
     };
   }
 
@@ -2275,9 +2293,15 @@ export class MarketService implements OnModuleInit {
   }
 
   /** 단계 (DR-110 표). 약속한 날(한국 날짜)이 오늘이면 dealday. 구매자는 건넴 뒤 받았어를 누를 차례라 dealday로 둔다 */
-  private marketStage(side: Side, ownStatus: string, deal: DealRow | undefined, errand: ErrandRecord, now: number): MarketStage {
+  private marketStage(side: Side, ownStatus: string, deal: DealRow | undefined, history: readonly DealRow[], errand: ErrandRecord, now: number): MarketStage {
     if (ownStatus === "draft") return "draft";
-    if (ownStatus === "withdrawn") return "withdrawn";
+    // 내렸어요는 사용자가 내린 것만 (withdrawListing, withdrawWant). 서버도 매물, 구하기를 withdrawn으로 닫는다: 노쇼, 판정 환불(settleRefunded),
+    // 결제 뒤 열지 못해 접힘(failPaid, failReason deadline), 접힌 거래에 늦게 들어온 결제(handleLatePayment, latePaymentAt). 그 줄은 닫힌 줄이다
+    if (ownStatus === "withdrawn") {
+      // 결제 뒤 접힘과 늦은 결제는 구하기만 닫는다 (매물은 다시 열린다: 그 뒤 판매자가 내리면 내렸어요다)
+      const byServer = errand.refunded === true || history.some((d) => d.status === "refunded" || (side === "buyer" && ((d.status === "failed" && d.failReason === "deadline") || d.latePaymentAt !== null)));
+      return byServer ? "closed" : "withdrawn";
+    }
     if (deal === undefined) {
       if (ownStatus === "listed" || ownStatus === "wanting") return "searching";
       if (ownStatus === "sold" || ownStatus === "bought") return "done";
@@ -2320,9 +2344,13 @@ export class MarketService implements OnModuleInit {
   async waitingOf(userId: string): Promise<PeerWaitingView[]> {
     const [ls, ws] = await Promise.all([this.repo.listingsOfUser(userId), this.repo.wantsOfUser(userId)]);
     const now = this.clock.nowMs();
+    const listed = ls.filter((x) => x.status === "listed");
+    // 사진은 한 번에 묻는다 (매물마다 묻지 않는다)
+    const photos = new Map((await this.photoRefs([...new Set(listed.flatMap((l) => (l.photoIds as string[]).slice(0, 1)))])).map((r) => [r.id, r]));
     const rows: PeerWaitingView[] = [];
-    for (const l of ls.filter((x) => x.status === "listed")) {
-      const photo = (await this.photoRefs((l.photoIds as string[]).slice(0, 1)))[0];
+    for (const l of listed) {
+      const first = (l.photoIds as string[])[0];
+      const photo = first === undefined ? undefined : photos.get(first);
       rows.push({ errandId: l.errandId, kind: "sell", title: l.title, sub: "중고 팔기 · " + formatWon(l.priceShown), daysLabel: daysLabel(l.createdAt.getTime(), now), ...(photo === undefined ? {} : { photoUrl: photo.url }), updatedAtMs: l.createdAt.getTime() });
     }
     for (const w of ws.filter((x) => x.status === "wanting")) {
@@ -2338,7 +2366,7 @@ export class MarketService implements OnModuleInit {
   async takedownCard(
     userId: string,
     errandId?: string,
-  ): Promise<{ card: ConfirmCard; title: string } | { error: "NONE" | "CHOOSE_ONE" | "LOCKED"; side?: Side; candidates?: { errandId: string; title: string }[] }> {
+  ): Promise<{ card: ConfirmCard; title: string } | { error: "NONE" | "CHOOSE_ONE" | "LOCKED"; side?: Side; phase?: "agreed" | "funded" | "closed"; myTurn?: boolean; candidates?: { errandId: string; title: string }[] }> {
     const [ls, ws] = await Promise.all([this.repo.listingsOfUser(userId), this.repo.wantsOfUser(userId)]);
     const openStatuses = ["draft", "listed", "wanting", "matched"];
     const items = [
@@ -2350,10 +2378,15 @@ export class MarketService implements OnModuleInit {
     const errand = await this.mustErrand(pick.errandId);
     const facts = (await this.errandFacts(userId, [errand])).get(errand.id);
     if (facts === undefined) return { error: "NONE" };
-    if (facts.locked || !facts.withdrawable) return { error: "LOCKED", side: facts.side };
+    if (facts.locked || !facts.withdrawable) {
+      // 성사 제안과 결제 사이(agreed)는 돈이 아직 안 맡겨졌다: 확인 카드 차례인 쪽이 안 팔래, 안 살래로 끝내거나 기한이 지나면 끝난다.
+      // 못 만났어, 못 받았어는 돈이 맡겨진 뒤(funded부터)의 길이다
+      const phase = facts.stage === "agreed" ? "agreed" : facts.stage === "withdrawn" || facts.stage === "closed" || facts.stage === "done" ? "closed" : "funded";
+      return { error: "LOCKED", side: facts.side, phase, ...(phase === "agreed" ? { myTurn: facts.needsYou } : {}) };
+    }
     const now = this.clock.nowMs();
-    // "올린 지 N일": 한국 날짜로 지난 날 수, 올린 날은 1일로 센다 ("0일"은 쓰지 않는다. 보드에 기준이 없어 고른 값)
-    const days = Math.max(1, Math.round((kstDayStartMs(now) - kstDayStartMs(facts.openedAtMs)) / 86_400_000));
+    // "올린 지 N일": 목록의 "N일째"와 같은 셈 (한국 날짜, 올린 날 = 1일)
+    const days = daysSinceOpened(facts.openedAtMs, now);
     const own = facts.side === "seller" ? ls.find((l) => l.errandId === errand.id) : undefined;
     const card = buildTakedownCard(errand, {
       side: facts.side,

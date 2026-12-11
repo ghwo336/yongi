@@ -3184,9 +3184,33 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect((want as { card: ConfirmCard }).card).toMatchObject({ say: "에어팟 프로 2세대 구하기를 그만둘까용?", primary: { action: { wantId: w.want.id } }, fold: { status: "그만 찾기로 했어요" } });
       // 성사 제안 뒤
       const m = await matched();
-      expect(await m.market.takedownCard(m.sellerUser, m.sellErrand)).toMatchObject({ error: "LOCKED", side: "seller" });
-      expect(await m.market.takedownCard(m.buyerUser, m.buyErrand)).toMatchObject({ error: "LOCKED", side: "buyer" });
+      // 돈을 맡기기 전(성사 제안): 판매자가 확인 카드 차례, 구매자는 기다린다
+      expect(await m.market.takedownCard(m.sellerUser, m.sellErrand)).toMatchObject({ error: "LOCKED", side: "seller", phase: "agreed", myTurn: true });
+      expect(await m.market.takedownCard(m.buyerUser, m.buyErrand)).toMatchObject({ error: "LOCKED", side: "buyer", phase: "agreed", myTurn: false });
       await expect(m.market.withdrawListing(m.sellerUser, m.listing.id)).rejects.toMatchObject({ code: "MARKET_LISTING_CLOSED" });
+    });
+
+    it("서버가 닫은 매물, 구하기(노쇼 환불)는 내렸어요가 아니라 닫힌 줄이고 환불됐어요. 돈이 맡겨진 거래의 내리기는 LOCKED funded", async () => {
+      const w = await funded();
+      expect(await w.market.takedownCard(w.sellerUser, w.sellErrand)).toMatchObject({ error: "LOCKED", side: "seller", phase: "funded" });
+      const id = (await w.dealOf()).id;
+      w.setNow(SLOT_MS + SHIP_GRACE_MS + 1000);
+      await w.jobs.run(JOBS.shipBy, { dealId: id });
+      expect((await w.dealOf()).status).toBe("refunded");
+      expect((await t.pool.query("select status from listings where id = $1", [w.listing.id])).rows[0].status).toBe("withdrawn");
+      const seller = await factsOf(w, w.sellerUser, w.sellErrand);
+      expect(seller).toMatchObject({ stage: "closed", refunded: true, withdrawable: false });
+      expect(await factsOf(w, w.buyerUser, w.buyErrand)).toMatchObject({ stage: "closed", refunded: true });
+      expect(await w.market.takedownCard(w.sellerUser, w.sellErrand)).toMatchObject({ error: "NONE" }); // 닫힌 매물은 후보도 아니다
+    });
+
+    it("사용자가 내린 매물은 지난 거래가 값이 안 맞아 접혔어도 내렸어요", async () => {
+      const w = await talking();
+      const deal = await w.dealOf();
+      expect(await w.market.commitHaggle(deal.id, "seller", { kind: "walk", message: "이번엔 어렵겠어요" }, "seller:1")).toBe("walked");
+      await w.market.withdrawListing(w.sellerUser, w.listing.id);
+      expect(await factsOf(w, w.sellerUser, w.sellErrand)).toMatchObject({ stage: "withdrawn" });
+      expect((await factsOf(w, w.sellerUser, w.sellErrand))?.refunded).toBeUndefined();
     });
 
     it("흥정 중에 내리면 상대에게 끝 줄과 접힌 줄, 내 줄은 내렸어요(그만둠, 못 감이 아니다)", async () => {

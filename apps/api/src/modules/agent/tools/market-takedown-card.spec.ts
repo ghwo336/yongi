@@ -36,11 +36,25 @@ describe("market_takedown_card (카드만, 내리지 않는다, DR-112)", () => 
     expect((await marketTakedownCardTool(deps({ error: "NONE" }).deps).run({ errandId: E1 }, ctx)).result).toMatchObject({ error: "NONE" });
   });
 
-  it("거래가 시작됐으면 LOCKED: 판매자는 못 만났어, 구매자는 못 받았어를 알려 준다", async () => {
-    const seller = await marketTakedownCardTool(deps({ error: "LOCKED", side: "seller" }).deps).run({}, ctx);
+  it("돈이 맡겨진 거래면 LOCKED: 판매자는 못 만났어, 구매자는 못 받았어를 알려 준다", async () => {
+    const seller = await marketTakedownCardTool(deps({ error: "LOCKED", side: "seller", phase: "funded" }).deps).run({}, ctx);
     expect(seller.card).toBeUndefined();
     expect(seller.result).toMatchObject({ error: "LOCKED", message: expect.stringContaining("못 만났어") });
-    const buyer = await marketTakedownCardTool(deps({ error: "LOCKED", side: "buyer" }).deps).run({}, ctx);
+    const buyer = await marketTakedownCardTool(deps({ error: "LOCKED", side: "buyer", phase: "funded" }).deps).run({}, ctx);
     expect(buyer.result).toMatchObject({ error: "LOCKED", message: expect.stringContaining("못 받았어") });
+  });
+
+  it("돈을 맡기기 전이면 못 만났어, 못 받았어가 아니라 안 팔래, 안 살래나 기한으로 끝난다고 알려 준다", async () => {
+    const sellerTurn = (await marketTakedownCardTool(deps({ error: "LOCKED", side: "seller", phase: "agreed", myTurn: true }).deps).run({}, ctx)).result as { message: string };
+    expect(sellerTurn.message).toContain("안 팔래");
+    const buyerWaits = (await marketTakedownCardTool(deps({ error: "LOCKED", side: "buyer", phase: "agreed", myTurn: false }).deps).run({}, ctx)).result as { message: string };
+    expect(buyerWaits.message).toContain("판매자가 \"안 팔래\"");
+    expect(buyerWaits.message).toContain("기한");
+    const buyerTurn = (await marketTakedownCardTool(deps({ error: "LOCKED", side: "buyer", phase: "agreed", myTurn: true }).deps).run({}, ctx)).result as { message: string };
+    expect(buyerTurn.message).toContain("안 살래");
+    for (const m of [sellerTurn.message, buyerWaits.message, buyerTurn.message]) {
+      expect(m).not.toMatch(/못 만났어|못 받았어|맡겨져 있/);
+      expect(m).toContain("아직 맡겨지지 않았다");
+    }
   });
 });

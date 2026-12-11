@@ -50,6 +50,8 @@ export type MarketErrandFacts = {
   withdrawable: boolean;
   /** 성사 제안 뒤라 못 내린다 */
   locked: boolean;
+  /** 서버가 접은 거래가 환불로 끝났다 (노쇼 환불, 판정 환불, 늦은 결제 환불). 닫힌 줄 부제가 "환불됐어요" */
+  refunded?: true;
 };
 
 const dot = " · ";
@@ -57,8 +59,12 @@ const DAY_MS = 86_400_000;
 
 /** "N일째": 올린 날이 1일째 (한국 날짜로 센다). */
 export function daysLabel(openedAtMs: number, nowMs: number): string {
-  const days = Math.max(0, Math.round((kstDayStartMs(nowMs) - kstDayStartMs(openedAtMs)) / DAY_MS)) + 1;
-  return String(days) + "일째";
+  return String(daysSinceOpened(openedAtMs, nowMs)) + "일째";
+}
+
+/** 올린 뒤 몇째 날인가 (한국 날짜, 올린 날 = 1). "N일째"와 내리기 카드 "올린 지 N일"이 같이 쓴다. */
+export function daysSinceOpened(openedAtMs: number, nowMs: number): number {
+  return Math.max(0, Math.round((kstDayStartMs(nowMs) - kstDayStartMs(openedAtMs)) / DAY_MS)) + 1;
 }
 
 /** 구하기 가격 자리 "30만 원까지" (DR-110). 원 단위 줄임 표기 + "까지". */
@@ -92,7 +98,7 @@ export function marketRowText(f: MarketErrandFacts, nowMs: number): { sub: strin
       return { sub: "초안", tag: { label: "확인 기다림", tone: "muted" } };
     case "closed":
       // 꼬리표는 쓰는 쪽(cards.view)이 심부름 상태 꼬리표로 바꾼다
-      return { sub: "그만둠", tag: { label: "그만둠", tone: "muted" } };
+      return { sub: f.refunded === true ? "환불됐어요" : "그만둠", tag: { label: "그만둠", tone: "muted" } };
   }
 }
 

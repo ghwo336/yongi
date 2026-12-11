@@ -370,6 +370,8 @@ export class CardsService {
       kindLabel: KIND_LABEL[errand.kind],
       ...(amount === undefined ? {} : { amount }),
       ...(facts.thumb === undefined ? {} : { thumb: facts.thumb }),
+      // 환불된 심부름은 다른 줄처럼 "환불됨" 보조 꼬리표 (DR-33)
+      ...(errand.refunded === true ? { amountTag: REFUNDED_TAG } : {}),
       market: {
         side: facts.side,
         stage: facts.stage,

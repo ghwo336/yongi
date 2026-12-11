@@ -1,3 +1,4 @@
+import { wonToAokrw } from "@yongi/shared";
 import { wrapData } from "../tools/tool";
 
 /**
@@ -43,11 +44,10 @@ const offerLines = (mine: string | undefined, theirs: string | undefined, theirN
  * 5만 원 미만 1,000원, 10만 원 미만 2,000원, 30만 원 미만 5,000원, 그 위 10,000원. 금액은 aokrw bigint로만 센다.
  */
 export function haggleStepAokrw(priceShownAokrw: bigint): bigint {
-  const won = 10n ** 18n;
-  if (priceShownAokrw < 50_000n * won) return 1_000n * won;
-  if (priceShownAokrw < 100_000n * won) return 2_000n * won;
-  if (priceShownAokrw < 300_000n * won) return 5_000n * won;
-  return 10_000n * won;
+  if (priceShownAokrw < wonToAokrw(50_000n)) return wonToAokrw(1_000n);
+  if (priceShownAokrw < wonToAokrw(100_000n)) return wonToAokrw(2_000n);
+  if (priceShownAokrw < wonToAokrw(300_000n)) return wonToAokrw(5_000n);
+  return wonToAokrw(10_000n);
 }
 
 /** 흥정 규칙 (양쪽 공통). `step`은 이 매물의 값 단위 글 ("5,000원"). */
