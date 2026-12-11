@@ -1,5 +1,5 @@
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import { AppError, aokrwToString, errandRefToBytes32, formatKstDate, formatWon, wonToAokrw } from "@yongi/shared";
+import { AppError, aokrwToString, errandRefToBytes32, formatKstDate, formatKstDayTime, formatWon, wonToAokrw } from "@yongi/shared";
 import type { ConfirmCard, DealView } from "@yongi/shared";
 import { decodeFunctionData } from "viem";
 import { Logger } from "@nestjs/common";
@@ -2381,7 +2381,8 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(seller).toMatchObject({ big: true, state: "waiting", title: "오늘 오후 7:00, 합정", itemKey: w.listing.id, foot: "건네고 3일이 지나면 돈이 들어와요", market: { statusLabel: "오늘" } });
       expect(seller?.sub).toBe("에어팟 프로 2세대, " + formatWon(won(MIDDLE_WON)));
       expect(seller?.checks).toEqual([{ state: "pass", text: "돈 맡겨 둠 (마루 체인)" }, { state: "wait", text: "만나서 건네면 눌러 주세요" }]);
-      expect(seller?.actions).toEqual([{ label: "건넸어", action: { do: "market", op: "handed", dealId: deal.id } }]); // "못 만났어"는 서버 동작이 없어 싣지 않는다
+      // "못 만났어"는 글자 버튼, 시트를 여는 open (Y-40, DR-107). 서버를 부르지 않는다
+      expect(seller?.actions).toEqual([{ label: "건넸어", action: { do: "market", op: "handed", dealId: deal.id } }, { label: "못 만났어", action: { do: "open", to: "market/not-met/[id]", id: deal.id } }]);
       expect(seller?.thumb?.id).toBe(w.photo?.id);
       const buyer = published.find((p) => p.userId === w.buyerUser)?.event.live;
       expect(buyer).toMatchObject({ big: true, itemKey: w.want.id });
@@ -2566,14 +2567,42 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     const folds = (pubs: Pub[], userId: string): string[] => pubs.filter((p) => p.userId === userId && p.event.type === "live_card" && p.event.live?.fold !== undefined && p.event.live.big !== true).map((p) => p.event.live?.fold?.status as string);
     const says = (pubs: Pub[], userId: string): string[] => pubs.filter((p) => p.userId === userId && p.event.type === "say").map((p) => p.event.text as string);
 
-    it("시트 화면(DR-107) 전까지 판매자 거래 날 카드에 못 만났어 버튼을 싣지 않는다 (건넸어만)", async () => {
+    type Act = { label: string; action?: { do: string; to?: string; id?: string } };
+    const bigActions = (pubs: Pub[], userId: string): Act[] | undefined => pubs.filter((p) => p.userId === userId && p.event.type === "live_card" && p.event.live?.big === true).at(-1)?.event.live?.actions as Act[] | undefined;
+
+    it("판매자 거래 날 카드에만 못 만났어 글자 버튼 (시트를 여는 open, DR-107). 구매자 카드에는 없다", async () => {
       const w = await funded();
       const pubs = capture(w);
       const deal = await w.dealOf();
       w.setNow(SLOT_MS - 2 * HOUR);
       await w.jobs.run(JOBS.dealDay, { dealId: deal.id });
-      const seller = pubs.find((p) => p.userId === w.sellerUser && p.event.type === "live_card" && p.event.live?.big === true);
-      expect(seller?.event.live?.actions?.map((a) => a.label)).toEqual(["건넸어"]);
+      expect(bigActions(pubs, w.sellerUser)?.map((a) => a.label)).toEqual(["건넸어", "못 만났어"]);
+      expect(bigActions(pubs, w.sellerUser)?.[1]?.action).toEqual({ do: "open", to: "market/not-met/[id]", id: deal.id });
+      expect(bigActions(pubs, w.buyerUser)?.map((a) => a.label)).toEqual(["받았어", "못 받았어"]);
+      // 그 시트의 경로가 받는 상태와 같다: 이 카드가 뜬 시각(만나는 날, 건넬 기한 전, funded)에 판매자의 not-met이 받아진다
+      const view = await w.market.notMet(w.sellerUser, deal.id, "cancel", 0);
+      expect(view.status).toBe("refunded");
+    });
+
+    it("건넨 뒤에는 판매자 카드가 없고 사는 쪽 카드에도 못 만났어가 없다", async () => {
+      const w = await funded();
+      const pubs = capture(w);
+      const deal = await w.dealOf();
+      w.setNow(SLOT_MS - 2 * HOUR);
+      await w.market.handed(w.sellerUser, deal.id);
+      await w.jobs.run(JOBS.dealDay, { dealId: deal.id });
+      expect(bigActions(pubs, w.sellerUser)).toBeUndefined();
+      expect(bigActions(pubs, w.buyerUser)?.map((a) => a.label)).not.toContain("못 만났어");
+    });
+
+    it("배포된 에스크로가 못 만났어를 모르면(옛 컨트랙트) 판매자 카드에 버튼을 싣지 않는다 (건넸어만)", async () => {
+      const w = await funded();
+      const pubs = capture(w);
+      const deal = await w.dealOf();
+      w.escrow.supportsNotMet = false;
+      w.setNow(SLOT_MS - 2 * HOUR);
+      await w.jobs.run(JOBS.dealDay, { dealId: deal.id });
+      expect(bigActions(pubs, w.sellerUser)?.map((a) => a.label)).toEqual(["건넸어"]);
     });
 
     it("다시 잡기: 새 날이 있으면 체인 reschedule(새 약속 + 1시간), DB 약속과 기한, 작업 다시 걸기, 돈은 그대로 funded", async () => {
@@ -2603,7 +2632,10 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(says(pubs, w.sellerUser)).toEqual(["별용이와 새 날을 맞춰 볼게용."]);
       expect(folds(pubs, w.sellerUser).at(-1)).toContain("돈 맡겼어요");
       expect(folds(pubs, w.buyerUser).at(-1)).toContain("돈 맡겼어요");
-      expect(w.push.sent.find((p) => p.userId === w.buyerUser && p.key.endsWith(":rescheduled:r1"))).toMatchObject({ title: "새 날이 잡혔어요" });
+      // 새 날 잡힘 푸시는 양쪽, 정본 글 (DR-108): "새 날이 잡혔어요 / {날짜} {시각}, {곳}"
+      const newDate = { title: "새 날이 잡혔어요", body: formatKstDayTime(SLOT2_MS) + ", " + ((await w.dealOf()).place ?? w.listing.area) };
+      expect(w.push.sent.find((p) => p.userId === w.buyerUser && p.key.endsWith(":rescheduled:r1"))).toMatchObject(newDate);
+      expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.key.endsWith(":rescheduled:seller:r1"))).toMatchObject(newDate);
     });
 
     it("옛 약속의 shipBy 작업은 새 기한 전에는 환불하지 않는다, 새 약속의 remind는 한 번만 가고 옛 remind는 건너뛴다", async () => {
@@ -2663,9 +2695,11 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(waiting.notMetAt?.getTime()).toBe(SLOT_MS + 30 * 60_000);
       expect(w.escrow.calls.map((c) => c.fn)).not.toContain("reschedule");
       expect(says(pubs, w.sellerUser)).toEqual(["별용이와 새 날을 맞춰 볼게용."]);
-      expect(folds(pubs, w.sellerUser).at(-1)).toBe("별용이와 이야기 중");
-      expect(folds(pubs, w.buyerUser).at(-1)).toBe("꽃용이와 이야기 중");
-      expect(w.push.sent.find((p) => p.userId === w.buyerUser && p.title === "못 만났대요")).toBeDefined();
+      // DR-108: 대화 줄 "새 날 맞추는 중 · {상대}", 구매자 푸시 "{판매자 용이}가 못 만났다고 했어요 / {내 용이}가 새 날을 맞춰 볼게용. 맡긴 {금액}은 그대로예요"
+      expect(folds(pubs, w.sellerUser).at(-1)).toBe("새 날 맞추는 중 · 별용이");
+      expect(folds(pubs, w.buyerUser).at(-1)).toBe("새 날 맞추는 중 · 꽃용이");
+      expect(w.push.sent.filter((p) => p.key.includes(":notmet:")).map((p) => p.userId)).toEqual([w.buyerUser]);
+      expect(w.push.sent.find((p) => p.key.includes(":notmet:"))).toMatchObject({ title: "꽃용이가 못 만났다고 했어요", body: "별용이가 새 날을 맞춰 볼게용. 맡긴 " + formatWon(waiting.price as bigint) + "은 그대로예요" });
       const expire = w.jobs.enqueued.find((j) => j.name === JOBS.notMetExpire);
       expect(expire?.runAt?.getTime()).toBe(SLOT_MS + 30 * 60_000 + NOT_MET_WINDOW_MS);
       expect(w.jobs.options.get(JOBS.notMetExpire)?.retryLimit).toBe(0);
@@ -2679,6 +2713,17 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect((await w.dealOf()).status).toBe("funded");
       expect(w.escrow.calls.map((c) => c.fn)).not.toContain("refundUnshipped");
       expect((await w.dealOf()).noShow).toBe(false);
+    });
+
+    it("못 만남 표시 뒤 이름 읽기나 줄 보내기가 실패해도 48시간 작업은 이미 걸려 있다", async () => {
+      const w = await funded();
+      const deal = await w.dealOf();
+      w.setNow(SLOT_MS + 30 * 60_000);
+      const spy = vi.spyOn(w.peer, "peerView").mockRejectedValue(new Error("DB 실패"));
+      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule", 0)).rejects.toThrow("DB 실패");
+      spy.mockRestore();
+      expect((await w.dealOf()).notMetAt).not.toBeNull();
+      expect(w.jobs.enqueued.filter((j) => j.name === JOBS.notMetExpire)).toHaveLength(1);
     });
 
     it("48시간 안에 새 날이 안 잡히면 notMetExpire가 접고 구매자에게 환불 (노쇼 기록 없음), 48시간 전이면 아무것도 하지 않는다", async () => {
@@ -2697,10 +2742,12 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(done.status).toBe("refunded");
       expect(done.noShow).toBe(false);
       expect(w.escrow.calls.at(-1)?.fn).toBe("cancelBySeller");
+      const won = formatWon(done.price as bigint);
       expect(folds(pubs, w.sellerUser).at(-1)).toBe("거래를 접었어요 · 돌려줬어요");
-      expect(folds(pubs, w.buyerUser).at(-1)).toBe("환불됐어요");
-      expect(w.push.sent.find((p) => p.userId === w.buyerUser && p.kind === "deal_refunded")).toMatchObject({ title: "돌려받았어요" });
-      expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "deal_refunded")).toMatchObject({ title: "거래를 접었어요" });
+      expect(folds(pubs, w.buyerUser).at(-1)).toBe("환불됐어요 · " + won);
+      // DR-108 양쪽 푸시 (48시간 지남)
+      expect(w.push.sent.find((p) => p.userId === w.buyerUser && p.kind === "deal_refunded")).toMatchObject({ title: "새 날이 안 잡혀 거래를 접었어요", body: won + "을 돌려받았어요" });
+      expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "deal_refunded")).toMatchObject({ title: "새 날이 안 잡혀 거래를 접었어요", body: "별용이에게 " + won + "을 돌려줬어요" });
       expect((await w.market.reputation(w.sellerUser)).noShows).toBe(0);
       await w.jobs.run(JOBS.notMetExpire, { dealId: deal.id });
       expect(w.escrow.calls.filter((c) => c.fn === "cancelBySeller")).toHaveLength(1);
@@ -2744,9 +2791,10 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(after.noShow).toBe(false);
       expect(w.escrow.calls.at(-1)).toEqual({ fn: "cancelBySeller", ref: errandRefToBytes32(w.buyErrand) });
       expect(folds(pubs, w.sellerUser).at(-1)).toBe("거래를 접었어요 · 돌려줬어요");
-      expect(folds(pubs, w.buyerUser).at(-1)).toBe("환불됐어요");
+      expect(folds(pubs, w.buyerUser).at(-1)).toBe("환불됐어요 · " + formatWon(after.price as bigint));
       expect(w.push.sent.filter((p) => p.kind === "deal_refunded").map((p) => p.userId)).toEqual([w.buyerUser]);
-      expect(w.push.sent.find((p) => p.kind === "deal_refunded")).toMatchObject({ title: "돌려받았어요", body: "판매자와 만나지 못해 거래를 접고 " + formatWon(after.price as bigint) + "을 돌려받았어요." });
+      // DR-108 구매자 푸시 (거래 접기)
+      expect(w.push.sent.find((p) => p.kind === "deal_refunded")).toMatchObject({ title: "거래가 접혔어요", body: formatWon(after.price as bigint) + "을 돌려받았어요" });
       expect((await w.market.reputation(w.sellerUser)).noShows).toBe(0);
       await w.market.notMet(w.sellerUser, deal.id, "cancel", 0);
       expect(w.escrow.calls.filter((c) => c.fn === "cancelBySeller")).toHaveLength(1);
@@ -2937,7 +2985,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
         expect(w.escrow.calls.filter((c) => c.fn !== "open" && "ref" in c && c.ref === ref).map((c) => c.fn)).toEqual(["refundUnshipped"]);
         expect(done.noShow).toBe(false); // 정직한 판매자에게 공개 노쇼를 남기지 않는다
         expect((await w.market.reputation(w.sellerUser)).noShows).toBe(0);
-        expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "deal_refunded")).toMatchObject({ title: "거래를 접었어요" });
+        expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "deal_refunded")).toMatchObject({ title: "새 날이 안 잡혀 거래를 접었어요" });
         expect(alerts.some((a) => a.includes("48시간이 지났는데 접지 못했다"))).toBe(true);
       } finally {
         spy.mockRestore();
@@ -2994,7 +3042,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect((await w.dealOf()).status).toBe("funded");
       await w.jobs.run(JOBS.reconcile, {});
       expect((await w.dealOf()).status).toBe("refunded");
-      expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "deal_refunded")).toMatchObject({ title: "거래를 접었어요" });
+      expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "deal_refunded")).toMatchObject({ title: "새 날이 안 잡혀 거래를 접었어요" });
     });
 
     it("접기 결과를 몰랐으면(unknown) 같은 순회에서 노쇼 환불을 보내지 않고, 다음 점검이 체인을 읽어 맞춘다", async () => {

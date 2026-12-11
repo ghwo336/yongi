@@ -37,7 +37,7 @@ export const FOLD_TEXT = {
   buyerDeclined: "안 사기로 했어요",
   checking: "확인 중",
   refunded: "환불됐어요",
-  /** 판매자가 못 만났다며 거래를 접었다 (Y-40, DevAnswers1210): 판매자 줄 */
+  /** 판매자가 못 만났다며 거래를 접었거나 새 날이 48시간 안에 안 잡혀 접혔다 (Y-40, 2026-12-11b DECISIONS 6절 DR-108): 판매자 줄 */
   cancelledBySeller: "거래를 접었어요 · 돌려줬어요",
   handedSeller: "건넸어요 · 3일 뒤 들어와요",
   /** 성사 확인 카드(판매자 확인, 구매자 결제)가 눌리지 않게 됐을 때 */
@@ -57,6 +57,10 @@ export const foldFunded = (meetAtMs: number, place: string): MarketFold => ({ st
 /** 사는 쪽이 "이걸로 살래"를 누른 뒤 (DR-103): "사기로 했어요 · 12월 11일(목) 오후 7:00" */
 export const foldBuyerAgreed = (meetAtMs: number): MarketFold => ({ status: "사기로 했어요" + dot + formatMeetLabel(meetAtMs), deal: true });
 export const foldTalking = (peerName: string): MarketFold => ({ status: withParticle(peerName, "과/와") + " 이야기 중" });
+/** 판매자가 못 만났어 > 다시 잡기를 누르고 새 날을 기다리는 줄 (DR-108): "새 날 맞추는 중 · {상대}" (양쪽, 상대는 각자의 상대 용이) */
+export const foldNewDate = (peerName: string): MarketFold => ({ status: "새 날 맞추는 중" + dot + peerName, deal: true });
+/** 못 만났어로 접힌 거래의 구매자 줄 (DR-108): "환불됐어요 · {금액}" */
+export const foldRefundedAmount = (amountAokrw: bigint): MarketFold => ({ status: FOLD_TEXT.refunded + dot + formatWon(amountAokrw), deal: true });
 /** 내리기로 접힌 이야기의 상대 줄 (DR-112): "{상대}와 이야기 끝 · 매물이 내려갔어요" (구하기 "· 구하기를 그만뒀어요") */
 const TALK_ENDED_TAIL = { agreed: dot + "거래로 넘어갔어요", mismatch: dot + "안 맞았어요", closed: "", listingWithdrawn: dot + "매물이 내려갔어요", wantWithdrawn: dot + "구하기를 그만뒀어요" } as const;
 export const foldTalkEnded = (peerName: string, reason: keyof typeof TALK_ENDED_TAIL): MarketFold => ({ status: withParticle(peerName, "과/와") + " 이야기 끝" + TALK_ENDED_TAIL[reason] });
@@ -293,12 +297,14 @@ export type DealDayData = {
   handed?: boolean;
   /** 사는 쪽: 판매자 용이 이름. 건네기 전에 받았어를 눌렀을 때 버튼 아래 "{상대}가 아직 건넸어를 누르지 않았어요" 줄에 쓴다 (DR-106) */
   peerName?: string;
+  /** 판매자: "못 만났어" 글자 버튼을 싣는다 (Y-40, DR-107). 배포된 에스크로가 다시 잡기와 거래 접기를 알 때만 (옛 컨트랙트면 누를 수 없는 버튼을 만들지 않는다) */
+  notMet?: boolean;
 };
 
 /**
  * 거래 날 큰 카드 (DR-103, 보드 DevAnswers1209f "거래 날 큰 카드: 판매자", DealHandoff): 만나는 날 0시부터 눌릴 때까지 크게 둔다 (`big`).
  * 판매자: 머리 "오늘 {시각}, {곳}", 단계 "돈 맡겨 둠 (마루 체인)" 끝, "만나서 건네면 눌러 주세요" 지금, 버튼 "건넸어", 맨 아래 방패 줄.
- * 판매자 버튼: "건넸어". "못 만났어"(Y-40)는 시트 화면(DR-107)이 생기면 `open`으로 더한다 (서버 not-met 경로는 이미 있다).
+ * 판매자 버튼: "건넸어"와 글자 버튼 "못 만났어"(Y-40, DR-107, `open` market/not-met/[id]: 앱이 다시 잡기, 거래 접기 시트를 연다). 이 카드는 funded일 때만 판매자에게 가므로 못 만났어가 받아지는 상태와 같다.
  * 사는 쪽: 만나는 날 0시부터 "받았어", "못 받았어" 버튼 둘. 서버가 건넨 뒤에야 받았어를 받고, 건네기 전 못 받았어는 표시만 해 두었다가 건넨 직후 이의로 잇는다 (escrow.md).
  * 이 카드의 버튼은 서버의 거래 동작(handed, received, not_received)을 부르는 값일 뿐이고 돈을 직접 옮기지 않는다 (체인 호출은 서버가 상태를 보고 한다).
  */
@@ -314,8 +320,11 @@ export function buildDealDayLive(errand: ErrandRecord, data: DealDayData): LiveC
       ? [paid, { state: "pass" as const, text: "판매자가 건넸어요" }, { state: "wait" as const, text: "받으면 알려 주세요" }]
       : [paid, { state: "wait" as const, text: "받으면 알려 주세요" }];
   const actions = seller
-    ? // "못 만났어" 버튼(`open` market/not-met/[id], Y-40)은 시트 화면(DR-107)이 생길 때까지 싣지 않는다: 누를 곳 없는 버튼을 만들지 않는다
-      [{ label: "건넸어", action: { do: "market" as const, op: "handed" as const, dealId: data.dealId } }]
+    ? [
+        { label: "건넸어", action: { do: "market" as const, op: "handed" as const, dealId: data.dealId } },
+        // 시트를 여는 버튼일 뿐 서버를 부르지 않는다. 돈은 시트에서 사람이 고른 뒤 서버가 not-met 경로로만 움직인다 (구매자 쪽으로만)
+        ...(data.notMet === true ? [{ label: "못 만났어", action: { do: "open" as const, to: "market/not-met/[id]" as const, id: data.dealId } }] : []),
+      ]
     : [
         { label: "받았어", action: { do: "market" as const, op: "received" as const, dealId: data.dealId } },
         { label: "못 받았어", action: { do: "market" as const, op: "not_received" as const, dealId: data.dealId } },

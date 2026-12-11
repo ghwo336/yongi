@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type { ConfirmCard, LiveCardView, StoredChatEvent } from "@yongi/shared";
+import { color } from "@yongi/ui";
 import { renderChatHarness, item } from "../../../testing/chat";
 import { mockRouter, resetRouter } from "../../../testing/router";
 import { useOnlineStore } from "../../net/use-online";
@@ -281,6 +282,26 @@ describe("성사 확인과 거래 진행 (DealSeller, DealBuyer, DealHandoff, De
     expect(app.haptics.impactLight).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByRole("button", { name: "못 받았어" }));
     await waitFor(() => expect(app.mockApi.count("POST /api/market/deals/d1/not-received")).toBe(1));
+  });
+
+  it("판매자 거래 날 카드: 건넸어는 주 알약, 못 만났어는 글자 버튼이고 누르면 서버를 부르지 않고 못 만났어 시트를 연다 (Y-40, DR-107)", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, {
+      history: base(
+        dealLive({
+          big: true,
+          checks: [{ state: "pass", text: "돈 맡겨 둠 (마루 체인)" }, { state: "wait", text: "만나서 건네면 눌러 주세요" }],
+          actions: [{ label: "건넸어", action: { do: "market", op: "handed", dealId: "d1" } }, { label: "못 만났어", action: { do: "open", to: "market/not-met/[id]", id: "d1" } }],
+        }),
+      ),
+      handlers: { "GET /api/market/deals/d1": { body: deal() } },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "못 만났어" })).toBeTruthy());
+    // 글자 버튼: 15 muted, 알약 바탕이 없다 (DevAnswers1209f, 2026-12-11b DECISIONS 5절)
+    expect(screen.getByText("못 만났어")).toHaveStyle({ fontSize: 15, color: color.muted });
+    await fireEvent.press(screen.getByRole("button", { name: "못 만났어" }));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/market/not-met/[id]", params: { id: "d1" } });
+    expect(app.mockApi.count("POST /api/market/deals/d1/not-met")).toBe(0);
+    expect(app.mockApi.count("POST /api/market/deals/d1/handed")).toBe(0);
   });
 
   const buyerDay = (handed: boolean): StoredChatEvent =>

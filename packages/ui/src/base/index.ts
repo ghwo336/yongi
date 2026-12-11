@@ -19,6 +19,7 @@ export * from "./Sheet";
 export * from "./Switch";
 export * from "./SwitchRow";
 export * from "./MenuRow";
+export * from "./ActionRow";
 export * from "./TextField";
 export * from "./AmountField";
 export * from "./StatusTag";
