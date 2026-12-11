@@ -191,7 +191,7 @@ describe("사진 속 글의 인젝션 (녹화 모델이 속은 최악의 경우)
       }
       return out;
     };
-    for (const name of ["draft_errand", "draft_call", "propose_write", "draft_subscription", "cancel_subscription_card"]) {
+    for (const name of ["draft_errand", "draft_call", "propose_write", "draft_subscription", "cancel_subscription_card", "market_takedown_card"]) {
       const def = registry.defs(new Set([name]))[0];
       expect(def, name).toBeDefined();
       expect(keys(def?.inputSchema).filter((k) => MONEY_WORDS.test(k)), name).toEqual([]);

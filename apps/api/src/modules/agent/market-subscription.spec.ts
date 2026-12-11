@@ -592,6 +592,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       const llm = new RecordedLlmProvider([{ when: WHEN, steps: [[call("1", "peer_answer", { threadId: "th-1", text: "네, 강남역에서 직거래해요" }), call("2", "peer_offer", { threadId: "th-1", priceWon: "100000", message: "상태가 좋아서 이 값에 드려요" }), done], [done]] }]);
       await turn(llm);
       expect(llm.requests[0]?.tools.map((x) => x.name)).toEqual(["peer_answer", "peer_ask_owner", "peer_offer", "peer_accept", "peer_walk_away"]);
+      expect(llm.requests[0]?.tools.map((x) => x.name)).not.toContain("market_takedown_card"); // 내리기 카드는 사용자 말의 차례만 (DR-112)
       expect(llm.requests[0]?.system).toContain("100,000원");
       expect(llm.requests[0]?.system).toContain("판매자가 정한 최저가: 81,234원");
       expect(llm.requests[0]?.system).not.toContain("91,357");

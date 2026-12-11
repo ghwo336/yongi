@@ -17,6 +17,8 @@ export const styles = StyleSheet.create({
   baseText: { fontSize: fontSize.body },
   compact: { minHeight: 36 },
   compactText: { fontSize: fontSize.sub2, fontWeight: weight.semibold },
+  /** 상세 맨 아래 내리기 (DR-112): 15/600 */
+  strongText: { fontWeight: weight.semibold },
   /** 위 테두리 줄 (상세의 "마루 체인 영수증" 줄): 왼쪽 맞춤, 글 14, 높이 47 */
   topBorder: {
     // 시안은 min-height 40 + 위 여백 6 + 줄 1 (content-box)이라 전체 47

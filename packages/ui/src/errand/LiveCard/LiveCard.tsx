@@ -5,6 +5,7 @@ import { PressableRow } from "../../press";
 import type { IconName } from "@yongi/shared";
 import { Text } from "../../Text";
 import { Icon } from "../../base/Icon";
+import { KindTag } from "../../base/KindTag";
 import { PulseDots } from "../../base/PulseDots";
 import { useYongiTheme } from "../../base/theme";
 import { formatElapsed } from "./LiveCard.elapsed";
@@ -35,6 +36,8 @@ export type LiveCardProps = {
    * 점과 마지막 말은 없다. `good`이면 이유 앞에 체크 (가격이 맞아 거래 카드로 넘어간 경우). "이야기 보기"(footerAction)는 남는다 (높이 36).
    */
   ended?: { text: string; good?: boolean };
+  /** 제목 앞 종류 꼬리표 (DR-110, 내역의 작은 카드). 회색 판 위라 흰 바탕. 서버 글 (`kindLabel`) */
+  kindTag?: string;
 };
 
 export type LiveCardFooterAction = { label: string; onPress: () => void };
@@ -75,6 +78,7 @@ export function LiveCard({
   action,
   footerAction,
   ended,
+  kindTag,
 }: LiveCardProps) {
   const theme = useYongiTheme();
   const key = compact ? "compact" : "normal";
@@ -128,14 +132,23 @@ export function LiveCard({
         <Icon name={icon} size={ICON_IN_BOX} color={ended !== undefined ? "muted" : "ink"} />
       </View>
       <View style={styles.texts}>
-        <Text style={styles.title}>{title}</Text>
+        {kindTag ? (
+          <View style={styles.titleRow}>
+            <KindTag label={kindTag} onSurface />
+            <Text numberOfLines={1} style={[styles.title, styles.titleShrink]}>
+              {title}
+            </Text>
+          </View>
+        ) : (
+          <Text style={styles.title}>{title}</Text>
+        )}
         {sub ? <Text style={styles.sub}>{sub}</Text> : null}
       </View>
       {right}
     </>
   );
   // 시간은 읽지 않는다. 끝(걸린 시간)과 진행 중 글은 읽는다.
-  const label = [title, sub, state === "done" ? doneLabel : (tag ?? statusLabel), ended?.text].filter(Boolean).join(", ");
+  const label = [kindTag, title, sub, state === "done" ? doneLabel : (tag ?? statusLabel), ended?.text].filter(Boolean).join(", ");
   const shell = [styles.shell, ended !== undefined ? styles.shellEnded : state === "done" ? styles.shellDone : null];
   return (
     <View testID="live-card" style={shell}>

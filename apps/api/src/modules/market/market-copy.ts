@@ -32,6 +32,11 @@ export const PUSH = {
   confirmSeller: (item: string, priceAokrw: bigint): PushCopy => ({ title: "팔래요?", body: item + " " + formatWon(priceAokrw) + "에 거래가 맞았어요. 2시간 안에 정해 주세요." }),
   /** 판매자가 확인함, 구매자에게. */
   confirmBuyer: (): PushCopy => ({ title: "살래요?", body: "판매자가 확인했어요. 2시간 안에 결제해 주세요." }),
+  /** 확인 기한 30분 전, 아직 안 누른 쪽에 한 번 (DR-111, 2026-12-11b DECISIONS 6절). */
+  confirmSoon: (peerName: string, priceAokrw: bigint): PushCopy => ({
+    title: "확인할 차례가 30분 남았어요",
+    body: withParticle(peerName, "과/와") + " " + formatWon(priceAokrw) + "에 맞췄어요. 안 누르면 이야기가 끝나요",
+  }),
   /** 확인 시간 지남 (양쪽). */
   failedExpired: (): PushCopy => ({ title: "시간이 지났어요", body: "정한 시간이 지나 이번 거래는 접었어요." }),
   /** 성사됨 (양쪽, 돈이 에스크로에 묶인 뒤). */
@@ -66,12 +71,6 @@ export const PUSH = {
 
 /** 대화 안 안내 한 줄 (DR-46). 거래 대화의 용이 말로 낸다. */
 export const STUCK_FUNDED_LINE = "거래가 늦게 열렸어용. 기한이 지나면 돈은 자동으로 돌아와용.";
-
-/**
- * 흥정 줄 (Y-41): 용이의 짧은 말 뒤에 서버가 값 자리를 붙인다 ("박스가 없어서 조금만 깎아 주세요 (80,000원)"). 말에 같은 금액이 이미 있으면 붙이지 않는다.
- * 시안에 없는 모양이라 임시다 (DR-109 대기).
- */
-export const HAGGLE_LINE = (message: string, priceAokrw: bigint, alreadySaid: boolean): string => (alreadySaid ? message.trim() : message.trim() + " (" + formatWon(priceAokrw) + ")");
 
 /** 용이끼리 이야기 안 시스템 줄 (DR-44, 사람 말이 아니다). */
 export const PEER_SYSTEM_LINES = {

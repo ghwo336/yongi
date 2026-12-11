@@ -23,7 +23,7 @@ import { PeerService } from "./peer.service";
 
 describe("peer-views (순수)", () => {
   it("탭: 진행 중은 talking, needs_you, trading, checking / 끝남은 sold, bought, mismatch, closed, refunded (DR-93, DR-97)", () => {
-    expect((["talking", "needs_you", "trading", "checking", "sold", "bought", "mismatch", "closed", "refunded"] as PeerThreadStatus[]).map(tabOf)).toEqual(["live", "live", "live", "live", "done", "done", "done", "done", "done"]);
+    expect((["talking", "haggling", "needs_you", "trading", "checking", "sold", "bought", "mismatch", "closed", "refunded"] as PeerThreadStatus[]).map(tabOf)).toEqual(["live", "live", "live", "live", "live", "done", "done", "done", "done", "done"]);
   });
   it("제목 줄은 만날 곳이 있으면 ' · {만날 곳}', 없으면 이름만", () => {
     expect(threadTitle("에어팟", "합정역")).toBe("에어팟 · 합정역");

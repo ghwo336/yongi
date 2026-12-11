@@ -66,6 +66,11 @@ export const Compact: Story = {
   },
 };
 
+/** 작게 (내역) + 제목 앞 종류 꼬리표 (DR-110, ErrandsMarket 보드): 흰 바탕 */
+export const CompactKind: Story = {
+  args: { state: "paying", compact: true, icon: "reserve", kindTag: "예약", title: "강남 화로 예약", sub: "보증금 들고 가는 중", startedAtMs: NOW - 12000, children: undefined, onPress: () => {} },
+};
+
 /** 웹 찾는 중: 사이트 줄 + 멈추기 (WebSearching 보드) */
 export const Searching: Story = {
   args: {

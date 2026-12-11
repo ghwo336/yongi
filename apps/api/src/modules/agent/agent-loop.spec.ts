@@ -182,7 +182,7 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(everything).not.toContain(card?.consentToken ?? "no-token");
       expect(results[2]).toContain("7,000원");
       // 도구 목록: 사용자 말의 차례에 주는 열넷 (propose_write 포함), 금액이나 번호를 받는 칸이 없다
-      expect(llm.requests[0]?.tools.map((x) => x.name).sort()).toEqual(["ask_user", "cancel_subscription_card", "draft_call", "draft_errand", "draft_listing", "draft_subscription", "draft_want", "get_context", "get_limits", "get_offer", "list_errands", "propose_write", "read_calendar", "search_services"]);
+      expect(llm.requests[0]?.tools.map((x) => x.name).sort()).toEqual(["ask_user", "cancel_subscription_card", "draft_call", "draft_errand", "draft_listing", "draft_subscription", "draft_want", "get_context", "get_limits", "get_offer", "list_errands", "market_takedown_card", "propose_write", "read_calendar", "search_services"]);
       const schema = JSON.stringify(llm.requests[0]?.tools.find((x) => x.name === "draft_errand")?.inputSchema);
       expect(schema).not.toMatch(/amount|price|wallet|phone|number|address|token/i);
     });
@@ -304,14 +304,14 @@ describe("에이전트 도구 루프 (실제 Postgres, 가짜 모델)", () => {
       expect(textOf(events)).toBe("그 메뉴는 없대용");
     });
 
-    it("등록부는 허용 목록 밖 이름과 겹친 이름을 받지 않는다. 허용 목록 스물한 개 중 등록한 것은 열아홉 (propose_write는 Y-33, 흥정 셋은 Y-41)", () => {
+    it("등록부는 허용 목록 밖 이름과 겹친 이름을 받지 않는다. 허용 목록 스물두 개 중 등록한 것은 스물 (propose_write는 Y-33, 흥정 셋은 Y-41, market_takedown_card는 DR-112)", () => {
       const reg = new AgentToolRegistry();
       const any = registry.get("get_context")!;
       expect(() => reg.register({ ...any, name: "send_money" as never })).toThrowError(expect.objectContaining({ code: "INTERNAL" }));
       reg.register(any);
       expect(() => reg.register(any)).toThrowError(expect.objectContaining({ code: "INTERNAL" }));
       expect(registry.names().every((n) => (AGENT_TOOL_NAMES as readonly string[]).includes(n))).toBe(true);
-      expect(registry.names()).toHaveLength(19);
+      expect(registry.names()).toHaveLength(20);
       expect(registry.get("propose_write")).toBeDefined();
       for (const skipped of ["propose_limit_change", "propose_cancel"]) expect(registry.get(skipped)).toBeUndefined();
       expect(registry.get("read_calendar")).toBeDefined();

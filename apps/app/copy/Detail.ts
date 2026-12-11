@@ -12,4 +12,13 @@ export const detail = {
   talkTemplate: "{name}에게 말하기",
   /** 통화 기록의 상대 쪽 이름 (Call 보드) */
   otherSide: "상대",
+  /** 내 중고 거래 상세 맨 아래 (MarketWithdrawStates 보드, DR-112) */
+  withdrawListing: "매물 내리기",
+  withdrawWant: "구하기 그만두기",
+  /** 성사 제안 뒤 (lock 13 + 13 muted) */
+  withdrawLocked: "거래가 시작돼서 내릴 수 없어요",
+  /** 확인 시트 버튼 (제목과 본문은 서버 글) */
+  withdrawConfirmListing: "내리기",
+  withdrawConfirmWant: "그만두기",
+  withdrawCancel: "안 할래요",
 } as const;

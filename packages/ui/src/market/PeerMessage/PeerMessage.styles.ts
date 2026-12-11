@@ -1,6 +1,6 @@
 import { StyleSheet } from "react-native";
 import { color, fontSize } from "../../tokens";
-import { s2 } from "../../scale";
+import { s2, s6 } from "../../scale";
 import { weight } from "../../typography";
 
 /**
@@ -9,6 +9,8 @@ import { weight } from "../../typography";
  */
 export const MAX_WIDTH = 270;
 export const NAME_SIZE = 11;
+/** 제시가 칩 (PeerHaggle 보드, DR-109): 위 6, 흰 바탕, 모서리 10, 안 3 / 9, tag 13 + 사이 5 + 13/600, 지난 칩 투명도 0.5 */
+export const CHIP_ICON = 13;
 
 export const styles = StyleSheet.create({
   wrap: { maxWidth: MAX_WIDTH, gap: s2 },
@@ -17,6 +19,9 @@ export const styles = StyleSheet.create({
   name: { fontSize: NAME_SIZE, fontWeight: weight.semibold, color: color.muted },
   bubble: { paddingVertical: 9, paddingHorizontal: 13, borderRadius: 16 },
   text: { color: color.ink },
+  chip: { alignSelf: "flex-start", marginTop: s6, flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: color.bg, borderRadius: 10, paddingVertical: 3, paddingHorizontal: 9 },
+  chipPast: { opacity: 0.5 },
+  chipText: { fontSize: fontSize.sub2, fontWeight: weight.semibold, color: color.ink },
 });
 
 export const SIZES = {

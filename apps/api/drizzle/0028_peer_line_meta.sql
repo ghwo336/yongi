@@ -1,0 +1,1 @@
+ALTER TABLE "peer_lines" ADD COLUMN "meta" jsonb;

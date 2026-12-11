@@ -200,3 +200,17 @@ describe("LiveCard footerAction (용이끼리 짧은 카드, DR-88)", () => {
     expect(screen.queryByTestId("icon-check", HIDDEN)).toBeNull();
   });
 });
+
+describe("LiveCard 종류 꼬리표 (DR-110)", () => {
+  test("제목 앞 흰 바탕 KindTag, 읽기 맨 앞, 제목 한 줄", async () => {
+    await render(<LiveCard {...base} state="paying" compact kindTag="주문" startedAtMs={1_000_000} onPress={jest.fn()} />);
+    expect(screen.getByTestId("kind-tag")).toHaveStyle({ backgroundColor: color.bg, borderColor: color.line });
+    expect(screen.getByText("점심 들고 오는 중").props.numberOfLines).toBe(1);
+    expect(screen.getByRole("button", { name: "주문, 점심 들고 오는 중, 주문 서비스, 9,500원" })).toBeTruthy();
+  });
+
+  test("없으면 꼬리표가 없다", async () => {
+    await render(<LiveCard {...base} state="paying" compact startedAtMs={1_000_000} />);
+    expect(screen.queryByTestId("kind-tag")).toBeNull();
+  });
+});

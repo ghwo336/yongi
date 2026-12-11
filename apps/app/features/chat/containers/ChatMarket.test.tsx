@@ -435,6 +435,38 @@ describe("구독 그만두기 (subscriptionId)", () => {
   });
 });
 
+describe("중고 내리기 카드 (DR-112, MarketWithdrawStates 3번 타일)", () => {
+  const takedown = (patch: Partial<ConfirmCard> = {}): ConfirmCard =>
+    card({
+      action: "none",
+      say: "마우스 MX Master 3S를 내릴까용?",
+      offer: { title: "마우스 MX Master 3S", sub: "올린 지 2일 · 95,000원", icon: "tag" },
+      notes: [{ icon: "info", text: "물용이와 흥정 중이에요. 내리면 흥정도 접혀요.", chain: false }],
+      primary: { label: "내려 줘", action: { do: "market", op: "withdraw", listingId: "l1" } },
+      secondary: { label: "그대로 둘래", action: { do: "dismiss" } },
+      market: { thumb: photo("p1"), noteInside: true },
+      itemKey: "l1",
+      fold: { status: "내렸어요" },
+      ...patch,
+    });
+
+  it("흰 판 안에 사진 줄과 흥정 중 줄, 내려 줘는 세션으로 내리기 API 한 번 (확인 토큰 없음)", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(takedown())), handlers: { "POST /api/market/listings/l1/withdraw": { status: 204 } } });
+    await waitFor(() => expect(screen.getByText("마우스 MX Master 3S를 내릴까용?")).toBeTruthy());
+    expect(screen.getByText("올린 지 2일 · 95,000원")).toBeTruthy();
+    expect(screen.getByText("물용이와 흥정 중이에요. 내리면 흥정도 접혀요.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "내려 줘" }));
+    await waitFor(() => expect(app.mockApi.count("POST /api/market/listings/l1/withdraw")).toBe(1));
+  });
+
+  it("그대로 둘래는 서버를 부르지 않는다", async () => {
+    const { app } = await renderChatHarness(<ChatThreadContainer />, { history: base(confirmEvent(takedown())), handlers: {} });
+    await waitFor(() => expect(screen.getByRole("button", { name: "그대로 둘래" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "그대로 둘래" }));
+    expect(app.mockApi.count("POST /api/market/listings/l1/withdraw")).toBe(0);
+  });
+});
+
 describe("용이끼리 이야기 (PeerTalk)", () => {
   const lines = Array.from({ length: 8 }, (_, i) => ({ from: (i % 2 === 0 ? "theirs" : "mine") as "theirs" | "mine", text: "말 " + String(i + 1), at: i }));
   const talk = (extra: Record<string, unknown> = {}): StoredChatEvent => ({

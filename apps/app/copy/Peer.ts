@@ -11,6 +11,10 @@ export const peer = {
   talkingLabel: "이야기 중",
   /** 진행 중 탭 셋째 묶음 (DR-97): 거래 중, 확인 중 줄 */
   tradingLabel: "거래 중",
+  /** 진행 중 탭 맨 아래 묶음 (PeerListWaiting 보드, DR-111): 짝이 아직 없는 매물, 구하기 */
+  waitingLabel: "상대 찾는 중",
+  /** 상대 찾는 중 줄의 꼬리표 */
+  waitingStatus: "상대 찾는 중",
   emptyTitle: "아직 다른 용이와 나눈 이야기가 없어요",
   /** {yongiName} = user.yongiName, {yongiSubject} = nameForms(user.yongiName).subject */
   emptyDescTemplate: "팔 물건이나 구할 물건을 {yongiName}에게 말하면, {yongiSubject} 다른 용이를 찾아 이야기해요.",
@@ -22,6 +26,7 @@ export const peer = {
   /** PeerThreadRow 상태 글 (서버 상태 -> 글) */
   statusLabels: {
     talking: "이야기 중",
+    haggling: "흥정 중",
     needs_you: "내 확인 필요",
     trading: "거래 중",
     checking: "확인 중",
@@ -35,6 +40,8 @@ export const peer = {
   time: { now: "방금", minutesTemplate: "{n}분 전", hoursTemplate: "{n}시간 전" },
   /** 마지막 말 앞에 이름: "{name}: {text}" */
   lastTemplate: "{name}: {text}",
+  /** 흥정 말이면 값을 붙인다 (DR-109): "{name}: {text} · {price}" */
+  lastOfferTemplate: "{name}: {text} · {price}",
   /** PeerThread 머리 (PeerThread 보드) */
   back: "뒤로",
   /** "{theirs}와 {mine}": 조사는 withParticle */

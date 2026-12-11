@@ -12,7 +12,7 @@ export function threadTitle(itemTitle: string, place: string | undefined): strin
   return where === "" ? itemTitle : itemTitle + " · " + where;
 }
 
-/** 진행 중은 내 확인 필요 먼저, 그다음 최근 순. 끝남은 최근 순. 같으면 id로 고정 (쪽이 겹치거나 빠지지 않게). */
+/** 진행 중은 내 확인 필요 먼저, 그다음 최근 순 (흥정 중은 이야기 중과 같은 자리, DR-109). 끝남은 최근 순. 같으면 id로 고정 (쪽이 겹치거나 빠지지 않게). */
 export function sortThreads(threads: readonly PeerThreadView[]): PeerThreadView[] {
   const rank = (t: PeerThreadView): number => (t.status === "needs_you" ? 0 : 1);
   return [...threads].sort((a, b) => rank(a) - rank(b) || b.updatedAtMs - a.updatedAtMs || (a.id < b.id ? -1 : 1));

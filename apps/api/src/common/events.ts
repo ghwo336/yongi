@@ -1,5 +1,5 @@
 import type { CallEvent, ChatEvent, ConfirmCard } from "@yongi/shared";
-import type { SubscriptionPlan } from "../modules/cards/errand-record";
+import type { ErrandRecord, SubscriptionPlan } from "../modules/cards/errand-record";
 
 /**
  * 모듈 사이 사건 (structure.md "사건"). 거꾸로 알려야 할 때 서비스 주입 대신 이것을 쓴다.
@@ -28,7 +28,15 @@ export const EVENTS = {
   errandAnswered: "errand.answered",
   /** 심부름의 확인이 끝나 다른 모듈이 이어갈 일이 있다 (구독 시작 카드: 구독 행을 만든다). */
   errandConfirmed: "errand.confirmed",
+  /**
+   * 심부름 목록과 상세가 중고 줄(판매, 구매 심부름)의 재료를 묻는다 (DR-110). errands가 `emitAsync`로 내고 market이 `Map<심부름 id, MarketErrandFacts>`를 돌려준다.
+   * errands는 market을 주입받지 못한다 (market이 errands를 쓴다): 거꾸로 묻는 길이라 사건이다. 받는 쪽이 없으면 중고 줄은 지금 모양 그대로다.
+   */
+  errandMarketFacts: "errand.marketFacts",
 } as const;
+
+/** `errand.marketFacts`: 이 사용자의 이 심부름들 (중고만 답한다). */
+export type ErrandMarketFactsQuery = { userId: string; errands: readonly ErrandRecord[] };
 
 /** 대화 사건 하나를 그 사용자의 대화에 싣는다 (chat이 받아 저장하고 스트림에 보낸다). */
 export type ChatPublishEvent = { userId: string; event: ChatEvent };

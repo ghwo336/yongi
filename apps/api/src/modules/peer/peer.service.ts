@@ -1,8 +1,8 @@
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
 import type { SQL } from "drizzle-orm";
-import { AppError, formatDayLabel } from "@yongi/shared";
-import type { PeerLine, PeerListTab, PeerMessageView, PeerTemplateId, PeerThreadDetail, PeerThreadView, PeerThreadsResponse, PeerView, Species } from "@yongi/shared";
+import { AppError, formatDayLabel, formatWon } from "@yongi/shared";
+import type { PeerLine, PeerListTab, PeerMessageView, PeerTemplateId, PeerThreadDetail, PeerThreadView, PeerThreadsResponse, PeerView, PeerWaitingView, Species } from "@yongi/shared";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import { keyedHash } from "../../common/crypto";
@@ -15,7 +15,7 @@ import type { FilterResult } from "./filter-line";
 import type { PeerTemplate, PeerThreadFacts } from "./peer-template";
 import { pageOf, sortThreads, tabOf, threadTitle } from "./peer-views";
 import { PeerRepository } from "./peer.repository";
-import type { LineRow } from "./peer.repository";
+import type { LineMeta, LineRow } from "./peer.repository";
 import { CLOCK, systemClock } from "../../common/clock";
 import type { Clock } from "../../common/clock";
 
@@ -23,6 +23,40 @@ export type ThreadView = { id: string; template: PeerTemplateId; refId: string; 
 export type SayFrom = { errandId: string | null; role: "yongi" | "person" | "system" };
 
 const NO_REPUTATION = { deals: 0, stars: null, noShows: 0, verified: false } as const;
+
+/** 줄의 덧붙임 (옛 줄이나 모양이 다르면 빈 값). */
+function metaOf(row: LineRow): LineMeta {
+  const m = row.meta;
+  if (m === null || typeof m !== "object") return {};
+  const o = m as Record<string, unknown>;
+  return {
+    ...(typeof o["offer"] === "string" && /^[0-9]+$/.test(o["offer"]) ? { offer: o["offer"] } : {}),
+    ...(o["mark"] === "accept" || o["mark"] === "walk" || o["mark"] === "expired" || o["mark"] === "ended" ? { mark: o["mark"] } : {}),
+  };
+}
+
+/** 흥정 제시가 글 ("80,000원"). 금액은 aokrw 10진 문자열에서 bigint로만 바꾼다. 용이 줄에만 */
+function offerPrice(row: LineRow): string | undefined {
+  const offer = metaOf(row).offer;
+  return offer === undefined || row.role === "system" ? undefined : formatWon(BigInt(offer));
+}
+
+/**
+ * 흐리게 그릴 제시가 칩 (DR-109): 같은 쪽의 새 제시가 뒤에 왔거나, 받아들임 줄 뒤로 맞춘 값과 다른 제시가 (PeerHaggle 보드: 맞춘 뒤 내 쪽 앞 제시도 흐리다).
+ * 맞춘 값은 받아들임 줄의 값이다 (받아들인 쪽 말에는 칩이 없다).
+ */
+export function pastOffers(rows: readonly LineRow[]): Set<string> {
+  const out = new Set<string>();
+  const offers = rows.filter((r) => r.role !== "system" && metaOf(r).offer !== undefined);
+  const accepted = rows.find((r) => r.role === "system" && metaOf(r).mark === "accept");
+  const acceptedPrice = accepted === undefined ? undefined : metaOf(accepted).offer;
+  offers.forEach((r, i) => {
+    const later = offers.slice(i + 1).some((o) => o.fromErrandId === r.fromErrandId);
+    const off = acceptedPrice !== undefined && metaOf(r).offer !== acceptedPrice;
+    if (later || off) out.add(r.id);
+  });
+  return out;
+}
 
 /**
  * peer: 용이끼리 공통 틀. 템플릿 등록, 이야기 저장과 거르기, 상대에게 보이는 모습, 막기.
@@ -91,14 +125,14 @@ export class PeerService {
    * 두 사용자 사이에 막기가 걸려 있으면 말은 어디에도 적지 않고 차례도 열지 않는다. 어느 쪽에도 막혔다고 알리지 않고 빈 글로 조용히 끝난다.
    * `onlyIf`: 템플릿 모듈이 준 조건 (예: 거래가 아직 이야기 중). 적는 문장 안에서 함께 보고, 거짓이면 적지도 차례를 열지도 않고 빈 글로 끝난다 (닫힌 이야기에 늦은 줄이 붙지 않게).
    */
-  async say(threadId: string, from: SayFrom, text: string, options: { turn?: boolean; onlyIf?: SQL } = {}): Promise<{ text: string; filtered: boolean }> {
+  async say(threadId: string, from: SayFrom, text: string, options: { turn?: boolean; onlyIf?: SQL; meta?: LineMeta } = {}): Promise<{ text: string; filtered: boolean }> {
     const thread = await this.thread(threadId);
     if (from.errandId !== null && !thread.errandIds.includes(from.errandId)) throw new AppError("FORBIDDEN", "이 이야기에 참여한 심부름이 아니다");
     if (await this.isThreadBlocked(thread)) return { text: "", filtered: false };
     const result = this.filterLine(text);
     if (result.text === "") return { text: "", filtered: false };
     const lineId = uuidv7();
-    const row = { id: lineId, threadId, fromErrandId: from.errandId, role: from.role, text: result.text, filtered: result.filtered };
+    const row = { id: lineId, threadId, fromErrandId: from.errandId, role: from.role, text: result.text, filtered: result.filtered, ...(options.meta === undefined ? {} : { meta: options.meta }) };
     if (options.onlyIf === undefined) await this.repo.insertLine(row);
     else if (!(await this.repo.insertLineIf(row, options.onlyIf))) return { text: "", filtered: false };
     this.events.emit(EVENTS.peerLine, { threadId, lineId } satisfies PeerLineEvent);
@@ -121,11 +155,15 @@ export class PeerService {
   /** 한 심부름의 눈으로 본 줄들: mine, theirs, system. */
   async lines(threadId: string, viewerErrandId: string): Promise<PeerLine[]> {
     const rows = await this.repo.lines(threadId);
-    return rows.map((r) => ({
-      from: r.role === "system" ? "system" : r.fromErrandId === viewerErrandId ? "mine" : "theirs",
-      text: r.text,
-      at: r.at.getTime(),
-    }));
+    return rows.map((r) => {
+      const price = offerPrice(r);
+      return {
+        from: r.role === "system" ? "system" : r.fromErrandId === viewerErrandId ? "mine" : "theirs",
+        text: r.text,
+        at: r.at.getTime(),
+        ...(price === undefined ? {} : { offer: { price } }),
+      };
+    });
   }
 
   // ============================================================ 용이끼리 탭 (Y-36)
@@ -138,18 +176,26 @@ export class PeerService {
     return facts;
   }
 
-  private messageView(row: LineRow, viewerErrandId: string, nowMs: number): PeerMessageView {
+  private messageView(row: LineRow, viewerErrandId: string, nowMs: number, past = false): PeerMessageView {
+    const price = offerPrice(row);
+    const mark = metaOf(row).mark;
     return {
       id: row.id,
       from: row.role === "system" ? "system" : row.fromErrandId === viewerErrandId ? "mine" : "theirs",
       text: row.text,
       atMs: row.at.getTime(),
       dayLabel: formatDayLabel(row.at.getTime(), nowMs),
+      ...(price === undefined ? {} : { offer: { price, ...(past ? { past: true as const } : {}) } }),
+      // 시스템 줄 모양 (DR-109, DR-111): 받아들임 check good, 기한 지남 clock (끝 줄), 내림은 끝 줄 (아이콘 없음)
+      ...(row.role === "system" && mark === "accept" ? { icon: "check" as const, tone: "good" as const } : {}),
+      ...(row.role === "system" && mark === "expired" ? { icon: "clock" as const, ends: true as const } : {}),
+      ...(row.role === "system" && mark === "ended" ? { ends: true as const } : {}),
     };
   }
 
   private threadView(row: { id: string; template: string; createdAt: Date }, facts: PeerThreadFacts, last: LineRow | undefined, nowMs: number): PeerThreadView {
     const lastMessage = last === undefined ? undefined : this.messageView(last, facts.viewerErrandId, nowMs);
+    const lastPrice = last === undefined ? undefined : offerPrice(last);
     const updatedAtMs = last?.at.getTime() ?? row.createdAt.getTime();
     return {
       id: row.id,
@@ -159,7 +205,8 @@ export class PeerService {
       role: facts.role,
       theirs: facts.theirs,
       title: threadTitle(facts.itemTitle, facts.place),
-      ...(lastMessage === undefined ? {} : { lastMessage: { from: lastMessage.from, text: lastMessage.text, atMs: lastMessage.atMs } }),
+      ...(lastMessage === undefined ? {} : { lastMessage: { from: lastMessage.from, text: lastMessage.text, atMs: lastMessage.atMs, ...(lastPrice === undefined ? {} : { offer: { price: lastPrice } }) } }),
+      ...(facts.endReason === undefined ? {} : { endReason: facts.endReason }),
       status: facts.status,
       updatedAtMs,
       dateLabel: formatDayLabel(updatedAtMs, nowMs),
@@ -184,7 +231,13 @@ export class PeerService {
     }
     const needsYou = views.some((v) => v.status === "needs_you");
     const page = pageOf(sortThreads(views.filter((v) => tabOf(v.status) === tab)), cursor);
-    return { threads: page.items, needsYou, ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }) };
+    // 상대 찾는 중 (DR-111): 진행 중 탭 첫 쪽에만 싣는다 (묶음은 맨 아래, 쪽 나누기 밖)
+    const waiting: PeerWaitingView[] = [];
+    if (tab === "live" && cursor === undefined) {
+      for (const template of this.templates.values()) if (template.waitingOf !== undefined) waiting.push(...(await template.waitingOf(userId)));
+      waiting.sort((a, b) => b.updatedAtMs - a.updatedAtMs || (a.errandId < b.errandId ? -1 : 1));
+    }
+    return { threads: page.items, needsYou, ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }), ...(waiting.length === 0 ? {} : { waiting }) };
   }
 
   /** 이야기 하나 (GET /peer/threads/:id). 내가 참여한 이야기가 아니면 없는 것과 같다. */
@@ -197,10 +250,11 @@ export class PeerService {
     const nowMs = this.clock.nowMs();
     const lines = await this.repo.lines(threadId);
     const last = lines[lines.length - 1];
+    const past = pastOffers(lines);
     return {
       thread: this.threadView(row, facts, last, nowMs),
       summary: facts.summary,
-      messages: lines.map((l) => this.messageView(l, facts.viewerErrandId, nowMs)),
+      messages: lines.map((l) => this.messageView(l, facts.viewerErrandId, nowMs, past.has(l.id))),
     };
   }
 

@@ -35,6 +35,7 @@ describe("도구 허용 목록 (agent-runtime.md 표의 사본과 자동 비교)
     "cancel_subscription_card",
     "draft_listing",
     "draft_want",
+    "market_takedown_card",
     "peer_answer",
     "peer_ask_owner",
     "peer_offer",

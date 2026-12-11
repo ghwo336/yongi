@@ -23,7 +23,7 @@ import { LLM_PROVIDER } from "./llm/llm-provider";
 import { PHOTO_PLACEHOLDER_RE } from "./llm/llm-provider";
 import type { LlmImage, LlmMessage, LlmProvider, LlmToolCall } from "./llm/llm-provider";
 import { DashFilter } from "./output-filter";
-import { buildPeerBuyerPrompt, buildPeerSellerPrompt, PEER_LINE_SOURCE } from "./prompts/peer.ko";
+import { buildPeerBuyerPrompt, buildPeerSellerPrompt, haggleStepAokrw, pastLinesNote, PEER_LINE_SOURCE } from "./prompts/peer.ko";
 import { buildSystemPrompt } from "./prompts/system.ko";
 import { AgentToolRegistry } from "./tools/registry";
 import { activityOfTool } from "./tools/tool-activity";
@@ -125,8 +125,10 @@ export class AgentService {
       const haggle = await this.market.haggleFacts(trigger.dealId, trigger.side);
       const offers = { ...(haggle.mineAokrw === undefined ? {} : { mine: formatWon(haggle.mineAokrw) }), ...(haggle.theirsAokrw === undefined ? {} : { theirs: formatWon(haggle.theirsAokrw) }) };
       const said = deal.lines.filter((l) => l.from !== "system");
-      const turns: LlmMessage[] = said.map((l) => (l.from === "theirs" ? { role: "user" as const, content: wrapData({ source: PEER_LINE_SOURCE, text: l.text }, 400) } : { role: "assistant" as const, content: l.text }));
-      const listing = { title: deal.listing.title, body: deal.listing.body, priceShown: formatWon(BigInt(deal.listing.priceShown)), area: deal.listing.area, slots: deal.listing.slots, threadId: trigger.threadId };
+      // 제시가는 줄 글이 아니라 덧붙임(offer)에 있다 (DR-109): 모델이 읽는 이야기에는 예전처럼 말 뒤에 값을 붙여 준다
+      const withOffer = (l: (typeof said)[number]): string => (l.offer === undefined ? l.text : l.text + " (" + l.offer.price + ")");
+      const turns: LlmMessage[] = said.map((l) => (l.from === "theirs" ? { role: "user" as const, content: wrapData({ source: PEER_LINE_SOURCE, text: withOffer(l) }, 400) } : { role: "assistant" as const, content: withOffer(l) }));
+      const listing = { title: deal.listing.title, body: deal.listing.body, priceShown: formatWon(BigInt(deal.listing.priceShown)), step: formatWon(haggleStepAokrw(BigInt(deal.listing.priceShown))), area: deal.listing.area, slots: deal.listing.slots, threadId: trigger.threadId };
       if (trigger.side === "buyer") {
         // 이 거래에 묶인 구하기 (맞춘 것이 먼저)
         const wants = (await this.market.mine(userId)).wants;
@@ -139,7 +141,9 @@ export class AgentService {
         system = buildPeerSellerPrompt(user.yongiName ?? "용이", { ...listing, floor: formatWon(haggle.limitAokrw), ...offers, ...(openOwnerQuestion === undefined ? {} : { openOwnerQuestion }) });
         allowed = new Set([...(openOwnerQuestion === undefined ? ["peer_answer", "peer_ask_owner"] : ["peer_answer"]), ...PEER_HAGGLE_TOOLS]);
       }
-      messages = [...turns, { role: "user", content: turns.length === 0 ? PEER_TURN_START : PEER_TURN_NEXT }];
+      // 지난 내 말을 마지막 지시에 요약해 붙인다: 같은 말과 이유를 되풀이하지 않게 (2026-12-11 피드백)
+      const pastNote = pastLinesNote(said.filter((l) => l.from === "mine").map((l) => l.text));
+      messages = [...turns, { role: "user", content: turns.length === 0 ? PEER_TURN_START : PEER_TURN_NEXT + pastNote }];
       // 차례마다 새 상태 (도구가 asked, wrote, action을 켠다). 부르는 쪽이 준 상태가 있으면 그것을 쓴다: 차례가 끝난 뒤 읽는다
       peer = trigger.state ?? { threadId: trigger.threadId, dealId: trigger.dealId, side: trigger.side };
     } else {

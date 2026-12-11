@@ -27,6 +27,11 @@ export const peerLines = pgTable("peer_lines", {
   /** 걸러져 가려진 줄이면 true (원문은 없다). */
   filtered: boolean("filtered").notNull().default(false),
   at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  /**
+   * 줄의 덧붙임 (DR-109, DR-111, 2026-12-11b): `{ offer?: aokrw 10진 문자열, mark?: "accept" | "walk" | "expired" | "ended" }`.
+   * offer는 흥정 제시가(말 글에는 값이 없다), mark는 시스템 줄 모양 (받아들임 check good, 기한 지남 clock, 끝 줄). 옛 줄은 null.
+   */
+  meta: jsonb("meta"),
 });
 
 /**

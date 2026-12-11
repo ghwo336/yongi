@@ -1,6 +1,6 @@
-import { PeerThreadRow, PromptChip, PulseDots, SegmentTabs, TabTitle, YongiAvatar, color, fontFamily, fontFamilyFor, fontSize } from "@yongi/ui";
+import { PeerThreadRow, PeerWaitingRow, PromptChip, PulseDots, SegmentTabs, TabTitle, YongiAvatar, color, fontFamily, fontFamilyFor, fontSize } from "@yongi/ui";
 import { nameForms } from "@yongi/shared";
-import type { PeerListTab, PeerThreadView } from "@yongi/shared";
+import type { PeerListTab, PeerThreadView, PeerWaitingView } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -17,7 +17,8 @@ import { usePeerThreads } from "../hooks/use-peers";
 
 type Row =
   | { key: string; kind: "label"; text: string }
-  | { key: string; kind: "thread"; thread: PeerThreadView; last: boolean };
+  | { key: string; kind: "thread"; thread: PeerThreadView; last: boolean }
+  | { key: string; kind: "waiting"; waiting: PeerWaitingView; last: boolean };
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -32,30 +33,40 @@ export function timeLabelOf(thread: Pick<PeerThreadView, "updatedAtMs" | "dateLa
   return thread.dateLabel;
 }
 
-/** 마지막 말 줄: 이름: 글 (시스템 줄은 글만). 말이 아직 없으면 빈 글 */
+/**
+ * 마지막 말 줄: 이름: 글 (시스템 줄은 글만). 흥정 말이면 "이름: 글 · 값" (DR-109). 끝남 탭에서 서버가 까닭(`endReason`, 확인 기한 지남, DR-111)을 주면 그 글.
+ * 말이 아직 없으면 빈 글
+ */
 export function lastLineOf(thread: PeerThreadView, yongiName: string): string {
+  if (thread.endReason !== undefined) return thread.endReason;
   const last = thread.lastMessage;
   if (last === undefined) return "";
   if (last.from === "system") return last.text;
-  return fill(copy.lastTemplate, { name: last.from === "mine" ? yongiName : thread.theirs.name, text: last.text });
+  const name = last.from === "mine" ? yongiName : thread.theirs.name;
+  return last.offer !== undefined ? fill(copy.lastOfferTemplate, { name, text: last.text, price: last.offer.price }) : fill(copy.lastTemplate, { name, text: last.text });
 }
 
 /**
- * 묶음 제목 넣기 (peer-list.md, DR-97): 진행 중 탭은 세 묶음 "내 확인이 필요해요", "이야기 중", "거래 중" (거래 중과 확인 중 줄). 빈 묶음은 제목도 숨긴다. 끝남 탭은 묶음 없이 그대로.
+ * 묶음 제목 넣기 (peer-list.md, DR-97, DR-111): 진행 중 탭은 네 묶음 "내 확인이 필요해요", "이야기 중"(흥정 중 포함), "거래 중"(거래 중과 확인 중 줄),
+ * "상대 찾는 중"(짝이 아직 없는 내 매물, 구하기). 빈 묶음은 제목도 숨긴다. 끝남 탭은 묶음 없이 그대로.
  * 서버가 이미 순서를 정했다 (내 확인 필요 먼저, 각 최근 순). 묶음의 마지막 줄은 아래 선이 없다.
  */
-export function toRows(threads: PeerThreadView[], tab: PeerListTab): Row[] {
+export function toRows(threads: PeerThreadView[], tab: PeerListTab, waiting: readonly PeerWaitingView[] = []): Row[] {
   if (tab === "done") return threads.map((thread, index) => ({ key: thread.id, kind: "thread", thread, last: index === threads.length - 1 }));
   const rows: Row[] = [];
   const groups = [
     { label: copy.needsLabel, items: threads.filter((t) => t.status === "needs_you") },
-    { label: copy.talkingLabel, items: threads.filter((t) => t.status === "talking") },
+    { label: copy.talkingLabel, items: threads.filter((t) => t.status === "talking" || t.status === "haggling") },
     { label: copy.tradingLabel, items: threads.filter((t) => t.status === "trading" || t.status === "checking") },
   ];
   for (const group of groups) {
     if (group.items.length === 0) continue;
     rows.push({ key: "label:" + group.label, kind: "label", text: group.label });
     group.items.forEach((thread, index) => rows.push({ key: thread.id, kind: "thread", thread, last: index === group.items.length - 1 }));
+  }
+  if (waiting.length > 0) {
+    rows.push({ key: "label:" + copy.waitingLabel, kind: "label", text: copy.waitingLabel });
+    waiting.forEach((item, index) => rows.push({ key: "waiting:" + item.errandId, kind: "waiting", waiting: item, last: index === waiting.length - 1 }));
   }
   return rows;
 }
@@ -76,12 +87,30 @@ export function PeerListContainer() {
   const species = me.data?.user.species;
   const yongiName = me.data?.user.yongiName ?? "";
   const threads = query.data?.pages.flatMap((page) => page.threads);
-  const empty = threads !== undefined && threads.length === 0;
+  // 상대 찾는 중 줄은 진행 중 탭 첫 쪽에만 온다 (DR-111)
+  const waiting = tab === "live" ? (query.data?.pages[0]?.waiting ?? []) : [];
+  const empty = threads !== undefined && threads.length === 0 && waiting.length === 0;
   // 첫 쪽 읽기에서 한 번 정한 "지금" (줄마다 다시 세면 목록이 흔들린다)
   const nowMs = useMemo(() => Date.now(), [query.dataUpdatedAt]);
 
   const render = (row: Row): ReactNode => {
     if (row.kind === "label") return <Text accessibilityRole="header" style={styles.labelText}>{row.text}</Text>;
+    if (row.kind === "waiting") {
+      const item = row.waiting;
+      // 누르면 내 중고 거래 상세 (DR-111)
+      return (
+        <PeerWaitingRow
+          mine={{ species: species ?? "flower" }}
+          {...(item.photoUrl !== undefined ? { photoUrl: item.photoUrl } : {})}
+          title={item.title}
+          sub={item.sub}
+          timeLabel={item.daysLabel}
+          statusLabel={copy.waitingStatus}
+          last={row.last}
+          onPress={() => router.push({ pathname: "/errands/[id]", params: { id: item.errandId } })}
+        />
+      );
+    }
     const { thread } = row;
     return (
       <PeerThreadRow
@@ -146,7 +175,7 @@ export function PeerListContainer() {
               ref={listRef}
               testID="peer-list"
               {...momentum}
-              data={threads ? toRows(threads, tab) : []}
+              data={threads ? toRows(threads, tab, waiting) : []}
               keyExtractor={(row) => row.key}
               renderItem={({ item, index }) => <View style={item.kind === "label" ? [styles.label, index > 0 ? styles.labelGap : null] : null}>{render(item)}</View>}
               contentContainerStyle={styles.list}

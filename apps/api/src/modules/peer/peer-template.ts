@@ -1,4 +1,4 @@
-import type { ErrandKind, PeerMoney, PeerSummaryView, PeerTemplateId, PeerThreadStatus, Reputation, Species } from "@yongi/shared";
+import type { ErrandKind, PeerMoney, PeerSummaryView, PeerTemplateId, PeerThreadStatus, PeerWaitingView, Reputation, Species } from "@yongi/shared";
 
 /**
  * 용이끼리 탭이 한 이야기를 그리려고 템플릿 모듈에게 받는 재료 (Y-36). 보는 사람의 눈으로 본 것이고,
@@ -17,6 +17,8 @@ export type PeerThreadFacts = {
   itemTitle: string;
   place?: string;
   summary: PeerSummaryView;
+  /** 끝남 탭 마지막 말 자리에 대신 쓰는 까닭 (DR-111: 내가 확인을 안 눌러 끝났을 때) */
+  endReason?: string;
 };
 
 /**
@@ -47,4 +49,6 @@ export type PeerTemplate = {
   threadRefsOf?(userId: string): Promise<readonly string[]>;
   /** 보는 사람의 눈으로 본 이야기 재료. 이 사용자가 참여자가 아니면 undefined (있는지 알 수 없게 같은 값). */
   factsOf?(refId: string, viewerUserId: string): Promise<PeerThreadFacts | undefined>;
+  /** 이야기가 아직 없는 내 일 (상대 찾는 중, DR-111). 진행 중 탭 맨 아래 묶음. 없으면 묶음이 없다 */
+  waitingOf?(userId: string): Promise<PeerWaitingView[]>;
 };

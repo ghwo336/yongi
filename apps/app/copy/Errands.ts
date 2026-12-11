@@ -9,6 +9,8 @@ export const errands = {
   ],
   /** 하는 중 묶음 제목 (SectionLabel) */
   runningLabel: "하는 중",
+  /** 하는 중 탭의 중고 묶음 제목 (ErrandsMarket 보드, DR-110) */
+  marketLabel: "중고",
   emptyTitle: "아직 다녀온 심부름이 없어용",
   emptyDesc: "대화에서 처음 시켜 보세요",
   emptyAction: "시키러 가기",

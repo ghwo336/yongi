@@ -69,6 +69,8 @@ export const PeerLineSchema = z.object({
   from: z.enum(["mine", "theirs", "system"]),
   text: z.string(),
   at: z.number().int().nonnegative(),
+  /** 흥정 제시가 (DR-109): 말 글에는 값이 없고 값은 여기 ("80,000원", 서버 글). 옛 서버에는 없다 */
+  offer: z.object({ price: z.string().min(1) }).optional(),
 });
 export type PeerLine = z.infer<typeof PeerLineSchema>;
 
@@ -140,6 +142,8 @@ export const MarketCardPartSchema = z.object({
   dealId: z.string().min(1).optional(),
   /** 끝 카드: 내가 이미 준 별점 (서버가 기억한다, DR-103). 있으면 카드는 크게 남지 않고 바로 접힌다. */
   myRating: z.number().int().min(1).max(5).optional(),
+  /** info 메모를 흰 판 안에 그린다 (DR-112 내리기 카드의 "흥정 중이에요" 줄). 없으면 중고 카드의 info 메모는 판 밖 */
+  noteInside: z.literal(true).optional(),
 });
 export type MarketCardPart = z.infer<typeof MarketCardPartSchema>;
 

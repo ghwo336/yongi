@@ -25,12 +25,19 @@ export function endedDate(updatedAtMs: number, nowMs: number = Date.now()): stri
 
 type Item =
   | { key: string; kind: "day"; text: string }
-  | { key: string; kind: "system"; text: string }
-  | { key: string; kind: "line"; message: PeerMessageView; name: string | undefined };
+  | { key: string; kind: "system"; text: string; message: PeerMessageView }
+  | { key: string; kind: "line"; message: PeerMessageView; name: string | undefined; past: boolean };
 
-/** 날짜 줄(날이 바뀔 때), 시스템 줄, 말 줄(보내는 쪽이 바뀔 때만 이름)로 펼친다 */
+/**
+ * 날짜 줄(날이 바뀔 때), 시스템 줄, 말 줄(보내는 쪽이 바뀔 때만 이름)로 펼친다.
+ * 지난 제시 칩 (DR-109): 서버가 준 `offer.past`, 또는 같은 쪽의 새 제시가 뒤에 있으면 흐리게 (상대 쪽 칩은 그대로)
+ */
 export function toItems(messages: PeerMessageView[], names: { mine: string; theirs: string }): Item[] {
   const items: Item[] = [];
+  const lastOfferAt = new Map<PeerMessageView["from"], number>();
+  messages.forEach((m, i) => {
+    if (m.offer !== undefined) lastOfferAt.set(m.from, i);
+  });
   let day: string | undefined;
   let sender: PeerMessageView["from"] | undefined;
   for (const message of messages) {
@@ -40,11 +47,12 @@ export function toItems(messages: PeerMessageView[], names: { mine: string; thei
       sender = undefined;
     }
     if (message.from === "system") {
-      items.push({ key: message.id, kind: "system", text: message.text });
+      items.push({ key: message.id, kind: "system", text: message.text, message });
       sender = undefined;
       continue;
     }
-    items.push({ key: message.id, kind: "line", message, name: sender === message.from ? undefined : message.from === "mine" ? names.mine : names.theirs });
+    const past = message.offer !== undefined && (message.offer.past === true || (lastOfferAt.get(message.from) ?? -1) > messages.indexOf(message));
+    items.push({ key: message.id, kind: "line", message, past, name: sender === message.from ? undefined : message.from === "mine" ? names.mine : names.theirs });
     sender = message.from;
   }
   return items;
@@ -135,14 +143,33 @@ export function PeerThreadContainer({ threadId }: { threadId: string }) {
             const fresh = !known.has(item.key) && item.kind === "line";
             const enter = fresh && !reduced ? FadeIn.duration(150) : undefined;
             if (item.kind === "day") return <Text key={item.key} style={styles.day}>{item.text}</Text>;
-            if (item.kind === "system") return <Text key={item.key} style={styles.system}>{item.text}</Text>;
+            if (item.kind === "system") {
+              // 받아들임 check good, 기한 지남 clock, 그만둠과 내림은 muted 글만 (DR-109, DR-111, DR-112)
+              const icon = item.message.icon;
+              const good = item.message.tone === "good";
+              return (
+                <View key={item.key} testID="peer-system-line" style={styles.systemRow}>
+                  {icon !== undefined ? <Icon name={icon} size={13} color={good ? "good" : "muted"} /> : null}
+                  <Text style={[styles.system, good ? styles.systemGood : null]}>{item.text}</Text>
+                </View>
+              );
+            }
             return (
               <Animated.View key={item.key} entering={enter} style={item.message.from === "mine" ? styles.rowMine : styles.rowTheirs}>
-                <PeerMessage size="full" from={item.message.from === "mine" ? "mine" : "theirs"} name={item.name} text={item.message.text} mineSpecies={species} theirsSpecies={data.thread.theirs.species} />
+                <PeerMessage
+                  size="full"
+                  from={item.message.from === "mine" ? "mine" : "theirs"}
+                  name={item.name}
+                  text={item.message.text}
+                  mineSpecies={species}
+                  theirsSpecies={data.thread.theirs.species}
+                  {...(item.message.offer !== undefined ? { offer: { price: item.message.offer.price, ...(item.past ? { past: true } : {}) } } : {})}
+                />
               </Animated.View>
             );
           })}
-          {done ? <Text style={styles.ended}>{fill(copy.endedTemplates[data.thread.status as keyof typeof copy.endedTemplates], { date: endedDate(data.thread.updatedAtMs) })}</Text> : null}
+          {/* 끝 줄이 이야기 안에 이미 있으면(기한 지남, 내림, DR-111, DR-112) 맨 아래 끝 글은 겹쳐 쓰지 않는다 */}
+          {done && !data.messages.some((m) => m.ends === true) ? <Text style={styles.ended}>{fill(copy.endedTemplates[data.thread.status as keyof typeof copy.endedTemplates], { date: endedDate(data.thread.updatedAtMs) })}</Text> : null}
         </ScrollView>
         {done ? null : (
           <PeerTalkBar
@@ -180,6 +207,9 @@ const styles = StyleSheet.create({
   rowMine: { alignItems: "flex-end" },
   rowTheirs: { alignItems: "flex-start" },
   day: { alignSelf: "center", fontFamily, fontSize: 12, color: color.muted, paddingVertical: 4 },
-  system: { alignSelf: "center", fontFamily, fontSize: 12, color: color.muted, textAlign: "center", paddingVertical: 4 },
+  /** 시안 PeerHaggle: 가운데 시스템 줄 12/17, 아이콘 13 + 사이 5, 위아래 4 */
+  systemRow: { alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 4 },
+  system: { flexShrink: 1, fontFamily, fontSize: 12, lineHeight: 17, color: color.muted, textAlign: "center" },
+  systemGood: { color: color.good },
   ended: { alignSelf: "center", fontFamily, fontSize: fontSize.sub, color: color.muted, paddingVertical: 12 },
 });

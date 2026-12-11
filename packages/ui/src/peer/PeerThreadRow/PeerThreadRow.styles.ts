@@ -1,5 +1,5 @@
 import { StyleSheet } from "react-native";
-import { color, fontSize } from "../../tokens";
+import { color, fontSize, radius } from "../../tokens";
 import { s2, s4, s6, s12, s14 } from "../../scale";
 
 /** 시안 PeerList, PeerStates 보드: 짝 얼굴 44 + 내 용이 20 (흰 테두리 2), 줄 위아래 14, 사이 12, 아래 선 1 line */
@@ -9,6 +9,9 @@ export const THEIRS_ART = 36;
 export const MINE = 20;
 export const MINE_RING = 2;
 export const STATUS_DOT = 6;
+/** 상대 찾는 중 줄 (PeerListWaiting 보드): 사진 44 모서리 12, 구하기는 회색 상자 + search 22 */
+export const PHOTO = 44;
+export const SEARCH_ICON = 22;
 
 export const styles = StyleSheet.create({
   row: { flexDirection: "row", gap: s12, paddingVertical: s14, borderBottomWidth: 1, borderBottomColor: color.line },
@@ -33,4 +36,8 @@ export const styles = StyleSheet.create({
   statusNeedsText: { fontSize: fontSize.small, fontWeight: "600" },
   statusDeal: { fontSize: fontSize.small, fontWeight: "600", color: color.good },
   statusOff: { fontSize: fontSize.small, fontWeight: "600", color: color.muted },
+  photo: { width: PHOTO, height: PHOTO, borderRadius: radius.iconBox, overflow: "hidden", backgroundColor: color.photoWait, alignItems: "center", justifyContent: "center" },
+  photoImage: { width: PHOTO, height: PHOTO },
+  searchBox: { backgroundColor: color.surface },
+  waitingTitle: { flexShrink: 1 },
 });

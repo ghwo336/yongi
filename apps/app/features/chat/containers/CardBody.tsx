@@ -9,7 +9,7 @@ type CardParts = Pick<ConfirmCard, "offer" | "lines" | "notes" | "shareable"> & 
 
 /** 판 밖에 그리는 메모: 환불 전화 확인(말해도 되는 것이 있는 카드)의 방패 아닌 줄은 아이콘 없이, 종 아이콘 줄(RefundDone)은 종과 ink 13 */
 const isOutsideNote = (card: CardParts, note: ConfirmCard["notes"][number]): boolean =>
-  !note.chain && (card.shareable !== undefined || note.icon === "bell" || (card.market !== undefined && note.icon === "info")); // 중고: info 안내(WantDraft, DealDone)는 판 밖
+  !note.chain && (card.shareable !== undefined || note.icon === "bell" || (card.market !== undefined && card.market.noteInside !== true && note.icon === "info")); // 중고: info 안내(WantDraft, DealDone)는 판 밖. 내리기 카드(DR-112)는 판 안
 
 /**
  * 확인 카드와 막힘 카드의 흰 판 안 (confirm.md, over-limit.md, blocked.md, refund-confirm.md, reserve-options.md):
@@ -89,7 +89,8 @@ export function cardBody(
     if (isOutsideNote(card, note)) return;
     // 방패는 체인이 실제로 막는 것에만 (CLAUDE.md 11): chain이 거짓이면 방패 대신 서버가 정한 다른 아이콘
     const icon = note.chain ? "shield" : note.icon === "shield" ? undefined : note.icon;
-    parts.push(<FactNote key={"n" + String(index)} text={note.text} tone="muted" size={12} {...(icon !== undefined ? { icon } : {})} />);
+    // 내리기 카드의 흥정 중 줄 (MarketWithdrawStates 3번 타일): 12/17, 두 줄로 넘어갈 수 있다
+    parts.push(<FactNote key={"n" + String(index)} text={note.text} tone="muted" size={12} {...(icon !== undefined ? { icon } : {})} {...(card.market?.noteInside === true ? { wrap: true } : {})} />);
   });
   return parts.length > 0 ? <>{parts}</> : null;
 }

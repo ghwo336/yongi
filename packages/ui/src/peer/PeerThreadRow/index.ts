@@ -1,2 +1,2 @@
-export { PeerThreadRow } from "./PeerThreadRow";
-export type { PeerThreadRowProps } from "./PeerThreadRow";
+export { PeerThreadRow, PeerWaitingRow } from "./PeerThreadRow";
+export type { PeerRowStatus, PeerThreadRowProps, PeerWaitingRowProps } from "./PeerThreadRow";

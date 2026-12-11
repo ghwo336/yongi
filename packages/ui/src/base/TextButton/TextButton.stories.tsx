@@ -19,3 +19,5 @@ export const Busy: Story = { args: { busy: true } };
 export const Disabled: Story = { args: { disabled: true } };
 /** 꽃색 (중고 끝 카드 "마루 체인 영수증") */
 export const Accent: Story = { args: { tone: "accent", label: "마루 체인 영수증" } };
+/** 상세 맨 아래 내리기 (DR-112): 15/600 danger */
+export const StrongDanger: Story = { args: { tone: "danger", strong: true, label: "매물 내리기" } };

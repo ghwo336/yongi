@@ -11,6 +11,7 @@ import { ConsentService } from "../consent/consent.service";
 import type { UsersService } from "../users/users.service";
 import { CardsService } from "./cards.service";
 import type { ErrandRecord } from "./errand-record";
+import type { MarketErrandFacts } from "./market-view";
 
 const WON = 10n ** 18n;
 const HASH = "0x" + "ab".repeat(32);
@@ -190,6 +191,69 @@ describe("CardsService (실제 Postgres, 확인 토큰은 consent 모듈)", () =
       expect(svc.view(await errand({ quote: quote({ sub: "구독 서비스", subscription: round }), kind: "subscription_charge", status: "done" }, { kind: "subscription_charge", status: "done" })).sub).toBe("정기 결제, 1주차");
       expect(svc.view(await errand({ quote: quote({ sub: "주문 서비스" }), status: "blocked", errorCode: "CHAIN_PER_TX_LIMIT" }, { status: "blocked" })).sub).toBe("한 번에 쓸 돈을 넘었어요");
       expect(svc.view(await errand({ quote: quote({ sub: "주문 서비스" }), status: "done" }, { status: "done" })).sub).toMatch(/^주문 서비스, 오[전후] \d+:\d{2}$/);
+    });
+
+    it("모든 줄에 종류 글(kindLabel), 진행 카드(live)는 짧은 심부름에만 (DR-110)", async () => {
+      expect(svc.view(await errand({}, { status: "done" })).kindLabel).toBe("주문");
+      const sub = svc.view(await errand({ kind: "subscription_charge", status: "running" }, { kind: "subscription_charge", status: "running" }));
+      expect(sub).toMatchObject({ kindLabel: "구독" });
+      expect(sub.live).toBeUndefined();
+      expect(svc.view(await errand({ kind: "call_refund", status: "running" }, { kind: "call_refund", status: "running" })).kindLabel).toBe("환불 전화");
+    });
+
+    describe("중고 줄 (DR-110, 2026-12-11b)", () => {
+      const base: MarketErrandFacts = { side: "seller", title: "에어팟 프로 2세대", stage: "searching", needsYou: false, priceAokrw: 95_000n * WON, openedAtMs: clock.now - 86_400_000, changedAtMs: clock.now, withdrawable: true, locked: false, listingId: "l1" };
+      const sell = async (): Promise<ErrandRecord> => errand({ kind: "sell", status: "waiting_external", quote: null, amountAokrw: null }, { kind: "sell", status: "waiting_external" });
+      const buy = async (): Promise<ErrandRecord> => errand({ kind: "buy", status: "waiting_external", quote: null, amountAokrw: null }, { kind: "buy", status: "waiting_external" });
+
+      it("단계마다 제목은 물건 이름, 부제와 꼬리표는 표대로. 심부름, 도착해서 기다리고 있어요가 없고 타이머도 없다", async () => {
+        const e = await sell();
+        const cases: [Partial<MarketErrandFacts>, string, { label: string; shape?: string }][] = [
+          [{ stage: "searching" }, "사려는 사람 찾는 중 · 2일째", { label: "찾는 중", shape: "dot" }],
+          [{ stage: "haggling", peerName: "별용이", theirOfferAokrw: 80_000n * WON }, "별용이와 흥정 중 · 상대 80,000원", { label: "흥정 중", shape: "dot" }],
+          [{ stage: "agreed", needsYou: true, peerName: "별용이", priceAokrw: 88_000n * WON }, "별용이와 88,000원에 맞췄어요", { label: "내 확인 필요", shape: "pill" }],
+          [{ stage: "agreed", needsYou: false, peerName: "별용이", priceAokrw: 88_000n * WON }, "별용이와 88,000원에 맞췄어요", { label: "거래 중" }],
+          [{ stage: "handed" }, "건넸어요 · 3일 뒤 들어와요", { label: "거래 중" }],
+          [{ stage: "checking" }, "확인 중이에요", { label: "확인 중" }],
+          [{ stage: "done", priceAokrw: 88_000n * WON }, "팔았어요 · 88,000원", { label: "다녀옴" }],
+          [{ stage: "withdrawn", withdrawable: false }, "그만둠", { label: "내렸어요" }],
+        ];
+        for (const [over, sub, tag] of cases) {
+          const v = svc.view(e, { market: { ...base, ...over } });
+          expect(ErrandViewSchema.safeParse(v).success).toBe(true);
+          expect(v).toMatchObject({ title: "에어팟 프로 2세대", sub, statusTag: tag, kindLabel: "중고 팔기", struck: false, icon: "tag" });
+          expect(v.live).toBeUndefined();
+          expect(JSON.stringify(v)).not.toMatch(/심부름|도착해서 기다리고 있어요/);
+        }
+      });
+
+      it("가격은 오른쪽 위: 공개 가격, 내 구하기는 N만 원까지 (내 화면에만). 사진 없는 구하기는 search 아이콘", async () => {
+        const v = svc.view(await buy(), { market: { ...base, side: "buyer", title: "에어팟 프로", priceAokrw: 300_000n * WON, ceiling: true, listingId: undefined, wantId: "w1" } });
+        expect(v).toMatchObject({ kindLabel: "중고 구하기", icon: "search", amount: "30만 원까지", sub: "파는 사람 찾는 중 · 2일째" });
+        expect(v.thumb).toBeUndefined();
+        expect(svc.view(await sell(), { market: base }).amount).toBe("95,000원");
+      });
+
+      it("흥정 중이면 이야기 id, 열린 매물은 내리기 시트 글, 성사 제안 뒤면 잠김 (DR-112)", async () => {
+        const haggling = svc.view(await sell(), { market: { ...base, stage: "haggling", peerName: "별용이", threadId: "t1" }, detail: true });
+        expect(haggling.market).toMatchObject({ side: "seller", stage: "haggling", threadId: "t1", withdraw: { listingId: "l1", title: "에어팟 프로 2세대를 내릴까요?", body: "사려는 사람 찾기를 멈춰요. 돈은 움직이지 않아요. 별용이와 하던 흥정도 접혀요." } });
+        expect(haggling.detail?.lines).toEqual([{ label: "보여 줄 가격", value: "95,000원", tone: "strong" }, { label: "상태", value: "별용이와 흥정 중" }]);
+        const want = svc.view(await buy(), { market: { ...base, side: "buyer", title: "에어팟 프로", listingId: undefined, wantId: "w1" } });
+        expect(want.market?.withdraw).toEqual({ wantId: "w1", title: "에어팟 프로 구하기를 그만둘까요?", body: "파는 사람 찾기를 멈춰요. 돈은 움직이지 않아요." });
+        const locked = svc.view(await sell(), { market: { ...base, stage: "funded", withdrawable: false, locked: true } });
+        expect(locked.market).toMatchObject({ withdrawLocked: true });
+        expect(locked.market?.withdraw).toBeUndefined();
+        expect(locked.market?.threadId).toBeUndefined();
+      });
+
+      it("서버가 닫은 환불 줄: 닫힌 줄 꼬리표, 부제 환불됐어요, 환불된 심부름은 환불됨 보조 꼬리표", async () => {
+        const e = { ...(await buy()), status: "cancelled" as const, refunded: true };
+        const v = svc.view(e, { market: { ...base, side: "buyer", stage: "closed", refunded: true, withdrawable: false, listingId: undefined, wantId: "w1" } });
+        expect(ErrandViewSchema.safeParse(v).success).toBe(true);
+        expect(v).toMatchObject({ sub: "환불됐어요", statusTag: { label: "취소됨" }, amountTag: { label: "환불됨" } });
+        expect(JSON.stringify(v)).not.toContain("내렸어요");
+        expect(svc.view(await sell(), { market: base }).amountTag).toBeUndefined();
+      });
     });
 
     it("견적이 없으면 제목은 심부름, 상세는 줄을 견적에서 만든다 (detail은 요청할 때만)", async () => {

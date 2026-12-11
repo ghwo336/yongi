@@ -1,4 +1,5 @@
-import { Divider, FactNote, IconBox, KvRow, PillButton, StepTimeline, TextButton, TopBar, TrainLeg, TranscriptBubble, color, fontFamily, fontFamilyFor, fontSize, radius } from "@yongi/ui";
+import { Divider, FactNote, Icon, IconBox, KvRow, PillButton, StepTimeline, TextButton, TopBar, TrainLeg, TranscriptBubble, color, fontFamily, fontFamilyFor, fontSize, radius } from "@yongi/ui";
+import type { ErrandView } from "@yongi/shared";
 import { useRouter } from "expo-router";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { common } from "../../../copy/common";
@@ -85,6 +86,11 @@ export function ErrandDetailContainer({ id }: { id: string }) {
                   </View>
                 ) : null}
                 {data.errand.kind === "sell" || data.errand.kind === "buy" ? <DealRateRow errandId={id} /> : null}
+                {data.errand.market !== undefined ? (
+                  <View style={styles.withdraw}>
+                    <WithdrawRow errandId={id} market={data.errand.market} />
+                  </View>
+                ) : null}
               </View>
             </ScrollView>
             <View style={styles.actions}>
@@ -104,6 +110,24 @@ export function ErrandDetailContainer({ id }: { id: string }) {
       </ReadState>
     </View>
   );
+}
+
+/**
+ * 내 중고 거래 상세 맨 아래 가운데 (DR-112, MarketWithdrawStates 1, 4번 타일): 열린 매물은 danger 15/600 "매물 내리기" (구하기 "구하기 그만두기"),
+ * 누르면 확인 시트. 성사 제안 뒤면 그 자리에 lock 13 + 13 muted "거래가 시작돼서 내릴 수 없어요". 둘 다 아니면(내림, 끝남) 아무것도 없다.
+ */
+function WithdrawRow({ errandId, market }: { errandId: string; market: NonNullable<ErrandView["market"]> }) {
+  const router = useRouter();
+  if (market.withdrawLocked === true) {
+    return (
+      <View testID="withdraw-locked" style={styles.locked}>
+        <Icon name="lock" size={13} color="muted" />
+        <Text style={styles.lockedText}>{copy.withdrawLocked}</Text>
+      </View>
+    );
+  }
+  if (market.withdraw === undefined) return null;
+  return <TextButton tone="danger" strong label={market.side === "seller" ? copy.withdrawListing : copy.withdrawWant} onPress={() => router.push({ pathname: "/errands/[id]/withdraw", params: { id: errandId } })} />;
 }
 
 /**
@@ -145,4 +169,9 @@ const styles = StyleSheet.create({
   condition: { fontFamily, fontSize: fontSize.sub2, lineHeight: 19, color: color.muted },
   actions: { flexDirection: "row", gap: 8, paddingTop: 12, paddingHorizontal: 20, paddingBottom: 40 },
   slot: { flex: 1 },
+  /** 시안 MarketWithdrawStates 1번 타일: 판과 내리기 버튼 사이 4 (묶음 사이 12 안에서) */
+  withdraw: { marginTop: -8 },
+  /** 시안 MarketWithdrawStates 4번 타일: 높이 44 가운데, lock 13 + 13 muted, 사이 6 */
+  locked: { height: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
+  lockedText: { fontFamily, fontSize: fontSize.sub2, color: color.muted },
 });

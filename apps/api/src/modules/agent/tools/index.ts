@@ -1,5 +1,6 @@
 import { askUserTool } from "./ask-user.tool";
 import { cancelSubscriptionCardTool } from "./cancel-subscription-card.tool";
+import { marketTakedownCardTool } from "./market-takedown-card.tool";
 import { draftCallTool } from "./draft-call.tool";
 import { draftListingTool } from "./draft-listing.tool";
 import { draftSubscriptionTool } from "./draft-subscription.tool";
@@ -24,5 +25,5 @@ import type { AgentTool, ToolDeps } from "./tool";
  *   카드가 생기기 전에는 도구도 없다 (카드 문구를 도구나 LLM이 쓰지 않는다).
  */
 export function buildAgentTools(deps: ToolDeps): AgentTool[] {
-  return [getContextTool(deps), getLimitsTool(deps), listErrandsTool(deps), searchServicesTool(deps), getOfferTool(deps), readCalendarTool(deps), askUserTool(), draftErrandTool(deps), draftCallTool(deps), draftSubscriptionTool(deps), cancelSubscriptionCardTool(deps), draftListingTool(deps), draftWantTool(deps), peerAnswerTool(deps), peerAskOwnerTool(deps), peerOfferTool(deps), peerAcceptTool(deps), peerWalkAwayTool(deps), proposeWriteTool(deps)];
+  return [getContextTool(deps), getLimitsTool(deps), listErrandsTool(deps), searchServicesTool(deps), getOfferTool(deps), readCalendarTool(deps), askUserTool(), draftErrandTool(deps), draftCallTool(deps), draftSubscriptionTool(deps), cancelSubscriptionCardTool(deps), draftListingTool(deps), draftWantTool(deps), marketTakedownCardTool(deps), peerAnswerTool(deps), peerAskOwnerTool(deps), peerOfferTool(deps), peerAcceptTool(deps), peerWalkAwayTool(deps), proposeWriteTool(deps)];
 }
