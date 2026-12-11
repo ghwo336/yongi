@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
-import type { PeerThreadDetail, PeerThreadView } from "@yongi/shared";
+import type { PeerMessageView, PeerThreadDetail, PeerThreadView, PeerWaitingView } from "@yongi/shared";
+import { color } from "@yongi/ui";
 import { ME } from "../../../testing/chat";
 import { createTestApp, renderWithApp } from "../../../testing/render";
 import { mockRouter, resetRouter } from "../../../testing/router";
@@ -204,5 +205,62 @@ describe("용이끼리 이야기 (PeerThread, PeerThreadAgreed)", () => {
     });
     expect(cached?.messages.filter((m) => m.id === "m9")).toHaveLength(1);
     expect(cached?.thread.status).toBe("needs_you");
+  });
+});
+
+describe("흥정 중과 상대 찾는 중 (DR-109, DR-111, PeerListWaiting, PeerHaggle)", () => {
+  const haggling = thread({ id: "t5", status: "haggling", lastMessage: { from: "theirs", text: "박스가 없어서 조금만 깎아 주세요.", atMs: NOW, offer: { price: "80,000원" } } });
+  const trading = thread({ id: "t6", status: "trading" });
+  const waiting: PeerWaitingView[] = [
+    { errandId: "w-sell", kind: "sell", title: "캠핑 의자 2개", sub: "중고 팔기 · 40,000원", daysLabel: "2일째", photoUrl: "https://x.test/c.jpg", updatedAtMs: NOW },
+    { errandId: "w-buy", kind: "buy", title: "닌텐도 스위치 OLED", sub: "중고 구하기 · 30만 원까지", daysLabel: "5일째", updatedAtMs: NOW },
+  ];
+
+  it("묶음 순서: 내 확인, 이야기 중(흥정 중 포함), 거래 중, 상대 찾는 중. 빈 묶음은 숨긴다", () => {
+    const keys = (rows: ReturnType<typeof toRows>) => rows.map((r) => (r.kind === "label" ? "# " + r.text : r.key + (r.last ? "!" : "")));
+    expect(keys(toRows([needs, talking, haggling, trading], "live", waiting))).toEqual(["# 내 확인이 필요해요", "t1!", "# 이야기 중", "t2", "t5!", "# 거래 중", "t6!", "# 상대 찾는 중", "waiting:w-sell", "waiting:w-buy!"]);
+    expect(keys(toRows([], "live", waiting))).toEqual(["# 상대 찾는 중", "waiting:w-sell", "waiting:w-buy!"]);
+    expect(keys(toRows([haggling], "done", waiting))).toEqual(["t5!"]);
+  });
+
+  it("마지막 말: 흥정 말은 값을 붙이고, 끝남 까닭이 있으면 그 글", () => {
+    expect(lastLineOf(haggling, "꽃용이")).toBe("별용이: 박스가 없어서 조금만 깎아 주세요. · 80,000원");
+    expect(lastLineOf(thread({ id: "x", status: "closed", endReason: "이대로 팔래를 2시간 안에 안 눌러서 끝났어요", lastMessage: { from: "system", text: "y", atMs: NOW } }), "꽃용이")).toBe("이대로 팔래를 2시간 안에 안 눌러서 끝났어요");
+  });
+
+  it("목록: 흥정 중 꼬리표, 상대 찾는 중 줄은 누르면 내 중고 거래 상세", async () => {
+    const app = createTestApp({ handlers: { "GET /api/me": { body: ME }, "GET /api/peer/threads": { body: { threads: [haggling], needsYou: false, waiting } } } });
+    await renderWithApp(<PeerListContainer />, app, { me: ME });
+    await waitFor(() => expect(screen.getByText("캠핑 의자 2개")).toBeTruthy());
+    expect(screen.getByText("흥정 중")).toBeTruthy();
+    expect(screen.getAllByText("상대 찾는 중").length).toBe(3); // 묶음 제목 + 줄 꼬리표 둘
+    expect(screen.getByText("2일째")).toBeTruthy();
+    await fireEvent.press(screen.getByText("캠핑 의자 2개"));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/errands/[id]", params: { id: "w-sell" } });
+  });
+
+  it("대화가 없어도 상대 찾는 중 줄이 있으면 빈 안내 대신 목록", async () => {
+    const app = createTestApp({ handlers: { "GET /api/me": { body: ME }, "GET /api/peer/threads": { body: { threads: [], needsYou: false, waiting } } } });
+    await renderWithApp(<PeerListContainer />, app, { me: ME });
+    await waitFor(() => expect(screen.getByText("닌텐도 스위치 OLED")).toBeTruthy());
+    expect(screen.queryByText("안 쓰는 에어팟 팔아 줘")).toBeNull();
+  });
+
+  it("이야기 화면: 값 칩 (지난 것은 흐림), 받아들임 줄은 check good, 기한 지남 줄은 clock, 그 줄이 있으면 맨 아래 끝 글은 겹쳐 쓰지 않는다", async () => {
+    const messages: PeerMessageView[] = [
+      { id: "h1", from: "theirs", text: "박스가 없어서 조금 깎아 주실 수 있나요?", atMs: NOW - 900, dayLabel: "오늘", offer: { price: "80,000원" } },
+      { id: "h2", from: "mine", text: "상태가 좋아서 이 정도는 받고 싶어요.", atMs: NOW - 800, dayLabel: "오늘", offer: { price: "90,000원", past: true } },
+      { id: "h3", from: "theirs", text: "그럼 바로 살게요.", atMs: NOW - 700, dayLabel: "오늘", offer: { price: "85,000원" } },
+      { id: "h4", from: "system", text: "꽃용이가 85,000원을 받아들였어요", atMs: NOW - 600, dayLabel: "오늘", icon: "check", tone: "good" },
+      { id: "h5", from: "system", text: "확인 시간 2시간이 지나 이야기가 끝났어요 · 12월 9일(수)", atMs: NOW - 500, dayLabel: "오늘", icon: "clock", ends: true },
+    ];
+    const items = toItems(messages, { mine: "꽃용이", theirs: "별용이" });
+    expect(items.filter((i) => i.kind === "line").map((i) => (i.kind === "line" ? i.key + ":" + String(i.past) : ""))).toEqual(["h1:true", "h2:true", "h3:false"]);
+    await renderThread(detail("closed", { messages }));
+    await waitFor(() => expect(screen.getByText("꽃용이가 85,000원을 받아들였어요")).toBeTruthy());
+    expect(screen.getByText("꽃용이가 85,000원을 받아들였어요")).toHaveStyle({ color: color.good });
+    expect(screen.getAllByTestId("peer-message-offer", { includeHiddenElements: true })).toHaveLength(3);
+    expect(screen.getByText("확인 시간 2시간이 지나 이야기가 끝났어요 · 12월 9일(수)")).toBeTruthy();
+    expect(screen.queryByText("이야기가 끝났어요 · " + endedDate(NOW))).toBeNull();
   });
 });
