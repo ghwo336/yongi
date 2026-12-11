@@ -35,6 +35,11 @@ export function marketTakedownCardTool(deps: ToolDeps) {
               : "판매자가 \"안 팔래\"를 누르거나 확인 기한(2시간)이 지나면 거래가 끝나고, 그 뒤 구하기를 그만둘 수 있다고 알려 준다";
         return { result: { error: "LOCKED", message: "성사 제안이 오가는 중이라 지금은 내릴 수 없다. 돈은 아직 맡겨지지 않았다. " + ends } };
       }
+      if (out.phase === "handed") {
+        const wait = out.side === "seller" ? "이미 건넨 거래라 내릴 수 없다. 구매자가 받았어를 누르거나 3일 뒤 정산되기를 기다리면 된다고 알려 준다" : "이미 받은 거래라 내릴 수 없다. 정산되면 거래가 끝난다고 알려 준다";
+        return { result: { error: "LOCKED", message: wait } };
+      }
+      if (out.phase === "checking") return { result: { error: "LOCKED", message: "운영자가 확인(판정)하는 중이라 내릴 수 없다. 결과를 기다리면 알림이 간다고 알려 준다" } };
       const how =
         out.side === "buyer"
           ? "물건을 못 받았으면 진행 카드의 \"못 받았어\"를 누르면 된다고 알려 준다"

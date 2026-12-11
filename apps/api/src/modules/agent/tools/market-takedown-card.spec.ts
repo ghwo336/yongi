@@ -44,6 +44,16 @@ describe("market_takedown_card (카드만, 내리지 않는다, DR-112)", () => 
     expect(buyer.result).toMatchObject({ error: "LOCKED", message: expect.stringContaining("못 받았어") });
   });
 
+  it("건넨 뒤와 판정 중은 못 만났어, 못 받았어를 안내하지 않는다", async () => {
+    const handed = (await marketTakedownCardTool(deps({ error: "LOCKED", side: "seller", phase: "handed" }).deps).run({}, ctx)).result as { message: string };
+    expect(handed.message).toContain("3일 뒤 정산");
+    const received = (await marketTakedownCardTool(deps({ error: "LOCKED", side: "buyer", phase: "handed" }).deps).run({}, ctx)).result as { message: string };
+    expect(received.message).toContain("정산");
+    const checking = (await marketTakedownCardTool(deps({ error: "LOCKED", side: "buyer", phase: "checking" }).deps).run({}, ctx)).result as { message: string };
+    expect(checking.message).toContain("결과를 기다리");
+    for (const m of [handed.message, received.message, checking.message]) expect(m).not.toMatch(/못 만났어|못 받았어/);
+  });
+
   it("돈을 맡기기 전이면 못 만났어, 못 받았어가 아니라 안 팔래, 안 살래나 기한으로 끝난다고 알려 준다", async () => {
     const sellerTurn = (await marketTakedownCardTool(deps({ error: "LOCKED", side: "seller", phase: "agreed", myTurn: true }).deps).run({}, ctx)).result as { message: string };
     expect(sellerTurn.message).toContain("안 팔래");

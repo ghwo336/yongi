@@ -110,6 +110,7 @@ export const REFUND_UNOPENED_AFTER_MS = 7 * 24 * HOUR;
 const RECENT_FAILED_MS = 9 * 24 * HOUR; // 접힌 거래의 늦은 결제를 이 기간 동안 찾는다
 const MAX_SHIP_AHEAD_MS = 30 * 24 * HOUR;
 /** 거래 상태의 순서: 체인(에스크로) 상태 숫자와 같다 (0 열기 전, 1 Funded, 2 Shipped, 3 Received, 4 Disputed, 5 Released, 6 Refunded). */
+const errText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const RANK: Readonly<Record<string, number>> = { seller_agreed: 0, funded: 1, handed: 2, received: 3, disputed: 4, released: 5, refunded: 6 }; // 에스크로 open이 받는 shipBy 상한 (30일)
 const MAX_PHOTOS = 10;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -2200,6 +2201,16 @@ export class MarketService implements OnModuleInit {
     const out = new Map<string, MarketErrandFacts>();
     const mine = errands.filter((e) => e.userId === userId && (e.kind === "sell" || e.kind === "buy"));
     if (mine.length === 0) return out;
+    try {
+      return await this.errandFactsOf(mine, userId, out);
+    } catch (error) {
+      // 공용 조회가 안 되면 중고 사실 없이 (목록은 일반 줄로 그린다): 목록 전체가 실패하지 않게
+      this.logger.warn("중고 줄 재료를 못 읽었다 user=" + userId + " " + errText(error));
+      return new Map();
+    }
+  }
+
+  private async errandFactsOf(mine: readonly ErrandRecord[], userId: string, out: Map<string, MarketErrandFacts>): Promise<Map<string, MarketErrandFacts>> {
     const [ls, ws, deals] = await Promise.all([this.repo.listingsOfUser(userId), this.repo.wantsOfUser(userId), this.repo.dealsOfErrands(mine.map((e) => e.id))]);
     const now = this.clock.nowMs();
     // 쿼리를 심부름마다 차례로 하지 않는다: 먼저 거래, 매물을 묶어 정하고, 사진은 한 번에, 나머지(상대, 이야기, 상대 제시가)는 심부름끼리 나란히 묻는다
@@ -2219,7 +2230,8 @@ export class MarketService implements OnModuleInit {
     );
     const listingOf = (p: (typeof plans)[number]): ListingRow | undefined => (p.current === undefined || p.side === "seller" ? p.listing : dealListings.get(p.current.listingId));
     const firstPhotos = [...new Set(plans.flatMap((p) => ((listingOf(p)?.photoIds as string[] | undefined) ?? []).slice(0, 1)))];
-    const photos = new Map((await this.photoRefs(firstPhotos)).map((r) => [r.id, r]));
+    // 사진 서명이 안 되면 사진 없이 (줄은 아이콘 상자로 그린다)
+    const photos = new Map((await this.photoRefs(firstPhotos).catch((error: unknown) => (this.logger.warn("중고 줄 사진을 못 읽었다 " + errText(error)), [] as PhotoRef[]))).map((r) => [r.id, r]));
     const settled = await Promise.allSettled(
       plans.map(async (p) => {
         const dealListing = listingOf(p);
@@ -2230,7 +2242,7 @@ export class MarketService implements OnModuleInit {
     settled.forEach((r, i) => {
       const errandId = (plans[i] as (typeof plans)[number]).errand.id;
       if (r.status === "fulfilled") out.set(errandId, r.value);
-      else this.logger.warn("중고 줄 재료를 못 만들었다 errand=" + errandId + " " + (r.reason instanceof Error ? r.reason.message : String(r.reason)));
+      else this.logger.warn("중고 줄 재료를 못 만들었다 errand=" + errandId + " " + errText(r.reason));
     });
     return out;
   }
@@ -2276,7 +2288,8 @@ export class MarketService implements OnModuleInit {
       ...(want === undefined ? {} : { wantId: want.id }),
       withdrawable: open && stage !== "withdrawn" && stage !== "closed",
       locked,
-      ...(stage === "closed" && (errand.refunded === true || p.deals.some((d) => d.status === "refunded" || (side === "buyer" && d.latePaymentAt !== null))) ? { refunded: true as const } : {}),
+      // "환불됐어요"는 돈이 실제로 돌아온 때만 (심부름 환불 영수증, 거래 refunded). 늦은 결제(latePaymentAt)는 아직 돌려보내는 중이라 아니다
+      ...(stage === "closed" && (errand.refunded === true || p.deals.some((d) => d.status === "refunded")) ? { refunded: true as const } : {}),
     };
   }
 
@@ -2346,7 +2359,8 @@ export class MarketService implements OnModuleInit {
     const now = this.clock.nowMs();
     const listed = ls.filter((x) => x.status === "listed");
     // 사진은 한 번에 묻는다 (매물마다 묻지 않는다)
-    const photos = new Map((await this.photoRefs([...new Set(listed.flatMap((l) => (l.photoIds as string[]).slice(0, 1)))])).map((r) => [r.id, r]));
+    const refs = await this.photoRefs([...new Set(listed.flatMap((l) => (l.photoIds as string[]).slice(0, 1)))]).catch((error: unknown) => (this.logger.warn("상대 찾는 중 줄 사진을 못 읽었다 " + errText(error)), [] as PhotoRef[]));
+    const photos = new Map(refs.map((r) => [r.id, r]));
     const rows: PeerWaitingView[] = [];
     for (const l of listed) {
       const first = (l.photoIds as string[])[0];
@@ -2366,7 +2380,7 @@ export class MarketService implements OnModuleInit {
   async takedownCard(
     userId: string,
     errandId?: string,
-  ): Promise<{ card: ConfirmCard; title: string } | { error: "NONE" | "CHOOSE_ONE" | "LOCKED"; side?: Side; phase?: "agreed" | "funded" | "closed"; myTurn?: boolean; candidates?: { errandId: string; title: string }[] }> {
+  ): Promise<{ card: ConfirmCard; title: string } | { error: "NONE" | "CHOOSE_ONE" | "LOCKED"; side?: Side; phase?: "agreed" | "funded" | "handed" | "checking" | "closed"; myTurn?: boolean; candidates?: { errandId: string; title: string }[] }> {
     const [ls, ws] = await Promise.all([this.repo.listingsOfUser(userId), this.repo.wantsOfUser(userId)]);
     const openStatuses = ["draft", "listed", "wanting", "matched"];
     const items = [
@@ -2381,7 +2395,9 @@ export class MarketService implements OnModuleInit {
     if (facts.locked || !facts.withdrawable) {
       // 성사 제안과 결제 사이(agreed)는 돈이 아직 안 맡겨졌다: 확인 카드 차례인 쪽이 안 팔래, 안 살래로 끝내거나 기한이 지나면 끝난다.
       // 못 만났어, 못 받았어는 돈이 맡겨진 뒤(funded부터)의 길이다
-      const phase = facts.stage === "agreed" ? "agreed" : facts.stage === "withdrawn" || facts.stage === "closed" || facts.stage === "done" ? "closed" : "funded";
+      // 건넨 뒤(handed: 판매자 건넴, 구매자 받음)와 판정 중(checking)은 못 만났어, 못 받았어 길이 아니다
+      const phase =
+        facts.stage === "agreed" ? "agreed" : facts.stage === "withdrawn" || facts.stage === "closed" || facts.stage === "done" ? "closed" : facts.stage === "handed" ? "handed" : facts.stage === "checking" ? "checking" : "funded";
       return { error: "LOCKED", side: facts.side, phase, ...(phase === "agreed" ? { myTurn: facts.needsYou } : {}) };
     }
     const now = this.clock.nowMs();

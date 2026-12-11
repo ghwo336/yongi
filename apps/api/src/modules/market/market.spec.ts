@@ -3204,6 +3204,39 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(await w.market.takedownCard(w.sellerUser, w.sellErrand)).toMatchObject({ error: "NONE" }); // 닫힌 매물은 후보도 아니다
     });
 
+    it("늦은 결제 직후는 닫힌 줄이지만 환불됐어요가 아니다 (돈이 아직 안 돌아왔다)", async () => {
+      const w = await agreed();
+      const id = (await w.dealOf()).id;
+      await w.jobs.run(JOBS.confirmTimeout, { dealId: id, stage: "buyer" });
+      const q = (await w.errands.find(w.buyErrand))?.quote as { quoteHash: `0x${string}` };
+      w.payments.set(errandRefToBytes32(w.buyErrand), { status: "paid", paidAtMs: T0, quoteHash: q.quoteHash });
+      await w.market.runReconcile();
+      expect((await t.pool.query("select late_payment_at from deals where id = $1", [id])).rows[0].late_payment_at).not.toBeNull();
+      const buyer = await factsOf(w, w.buyerUser, w.buyErrand);
+      expect(buyer).toMatchObject({ stage: "closed" });
+      expect(buyer?.refunded).toBeUndefined();
+    });
+
+    it("사진 서명이 안 되면 사진 없이, 공용 조회가 안 되면 중고 사실 없이 (목록 전체가 실패하지 않는다)", async () => {
+      const w = await makeWorld();
+      const sign = w.store.signedUrl.bind(w.store);
+      w.store.signedUrl = () => {
+        throw new Error("서명 실패");
+      };
+      const seller = await factsOf(w, w.sellerUser, w.sellErrand);
+      expect(seller).toMatchObject({ stage: "searching", title: "에어팟 프로 2세대" });
+      expect(seller?.thumb).toBeUndefined();
+      expect((await w.peer.listThreads(w.sellerUser, "live", undefined)).waiting?.[0]?.photoUrl).toBeUndefined();
+      w.store.signedUrl = sign;
+      const listings = w.repo.listingsOfUser.bind(w.repo);
+      w.repo.listingsOfUser = async () => {
+        throw new Error("DB 실패");
+      };
+      const e = await w.errands.find(w.sellErrand);
+      expect((await w.market.errandFacts(w.sellerUser, [e as ErrandRecord])).size).toBe(0);
+      w.repo.listingsOfUser = listings;
+    });
+
     it("사용자가 내린 매물은 지난 거래가 값이 안 맞아 접혔어도 내렸어요", async () => {
       const w = await talking();
       const deal = await w.dealOf();
