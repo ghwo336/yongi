@@ -57,7 +57,8 @@ export const foldFunded = (meetAtMs: number, place: string): MarketFold => ({ st
 /** 사는 쪽이 "이걸로 살래"를 누른 뒤 (DR-103): "사기로 했어요 · 12월 11일(목) 오후 7:00" */
 export const foldBuyerAgreed = (meetAtMs: number): MarketFold => ({ status: "사기로 했어요" + dot + formatMeetLabel(meetAtMs), deal: true });
 export const foldTalking = (peerName: string): MarketFold => ({ status: withParticle(peerName, "과/와") + " 이야기 중" });
-const TALK_ENDED_TAIL = { agreed: dot + "거래로 넘어갔어요", mismatch: dot + "안 맞았어요", closed: "" } as const;
+/** 내리기로 접힌 이야기의 상대 줄 (DR-112): "{상대}와 이야기 끝 · 매물이 내려갔어요" (구하기 "· 구하기를 그만뒀어요") */
+const TALK_ENDED_TAIL = { agreed: dot + "거래로 넘어갔어요", mismatch: dot + "안 맞았어요", closed: "", listingWithdrawn: dot + "매물이 내려갔어요", wantWithdrawn: dot + "구하기를 그만뒀어요" } as const;
 export const foldTalkEnded = (peerName: string, reason: keyof typeof TALK_ENDED_TAIL): MarketFold => ({ status: withParticle(peerName, "과/와") + " 이야기 끝" + TALK_ENDED_TAIL[reason] });
 export const foldDone = (side: "seller" | "buyer", priceAokrw: bigint, options: { unrated?: boolean } = {}): MarketFold => ({
   status: (side === "seller" ? "팔았어요" : "샀어요") + dot + formatWon(priceAokrw) + (options.unrated === true ? dot + FOLD_TEXT.rateTail : ""),
@@ -334,5 +335,45 @@ export function buildDealDayLive(errand: ErrandRecord, data: DealDayData): LiveC
     fold: foldDeal("돈 맡겼어요" + dot + formatKstDay(data.meetAtMs) + (data.place.trim() === "" ? "" : " " + data.place.trim())),
     big: true,
     ...(data.thumb === undefined ? {} : { thumb: data.thumb }),
+  };
+}
+
+export type TakedownData = {
+  side: "seller" | "buyer";
+  /** 물건 키이자 내릴 것: 매물 id 또는 구하기 id */
+  listingId?: string;
+  wantId?: string;
+  title: string;
+  thumb?: PhotoRef;
+  /** "올린 지 N일" */
+  days: number;
+  /** 매물 공개 가격 또는 내 구하기 최고가 (내 카드라 본인 값만) */
+  priceAokrw: bigint;
+  /** 흥정 중인 상대 용이 이름 (흥정 중일 때만) */
+  hagglingWith?: string;
+};
+
+/**
+ * 내리기 확인 카드 (DR-112, MarketWithdrawStates 3번 타일). 돈이 움직이지 않는 카드라 확인 토큰이 없다: "내려 줘"는 앱이 사용자 세션으로
+ * 내리기 API를 바로 부른다 (매물 관리 화면의 내리기와 같은 길). 이 카드를 띄우는 모델 도구는 아무것도 내리지 않는다.
+ * 흰 판: 사진 44 + 제목 + "올린 지 N일 · {가격}", 흥정 중이면 판 안 info 줄 "{상대}와 흥정 중이에요. 내리면 흥정도 접혀요."
+ * 구하기 쪽 말("{물건} 구하기를 그만둘까용?")은 보드에 없어 판매 쪽 말투로 지었다 (보고 대상).
+ */
+export function buildTakedownCard(errand: ErrandRecord, data: TakedownData): ConfirmCard {
+  const seller = data.side === "seller";
+  const price = seller ? formatWon(data.priceAokrw) : formatWon(data.priceAokrw) + "까지";
+  return {
+    errandId: errand.id,
+    action: "none",
+    variant: "result",
+    say: seller ? withParticle(data.title, "을/를") + " 내릴까용?" : data.title + " 구하기를 그만둘까용?",
+    offer: { title: data.title, sub: "올린 지 " + String(data.days) + "일" + dot + price, icon: seller ? "tag" : "search" },
+    lines: [],
+    notes: data.hagglingWith === undefined ? [] : [{ icon: "info", text: withParticle(data.hagglingWith, "과/와") + " 흥정 중이에요. 내리면 흥정도 접혀요.", chain: false }],
+    primary: { label: "내려 줘", action: seller ? { do: "market", op: "withdraw", listingId: data.listingId } : { do: "market", op: "withdraw", wantId: data.wantId } },
+    secondary: { label: "그대로 둘래", action: { do: "dismiss" } },
+    market: { ...(data.thumb === undefined ? {} : { thumb: data.thumb }), noteInside: true },
+    itemKey: (seller ? data.listingId : data.wantId) ?? errand.id,
+    fold: { status: seller ? FOLD_TEXT.listingWithdrawn : FOLD_TEXT.wantWithdrawn },
   };
 }

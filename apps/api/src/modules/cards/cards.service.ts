@@ -20,6 +20,8 @@ import { callConfirmCard, callOutsideHoursCard } from "./call-cards";
 import { buildDealDayLive, buildMarketFoldLive, buildDealDoneCard, buildDealSellerCard, buildPeerEndedLive, buildPeerTalkLive, buildSellDraftCard, buildWantDraftCard, overlayDealBuyerCard } from "./market-cards";
 import type { DealBuyerData, DealDayData, DealDoneData, DealSellerData, MarketFoldLiveData, PeerEndedData, PeerTalkData, SellDraftData, WantDraftData } from "./market-cards";
 import { KIND_ICON, StoredCallSchema, StoredQuoteSchema } from "./errand-record";
+import { KIND_LABEL, TIMED_KINDS, marketAmountText, marketDetailLines, marketRowText, withdrawSheet } from "./market-view";
+import type { MarketErrandFacts } from "./market-view";
 import type { StoredCall } from "./errand-record";
 import type { ErrandRecord, StoredQuote } from "./errand-record";
 
@@ -277,7 +279,8 @@ export class CardsService {
   }
 
   /** 심부름 한 건의 화면 모양 (내역 행, 상세). `detail`은 상세에서만 (단계별 글은 심부름 종류 명세와 함께 단계 2). */
-  view(errand: ErrandRecord, options: { detail?: boolean; events?: readonly StepEvent[]; refundReceipt?: { amount: string } } = {}): ErrandView {
+  view(errand: ErrandRecord, options: { detail?: boolean; events?: readonly StepEvent[]; refundReceipt?: { amount: string }; market?: MarketErrandFacts } = {}): ErrandView {
+    if (options.market !== undefined && (errand.kind === "sell" || errand.kind === "buy")) return this.marketView(errand, options.market, options.detail === true);
     const quote = StoredQuoteSchema.safeParse(errand.quote);
     const call = this.callOf(errand);
     const train = quote.success && errand.kind === "train" ? trainFactsOf(quote.data) : undefined;
@@ -305,10 +308,12 @@ export class CardsService {
       statusTag: STATUS_TAGS[errand.status],
       struck: STRUCK.has(errand.status),
       dayLabel: formatDayLabel(errand.createdAtMs, this.clock.nowMs()),
+      kindLabel: KIND_LABEL[errand.kind],
     };
     if (errand.amountAokrw !== null) view.amount = formatWon(errand.amountAokrw);
     // 하는 중 행의 한 줄 (DR-33): 서명 기다림, 확인하는 중, 가는 중(running), 도착해서 기다림(waiting_external)
-    if (live) view.live = { startedAtMs: errand.createdAtMs, note: liveNote(errand) };
+    // 타이머(진행 카드)는 짧은 심부름(주문, 예약, 전화, 기차)만 (DR-110): 중고와 구독 줄에는 없다
+    if (live && TIMED_KINDS.has(errand.kind)) view.live = { startedAtMs: errand.createdAtMs, note: liveNote(errand) };
     if (errand.refunded === true) view.amountTag = REFUNDED_TAG;
     if (options.detail === true) {
       // 줄 (Detail 보드): 예약의 "보증금 20,000원"은 값이 굵다. 열차는 칸 아래 "결제" 한 줄 (TrainTicket 보드, 열차 칸과 좌석 배정은 예매가 끝난 뒤의 값이라 여기 없다)
@@ -336,6 +341,46 @@ export class CardsService {
       if (options.refundReceipt !== undefined) detail.refund = { label: "돌려받음", value: options.refundReceipt.amount.replace(/^\+/, "") };
       view.detail = detail;
     }
+    return view;
+  }
+
+  /**
+   * 중고 줄 (DR-110, 2026-12-11b DECISIONS 1절): 제목은 물건 이름, 부제는 단계 글, 오른쪽 위 가격, 상태 꼬리표, 매물 사진. 타이머 없음.
+   * "심부름" 제목과 주문용 부제("도착해서 기다리고 있어요")는 쓰지 않는다. 재료(`facts`)는 market이 심부름 주인의 눈으로 만든다.
+   */
+  private marketView(errand: ErrandRecord, facts: MarketErrandFacts, detail: boolean): ErrandView {
+    const nowMs = this.clock.nowMs();
+    const text = marketRowText(facts, nowMs);
+    const amount = marketAmountText(facts);
+    // 그 밖에 닫힌 줄(환불, 초안 그만둠 등)은 심부름 상태 꼬리표를 그대로 쓴다
+    const tag = facts.stage === "closed" ? STATUS_TAGS[errand.status] : text.tag;
+    const withdraw = facts.withdrawable && (facts.listingId !== undefined || facts.wantId !== undefined) ? { ...(facts.side === "seller" && facts.listingId !== undefined ? { listingId: facts.listingId } : { wantId: facts.wantId as string }), ...withdrawSheet(facts) } : undefined;
+    const view: ErrandView = {
+      id: errand.id,
+      kind: errand.kind,
+      status: errand.status,
+      // 사진이 없으면 아이콘 상자: 구하기는 search (DR-110), 팔기는 tag
+      icon: facts.side === "buyer" ? "search" : "tag",
+      title: facts.title,
+      sub: text.sub,
+      statusTag: tag,
+      // 내린 줄은 못 감이 아니다 (취소선 없음, DR-112). 그 밖에 닫힌 줄은 지금처럼
+      struck: facts.stage === "closed" ? STRUCK.has(errand.status) : false,
+      dayLabel: formatDayLabel(errand.createdAtMs, nowMs),
+      kindLabel: KIND_LABEL[errand.kind],
+      ...(amount === undefined ? {} : { amount }),
+      ...(facts.thumb === undefined ? {} : { thumb: facts.thumb }),
+      market: {
+        side: facts.side,
+        stage: facts.stage,
+        needsYou: facts.needsYou,
+        changedAtMs: facts.changedAtMs,
+        ...(facts.stage === "haggling" && facts.threadId !== undefined ? { threadId: facts.threadId } : {}),
+        ...(withdraw === undefined ? {} : { withdraw }),
+        ...(facts.locked ? { withdrawLocked: true as const } : {}),
+      },
+    };
+    if (detail) view.detail = { headerIcon: view.icon, subtitle: text.sub, steps: [], lines: marketDetailLines(facts, text.sub) };
     return view;
   }
 

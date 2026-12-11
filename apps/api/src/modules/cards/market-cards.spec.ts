@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ConfirmCardSchema } from "@yongi/shared";
 import type { ErrandRecord } from "./errand-record";
-import { buildDealDoneCard, slotsLabelOf } from "./market-cards";
+import { buildDealDoneCard, buildTakedownCard, foldTalkEnded, slotsLabelOf } from "./market-cards";
 
 const errand = { id: "e1", kind: "sell" } as unknown as ErrandRecord;
 const base = { itemKey: "l1", dealId: "d1", title: "에어팟 프로", priceAokrw: 85_000n * 10n ** 18n };
@@ -34,5 +34,21 @@ describe("slotsLabelOf", () => {
   });
   it("읽지 못한 값은 그대로 둔다", () => {
     expect(slotsLabelOf(["평일 저녁"])).toBe("평일 저녁");
+  });
+});
+
+describe("내리기 (DR-112)", () => {
+  it("상대 줄 접힘 글: 매물이 내려갔어요, 구하기를 그만뒀어요", () => {
+    expect(foldTalkEnded("꽃용이", "listingWithdrawn").status).toBe("꽃용이와 이야기 끝 · 매물이 내려갔어요");
+    expect(foldTalkEnded("별용이", "wantWithdrawn").status).toBe("별용이와 이야기 끝 · 구하기를 그만뒀어요");
+  });
+
+  it("내리기 카드는 스키마를 지나고 확인 토큰이 없다 (돈 없음, 앱이 세션으로 내린다). 흥정 중이 아니면 메모가 없다", () => {
+    const card = buildTakedownCard(errand, { side: "seller", listingId: "l1", title: "에어팟 프로", days: 2, priceAokrw: 95_000n * 10n ** 18n });
+    expect(ConfirmCardSchema.parse(card)).toEqual(card);
+    expect(card).toMatchObject({ say: "에어팟 프로를 내릴까용?", offer: { sub: "올린 지 2일 · 95,000원", icon: "tag" }, notes: [], itemKey: "l1" });
+    expect(card.consentToken).toBeUndefined();
+    const want = buildTakedownCard(errand, { side: "buyer", wantId: "w1", title: "에어팟 프로", days: 1, priceAokrw: 300_000n * 10n ** 18n, hagglingWith: "꽃용이" });
+    expect(want).toMatchObject({ say: "에어팟 프로 구하기를 그만둘까용?", offer: { sub: "올린 지 1일 · 300,000원까지", icon: "search" }, notes: [{ text: "꽃용이와 흥정 중이에요. 내리면 흥정도 접혀요." }], itemKey: "w1" });
   });
 });

@@ -1,21 +1,24 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { OnModuleInit } from "@nestjs/common";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
-import { AppError, PEER_QUESTION_TEXT_MAX_CHARS, aokrwToString, aokrwToWon, errandRefToBytes32, explorer, kstDayStartMs, withParticle } from "@yongi/shared";
-import type { ChatEvent, DealStatus, DealView, ErrandEvent, ListingView, MarketFold, MarketTerms, NotMetChoice, PhotoRef, Reputation, WantView } from "@yongi/shared";
+import { AppError, PEER_QUESTION_TEXT_MAX_CHARS, aokrwToString, errandRefToBytes32, explorer, formatKstDay, formatWon, kstDayStartMs, withParticle } from "@yongi/shared";
+import type { ChatEvent, ConfirmCard, DealStatus, DealView, ErrandEvent, ListingView, MarketFold, MarketTerms, NotMetChoice, PeerWaitingView, PhotoRef, Reputation, WantView } from "@yongi/shared";
 import type { Hex } from "viem";
 import { CLOCK } from "../../common/clock";
 import type { Clock } from "../../common/clock";
 import { decryptText, encryptText, keyedHash } from "../../common/crypto";
 import { EVENTS } from "../../common/events";
-import type { AccountDeletedEvent, ErrandChangedEvent, PeerLineEvent, PeerTurnEvent } from "../../common/events";
+import type { AccountDeletedEvent, ErrandChangedEvent, ErrandMarketFactsQuery, PeerLineEvent, PeerTurnEvent } from "../../common/events";
 import { uuidv7 } from "../../common/ids";
 import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import type { ErrandRecord } from "../cards/errand-record";
 import { CardsService } from "../cards/cards.service";
-import { FOLD_TEXT, foldBuyerAgreed, foldDeal, foldDone, foldFunded, foldListed, foldSellerAgreed, foldTalking, rateQuestion, slotsLabelOf } from "../cards/market-cards";
+import { FOLD_TEXT, buildTakedownCard, foldBuyerAgreed, foldDeal, foldDone, foldFunded, foldListed, foldSellerAgreed, foldTalking, rateQuestion, slotsLabelOf } from "../cards/market-cards";
 import type { PeerSummary } from "../cards/market-cards";
+import { ceilingText, daysLabel } from "../cards/market-view";
+import type { MarketErrandFacts, MarketStage } from "../cards/market-view";
+import type { LineMeta } from "../peer/peer.repository";
 import { ChainReader } from "../chain/chain-reader";
 import { ErrandsService } from "../errands/errands.service";
 import { JobsService } from "../jobs/jobs.service";
@@ -30,8 +33,8 @@ import { UsersService } from "../users/users.service";
 import { ESCROW_PORT, EscrowUnknownError } from "./escrow-port";
 import type { EscrowCall, EscrowPort } from "./escrow-port";
 import { isDemoUserId } from "../../demo-peers/roster";
-import { HAGGLE_LINE, OWNER_ASK_BUBBLE, PEER_SYSTEM_LINES, PUSH, STUCK_FUNDED_LINE, type PushCopy } from "./market-copy";
-import { amountsMentionedWon, mentionsAmount } from "./amount-mentions";
+import { OWNER_ASK_BUBBLE, PEER_SYSTEM_LINES, PUSH, STUCK_FUNDED_LINE, type PushCopy } from "./market-copy";
+import { mentionsAmount } from "./amount-mentions";
 import { agreedPriceFits } from "./market-pricing";
 import { parseSlot } from "./market-slots";
 import { listingHash, marketQuoteHash } from "./market-terms";
@@ -58,6 +61,8 @@ export const JOBS = {
   notMetExpire: "deal.notMetExpire",
   /** 정산 3일 뒤 별점을 안 매겼으면 줄 끝에 "별점 남기기"를 붙인다 (DR-103) */
   rateNudge: "deal.rateNudge",
+  /** 확인 기한 30분 전 푸시 한 번 (DR-111, 2026-12-11b DECISIONS 6절) */
+  confirmSoon: "deal.confirmSoon",
   reconcile: "market.reconcile",
   /** 흥정 중 거래가 멈추지 않게 (차례 다시 열기, 적힌 합의, 그만둠 마저 잇기, 기한) (Y-41) */
   haggleSweep: "market.haggleSweep",
@@ -95,6 +100,7 @@ const OWNER_FORBIDDEN_TOPIC = /가격|얼마에|얼마예|얼마인|얼마까지
 export const HOLD_MS = 3 * 24 * HOUR; // 받은 뒤 3일 이의 기간
 export const RATE_NUDGE_MS = 3 * 24 * HOUR; // 정산 뒤 이만큼 별점이 없으면 줄 끝에 "별점 남기기" (DR-103)
 export const MEET_REMIND_MS = 30 * 60_000; // 약속 30분 전 푸시
+export const CONFIRM_SOON_MS = 30 * 60_000; // 확인 기한 30분 전 푸시 (DR-111)
 /** 에스크로를 열 때 건넬 기한이 이만큼은 남아 있어야 한다 (모자라면 열지 않고 접는다). */
 export const FUND_MARGIN_MS = 30 * 60_000;
 /** 약속 시각은 지금부터 이 뒤여야 한다: 판매자 확인 2시간 + 구매자 결제 2시간이 다 지나도 건넬 기한(약속 + 1시간)이 남게. */
@@ -233,6 +239,7 @@ export class MarketService implements OnModuleInit {
       participantsOf: (dealId) => this.participantsOf(dealId),
       threadRefsOf: (userId) => this.peerThreadRefs(userId),
       factsOf: (dealId, viewerUserId) => this.peerFacts(dealId, viewerUserId),
+      waitingOf: (userId) => this.waitingOf(userId),
     });
     this.jobs.register(JOBS.match, async () => void (await this.runMatch()), { cron: "* * * * *" });
     this.jobs.register(JOBS.confirmTimeout, async (p: { dealId: string; stage: Side }) => this.onConfirmTimeout(p.dealId, p.stage), { retryLimit: 0 });
@@ -242,6 +249,7 @@ export class MarketService implements OnModuleInit {
     this.jobs.register(JOBS.dealDay, async (p: { dealId: string; round?: number }) => this.onDealDay(p.dealId, p.round ?? 0), { retryLimit: 0 });
     this.jobs.register(JOBS.notMetExpire, async (p: { dealId: string }) => this.onNotMetExpire(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.rateNudge, async (p: { dealId: string }) => this.onRateNudge(p.dealId), { retryLimit: 0 });
+    this.jobs.register(JOBS.confirmSoon, async (p: { dealId: string; stage: Side }) => this.onConfirmSoon(p.dealId, p.stage), { retryLimit: 0 });
     this.jobs.register(JOBS.shipBy, async (p: { dealId: string }) => this.onShipBy(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.autoReceive, async (p: { dealId: string }) => this.onAutoReceive(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.release, async (p: { dealId: string }) => this.onRelease(p.dealId), { retryLimit: 0 });
@@ -795,7 +803,7 @@ export class MarketService implements OnModuleInit {
   }
 
   /** 용이 줄 하나를 적는다 (막힌 이야기, 이야기 중이 아닌 거래는 같은 빈 글로 조용히 끝난다). */
-  private async sayAsYongi(ctx: Ctx, side: Side, text: string, options: { turn?: boolean }, masked = false): Promise<{ text: string; filtered: boolean }> {
+  private async sayAsYongi(ctx: Ctx, side: Side, text: string, options: { turn?: boolean; meta?: LineMeta }, masked = false): Promise<{ text: string; filtered: boolean }> {
     const thread = await this.peer.threadByRef("market", ctx.deal.id);
     if (thread === undefined) throw new AppError("NOT_FOUND", "이야기가 없다");
     // 막기가 걸린 이야기는 가림 검사까지 가지 않는다: 가려졌는지 여부로도 막혔다는 신호가 새지 않게 같은 빈 글로 끝낸다 (peer.say도 같은 결과)
@@ -832,7 +840,8 @@ export class MarketService implements OnModuleInit {
       const rows = await this.peer.lineRefs(thread.id);
       if (rows.length >= HAGGLE_MAX_LINES) {
         this.logger.warn("용이끼리 이야기가 " + HAGGLE_MAX_LINES + "줄에 닿아 접는다 deal=" + dealId);
-        await this.failDeal(await this.ctx(deal), ["matched"], "price");
+        const ctx = await this.ctx(deal);
+        await this.failDeal(ctx, ["matched"], "price", undefined, { line: await this.walkLine(ctx, side) });
         return undefined;
       }
       const mine = side === "seller" ? deal.sellerErrandId : deal.buyerErrandId;
@@ -893,7 +902,8 @@ export class MarketService implements OnModuleInit {
     const end = await this.repo.endOffer(deal.id);
     if (end !== undefined) {
       if (end.kind === "accept" && end.price !== null) return await this.propose(deal.id, end.price);
-      return void (await this.failDeal(await this.ctx(deal), ["matched"], "price"));
+      const ctx = await this.ctx(deal);
+      return void (await this.failDeal(ctx, ["matched"], "price", undefined, { line: await this.walkLine(ctx, end.side === "seller" ? "seller" : "buyer") }));
     }
     const now = this.clock.nowMs();
     if (now >= deal.createdAt.getTime() + HAGGLE_DEADLINE_MS || deal.haggleErrors >= HAGGLE_MAX_ERRORS) {
@@ -965,9 +975,9 @@ export class MarketService implements OnModuleInit {
     const kind = action.kind === "walk" ? "walk" : check.settlesAt !== undefined ? "accept" : "offer";
     const price = kind === "walk" ? null : (check.settlesAt ?? (action as { priceAokrw: bigint }).priceAokrw);
     if (!(await this.repo.insertOffer({ id: uuidv7(), dealId, side, kind, price, turnKey, createdAt: new Date(this.clock.nowMs()) }))) return "duplicate";
-    await this.sayHaggle(ctx, side, action.message, price);
+    await this.sayHaggle(ctx, side, action.message, price, kind);
     if (kind === "walk") {
-      await this.failDeal(ctx, ["matched"], "price");
+      await this.failDeal(ctx, ["matched"], "price", undefined, { line: await this.walkLine(ctx, side) });
       return "walked";
     }
     if (kind === "accept") {
@@ -978,16 +988,23 @@ export class MarketService implements OnModuleInit {
   }
 
   /**
-   * 흥정 줄: 용이의 짧은 말 + 값 (HAGGLE_LINE). 값 자리는 서버가 쓴다. 자기 한계 가격이 말에 나오면 가리는 검사는 말 부분에만, 그 값이 이 제시가와 다를 때만 건다
-   * (한계 값 그대로 부르는 제시는 정당하다, Y-41. 다른 값을 부르면서 한계를 말로 흘리는 것은 가린다). 값 자리는 가리지 않는다.
+   * 흥정 줄 (DR-109): 용이의 짧은 말만 글로 적고, 제시가는 줄의 덧붙임(`meta.offer`)으로 싣는다 (앱이 말풍선 안 값 칩으로 그린다. 글 뒤 "(80,000원)" 붙이기는 없다).
+   * 받아들임 말에는 칩이 없다 (받아들인 값은 시스템 줄 "{용이}가 {가격}을 받아들였어요"가 보인다). 자기 한계 가격이 말에 나오면 가리는 검사는 말 부분에만,
+   * 그 값이 이 제시가와 다를 때만 건다 (한계 값 그대로 부르는 제시는 정당하다, Y-41).
    */
-  private async sayHaggle(ctx: Ctx, side: Side, message: string, price: bigint | null): Promise<void> {
+  private async sayHaggle(ctx: Ctx, side: Side, message: string, price: bigint | null, kind: "offer" | "accept" | "walk"): Promise<void> {
     const limit = this.unseal(side === "seller" ? ctx.listing.floorEnc : ctx.want.ceilingEnc);
     const leaks = (price === null || price !== limit) && mentionsAmount(message, limit);
     if (leaks) this.logger.warn("흥정 말에 한계 가격이 나와 말 부분을 가렸다 deal=" + ctx.deal.id);
-    const said = leaks ? MASKED_LINE : message;
-    const text = price === null ? said : HAGGLE_LINE(said, price, !leaks && amountsMentionedWon(said).has(aokrwToWon(price)));
-    await this.sayAsYongi(ctx, side, text, { turn: false }, leaks);
+    const said = leaks ? MASKED_LINE : message.trim();
+    const meta: LineMeta | undefined = kind === "offer" && price !== null ? { offer: aokrwToString(price) } : kind === "walk" ? { mark: "walk" } : undefined;
+    await this.sayAsYongi(ctx, side, said, { turn: false, ...(meta === undefined ? {} : { meta }) }, leaks);
+  }
+
+  /** "{용이}가 흥정을 그만뒀어요. 가격이 안 맞았어요" (DR-109): 그만둠, 40줄 넘김, 아무 일 없이 끝난 차례. 그 쪽 용이 이름으로 쓴다 */
+  private async walkLine(ctx: Ctx, side: Side): Promise<{ text: string; mark: "walk" }> {
+    const view = await this.peer.peerView(side === "seller" ? ctx.seller.userId : ctx.buyer.userId, "market");
+    return { text: withParticle(view.yongiName, "이/가") + " 흥정을 그만뒀어요. 가격이 안 맞았어요", mark: "walk" };
   }
 
   /** 흥정 차례가 끝났다: 거래가 아직 이야기 중이면 상대 쪽 차례를 연다 (한 차례에 한 번, 차례를 놓은 뒤에 부른다). 막기가 걸렸으면 조용히 접는다. */
@@ -1009,7 +1026,8 @@ export class MarketService implements OnModuleInit {
     const deal = await this.repo.deal(dealId);
     if (deal === undefined || deal.status !== "matched") return;
     this.logger.warn("흥정 차례가 아무 일 없이 끝나 접는다 deal=" + dealId + " side=" + side);
-    await this.failDeal(await this.ctx(deal), ["matched"], "price");
+    const ctx = await this.ctx(deal);
+    await this.failDeal(ctx, ["matched"], "price", undefined, { line: await this.walkLine(ctx, side) });
   }
 
   /** 판매자 쪽 용이의 답 (agent 도구). 상대 한계 가격은 이 길로 지나가지 않는다. */
@@ -1135,7 +1153,12 @@ export class MarketService implements OnModuleInit {
     if (shipBy.getTime() > this.clock.nowMs() + MAX_SHIP_AHEAD_MS) return void (await this.failDeal(ctx, ["matched"], "time"));
     const moved = await this.repo.transition(dealId, ["matched"], { status: "proposed", price: result.price, meetAt, place: ctx.listing.area, shipBy });
     if (moved === undefined) return;
-    await this.systemLine(dealId, PEER_SYSTEM_LINES.agreed);
+    // 받아들임 줄 (DR-109): "{받아들인 용이}가 {가격}을 받아들였어요" (check good). 받아들임 기록이 없는 옛 길은 지금 글
+    const end = await this.repo.endOffer(dealId);
+    if (end !== undefined && end.kind === "accept") {
+      const by = await this.peer.peerView(end.side === "seller" ? ctx.seller.userId : ctx.buyer.userId, "market");
+      await this.systemLine(dealId, withParticle(by.yongiName, "이/가") + " " + withParticle(formatWon(result.price), "을/를") + " 받아들였어요", { mark: "accept", offer: aokrwToString(result.price) });
+    } else await this.systemLine(dealId, PEER_SYSTEM_LINES.agreed);
     await this.apply(ctx.seller.id, { type: "card_issued", source: "server" });
     const seller = await this.mustErrand(ctx.seller.id);
     const peerSummary = await this.peerSummary(ctx.buyer.userId);
@@ -1152,6 +1175,7 @@ export class MarketService implements OnModuleInit {
     this.publish(seller.userId, { type: "confirm_card", card });
     await this.push(seller.userId, "deal_confirm", "deal:" + dealId + ":confirm:seller", PUSH.confirmSeller(ctx.listing.title, result.price), seller.id);
     await this.jobs.enqueue(JOBS.confirmTimeout, "deal:" + dealId + ":seller", { dealId, stage: "seller" }, new Date(this.clock.nowMs() + CONFIRM_WINDOW_MS));
+    await this.jobs.enqueue(JOBS.confirmSoon, "deal:" + dealId + ":soon-confirm:seller", { dealId, stage: "seller" }, new Date(this.clock.nowMs() + CONFIRM_WINDOW_MS - CONFIRM_SOON_MS));
   }
 
   /** 판매자가 가진 만날 시각 중 지금부터 5시간(확인 2시간 + 결제 2시간 + 건넬 말미 1시간) 뒤 이후 가장 이른 것 (ISO-8601 문자열). */
@@ -1207,6 +1231,7 @@ export class MarketService implements OnModuleInit {
     this.publish(buyer.userId, { type: "confirm_card", card });
     await this.push(buyer.userId, "deal_confirm", "deal:" + deal.id + ":confirm:buyer", PUSH.confirmBuyer(), buyer.id);
     await this.jobs.enqueue(JOBS.confirmTimeout, "deal:" + deal.id + ":buyer", { dealId: deal.id, stage: "buyer" }, new Date(this.clock.nowMs() + CONFIRM_WINDOW_MS));
+    await this.jobs.enqueue(JOBS.confirmSoon, "deal:" + deal.id + ":soon-confirm:buyer", { dealId: deal.id, stage: "buyer" }, new Date(this.clock.nowMs() + CONFIRM_WINDOW_MS - CONFIRM_SOON_MS));
   }
 
   /** "안 팔래", "안 살래" (errand-actions의 decline이 부른다). 성사 전이면 거래를 접고 양쪽을 다시 연다. */
@@ -1239,9 +1264,16 @@ export class MarketService implements OnModuleInit {
    * - `quiet`: 시스템 줄과 푸시 없이 접는다 (막기가 걸린 거래: 막혔다는 신호를 새로 만들지 않는다). 대화 속 줄은 "이야기가 끝났어요"로 바꾼다.
    * - `withdraw`: 그 쪽은 다시 열지 않고 바로 내린다 (사용자가 매물, 구하기를 내리면서 흥정 중 거래를 접는다: 그 사이 짝 찾기가 다시 묶지 않게).
    */
-  private async failDeal(ctx: Ctx, from: readonly string[], reason: "price" | "time" | "expired" | "declined", own?: Partial<Record<Side, MarketFold>>, opts: { quiet?: boolean; withdraw?: Side } = {}): Promise<boolean> {
-    // 이유를 같이 적는다: 용이끼리 꼬리표가 "안 맞았어요"(price, time)와 "이야기가 끝났어요"(expired, declined)를 가른다 (DR-93)
-    const moved = await this.repo.transition(ctx.deal.id, from, { status: "failed", failReason: reason, turnOwner: null });
+  private async failDeal(
+    ctx: Ctx,
+    from: readonly string[],
+    reason: "price" | "time" | "expired" | "declined",
+    own?: Partial<Record<Side, MarketFold>>,
+    opts: { quiet?: boolean; withdraw?: Side; line?: { text: string; mark?: LineMeta["mark"] }; failReason?: string } = {},
+  ): Promise<boolean> {
+    // 이유를 같이 적는다: 용이끼리 꼬리표가 "안 맞았어요"(price, time)와 "이야기가 끝났어요"(expired, declined)를 가른다 (DR-93).
+    // 확인 기한 지남은 누가 안 눌렀는지까지 적는다 (expired_seller, expired_buyer, DR-111 끝남 탭 까닭)
+    const moved = await this.repo.transition(ctx.deal.id, from, { status: "failed", failReason: opts.failReason ?? reason, turnOwner: null });
     if (moved === undefined) return false;
     await this.repo.setListingStatus(ctx.listing.id, ["matched"], opts.withdraw === "seller" ? "withdrawn" : "listed");
     await this.repo.setWantStatus(ctx.want.id, ["matched"], opts.withdraw === "buyer" ? "withdrawn" : "wanting");
@@ -1249,10 +1281,15 @@ export class MarketService implements OnModuleInit {
     if (opts.withdraw !== "buyer") await this.apply(ctx.buyer.id, { type: "market_reopened", source: "server" });
     const kind: NotificationKind = "deal_failed";
     const copy = reason === "price" ? PUSH.failedPrice() : reason === "time" ? PUSH.failedTime() : reason === "expired" ? PUSH.failedExpired() : PUSH.failedDeclined();
-    const line = reason === "price" ? PEER_SYSTEM_LINES.priceMismatch : reason === "time" ? PEER_SYSTEM_LINES.timeMismatch : reason === "expired" ? PEER_SYSTEM_LINES.expired : null;
-    if (line !== null && opts.quiet !== true) await this.systemLine(ctx.deal.id, line);
-    // 값이나 시간이 안 맞아 접히면 "안 맞았어요" (peerStatusOf와 같은 구분). 구매자 결제 단계에서 접히면 판매자 줄도 거래가 안 됐다고 말한다 (DR-98)
-    await this.publishTalkEnded(ctx, reason === "price" || reason === "time" ? "mismatch" : "closed", own, ctx.deal.status === "seller_agreed" ? "mismatch" : undefined);
+    // 내리기로 접히면 상대가 보는 끝 줄 (DR-112): "판매자가 매물을 내렸어요 · 이야기가 끝났어요" (구하기 "구매자가 구하기를 그만뒀어요 · ...")
+    const withdrawLine = opts.withdraw === undefined ? undefined : { text: (opts.withdraw === "seller" ? "판매자가 매물을 내렸어요" : "구매자가 구하기를 그만뒀어요") + " · 이야기가 끝났어요", mark: "ended" as const };
+    const fallback = reason === "price" ? PEER_SYSTEM_LINES.priceMismatch : reason === "time" ? PEER_SYSTEM_LINES.timeMismatch : reason === "expired" ? PEER_SYSTEM_LINES.expired : null;
+    const line = opts.line ?? withdrawLine ?? (fallback === null ? null : { text: fallback });
+    if (line !== null && opts.quiet !== true) await this.systemLine(ctx.deal.id, line.text, line.mark === undefined ? undefined : { mark: line.mark });
+    // 값이나 시간이 안 맞아 접히면 "안 맞았어요" (peerStatusOf와 같은 구분). 구매자 결제 단계에서 접히면 판매자 줄도 거래가 안 됐다고 말한다 (DR-98).
+    // 내리기로 접히면 상대 줄은 "{상대}와 이야기 끝 · 매물이 내려갔어요" (DR-112). 내린 쪽 줄은 곧 "내렸어요"가 대신한다
+    const foldReason = opts.withdraw === "seller" ? "listingWithdrawn" : opts.withdraw === "buyer" ? "wantWithdrawn" : ctx.deal.status === "seller_agreed" ? "mismatch" : undefined;
+    await this.publishTalkEnded(ctx, reason === "price" || reason === "time" ? "mismatch" : "closed", own, foldReason);
     if (opts.quiet !== true) {
       if (opts.withdraw !== "seller") await this.push(ctx.seller.userId, kind, "deal:" + ctx.deal.id + ":failed:seller", copy, ctx.seller.id);
       if (opts.withdraw !== "buyer") await this.push(ctx.buyer.userId, kind, "deal:" + ctx.deal.id + ":failed:buyer", copy, ctx.buyer.id);
@@ -1266,8 +1303,23 @@ export class MarketService implements OnModuleInit {
     if (deal === undefined) return;
     const waiting = stage === "seller" ? "proposed" : "seller_agreed";
     if (deal.status !== waiting) return;
-    // 확인하던 쪽 카드는 시간이 지나 "지난 확인" 한 줄이 된다 (DR-98)
-    await this.failDeal(await this.ctx(deal), [waiting], "expired", { [stage]: { status: FOLD_TEXT.staleConfirm } });
+    // 확인하던 쪽 카드는 시간이 지나 "지난 확인" 한 줄이 된다 (DR-98). 이야기 끝 줄은 "확인 시간 2시간이 지나 이야기가 끝났어요 · {날짜}" (clock, DR-111)
+    const line = { text: "확인 시간 2시간이 지나 이야기가 끝났어요 · " + formatKstDay(this.clock.nowMs()), mark: "expired" as const };
+    await this.failDeal(await this.ctx(deal), [waiting], "expired", { [stage]: { status: FOLD_TEXT.staleConfirm } }, { line, failReason: "expired_" + stage });
+  }
+
+  /**
+   * 확인 기한 30분 전 푸시 한 번 (DR-111, 2026-12-11b DECISIONS 6절): 그 쪽이 아직 안 눌렀을 때만. 알림 키가 거래와 쪽마다 하나라 두 번 돌아도 한 번 간다.
+   * "확인할 차례가 30분 남았어요 / {상대}와 {가격}에 맞췄어요. 안 누르면 이야기가 끝나요"
+   */
+  private async onConfirmSoon(dealId: string, stage: Side): Promise<void> {
+    const deal = await this.repo.deal(dealId);
+    if (deal === undefined || deal.price === null) return;
+    if (deal.status !== (stage === "seller" ? "proposed" : "seller_agreed")) return;
+    const ctx = await this.ctx(deal);
+    const mine = stage === "seller" ? ctx.seller : ctx.buyer;
+    const other = await this.peer.peerView(stage === "seller" ? ctx.buyer.userId : ctx.seller.userId, "market");
+    await this.push(mine.userId, "deal_confirm", "deal:" + dealId + ":confirm-soon:" + stage, PUSH.confirmSoon(other.yongiName, deal.price), mine.id);
   }
 
   private async termsOf(ctx: Ctx): Promise<MarketTerms> {
@@ -2101,8 +2153,15 @@ export class MarketService implements OnModuleInit {
     const otherUser = side === "seller" ? buyer.userId : seller.userId;
     const status = peerStatusOf(side, deal.status, deal.failReason);
     const proposed = deal.status !== "matched" && deal.status !== "failed";
-    const [theirs, photos] = await Promise.all([this.peer.peerView(otherUser, "market"), this.photoRefs((listing.photoIds as string[]).slice(0, 1))]);
+    const [theirs, photos, mine, others] = await Promise.all([
+      this.peer.peerView(otherUser, "market"),
+      this.photoRefs((listing.photoIds as string[]).slice(0, 1)),
+      status === "haggling" ? this.repo.latestOffer(deal.id, side) : Promise.resolve(undefined),
+      status === "haggling" ? this.repo.latestOffer(deal.id, side === "seller" ? "buyer" : "seller") : Promise.resolve(undefined),
+    ]);
     const photoUrl = photos[0]?.url;
+    // 끝남 탭 까닭 줄 (DR-111): 확인 기한을 놓친 쪽에게만 "이대로 팔래를 2시간 안에 안 눌러서 끝났어요" (구매자 "이걸로 살래를")
+    const endReason = deal.status === "failed" && deal.failReason === "expired_" + side ? (side === "seller" ? "이대로 팔래를" : "이걸로 살래를") + " 2시간 안에 안 눌러서 끝났어요" : undefined;
     return {
       viewerErrandId: side === "seller" ? seller.id : buyer.id,
       role: side,
@@ -2111,6 +2170,7 @@ export class MarketService implements OnModuleInit {
       kindLabel: kindLabelOf(side, status),
       itemTitle: listing.title,
       ...(listing.area.trim() === "" ? {} : { place: listing.area }),
+      ...(endReason === undefined ? {} : { endReason }),
       summary: buildPeerSummary({
         side,
         status,
@@ -2119,8 +2179,193 @@ export class MarketService implements OnModuleInit {
         agreedAokrw: proposed ? deal.price : null,
         area: listing.area,
         ...(photoUrl === undefined ? {} : { photoUrl }),
+        offers: { ...(mine?.price == null ? {} : { mineAokrw: mine.price }), ...(others?.price == null ? {} : { theirsAokrw: others.price }) },
       }),
     };
+  }
+
+  // ============================================================ 심부름 목록의 중고 줄 (DR-110, DR-111, DR-112)
+
+  /** 심부름 목록이 묻는다 (errands는 market에 기대지 않는다: 사건으로 묻고 답을 받는다). 내 판매, 구매 심부름만 답한다. */
+  @OnEvent(EVENTS.errandMarketFacts)
+  async onErrandMarketFacts(query: ErrandMarketFactsQuery): Promise<Map<string, MarketErrandFacts>> {
+    return await this.errandFacts(query.userId, query.errands);
+  }
+
+  /**
+   * 심부름 하나하나의 중고 사정 (보는 사람 = 심부름 주인). 지금 거래는 그 심부름의 가장 나중 거래다. 최고가는 내 구하기의 것만 (내 화면에만 보인다, DR-110).
+   * 상대의 한계 가격은 읽지 않는다. 흥정 중 상대 값은 상대가 이미 이야기에서 부른 값(deal_offers)뿐이다.
+   */
+  async errandFacts(userId: string, errands: readonly ErrandRecord[]): Promise<Map<string, MarketErrandFacts>> {
+    const out = new Map<string, MarketErrandFacts>();
+    const mine = errands.filter((e) => e.userId === userId && (e.kind === "sell" || e.kind === "buy"));
+    if (mine.length === 0) return out;
+    const ids = new Set(mine.map((e) => e.id));
+    const [ls, ws] = await Promise.all([this.repo.listingsOfUser(userId), this.repo.wantsOfUser(userId)]);
+    const deals = await this.repo.dealsOfErrands([...ids]);
+    const latest = (errandId: string, side: Side): DealRow | undefined =>
+      deals.filter((d) => (side === "seller" ? d.sellerErrandId : d.buyerErrandId) === errandId).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    const now = this.clock.nowMs();
+    for (const errand of mine) {
+      try {
+        const side: Side = errand.kind === "sell" ? "seller" : "buyer";
+        const listing = side === "seller" ? ls.find((l) => l.errandId === errand.id) : undefined;
+        const want = side === "buyer" ? ws.find((w) => w.errandId === errand.id) : undefined;
+        if (listing === undefined && want === undefined) continue;
+        const facts = await this.errandFactOf(errand, side, listing, want, latest(errand.id, side), now);
+        out.set(errand.id, facts);
+      } catch (error) {
+        this.logger.warn("중고 줄 재료를 못 만들었다 errand=" + errand.id + " " + (error instanceof Error ? error.message : String(error)));
+      }
+    }
+    return out;
+  }
+
+  private async errandFactOf(errand: ErrandRecord, side: Side, listing: ListingRow | undefined, want: WantRow | undefined, deal: DealRow | undefined, now: number): Promise<MarketErrandFacts> {
+    const own = side === "seller" ? (listing as ListingRow) : (want as WantRow);
+    const ownStatus = own.status;
+    const live = deal !== undefined && !["failed", "refunded"].includes(deal.status) && (ownStatus === "matched" || ownStatus === "sold" || ownStatus === "bought");
+    const current = live ? deal : undefined;
+    const stage = this.marketStage(side, ownStatus, current, errand, now);
+    const dealListing = current === undefined ? listing : side === "seller" ? listing : await this.repo.listing(current.listingId);
+    const other = current === undefined ? undefined : await this.peer.peerView(side === "seller" ? await this.buyerUserOf(current) : await this.sellerUserOf(current), "market");
+    const thumbs = dealListing === undefined ? [] : await this.photoRefs((dealListing.photoIds as string[]).slice(0, 1));
+    const thread = current === undefined ? undefined : await this.peer.threadByRef("market", current.id);
+    const theirOffer = stage === "haggling" && current !== undefined ? await this.repo.latestOffer(current.id, side === "seller" ? "buyer" : "seller") : undefined;
+    const agreed = current !== undefined && current.status !== "matched" && current.price !== null;
+    const price: { priceAokrw?: bigint; ceiling?: boolean } = agreed
+      ? { priceAokrw: current.price as bigint }
+      : side === "seller"
+        ? { priceAokrw: (listing as ListingRow).priceShown }
+        : { priceAokrw: this.unseal((want as WantRow).ceilingEnc), ceiling: true };
+    const open = ownStatus === "draft" || ownStatus === "listed" || ownStatus === "wanting" || (ownStatus === "matched" && current?.status === "matched");
+    const locked = ownStatus === "matched" && current !== undefined && current.status !== "matched" && !["released", "failed", "refunded"].includes(current.status);
+    const changed = Math.max(current?.updatedAt.getTime() ?? 0, errand.updatedAtMs ?? 0, own.createdAt.getTime());
+    return {
+      side,
+      title: dealListing?.title ?? (want as WantRow).summary,
+      stage,
+      needsYou: this.marketNeedsYou(side, current, stage),
+      ...price,
+      ...(other === undefined ? {} : { peerName: other.yongiName }),
+      ...(theirOffer?.price == null ? {} : { theirOfferAokrw: theirOffer.price }),
+      ...(current?.meetAt == null ? {} : { meetAtMs: current.meetAt.getTime() }),
+      ...(current?.place == null ? {} : { place: current.place }),
+      openedAtMs: own.createdAt.getTime(),
+      changedAtMs: changed,
+      ...(thumbs[0] === undefined ? {} : { thumb: thumbs[0] }),
+      ...(thread === undefined ? {} : { threadId: thread.id }),
+      ...(listing === undefined ? {} : { listingId: listing.id }),
+      ...(want === undefined ? {} : { wantId: want.id }),
+      withdrawable: open && stage !== "withdrawn" && stage !== "closed",
+      locked,
+    };
+  }
+
+  private async sellerUserOf(deal: DealRow): Promise<string> {
+    const e = await this.errands.find(deal.sellerErrandId);
+    if (e === null) throw new AppError("INTERNAL", "거래의 판매 쪽이 없다");
+    return e.userId;
+  }
+
+  private async buyerUserOf(deal: DealRow): Promise<string> {
+    const e = await this.errands.find(deal.buyerErrandId);
+    if (e === null) throw new AppError("INTERNAL", "거래의 구매 쪽이 없다");
+    return e.userId;
+  }
+
+  /** 단계 (DR-110 표). 약속한 날(한국 날짜)이 오늘이면 dealday. 구매자는 건넴 뒤 받았어를 누를 차례라 dealday로 둔다 */
+  private marketStage(side: Side, ownStatus: string, deal: DealRow | undefined, errand: ErrandRecord, now: number): MarketStage {
+    if (ownStatus === "draft") return "draft";
+    if (ownStatus === "withdrawn") return "withdrawn";
+    if (deal === undefined) {
+      if (ownStatus === "listed" || ownStatus === "wanting") return "searching";
+      if (ownStatus === "sold" || ownStatus === "bought") return "done";
+      return errand.status === "done" ? "done" : "closed";
+    }
+    const today = deal.meetAt !== null && kstDayStartMs(deal.meetAt.getTime()) === kstDayStartMs(now);
+    switch (deal.status) {
+      case "matched":
+        return "haggling";
+      case "proposed":
+      case "seller_agreed":
+        return "agreed";
+      case "funded":
+        return today ? "dealday" : "funded";
+      case "handed":
+        return side === "seller" ? "handed" : "dealday";
+      case "received":
+        return "handed";
+      case "disputed":
+        return "checking";
+      case "released":
+        return "done";
+      default:
+        return "closed";
+    }
+  }
+
+  /** 내 확인이 필요한가: 판매자 확인(proposed), 구매자 결제(seller_agreed), 약속한 날, 구매자가 받았어를 누를 차례 */
+  private marketNeedsYou(side: Side, deal: DealRow | undefined, stage: MarketStage): boolean {
+    if (deal === undefined) return false;
+    if (deal.status === "proposed") return side === "seller";
+    if (deal.status === "seller_agreed") return side === "buyer";
+    return stage === "dealday";
+  }
+
+  /**
+   * 용이끼리 진행 중 탭 맨 아래 "상대 찾는 중" 줄 (DR-111): 올려 둔 매물(listed), 걸어 둔 구하기(wanting). 둘째 줄 "중고 팔기 · 40,000원",
+   * 구하기 "중고 구하기 · 30만 원까지" (최고가는 내 화면에만).
+   */
+  async waitingOf(userId: string): Promise<PeerWaitingView[]> {
+    const [ls, ws] = await Promise.all([this.repo.listingsOfUser(userId), this.repo.wantsOfUser(userId)]);
+    const now = this.clock.nowMs();
+    const rows: PeerWaitingView[] = [];
+    for (const l of ls.filter((x) => x.status === "listed")) {
+      const photo = (await this.photoRefs((l.photoIds as string[]).slice(0, 1)))[0];
+      rows.push({ errandId: l.errandId, kind: "sell", title: l.title, sub: "중고 팔기 · " + formatWon(l.priceShown), daysLabel: daysLabel(l.createdAt.getTime(), now), ...(photo === undefined ? {} : { photoUrl: photo.url }), updatedAtMs: l.createdAt.getTime() });
+    }
+    for (const w of ws.filter((x) => x.status === "wanting")) {
+      rows.push({ errandId: w.errandId, kind: "buy", title: w.summary, sub: "중고 구하기 · " + ceilingText(this.unseal(w.ceilingEnc)), daysLabel: daysLabel(w.createdAt.getTime(), now), updatedAtMs: w.createdAt.getTime() });
+    }
+    return rows;
+  }
+
+  /**
+   * 내리기 확인 카드 (DR-112, 모델 도구 market_takedown_card가 부른다). 아무것도 내리지 않는다: 카드만 만든다.
+   * 고를 것: errandId가 없으면 열린 매물, 구하기가 하나일 때만. 성사 제안 뒤의 거래는 LOCKED (못 내린다).
+   */
+  async takedownCard(
+    userId: string,
+    errandId?: string,
+  ): Promise<{ card: ConfirmCard; title: string } | { error: "NONE" | "CHOOSE_ONE" | "LOCKED"; side?: Side; candidates?: { errandId: string; title: string }[] }> {
+    const [ls, ws] = await Promise.all([this.repo.listingsOfUser(userId), this.repo.wantsOfUser(userId)]);
+    const openStatuses = ["draft", "listed", "wanting", "matched"];
+    const items = [
+      ...ls.filter((l) => openStatuses.includes(l.status)).map((l) => ({ errandId: l.errandId, title: l.title, side: "seller" as const })),
+      ...ws.filter((w) => openStatuses.includes(w.status)).map((w) => ({ errandId: w.errandId, title: w.summary, side: "buyer" as const })),
+    ];
+    const pick = errandId === undefined ? (items.length === 1 ? items[0] : undefined) : items.find((i) => i.errandId === errandId);
+    if (pick === undefined) return items.length === 0 ? { error: "NONE" } : { error: "CHOOSE_ONE", candidates: items.map((i) => ({ errandId: i.errandId, title: i.title })) };
+    const errand = await this.mustErrand(pick.errandId);
+    const facts = (await this.errandFacts(userId, [errand])).get(errand.id);
+    if (facts === undefined) return { error: "NONE" };
+    if (facts.locked || !facts.withdrawable) return { error: "LOCKED", side: facts.side };
+    const now = this.clock.nowMs();
+    // "올린 지 N일": 한국 날짜로 지난 날 수, 올린 날은 1일로 센다 ("0일"은 쓰지 않는다. 보드에 기준이 없어 고른 값)
+    const days = Math.max(1, Math.round((kstDayStartMs(now) - kstDayStartMs(facts.openedAtMs)) / 86_400_000));
+    const own = facts.side === "seller" ? ls.find((l) => l.errandId === errand.id) : undefined;
+    const card = buildTakedownCard(errand, {
+      side: facts.side,
+      ...(facts.listingId === undefined ? {} : { listingId: facts.listingId }),
+      ...(facts.wantId === undefined ? {} : { wantId: facts.wantId }),
+      title: facts.title,
+      ...(facts.thumb === undefined ? {} : { thumb: facts.thumb }),
+      days,
+      priceAokrw: own?.priceShown ?? facts.priceAokrw ?? 0n,
+      ...(facts.stage === "haggling" && facts.peerName !== undefined ? { hagglingWith: facts.peerName } : {}),
+    });
+    return { card, title: facts.title };
   }
 
   /** 이 거래의 두 사용자 사이에 막기가 걸려 있나 (용이끼리 차례를 돌리기 전에 본다: 막힌 이야기는 모델을 부르지 않는다). */
@@ -2151,10 +2396,10 @@ export class MarketService implements OnModuleInit {
   }
 
   /** 용이끼리 이야기에 시스템 줄을 적는다 (사람 말이 아님). 이야기가 없거나 실패해도 거래는 멈추지 않는다. */
-  private async systemLine(dealId: string, text: string): Promise<void> {
+  private async systemLine(dealId: string, text: string, meta?: LineMeta): Promise<void> {
     try {
       const thread = await this.peer.threadByRef("market", dealId);
-      if (thread !== undefined) await this.peer.say(thread.id, { errandId: null, role: "system" }, text);
+      if (thread !== undefined) await this.peer.say(thread.id, { errandId: null, role: "system" }, text, meta === undefined ? {} : { meta });
     } catch (error) {
       this.logger.warn("이야기 시스템 줄 실패 deal=" + dealId + ": " + (error instanceof Error ? error.message : String(error)));
     }
@@ -2210,7 +2455,7 @@ export class MarketService implements OnModuleInit {
    * 용이끼리 진행 카드를 끝남 모양으로 접는다 (DR-95): 같은 errandId라 앱이 그 자리에서 바꾼다. 양쪽 대화에 보낸다.
    * 이야기가 없는 거래(옛 행)는 건너뛴다. 실패해도 거래 흐름을 멈추지 않는다.
    */
-  private async publishTalkEnded(ctx: Ctx, reason: "agreed" | "mismatch" | "closed", own: Partial<Record<Side, MarketFold>> = {}, foldReason?: "mismatch"): Promise<void> {
+  private async publishTalkEnded(ctx: Ctx, reason: "agreed" | "mismatch" | "closed", own: Partial<Record<Side, MarketFold>> = {}, foldReason?: "mismatch" | "listingWithdrawn" | "wantWithdrawn"): Promise<void> {
     try {
       const thread = await this.peer.threadByRef("market", ctx.deal.id);
       const thumb = (await this.photoRefs((ctx.listing.photoIds as string[]).slice(0, 1)))[0];

@@ -8,6 +8,8 @@ import type { FilteredText } from "./filter-line";
 
 export type ThreadRow = typeof peerThreads.$inferSelect;
 export type LineRow = typeof peerLines.$inferSelect;
+/** 줄의 덧붙임 (peer_lines.meta, DR-109, DR-111). offer는 aokrw 10진 문자열 */
+export type LineMeta = { offer?: string; mark?: "accept" | "walk" | "expired" | "ended" };
 
 /** 쿼리만 (structure.md). 줄은 `FilteredText`로만 적는다. */
 @Injectable()
@@ -62,7 +64,7 @@ export class PeerRepository {
     await this.db.execute(sql`select pg_notify(${channel}, ${payload})`);
   }
 
-  async insertLine(row: { id: string; threadId: string; fromErrandId: string | null; role: string; text: FilteredText; filtered: boolean }): Promise<LineRow> {
+  async insertLine(row: { id: string; threadId: string; fromErrandId: string | null; role: string; text: FilteredText; filtered: boolean; meta?: LineMeta | null }): Promise<LineRow> {
     const [saved] = await this.db.insert(peerLines).values(row).returning();
     if (saved === undefined) throw new Error("이야기 줄을 저장하지 못했다");
     return saved;
@@ -72,9 +74,10 @@ export class PeerRepository {
    * `onlyIf`(템플릿 모듈이 준 SQL 조건)가 참일 때만 한 줄을 적는다. 조건과 적기가 한 문장이라 그 사이에 상태가 바뀌는 경합이 없다
    * (조건이 `for share`로 행을 잠그면 동시에 도는 상태 바꾸기는 이 문장이 끝날 때까지 기다리고, 먼저 바뀌었으면 바뀐 값으로 다시 본다). 적었으면 true.
    */
-  async insertLineIf(row: { id: string; threadId: string; fromErrandId: string | null; role: string; text: FilteredText; filtered: boolean }, onlyIf: SQL): Promise<boolean> {
+  async insertLineIf(row: { id: string; threadId: string; fromErrandId: string | null; role: string; text: FilteredText; filtered: boolean; meta?: LineMeta | null }, onlyIf: SQL): Promise<boolean> {
+    const meta = row.meta === undefined || row.meta === null ? null : JSON.stringify(row.meta);
     const result = await this.db.execute(
-      sql`insert into peer_lines (id, thread_id, from_errand_id, role, text, filtered) select ${row.id}::uuid, ${row.threadId}::uuid, ${row.fromErrandId}::uuid, ${row.role}, ${row.text}, ${row.filtered} where ${onlyIf} returning id`,
+      sql`insert into peer_lines (id, thread_id, from_errand_id, role, text, filtered, meta) select ${row.id}::uuid, ${row.threadId}::uuid, ${row.fromErrandId}::uuid, ${row.role}, ${row.text}, ${row.filtered}, ${meta}::jsonb where ${onlyIf} returning id`,
     );
     return result.rows.length > 0;
   }

@@ -20,6 +20,8 @@ export const AGENT_TOOL_NAMES = [
   "cancel_subscription_card",
   "draft_listing",
   "draft_want",
+  // 2026-12-11b DR-112: 중고 매물 내리기, 구하기 그만두기 확인 카드만 띄운다 (사용자 말의 차례만). 내리기는 사용자가 카드를 누른 뒤 앱이 한다, 돈 없음
+  "market_takedown_card",
   "peer_answer",
   // 2026-12-09: 판매자 용이가 모르는 것을 판매자에게 묻는다(peer_ask_owner, 용이끼리 차례만). 글만 쓰고 돈, 전화 없음.
   // 판매자의 답은 모델이 잇지 않는다: 인용 카드의 답하기로 보낸 말(`replyTo`)을 서버가 전한다 (DR-102, Y-39)
