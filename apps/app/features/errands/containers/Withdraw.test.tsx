@@ -84,13 +84,26 @@ describe("중고 내리기 (DR-112, MarketWithdrawStates)", () => {
     expect(app.mockApi.count("POST /api/market/wants/w1/withdraw")).toBe(0);
   });
 
-  it("실패하면 시트 그대로, 자동으로 다시 하지 않는다", async () => {
+  it("거래가 시작돼 서버가 거절하면(MARKET_LISTING_CLOSED) 시트를 닫는다. 자동으로 다시 하지 않는다", async () => {
     const { app } = await renderIt(<WithdrawSheetContainer id="e1" />, base, { "POST /api/market/listings/l1/withdraw": { status: 409, body: { error: { code: "MARKET_LISTING_CLOSED", message: "x" } } } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "내리기" })).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "내리기" }));
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+    expect(app.mockApi.count("POST /api/market/listings/l1/withdraw")).toBe(1);
+  });
+
+  it("다른 실패면 시트 그대로, 자동으로 다시 하지 않는다", async () => {
+    const { app } = await renderIt(<WithdrawSheetContainer id="e1" />, base, { "POST /api/market/listings/l1/withdraw": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
     await waitFor(() => expect(screen.getByRole("button", { name: "내리기" })).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "내리기" }));
     await waitFor(() => expect(app.mockApi.count("POST /api/market/listings/l1/withdraw")).toBe(1));
     expect(mockRouter.back).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole("button", { name: "내리기" })).not.toBeDisabled());
     expect(app.mockApi.count("POST /api/market/listings/l1/withdraw")).toBe(1);
+  });
+
+  it("내리기 글이 없는 상세(잠김)로 열리면 빈 시트를 남기지 않고 닫는다", async () => {
+    await renderIt(<WithdrawSheetContainer id="e1" />, locked);
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
   });
 });

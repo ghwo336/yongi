@@ -1,19 +1,23 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { AppError } from "@yongi/shared";
 import { BlockButton, Sheet, TextButton, color, fontFamily, fontFamilyFor, fontSize } from "@yongi/ui";
 import { useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { detail as copy } from "../../../copy/Detail";
 import { useServices } from "../../../lib/services";
 import { useDealAction } from "../../market/hooks/use-market";
 import { useOnline } from "../../net/use-online";
 import { useBackAction } from "../../onboarding/hooks/use-back-action";
+import { PEER } from "../../peers/hooks/use-peers";
 import { errandKey, useErrand } from "../hooks/use-errands";
 
 /**
  * 중고 매물 내리기 확인 시트 (DR-112, MarketWithdrawStates 2번 타일, Cancel 시트와 같은 꼴). 제목과 본문은 서버 글 (`market.withdraw`).
  * 돈이 움직이지 않는 일이라 확인 토큰이 없다: "내리기"는 사용자 세션으로 내리기 API를 부른다 (매물 관리의 내리기와 같은 길).
- * 실패하면 busy만 풀고 자동으로 다시 하지 않는다. 성공하면 상세를 다시 읽고 닫는다. 거래가 시작돼 서버가 거절하면(MARKET_LISTING_CLOSED) 상세가 잠금 줄로 바뀐다.
+ * 실패하면 busy만 풀고 자동으로 다시 하지 않는다. 성공하면 상세를 다시 읽고 닫는다. 거래가 시작돼 서버가 거절하면(MARKET_LISTING_CLOSED) 시트를 닫는다:
+ * 상세가 다시 읽혀 잠금 줄로 바뀐다 (이의 시트의 기간 지남과 같은 꼴, 시트 안 오류 모양은 시안에 없다). 다시 읽은 상세에 내리기 글이 없어도 빈 시트를 남기지 않고 닫는다.
+ * 성공, 실패 뒤 상세와 용이끼리 목록을 다시 읽는다 (흥정이 접히면 이야기 줄이 끝남으로 간다).
  */
 export function WithdrawSheetContainer({ id }: { id: string }) {
   const router = useRouter();
@@ -46,13 +50,21 @@ export function WithdrawSheetContainer({ id }: { id: string }) {
       else if (withdraw.wantId !== undefined) await action.withdrawWant(withdraw.wantId);
       sending.current = false;
       close();
-    } catch {
+    } catch (error) {
       sending.current = false;
       setBusy(false);
+      if (error instanceof AppError && error.code === "MARKET_LISTING_CLOSED") close(); // 이미 내릴 수 없다: 시트를 닫고 상세 잠금 줄로
     } finally {
       void queryClient.invalidateQueries({ queryKey: errandKey(id) });
+      void queryClient.invalidateQueries({ queryKey: [PEER] });
     }
   };
+
+  // 다시 읽은 상세에 내리기 글이 없다 (그 사이 거래가 시작됐거나 이미 내렸다): 빈 시트를 남기지 않는다
+  const gone = query.data !== undefined && withdraw === undefined;
+  useEffect(() => {
+    if (gone) close();
+  }, [gone]);
 
   if (withdraw === undefined || market === undefined) return null;
   const seller = market.side === "seller";
