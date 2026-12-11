@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-native";
-import { PeerThreadRow } from "./PeerThreadRow";
+import { PeerThreadRow, PeerWaitingRow } from "./PeerThreadRow";
 
 const meta = {
   title: "peer/PeerThreadRow",
@@ -106,3 +106,15 @@ export const LongLastMessage: Story = {
 };
 /** 누르는 동안: 줄 전체에 ink 6% 덮개 */
 export const Pressed: Story = { args: { pressed: true } };
+/** 흥정 중 (DR-109): 이야기 중과 같은 모양, 회색 점 + "흥정 중" */
+export const Haggling: Story = {
+  args: { lastMessage: "별용이: 박스가 없어서 조금만 깎아 주세요. · 80,000원", status: "haggling", statusLabel: "흥정 중" },
+};
+/** 상대 찾는 중 (DR-111, PeerListWaiting 보드): 매물 사진 + 내 얼굴, "N일째" */
+export const WaitingSell: Story = {
+  render: () => <PeerWaitingRow mine={{ species: "flower" }} photoUrl="https://example.invalid/chair.jpg" title="캠핑 의자 2개" sub="중고 팔기 · 40,000원" timeLabel="2일째" statusLabel="상대 찾는 중" onPress={() => undefined} />,
+};
+/** 상대 찾는 중, 사진 없는 구하기: search 회색 상자 */
+export const WaitingBuy: Story = {
+  render: () => <PeerWaitingRow last mine={{ species: "flower" }} title="닌텐도 스위치 OLED" sub="중고 구하기 · 30만 원까지" timeLabel="5일째" statusLabel="상대 찾는 중" onPress={() => undefined} />,
+};

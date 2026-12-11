@@ -39,6 +39,9 @@ export const styles = StyleSheet.create({
   box: { alignItems: "center", justifyContent: "center", flexShrink: 0, backgroundColor: color.bg },
   texts: { flexGrow: 1, flexShrink: 1, gap: 1 },
   title: { fontSize: fontSize.body, fontWeight: weight.semibold, color: color.ink },
+  /** 종류 꼬리표 + 제목 (DR-110, ErrandsMarket 보드): 사이 6, 제목 한 줄 */
+  titleRow: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 },
+  titleShrink: { flexShrink: 1 },
   sub: { fontSize: fontSize.small, color: color.muted },
   right: { flexDirection: "row", alignItems: "center" },
   time: { fontSize: fontSize.sub2, fontWeight: weight.semibold, ...tabularNums },

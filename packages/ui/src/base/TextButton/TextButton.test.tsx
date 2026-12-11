@@ -56,4 +56,8 @@ describe("TextButton", () => {
     expect(button.props.hitSlop).toBe(4);
     expect(screen.getByText("더 보기")).toHaveStyle({ fontSize: 13, fontFamily: fontFamilyFor("600") });
   });
+  test("strong: 15/600 (DR-112 매물 내리기), danger 색", async () => {
+    await render(<TextButton label="매물 내리기" tone="danger" strong onPress={jest.fn()} />);
+    expect(screen.getByText("매물 내리기")).toHaveStyle({ fontSize: 15, fontFamily: fontFamilyFor("600"), color: color.danger });
+  });
 });

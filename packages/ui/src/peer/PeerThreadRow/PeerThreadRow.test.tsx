@@ -1,7 +1,8 @@
 import { render, screen, userEvent } from "@testing-library/react-native";
 import { fontFamilyFor } from "../../Text";
+import { HIDDEN } from "../../testing";
 import { color } from "../../tokens";
-import { PeerThreadRow } from "./PeerThreadRow";
+import { PeerThreadRow, PeerWaitingRow } from "./PeerThreadRow";
 import type { PeerThreadRowProps } from "./PeerThreadRow";
 
 const base: PeerThreadRowProps = {
@@ -95,5 +96,29 @@ describe("PeerThreadRow", () => {
   test("마지막 말은 한 줄 말줄임", async () => {
     await render(<PeerThreadRow {...base} lastMessage={"가".repeat(200)} />);
     expect(screen.getByTestId("peer-thread-row-last").props.numberOfLines).toBe(1);
+  });
+});
+
+describe("PeerThreadRow 흥정 중, 상대 찾는 중 (DR-109, DR-111)", () => {
+  test("흥정 중은 이야기 중과 같은 회색 점 + 회색 600 글", async () => {
+    await render(<PeerThreadRow {...base} status="haggling" statusLabel="흥정 중" />);
+    expect(screen.getByText("흥정 중")).toHaveStyle({ color: color.muted, fontFamily: fontFamilyFor("600") });
+    expect(screen.queryByTestId("peer-thread-row-needs")).toBeNull();
+  });
+
+  test("상대 찾는 중 줄: 사진, 제목, N일째, 둘째 줄, 점 꼬리표. 마지막 말 줄은 없다", async () => {
+    const onPress = jest.fn();
+    await render(<PeerWaitingRow mine={{ species: "flower" }} photoUrl="https://x.test/p.jpg" title="캠핑 의자 2개" sub="중고 팔기 · 40,000원" timeLabel="2일째" statusLabel="상대 찾는 중" onPress={onPress} />);
+    expect(screen.getByTestId("peer-waiting-row-photo", HIDDEN)).toHaveStyle({ width: 44, height: 44, borderRadius: 12 });
+    expect(screen.queryByTestId("peer-thread-row-last")).toBeNull();
+    expect(screen.getByText("상대 찾는 중")).toHaveStyle({ color: color.muted });
+    await userEvent.press(screen.getByRole("button", { name: "캠핑 의자 2개, 중고 팔기 · 40,000원, 2일째, 상대 찾는 중" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  test("사진이 없는 구하기는 회색 search 상자", async () => {
+    await render(<PeerWaitingRow mine={{ species: "flower" }} title="닌텐도 스위치 OLED" sub="중고 구하기 · 30만 원까지" timeLabel="5일째" statusLabel="상대 찾는 중" onPress={jest.fn()} />);
+    expect(screen.getByTestId("peer-waiting-row-search", HIDDEN)).toHaveStyle({ backgroundColor: color.surface });
+    expect(screen.queryByTestId("peer-waiting-row-photo", HIDDEN)).toBeNull();
   });
 });

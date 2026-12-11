@@ -1,2 +1,2 @@
 export { ErrandRow } from "./ErrandRow";
-export type { ErrandRowProps } from "./ErrandRow";
+export type { ErrandRowProps, ErrandRowStatus } from "./ErrandRow";
