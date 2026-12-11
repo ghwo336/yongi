@@ -48,11 +48,14 @@ export function NotMetSheetContainer({ id }: { id: string }) {
   closeRef.current = close;
 
   const data = deal.data;
-  // 판매자의 돈 맡김 거래가 아니다 (그 사이 건넸거나 접혔다, 구매자가 열었다): 빈 시트를 남기지 않는다
+  // 판매자의 돈 맡김 거래가 아니다 (그 사이 건넸거나 접혔다, 구매자가 열었다): 빈 시트를 남기지 않는다.
+  // 보내는 중에 gone이 되면 close()는 건너뛰므로 busy가 풀릴 때 다시 본다 (보내기가 다른 오류로 끝나도 빈 시트가 남지 않게)
   const gone = data !== undefined && (data.role !== "seller" || data.status !== "funded");
   useEffect(() => {
     if (gone) close();
-  }, [gone]);
+  }, [gone, busy]);
+  // 캐시에 남은 거래(낡은 새 날 횟수)로는 보내지 않는다: 시트가 열린 뒤 한 번 새로 읽어야, 그리고 다시 읽는 중이 아니어야 줄과 돌려줘가 켜진다
+  const fresh = deal.isFetchedAfterMount && !deal.isFetching;
 
   const send = async (choice: NotMetChoice): Promise<void> => {
     if (data === undefined || sending.current) return;
@@ -61,9 +64,17 @@ export function NotMetSheetContainer({ id }: { id: string }) {
     haptics.impactLight();
     try {
       // round = 보고 있던 거래의 새 날 횟수 (서버 값과 다르면 서버는 아무것도 하지 않고 지금 거래를 돌려준다)
-      await action.notMet(id, choice, data.rescheduleCount ?? 0);
+      const round = data.rescheduleCount ?? 0;
+      const view = await action.notMet(id, choice, round);
       sending.current = false;
-      close();
+      // 서버가 200으로 답해도 아무것도 안 바뀌었을 수 있다 (낡은 횟수라 그대로 돌려줌, 접기 결과를 아직 모름): 바뀌었을 때만 닫는다.
+      // 다시 잡기: 기다림 표시(횟수 그대로)나 새 날(횟수 + 1). 거래 접기: funded가 아니게 됨. 아니면 거래를 다시 읽고 시트를 그대로 둔다
+      const changed = choice === "cancel" ? view.status !== "funded" : view.status === "funded" && ((view.rescheduleCount ?? 0) === round || (view.rescheduleCount ?? 0) === round + 1);
+      if (changed) close();
+      else {
+        setBusy(undefined);
+        void queryClient.invalidateQueries({ queryKey: dealKey(id) });
+      }
     } catch (error) {
       sending.current = false;
       setBusy(undefined);
@@ -78,7 +89,7 @@ export function NotMetSheetContainer({ id }: { id: string }) {
   const peer = data?.peer.yongiName ?? "";
   const amount = price !== undefined ? formatWon(BigInt(price)) : "";
   const values = { peer, peerWith: withParticle(peer, "과/와"), mineSubject: withParticle(mine ?? "", "이/가"), amountTopic: withParticle(amount, "은/는"), amountObject: withParticle(amount, "을/를") };
-  const inactive = busy !== undefined || !online;
+  const inactive = busy !== undefined || !online || !fresh;
 
   return (
     <Sheet onClose={close}>
@@ -106,7 +117,7 @@ export function NotMetSheetContainer({ id }: { id: string }) {
               <Text style={styles.body}>{copy.foldConfirmBody}</Text>
             </View>
             <View style={styles.buttons}>
-              <BlockButton kind="danger" size="sheet" label={copy.foldConfirm} busy={busy === "cancel"} disabled={!online} onPress={() => void send("cancel")} />
+              <BlockButton kind="danger" size="sheet" label={copy.foldConfirm} busy={busy === "cancel"} disabled={!online || !fresh} onPress={() => void send("cancel")} />
               <TextButton tone="muted" label={copy.foldCancel} disabled={busy !== undefined} onPress={close} />
             </View>
           </>

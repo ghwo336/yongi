@@ -1843,12 +1843,11 @@ export class MarketService implements OnModuleInit {
     if (deal.notMetAt !== null) return; // 이미 기다리는 중이고 아직 새 날이 없다
     const marked = await this.repo.markNotMet(deal.id, new Date(now));
     if (marked === undefined) return;
-    await this.publishNotMetTalk(ctx);
-    await this.sayNewDate(ctx);
-    const sellerYongi = (await this.peer.peerView(ctx.seller.userId, "market")).yongiName;
-    const buyerYongi = (await this.peer.peerView(ctx.buyer.userId, "market")).yongiName;
-    await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + deal.id + ":notmet:" + String(deal.rescheduleCount), PUSH.notMet(sellerYongi, buyerYongi, deal.price ?? 0n), ctx.buyer.id);
+    // 48시간 작업을 표시 바로 뒤에 건다: 뒤의 줄, 말, 푸시(이름 읽기)가 실패해도 돈이 묶인 채 남지 않게
     await this.jobs.enqueue(JOBS.notMetExpire, "deal:" + deal.id + ":notmet:" + String(now), { dealId: deal.id }, new Date(now + NOT_MET_WINDOW_MS));
+    const names = await this.publishNotMetTalk(ctx);
+    await this.sayNewDate(ctx);
+    await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + deal.id + ":notmet:" + String(deal.rescheduleCount), PUSH.notMet(names.seller, names.buyer, deal.price ?? 0n), ctx.buyer.id);
   }
 
   /** 판매자 대화의 용이 말 "{상대}와 새 날을 맞춰 볼게용." (DevAnswers1210). */
@@ -1858,11 +1857,12 @@ export class MarketService implements OnModuleInit {
   }
 
   /** 양쪽 대화에 "새 날 맞추는 중 · {상대}" 줄 (DR-108, 같은 물건의 옛 줄 자리에 선다). */
-  private async publishNotMetTalk(ctx: Ctx): Promise<void> {
-    for (const [mine, other, side] of [[ctx.seller, ctx.buyer, "seller"], [ctx.buyer, ctx.seller, "buyer"]] as const) {
-      const name = (await this.peer.peerView(other.userId, "market")).yongiName;
-      await this.publishFold(mine, this.itemOf(ctx, side, foldNewDate(name), true));
-    }
+  /** 읽은 두 용이 이름을 돌려준다 (구매자 푸시가 다시 읽지 않게): seller = 판매자 용이, buyer = 구매자 용이. */
+  private async publishNotMetTalk(ctx: Ctx): Promise<{ seller: string; buyer: string }> {
+    const names = { seller: (await this.peer.peerView(ctx.seller.userId, "market")).yongiName, buyer: (await this.peer.peerView(ctx.buyer.userId, "market")).yongiName };
+    await this.publishFold(ctx.seller, this.itemOf(ctx, "seller", foldNewDate(names.buyer), true));
+    await this.publishFold(ctx.buyer, this.itemOf(ctx, "buyer", foldNewDate(names.seller), true));
+    return names;
   }
 
   /** 새 약속 후보: 판매자의 매물 시간 중 지금부터 2시간 뒤 이후이고 옛 약속과 지금 기한보다 뒤인 가장 이른 것. 건넬 기한(+1시간)은 지금부터 30일 안이어야 한다. 없으면 null. */

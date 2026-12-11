@@ -2715,6 +2715,17 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect((await w.dealOf()).noShow).toBe(false);
     });
 
+    it("못 만남 표시 뒤 이름 읽기나 줄 보내기가 실패해도 48시간 작업은 이미 걸려 있다", async () => {
+      const w = await funded();
+      const deal = await w.dealOf();
+      w.setNow(SLOT_MS + 30 * 60_000);
+      const spy = vi.spyOn(w.peer, "peerView").mockRejectedValue(new Error("DB 실패"));
+      await expect(w.market.notMet(w.sellerUser, deal.id, "reschedule", 0)).rejects.toThrow("DB 실패");
+      spy.mockRestore();
+      expect((await w.dealOf()).notMetAt).not.toBeNull();
+      expect(w.jobs.enqueued.filter((j) => j.name === JOBS.notMetExpire)).toHaveLength(1);
+    });
+
     it("48시간 안에 새 날이 안 잡히면 notMetExpire가 접고 구매자에게 환불 (노쇼 기록 없음), 48시간 전이면 아무것도 하지 않는다", async () => {
       const w = await funded();
       const pubs = capture(w);

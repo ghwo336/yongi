@@ -3,6 +3,7 @@ import { createTestApp, renderWithApp } from "../../../testing/render";
 import { ME } from "../../../testing/chat";
 import type { MockHandler } from "../../../testing/mock-api";
 import { mockRouter, resetRouter } from "../../../testing/router";
+import { dealKey } from "../hooks/use-market";
 import { useOnlineStore } from "../../net/use-online";
 import { NotMetSheetContainer } from "./NotMetSheetContainer";
 
@@ -27,7 +28,8 @@ async function renderIt(extra: Record<string, MockHandler> = {}, dealPatch: Reco
       "POST /api/market/deals/d1/not-met": ({ body, headers }) => {
         const b = body as { choice?: string; round?: number };
         sent.push({ ...b, key: headers["Idempotency-Key"] ?? "" });
-        return { body: deal({ status: b.choice === "cancel" ? "refunded" : "funded" }) };
+        // 다시 잡기는 기다림 표시(횟수 그대로), 거래 접기는 refunded
+        return { body: deal({ status: b.choice === "cancel" ? "refunded" : "funded", rescheduleCount: b.round ?? 0 }) };
       },
       ...extra,
     },
@@ -148,6 +150,54 @@ describe("판매자 못 만났어 시트 (Y-40, DR-107)", () => {
     await screen.findByRole("button", { name: "돌려줘" });
     await waitFor(() => useOnlineStore.setState({ online: false }));
     await waitFor(() => expect(screen.getByRole("button", { name: "돌려줘" })).toBeDisabled());
+  });
+
+  it("서버가 200으로 답해도 거래 접기가 아직 funded(체인 결과 모름)면 닫지 않고 거래를 다시 읽는다, 자동으로 다시 보내지 않는다", async () => {
+    const { app } = await renderIt({ "POST /api/market/deals/d1/not-met": { body: deal() } });
+    await waitFor(() => expect(screen.getByRole("button", { name: FOLD })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("button", { name: FOLD }));
+    const reads = app.mockApi.count("GET /api/market/deals/d1");
+    await fireEvent.press(await screen.findByRole("button", { name: "돌려줘" }));
+    await waitFor(() => expect(app.mockApi.count("GET /api/market/deals/d1")).toBeGreaterThan(reads));
+    await waitFor(() => expect(screen.getByRole("button", { name: "돌려줘" })).not.toBeDisabled());
+    expect(mockRouter.back).not.toHaveBeenCalled();
+    expect(app.mockApi.count("POST /api/market/deals/d1/not-met")).toBe(1);
+  });
+
+  it("다시 잡기에 서버가 다른 횟수의 거래를 그대로 돌려주면(낡은 횟수, 아무것도 안 함) 닫지 않는다", async () => {
+    await renderIt({ "POST /api/market/deals/d1/not-met": { body: deal({ rescheduleCount: 2 }) } });
+    await waitFor(() => expect(screen.getByRole("button", { name: RESCHEDULE })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("button", { name: RESCHEDULE }));
+    await waitFor(() => expect(screen.getByRole("button", { name: RESCHEDULE })).not.toBeDisabled());
+    expect(mockRouter.back).not.toHaveBeenCalled();
+  });
+
+  it("보내는 중에 거래가 바뀌고(건넴) 보내기가 다른 오류로 끝나면 빈 시트를 남기지 않고 닫는다 (한 번)", async () => {
+    let qc: { invalidateQueries: (f: { queryKey: readonly unknown[] }) => Promise<void> } | undefined;
+    const view = await renderIt({
+      "POST /api/market/deals/d1/not-met": async () => {
+        view.app.mockApi.on("GET /api/market/deals/d1", { body: deal({ status: "handed" }) });
+        await qc?.invalidateQueries({ queryKey: dealKey("d1") });
+        return { status: 500, body: { error: { code: "INTERNAL", message: "x" } } };
+      },
+    });
+    qc = view.queryClient;
+    await waitFor(() => expect(screen.getByRole("button", { name: RESCHEDULE })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("button", { name: RESCHEDULE }));
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  });
+
+  it("시트가 열린 뒤 새로 읽기 전에는 줄이 꺼져 있다 (캐시의 낡은 횟수로 보내지 않는다)", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const app = createTestApp({ handlers: { "GET /api/me": { body: ME }, "GET /api/market/deals/d1": async () => (await gate, { body: deal() }) } });
+    const view = await renderWithApp(<NotMetSheetContainer id="d1" />, app, { me: ME });
+    view.queryClient.setQueryData(dealKey("d1"), deal());
+    await waitFor(() => expect(screen.getByRole("button", { name: RESCHEDULE })).toBeDisabled());
+    release();
+    await waitFor(() => expect(screen.getByRole("button", { name: RESCHEDULE })).not.toBeDisabled());
   });
 
   it("돈 맡김이 아닌 거래(건넴)나 구매자가 열면 빈 시트를 남기지 않고 닫는다", async () => {
