@@ -92,6 +92,17 @@ describe("중고 내리기 (DR-112, MarketWithdrawStates)", () => {
     expect(app.mockApi.count("POST /api/market/listings/l1/withdraw")).toBe(1);
   });
 
+  it("거절로 닫은 뒤 다시 읽은 상세에 내리기 글이 없어도 닫기는 한 번 (상세 화면까지 닫지 않는다)", async () => {
+    const { app } = await renderIt(<WithdrawSheetContainer id="e1" />, base, { "POST /api/market/listings/l1/withdraw": { status: 409, body: { error: { code: "MARKET_LISTING_CLOSED", message: "x" } } } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "내리기" })).toBeTruthy());
+    app.mockApi.on("GET /api/errands/e1", { body: { errand: locked, cancellable: false } });
+    await fireEvent.press(screen.getByRole("button", { name: "내리기" }));
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalled());
+    await waitFor(() => expect(app.mockApi.count("GET /api/errands/e1")).toBeGreaterThan(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  });
+
   it("다른 실패면 시트 그대로, 자동으로 다시 하지 않는다", async () => {
     const { app } = await renderIt(<WithdrawSheetContainer id="e1" />, base, { "POST /api/market/listings/l1/withdraw": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } });
     await waitFor(() => expect(screen.getByRole("button", { name: "내리기" })).toBeTruthy());

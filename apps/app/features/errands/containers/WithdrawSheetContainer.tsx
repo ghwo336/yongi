@@ -33,8 +33,11 @@ export function WithdrawSheetContainer({ id }: { id: string }) {
 
   const closeRef = useRef<() => void>(() => undefined);
   const { release } = useBackAction(() => closeRef.current());
+  // 닫기는 한 번만: 누름 실패와 다시 읽은 상세(gone)가 같이 닫으려 해도 router.back()이 상세 화면까지 닫지 않게
+  const closed = useRef(false);
   const close = (): void => {
-    if (sending.current) return;
+    if (sending.current || closed.current) return;
+    closed.current = true;
     release();
     router.back();
   };
