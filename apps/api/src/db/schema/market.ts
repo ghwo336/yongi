@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { aokrw } from "../types";
 
 /**
@@ -117,6 +117,14 @@ export const deals = pgTable(
     rescheduleCount: integer("reschedule_count").notNull().default(0),
     /** 판매자가 "거래 접기"(cancelBySeller)를 보내려 한 때 (또는 48시간이 지나 우리가 접으려 한 때). 체인 환불이 이 표시와 함께 왔을 때만 판매자가 접은 환불로 본다. */
     sellerCancelAt: timestamp("seller_cancel_at", { withTimezone: true }),
+    /**
+     * 지금 도는 흥정 차례의 쪽 (seller, buyer, Y-41). 차례를 시작할 때 비어 있거나 오래된 것만 바꿔 잡는다 (비교 후 바꾸기): 한 거래에 한 번에 한 차례만 돈다.
+     * 차례가 끝나면 비운다. 서버가 차례 도중 죽어 남은 값은 `turnStartedAt`이 오래되면 다시 잡을 수 있다.
+     */
+    turnOwner: text("turn_owner"),
+    turnStartedAt: timestamp("turn_started_at", { withTimezone: true }),
+    /** 흥정 차례에서 모델을 부르지 못한 횟수 (429, 장애). 상한을 넘으면 가격이 아닌 이유(기한)로 접는다. 그 전에는 정리 작업이 다시 시도한다. */
+    haggleErrors: integer("haggle_errors").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -150,7 +158,14 @@ export const dealOffers = pgTable(
     turnKey: text("turn_key").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("deal_offers_turn_uniq").on(t.dealId, t.turnKey), uniqueIndex("deal_offers_end_uniq").on(t.dealId).where(sql`kind <> 'offer'`)],
+  (t) => [
+    uniqueIndex("deal_offers_turn_uniq").on(t.dealId, t.turnKey),
+    uniqueIndex("deal_offers_end_uniq").on(t.dealId).where(sql`kind <> 'offer'`),
+    check("deal_offers_side_chk", sql`${t.side} in ('seller', 'buyer')`),
+    check("deal_offers_kind_chk", sql`${t.kind} in ('offer', 'accept', 'walk')`),
+    // 제시와 받아들임에는 값이 있어야 한다 (그만둠만 값이 없다)
+    check("deal_offers_price_chk", sql`${t.kind} = 'walk' or (${t.price} is not null and ${t.price} > 0)`),
+  ],
 );
 
 export const dealDisputes = pgTable("deal_disputes", {

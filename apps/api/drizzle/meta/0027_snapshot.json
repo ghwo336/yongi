@@ -1,5 +1,5 @@
 {
-  "id": "0e5e4022-35d4-4f08-b12b-0e757d8bb042",
+  "id": "178e6545-3be5-480c-a5dd-bf3b8cae4e24",
   "prevId": "ba25b351-d0ec-41a1-a916-29739b412ee2",
   "version": "7",
   "dialect": "postgresql",
@@ -1534,7 +1534,20 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "deal_offers_side_chk": {
+          "name": "deal_offers_side_chk",
+          "value": "\"deal_offers\".\"side\" in ('seller', 'buyer')"
+        },
+        "deal_offers_kind_chk": {
+          "name": "deal_offers_kind_chk",
+          "value": "\"deal_offers\".\"kind\" in ('offer', 'accept', 'walk')"
+        },
+        "deal_offers_price_chk": {
+          "name": "deal_offers_price_chk",
+          "value": "\"deal_offers\".\"kind\" = 'walk' or (\"deal_offers\".\"price\" is not null and \"deal_offers\".\"price\" > 0)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.deals": {
@@ -1698,6 +1711,25 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "turn_owner": {
+          "name": "turn_owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "turn_started_at": {
+          "name": "turn_started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "haggle_errors": {
+          "name": "haggle_errors",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         },
         "created_at": {
           "name": "created_at",

@@ -36,7 +36,6 @@ import { agreedPriceFits } from "./market-pricing";
 import { parseSlot } from "./market-slots";
 import { listingHash, marketQuoteHash } from "./market-terms";
 import { MarketRepository } from "./market.repository";
-import { CLOSED_DEAL_STATUSES } from "./market.repository";
 import type { DealRow, ListingRow, WantRow } from "./market.repository";
 import { cleanPhoto } from "./photo-image";
 import type { PhotoStore } from "./photo-store";
@@ -60,6 +59,8 @@ export const JOBS = {
   /** 정산 3일 뒤 별점을 안 매겼으면 줄 끝에 "별점 남기기"를 붙인다 (DR-103) */
   rateNudge: "deal.rateNudge",
   reconcile: "market.reconcile",
+  /** 흥정 중 거래가 멈추지 않게 (차례 다시 열기, 적힌 합의, 그만둠 마저 잇기, 기한) (Y-41) */
+  haggleSweep: "market.haggleSweep",
   photoCleanup: "market.photoCleanup",
 } as const;
 
@@ -132,6 +133,14 @@ export type HaggleFacts = { limitAokrw: bigint; priceShownAokrw: bigint; mineAok
  * 용이끼리 이야기가 이 줄 수를 넘으면 서버가 "가격이 안 맞았어요"로 접는다 (Y-41 안전망: 두 모델이 끝없이 도는 것만 막는다, 흥정 횟수 제한이 아니다).
  */
 export const HAGGLE_MAX_LINES = 40;
+/** 흥정 차례가 이만큼 잡혀 있으면 죽은 차례로 보고 다른 차례가 가져갈 수 있다 (모델 한 차례는 보통 1분 안). */
+export const HAGGLE_TURN_STALE_MS = 5 * 60_000;
+/** 돌고 있는 차례 없이 마지막 차례 시작에서 이만큼 지나면 흥정 정리 작업이 차례를 다시 연다. */
+export const HAGGLE_IDLE_MS = 3 * 60_000;
+/** 짝이 된 뒤 흥정 전체 기한. 넘으면 "기한이 지났어요"로 접는다. */
+export const HAGGLE_DEADLINE_MS = 2 * 3_600_000;
+/** 잇달아 이만큼 모델 오류로 끝난 흥정은 "기한이 지났어요"로 접는다 (값 때문이 아니다). */
+export const HAGGLE_MAX_ERRORS = 3;
 type Ctx = { deal: DealRow; listing: ListingRow; want: WantRow; seller: ErrandRecord; buyer: ErrandRecord };
 
 export type ListingDraftInput = { title: string; body: string; photoIds: string[]; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slots: string[]; category: string };
@@ -238,6 +247,7 @@ export class MarketService implements OnModuleInit {
     this.jobs.register(JOBS.release, async (p: { dealId: string }) => this.onRelease(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.refundUnopened, async (p: { dealId: string }) => this.onRefundUnopened(p.dealId), { retryLimit: 0 });
     this.jobs.register(JOBS.reconcile, async () => this.runReconcile(), { cron: "*/5 * * * *" });
+    this.jobs.register(JOBS.haggleSweep, async () => this.runHaggleSweep(), { cron: "* * * * *" });
     this.jobs.register(JOBS.photoCleanup, async () => void (await this.cleanOrphanPhotos()), { cron: "17 * * * *" });
   }
 
@@ -392,6 +402,10 @@ export class MarketService implements OnModuleInit {
     return { listings: await Promise.all(ls.map((l) => this.listingView(l, userId))), wants: ws.map((w) => this.wantView(w)), deals: views };
   }
 
+  /**
+   * 흥정 중(matched)은 앱에 "proposed"로 보인다 (shared의 DealStatus에 matched가 없다, 이 레인에서 shared는 바꾸지 않았다).
+   * 흥정 중 거래에는 아직 값(price)이 없다: 앱이 proposed 거래의 값을 쓰는 화면이면 확인이 필요하다 (Y-41 리뷰 메모).
+   */
   private dealStatus(s: string): DealStatus {
     return (s === "matched" ? "proposed" : s) as DealStatus;
   }
@@ -651,7 +665,9 @@ export class MarketService implements OnModuleInit {
     const l = await this.repo.listing(listingId);
     if (l === undefined || l.userId !== userId) throw new AppError("NOT_FOUND", "매물이 없다");
     if (l.status === "withdrawn") return;
-    if (!(await this.repo.setListingStatus(listingId, ["draft", "listed"], "withdrawn"))) throw new AppError("MARKET_LISTING_CLOSED", "거래가 진행 중이라 내릴 수 없다");
+    // 흥정 중(matched)이면 그 거래를 접고 같이 내린다 (사용자가 빠져나갈 길, Y-41). 성사 제안 뒤의 거래는 지금처럼 내릴 수 없다
+    const folded = l.status === "matched" && (await this.foldMatchedFor(await this.repo.dealBySellerErrand(l.errandId), "seller"));
+    if (!folded && !(await this.repo.setListingStatus(listingId, ["draft", "listed"], "withdrawn"))) throw new AppError("MARKET_LISTING_CLOSED", "거래가 진행 중이라 내릴 수 없다");
     await this.apply(l.errandId, { type: "market_closed", source: "user" });
     await this.publishFold(await this.mustErrand(l.errandId), { itemKey: l.id, title: l.title, fold: { status: FOLD_TEXT.listingWithdrawn }, photoIds: l.photoIds as string[] }); // "내렸어요" (DR-103)
   }
@@ -660,9 +676,16 @@ export class MarketService implements OnModuleInit {
     const w = await this.repo.want(wantId);
     if (w === undefined || w.userId !== userId) throw new AppError("NOT_FOUND", "구하기가 없다");
     if (w.status === "withdrawn") return;
-    if (!(await this.repo.setWantStatus(wantId, ["draft", "wanting"], "withdrawn"))) throw new AppError("MARKET_LISTING_CLOSED", "거래가 진행 중이라 내릴 수 없다");
+    const folded = w.status === "matched" && (await this.foldMatchedFor(await this.repo.dealByBuyerErrand(w.errandId), "buyer"));
+    if (!folded && !(await this.repo.setWantStatus(wantId, ["draft", "wanting"], "withdrawn"))) throw new AppError("MARKET_LISTING_CLOSED", "거래가 진행 중이라 내릴 수 없다");
     await this.apply(w.errandId, { type: "market_closed", source: "user" });
     await this.publishFold(await this.mustErrand(w.errandId), { itemKey: w.id, title: w.summary, fold: { status: FOLD_TEXT.wantWithdrawn } }); // "그만 찾기로 했어요" (DR-103)
+  }
+
+  /** 내리기로 흥정 중 거래를 접는다 ("이야기가 끝났어요", 상대에게는 그만둔 것으로). 그 쪽은 다시 열지 않고 바로 내린다. 접었으면 true. */
+  private async foldMatchedFor(deal: DealRow | undefined, side: Side): Promise<boolean> {
+    if (deal === undefined || deal.status !== "matched") return false;
+    return await this.failDeal(await this.ctx(deal), ["matched"], "declined", undefined, { withdraw: side });
   }
 
   async patchListing(
@@ -792,24 +815,100 @@ export class MarketService implements OnModuleInit {
    * - 거래가 이야기 중(matched)이 아니면 (접힘, 성사 뒤 등) 차례가 없다.
    * - 이야기가 HAGGLE_MAX_LINES 줄을 넘었으면 "가격이 안 맞았어요"로 접는다 (안전망).
    * - 마지막 용이 줄이 내 줄이면 내 차례가 아니다 (상대가 아직 답하지 않았다). 아무 줄도 없으면 구매자만 시작한다.
-   * 키는 이 차례가 답하는 상대 줄 id에 쪽을 붙인 값이다: 같은 차례가 두 번 돌아도 흥정 값은 한 번만 적힌다.
+   * 키(`turnKey`)는 이 차례가 답하는 상대 줄 id에 쪽을 붙인 값이다: 같은 차례가 두 번 돌아도 흥정 값은 한 번만 적힌다.
+   * 차례는 거래 행에서 비교 후 바꾸기로 잡는다 (`turn_owner`): 한 거래에 한 번에 한 차례만 돈다 (판매자 답 전하기, 정리 작업, 늦은 사건이 겹쳐도 이야기가 갈라지지 않는다).
+   * 되돌린 `token`으로 차례를 놓는다 (endHaggleTurn, haggleError). 잡은 뒤 차례가 아니면 바로 놓는다.
    */
-  async beginHaggleTurn(dealId: string, side: Side): Promise<string | undefined> {
+  async beginHaggleTurn(dealId: string, side: Side): Promise<{ turnKey: string; token: string } | undefined> {
     const deal = await this.repo.deal(dealId);
     if (deal === undefined || deal.status !== "matched") return undefined;
     const thread = await this.peer.threadByRef("market", dealId);
     if (thread === undefined) return undefined;
-    const rows = await this.peer.lineRefs(thread.id);
-    if (rows.length > HAGGLE_MAX_LINES) {
-      this.logger.warn("용이끼리 이야기가 " + HAGGLE_MAX_LINES + "줄을 넘어 접는다 deal=" + dealId);
-      await this.failDeal(await this.ctx(deal), ["matched"], "price");
-      return undefined;
+    const now = this.clock.nowMs();
+    const token = side + ":" + uuidv7();
+    if (!(await this.repo.claimHaggleTurn(dealId, token, new Date(now), new Date(now - HAGGLE_TURN_STALE_MS)))) return undefined;
+    let turnKey: string | undefined;
+    try {
+      const rows = await this.peer.lineRefs(thread.id);
+      if (rows.length >= HAGGLE_MAX_LINES) {
+        this.logger.warn("용이끼리 이야기가 " + HAGGLE_MAX_LINES + "줄에 닿아 접는다 deal=" + dealId);
+        await this.failDeal(await this.ctx(deal), ["matched"], "price");
+        return undefined;
+      }
+      const mine = side === "seller" ? deal.sellerErrandId : deal.buyerErrandId;
+      const last = rows.filter((r) => r.role !== "system").at(-1);
+      if (last === undefined) turnKey = side === "buyer" ? side + ":start" : undefined;
+      else if (last.fromErrandId !== mine) turnKey = side + ":" + last.id;
+      return turnKey === undefined ? undefined : { turnKey, token };
+    } finally {
+      if (turnKey === undefined) await this.repo.releaseHaggleTurn(dealId, token, false);
     }
-    const mine = side === "seller" ? deal.sellerErrandId : deal.buyerErrandId;
-    const last = rows.filter((r) => r.role !== "system").at(-1);
-    if (last === undefined) return side === "buyer" ? side + ":start" : undefined;
-    if (last.fromErrandId === mine) return undefined;
-    return side + ":" + last.id;
+  }
+
+  /** 흥정 차례를 놓는다 (이 차례일 때만). 말이나 값을 남기고 끝난 차례면 `ok`: 모델 오류 횟수를 0으로 되돌린다. */
+  async endHaggleTurn(dealId: string, token: string, ok = false): Promise<void> {
+    await this.repo.releaseHaggleTurn(dealId, token, ok);
+  }
+
+  /**
+   * 모델을 부르지 못한 차례 (429 등 잠깐의 오류): 값 때문이 아니니 "가격이 안 맞았어요"로 접지 않는다. 차례를 놓고 거래는 이야기 중으로 두면
+   * 흥정 정리 작업이 HAGGLE_IDLE_MS 뒤 같은 쪽 차례를 다시 연다. 잇달아 HAGGLE_MAX_ERRORS번이면 "기한이 지났어요"(expired)로 접는다 (값과 무관한 이유).
+   */
+  async haggleError(dealId: string, token: string): Promise<void> {
+    const errors = await this.repo.failHaggleTurn(dealId, token);
+    if (errors === undefined || errors < HAGGLE_MAX_ERRORS) return;
+    const deal = await this.repo.deal(dealId);
+    if (deal === undefined || deal.status !== "matched") return;
+    this.logger.warn("흥정 차례가 잇달아 " + String(errors) + "번 모델 오류로 끝나 접는다 deal=" + dealId);
+    await this.failDeal(await this.ctx(deal), ["matched"], "expired");
+  }
+
+  /** 막기가 걸린 흥정 중 거래를 조용히 접는다 (시스템 줄, 푸시 없이 "이야기가 끝났어요"). 어느 쪽에도 막혔다고 알리지 않는다. */
+  async foldBlocked(dealId: string): Promise<void> {
+    const deal = await this.repo.deal(dealId);
+    if (deal === undefined || deal.status !== "matched") return;
+    await this.failDeal(await this.ctx(deal), ["matched"], "expired", undefined, { quiet: true });
+  }
+
+  /**
+   * 흥정 정리 작업 (1분마다): 흥정 중(matched) 거래가 멈춘 채 남지 않게 한다. 거래마다:
+   * 1. 막기가 걸렸으면 조용히 접는다 (foldBlocked).
+   * 2. 받아들임 줄이 적혔는데 아직 matched면 그 값으로 성사 제안을 다시 낸다 (propose는 matched일 때만 옮기므로 여러 번 돌아도 한 번). 그만둠 줄이면 다시 접는다.
+   * 3. 짝이 된 지 HAGGLE_DEADLINE_MS가 지났거나 모델 오류가 HAGGLE_MAX_ERRORS번에 닿았으면 "기한이 지났어요"로 접는다.
+   * 4. 돌고 있는 차례가 없고(또는 HAGGLE_TURN_STALE_MS보다 오래 잡혀 죽은 것으로 보이고) 마지막 차례 시작이 HAGGLE_IDLE_MS보다 오래됐으면
+   *    차례인 쪽(마지막 용이 줄의 상대, 줄이 없으면 구매자)에 차례를 다시 연다. 서버가 다시 시작해 사건을 잃었을 때도 여기서 잇는다.
+   */
+  async runHaggleSweep(): Promise<void> {
+    for (const deal of await this.repo.matchedDeals()) {
+      try {
+        await this.sweepHaggle(deal);
+      } catch (error) {
+        this.logger.warn("흥정 정리 실패 deal=" + deal.id + " " + (error instanceof Error ? error.name : "unknown"));
+      }
+    }
+  }
+
+  private async sweepHaggle(deal: DealRow): Promise<void> {
+    if (await this.isDealBlocked(deal.id)) return await this.foldBlocked(deal.id);
+    const end = await this.repo.endOffer(deal.id);
+    if (end !== undefined) {
+      if (end.kind === "accept" && end.price !== null) return await this.propose(deal.id, end.price);
+      return void (await this.failDeal(await this.ctx(deal), ["matched"], "price"));
+    }
+    const now = this.clock.nowMs();
+    if (now >= deal.createdAt.getTime() + HAGGLE_DEADLINE_MS || deal.haggleErrors >= HAGGLE_MAX_ERRORS) {
+      this.logger.warn("흥정이 기한 안에 끝나지 않아 접는다 deal=" + deal.id);
+      return void (await this.failDeal(await this.ctx(deal), ["matched"], "expired"));
+    }
+    const started = deal.turnStartedAt?.getTime() ?? deal.createdAt.getTime();
+    if (deal.turnOwner !== null && started >= now - HAGGLE_TURN_STALE_MS) return; // 차례가 돌고 있다
+    if (deal.turnOwner === null && started > now - HAGGLE_IDLE_MS) return; // 방금 끝난 차례가 상대 차례를 열었을 것이다
+    const thread = await this.peer.threadByRef("market", deal.id);
+    if (thread === undefined) return;
+    const last = (await this.peer.lineRefs(thread.id)).filter((r) => r.role !== "system").at(-1);
+    const to = last === undefined || last.fromErrandId === deal.sellerErrandId ? deal.buyerErrandId : deal.sellerErrandId;
+    this.logger.log("멈춘 흥정의 차례를 다시 연다 deal=" + deal.id);
+    this.events.emit(EVENTS.peerTurn, { threadId: thread.id, template: "market", refId: deal.id, toErrandId: to } satisfies PeerTurnEvent);
   }
 
   /** 흥정 차례의 사실 (프롬프트 재료). 한계 가격은 그 쪽 것 하나뿐이다. 이 값은 프롬프트에만 쓴다: 로그, API 응답, 앱에 내지 않는다. */
@@ -891,25 +990,25 @@ export class MarketService implements OnModuleInit {
     await this.sayAsYongi(ctx, side, text, { turn: false }, leaks);
   }
 
-  /** 흥정 차례가 끝났다: 거래가 아직 이야기 중이면 상대 쪽 차례를 연다 (한 차례에 한 번). */
+  /** 흥정 차례가 끝났다: 거래가 아직 이야기 중이면 상대 쪽 차례를 연다 (한 차례에 한 번, 차례를 놓은 뒤에 부른다). 막기가 걸렸으면 조용히 접는다. */
   async passTurn(dealId: string, from: Side): Promise<void> {
     const deal = await this.repo.deal(dealId);
     if (deal === undefined || deal.status !== "matched") return;
     const thread = await this.peer.threadByRef("market", dealId);
     if (thread === undefined) return;
-    if (await this.peer.isThreadBlocked(thread)) return;
+    if (await this.peer.isThreadBlocked(thread)) return await this.foldBlocked(dealId);
     const to = from === "seller" ? deal.buyerErrandId : deal.sellerErrandId;
     this.events.emit(EVENTS.peerTurn, { threadId: thread.id, template: "market", refId: dealId, toErrandId: to } satisfies PeerTurnEvent);
   }
 
   /**
-   * 차례가 아무 일 없이 끝났거나(말도 값도 없음) 모델을 부르지 못했다: 서버가 정해진 대로 그 쪽이 그만둔 것으로 본다 ("가격이 안 맞았어요").
-   * 이야기가 소리 없이 멈춰 매물과 구하기가 묶인 채 남지 않게 한다 (Y-41 "멈추지 않는다").
+   * 모델이 답했는데 차례가 아무 일 없이 끝났다(말도 값도 없음): 서버가 정해진 대로 그 쪽이 그만둔 것으로 본다 ("가격이 안 맞았어요").
+   * 이야기가 소리 없이 멈춰 매물과 구하기가 묶인 채 남지 않게 한다 (Y-41 "멈추지 않는다"). 모델 오류는 여기가 아니라 haggleError로 간다.
    */
-  async haggleFallback(dealId: string, side: Side, why: "silent" | "error"): Promise<void> {
+  async haggleFallback(dealId: string, side: Side): Promise<void> {
     const deal = await this.repo.deal(dealId);
     if (deal === undefined || deal.status !== "matched") return;
-    this.logger.warn("흥정 차례가 " + (why === "silent" ? "아무 일 없이" : "오류로") + " 끝나 접는다 deal=" + dealId + " side=" + side);
+    this.logger.warn("흥정 차례가 아무 일 없이 끝나 접는다 deal=" + dealId + " side=" + side);
     await this.failDeal(await this.ctx(deal), ["matched"], "price");
   }
 
@@ -974,7 +1073,7 @@ export class MarketService implements OnModuleInit {
     const at = new Date(this.clock.nowMs());
     if (!(await this.repo.claimOwnerQuestion(dealId, clean, at, this.ownerQuestionSince()))) {
       const now = await this.repo.deal(dealId);
-      return now !== undefined && now.ownerQuestion !== null && !CLOSED_DEAL_STATUSES.includes(now.status as never) ? "already_open" : "unavailable";
+      return now !== undefined && now.ownerQuestion !== null && now.status === "matched" ? "already_open" : "unavailable";
     }
     await this.askSeller(dealId, clean, ":" + at.getTime());
     // 판매자 대화: 용이 말풍선(원문 없음) 다음에 인용 카드 (원문). 인용 카드는 모델 기록에 들어가지 않는다 (DR-102)
@@ -986,10 +1085,10 @@ export class MarketService implements OnModuleInit {
 
   /**
    * 판매자가 인용 카드의 답하기로 한 답을 이야기로 잇는다 (`POST /chat/messages`의 `replyTo`, DR-102): 이 사용자가 판매자인 거래이고 `questionId`의 물음이 열려 있을 때만.
-   * 답은 `answer`와 같은 거르기와 한계 가격 가림을 거쳐 적히고 (적히면 구매자 용이의 차례가 열린다), 그 물음은 닫힌다. 모델은 이 길에 없다.
+   * 답은 `answer`와 같은 거르기와 한계 가격 가림을 거쳐 적히고 (적히면, 돌고 있는 흥정 차례가 없을 때 구매자 용이의 차례가 열린다), 그 물음은 닫힌다. 모델은 이 길에 없다.
    * - `already`: 이 `answerKey`(답을 보낸 말의 clientMessageId)로 이미 이 물음이 닫혔다 (같은 말의 재시도: 다시 전하지 않는다, 닫은 뒤 말을 저장하기 전에 죽었어도 재시도가 성공한다).
    * - `unknown`: questionId가 맞지 않거나 없는 거래, 남의 거래 (있는지 없는지 알리지 않으려고 NOT_FOUND로 같게).
-   * - `none`: 열린 물음이 없다 (이미 답했거나 만료, 거래가 끝났다).
+   * - `none`: 열린 물음이 없다 (이미 답했거나 만료, 거래가 끝났다. 물음을 닫은 뒤 적기 전에 거래가 닫힌 경우도).
    * - `changed`: 물음이 그 사이 다른 것으로 바뀌었다. 아무것도 적지 않는다 (새 물음의 답이 아닐 수 있다).
    */
   async relayOwnerAnswer(userId: string, questionId: string, text: string, answerKey: string): Promise<{ status: "written"; text: string; filtered: boolean } | { status: "unknown" | "already" | "none" | "changed" }> {
@@ -1005,12 +1104,20 @@ export class MarketService implements OnModuleInit {
     if (at.getTime() !== parsed.at) return { status: "changed" };
     // 먼저 닫는다: 같은 답이 두 번 가지 않게, 그 사이 열린 새 물음을 닫지 않게 (열린 때가 같을 때만 닫힌다)
     if (!(await this.repo.clearOwnerQuestion(parsed.dealId, at, answerKey))) return { status: "changed" };
+    let said: { text: string; filtered: boolean };
     try {
-      return { status: "written", ...(await this.answer(parsed.dealId, text)) };
+      // 차례는 여기서 열지 않는다 (turn: false): 흥정 차례가 돌고 있으면 그 차례가 끝날 때 상대 차례를 연다. 이야기가 두 갈래로 갈라지지 않게
+      said = await this.answer(parsed.dealId, text, { turn: false });
     } catch (error) {
       await this.repo.claimOwnerQuestion(parsed.dealId, deal.ownerQuestion, at, this.ownerQuestionSince()).catch(() => undefined);
       throw error;
     }
+    const after = await this.repo.deal(parsed.dealId);
+    // 그 사이 거래가 닫혀 적히지 않았다 (막기로 안 적힌 것은 지금처럼 written: 막혔다는 신호를 만들지 않는다)
+    if (said.text === "" && after?.status !== "matched") return { status: "none" };
+    // 돌고 있는 차례가 없을 때만 구매자 용이의 차례를 연다 (잡기는 비교 후 바꾸기라, 그 사이 시작된 차례와 겹쳐도 하나만 돈다)
+    if (said.text !== "" && after?.status === "matched" && after.turnOwner === null) await this.passTurn(parsed.dealId, "seller");
+    return { status: "written", ...said };
   }
 
   // ============================================================ 성사가와 카드
@@ -1020,12 +1127,12 @@ export class MarketService implements OnModuleInit {
    */
   private async propose(dealId: string, agreedAokrw: bigint): Promise<void> {
     const ctx = await this.ctx(await this.mustDeal(dealId));
-    if (!agreedPriceFits(agreedAokrw, this.unseal(ctx.listing.floorEnc), this.unseal(ctx.want.ceilingEnc), ctx.listing.priceShown)) return await this.failDeal(ctx, ["matched"], "price");
+    if (!agreedPriceFits(agreedAokrw, this.unseal(ctx.listing.floorEnc), this.unseal(ctx.want.ceilingEnc), ctx.listing.priceShown)) return void (await this.failDeal(ctx, ["matched"], "price"));
     const result = { price: agreedAokrw };
     const meetAt = this.pickSlot(ctx.listing.slotsJson as string[]);
-    if (meetAt === null) return await this.failDeal(ctx, ["matched"], "time");
+    if (meetAt === null) return void (await this.failDeal(ctx, ["matched"], "time"));
     const shipBy = new Date(meetAt.getTime() + SHIP_GRACE_MS);
-    if (shipBy.getTime() > this.clock.nowMs() + MAX_SHIP_AHEAD_MS) return await this.failDeal(ctx, ["matched"], "time");
+    if (shipBy.getTime() > this.clock.nowMs() + MAX_SHIP_AHEAD_MS) return void (await this.failDeal(ctx, ["matched"], "time"));
     const moved = await this.repo.transition(dealId, ["matched"], { status: "proposed", price: result.price, meetAt, place: ctx.listing.area, shipBy });
     if (moved === undefined) return;
     await this.systemLine(dealId, PEER_SYSTEM_LINES.agreed);
@@ -1127,24 +1234,31 @@ export class MarketService implements OnModuleInit {
     }
   }
 
-  /** 거래를 접고(failed) 양쪽 매물, 구하기, 심부름을 다시 연다. */
-  private async failDeal(ctx: Ctx, from: readonly string[], reason: "price" | "time" | "expired" | "declined", own?: Partial<Record<Side, MarketFold>>): Promise<void> {
+  /**
+   * 거래를 접고(failed) 양쪽 매물, 구하기, 심부름을 다시 연다. 접었으면 true (다른 길이 먼저 상태를 바꿨으면 false).
+   * - `quiet`: 시스템 줄과 푸시 없이 접는다 (막기가 걸린 거래: 막혔다는 신호를 새로 만들지 않는다). 대화 속 줄은 "이야기가 끝났어요"로 바꾼다.
+   * - `withdraw`: 그 쪽은 다시 열지 않고 바로 내린다 (사용자가 매물, 구하기를 내리면서 흥정 중 거래를 접는다: 그 사이 짝 찾기가 다시 묶지 않게).
+   */
+  private async failDeal(ctx: Ctx, from: readonly string[], reason: "price" | "time" | "expired" | "declined", own?: Partial<Record<Side, MarketFold>>, opts: { quiet?: boolean; withdraw?: Side } = {}): Promise<boolean> {
     // 이유를 같이 적는다: 용이끼리 꼬리표가 "안 맞았어요"(price, time)와 "이야기가 끝났어요"(expired, declined)를 가른다 (DR-93)
-    const moved = await this.repo.transition(ctx.deal.id, from, { status: "failed", failReason: reason });
-    if (moved === undefined) return;
-    await this.repo.setListingStatus(ctx.listing.id, ["matched"], "listed");
-    await this.repo.setWantStatus(ctx.want.id, ["matched"], "wanting");
-    await this.apply(ctx.seller.id, { type: "market_reopened", source: "server" });
-    await this.apply(ctx.buyer.id, { type: "market_reopened", source: "server" });
+    const moved = await this.repo.transition(ctx.deal.id, from, { status: "failed", failReason: reason, turnOwner: null });
+    if (moved === undefined) return false;
+    await this.repo.setListingStatus(ctx.listing.id, ["matched"], opts.withdraw === "seller" ? "withdrawn" : "listed");
+    await this.repo.setWantStatus(ctx.want.id, ["matched"], opts.withdraw === "buyer" ? "withdrawn" : "wanting");
+    if (opts.withdraw !== "seller") await this.apply(ctx.seller.id, { type: "market_reopened", source: "server" });
+    if (opts.withdraw !== "buyer") await this.apply(ctx.buyer.id, { type: "market_reopened", source: "server" });
     const kind: NotificationKind = "deal_failed";
     const copy = reason === "price" ? PUSH.failedPrice() : reason === "time" ? PUSH.failedTime() : reason === "expired" ? PUSH.failedExpired() : PUSH.failedDeclined();
     const line = reason === "price" ? PEER_SYSTEM_LINES.priceMismatch : reason === "time" ? PEER_SYSTEM_LINES.timeMismatch : reason === "expired" ? PEER_SYSTEM_LINES.expired : null;
-    if (line !== null) await this.systemLine(ctx.deal.id, line);
+    if (line !== null && opts.quiet !== true) await this.systemLine(ctx.deal.id, line);
     // 값이나 시간이 안 맞아 접히면 "안 맞았어요" (peerStatusOf와 같은 구분). 구매자 결제 단계에서 접히면 판매자 줄도 거래가 안 됐다고 말한다 (DR-98)
     await this.publishTalkEnded(ctx, reason === "price" || reason === "time" ? "mismatch" : "closed", own, ctx.deal.status === "seller_agreed" ? "mismatch" : undefined);
-    await this.push(ctx.seller.userId, kind, "deal:" + ctx.deal.id + ":failed:seller", copy, ctx.seller.id);
-    await this.push(ctx.buyer.userId, kind, "deal:" + ctx.deal.id + ":failed:buyer", copy, ctx.buyer.id);
+    if (opts.quiet !== true) {
+      if (opts.withdraw !== "seller") await this.push(ctx.seller.userId, kind, "deal:" + ctx.deal.id + ":failed:seller", copy, ctx.seller.id);
+      if (opts.withdraw !== "buyer") await this.push(ctx.buyer.userId, kind, "deal:" + ctx.deal.id + ":failed:buyer", copy, ctx.buyer.id);
+    }
     await this.jobs.enqueue(JOBS.match, "reopen", {});
+    return true;
   }
 
   private async onConfirmTimeout(dealId: string, stage: Side): Promise<void> {

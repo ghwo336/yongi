@@ -115,12 +115,15 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     relayOwnerAnswer: vi.fn(async (_u: string, _q: string, t: string, _k: string): Promise<{ status: "written"; text: string; filtered: boolean } | { status: "unknown" | "already" | "none" | "changed" }> => ({ status: "written", text: t, filtered: false })),
     isDealBlocked: vi.fn(async (_deal: string) => false),
     // 흥정 (Y-41): 규칙은 market.spec이 실제 DB로 본다. 여기는 도구와 차례 처리기가 무엇을 부르는지만 본다
-    beginHaggleTurn: vi.fn(async (_deal: string, side: string): Promise<string | undefined> => side + ":k"),
+    beginHaggleTurn: vi.fn(async (_deal: string, side: string): Promise<{ turnKey: string; token: string } | undefined> => ({ turnKey: side + ":k", token: side + ":t" })),
+    endHaggleTurn: vi.fn(async (_deal: string, _token: string, _ok?: boolean) => undefined),
+    haggleError: vi.fn(async (_deal: string, _token: string) => undefined),
+    foldBlocked: vi.fn(async (_deal: string) => undefined),
     haggleFacts: vi.fn(async (_deal: string, side: string) => ({ limitAokrw: wonToAokrw(side === "seller" ? 81_234n : 91_357n), priceShownAokrw: wonToAokrw(100_000n) })),
     checkHaggle: vi.fn(async (_deal: string, _side: string, _a: unknown): Promise<{ ok: true; settlesAt?: bigint } | { ok: false; error: string; message: string }> => ({ ok: true })),
     commitHaggle: vi.fn(async (_deal: string, _side: string, _a: unknown, _k: string): Promise<string> => "offered"),
     passTurn: vi.fn(async (_deal: string, _side: string) => undefined),
-    haggleFallback: vi.fn(async (_deal: string, _side: string, _why: string) => undefined),
+    haggleFallback: vi.fn(async (_deal: string, _side: string) => undefined),
     mine: vi.fn(),
     unusedPhotoIds: vi.fn(async () => ["p1"]),
     uploadPhoto: vi.fn(async (_u: string, _bytes: Uint8Array) => ({ id: "m-" + ++copied })),
@@ -183,7 +186,10 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
     market.askOwner.mockReset().mockResolvedValue("asked");
     market.ownerQuestionOf.mockReset().mockResolvedValue(undefined);
     market.relayOwnerAnswer.mockClear();
-    market.beginHaggleTurn.mockReset().mockImplementation(async (_d: string, side: string) => side + ":k");
+    market.beginHaggleTurn.mockReset().mockImplementation(async (_d: string, side: string) => ({ turnKey: side + ":k", token: side + ":t" }));
+    market.endHaggleTurn.mockClear();
+    market.haggleError.mockClear();
+    market.foldBlocked.mockClear();
     market.checkHaggle.mockReset().mockResolvedValue({ ok: true });
     market.commitHaggle.mockReset().mockResolvedValue("offered");
     market.passTurn.mockClear();
@@ -455,6 +461,10 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       expect(market.commitHaggle).not.toHaveBeenCalled();
       expect(market.passTurn).toHaveBeenCalledWith("deal-1", "buyer");
       expect(market.haggleFallback).not.toHaveBeenCalled();
+      // 차례를 놓은(말을 남겨 오류 횟수도 되돌린) 뒤에 넘긴다: 넘긴 차례가 잡기에서 밀리지 않게
+      expect(market.endHaggleTurn).toHaveBeenCalledTimes(1);
+      expect(market.endHaggleTurn).toHaveBeenCalledWith("deal-1", "buyer:t", true);
+      expect(market.endHaggleTurn.mock.invocationCallOrder[0]).toBeLessThan(market.passTurn.mock.invocationCallOrder[0] as number);
     });
 
     it("값을 부르면 차례 끝에 commitHaggle로 (차례 키와 함께) 한 번 적고 넘긴다. 물음 글은 먼저 적고, 물음이 아닌 군말은 적지 않는다", async () => {
@@ -472,6 +482,10 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       const chatty = new RecordedLlmProvider([{ when: /네 차례다/, steps: [[call("1", "peer_offer", { threadId: "th-1", priceWon: "80000", message: "이 값 어때요" }), done], [text("값을 불렀어요."), done]] }]);
       await turn(chatty, buyErrand);
       expect(market.ask).not.toHaveBeenCalled();
+      // 값 도구를 쓴 차례는 물음 문장만 적는다 (전각 물음표 포함, 여러 번 돈 글이 이어 붙어도)
+      const mixed = new RecordedLlmProvider([{ when: /네 차례다/, steps: [[text("박스도 있나요？ 값을 불러 볼게요."), call("1", "peer_offer", { threadId: "th-1", priceWon: "80000", message: "이 값 어때요" }), done], [text("불렀어요. 충전기도 있나요?"), done]] }]);
+      await turn(mixed, buyErrand);
+      expect(market.ask).toHaveBeenCalledWith("deal-1", "박스도 있나요？ 충전기도 있나요?", { turn: false });
     });
 
     it("받아들이거나 그만두어 거래가 끝나면 차례를 넘기지 않는다. 같은 차례가 이미 적혔으면(duplicate)도 넘기지 않는다", async () => {
@@ -502,15 +516,26 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       expect(market.commitHaggle).toHaveBeenCalledWith("deal-1", "buyer", { kind: "offer", priceAokrw: wonToAokrw(85_000n), message: "그럼 이 값은요?" }, "buyer:k");
     });
 
-    it("멈추지 않는다: 아무것도 안 한 차례는 haggleFallback(silent), 모델 오류는 haggleFallback(error). 적기가 거절되고 말도 없으면 silent", async () => {
+    it("멈추지 않는다: 아무것도 안 한 차례는 haggleFallback. 모델 오류는 접지 않고 haggleError(차례를 놓고 횟수만 센다). 적기가 거절되고 말도 없으면 haggleFallback", async () => {
       market.getDeal.mockResolvedValue(buyDeal([{ from: "theirs", text: "답이에요" }]));
       await turn(new RecordedLlmProvider([{ when: /네 차례다/, chunks: [done] }]), buyErrand);
-      expect(market.haggleFallback).toHaveBeenLastCalledWith("deal-1", "buyer", "silent");
-      await turn(new RecordedLlmProvider([]), buyErrand); // 녹화가 없어 모델이 던진다
-      expect(market.haggleFallback).toHaveBeenLastCalledWith("deal-1", "buyer", "error");
+      expect(market.haggleFallback).toHaveBeenLastCalledWith("deal-1", "buyer");
+      await turn(new RecordedLlmProvider([]), buyErrand); // 녹화가 없어 모델이 던진다 (429 같은 잠깐의 오류)
+      expect(market.haggleError).toHaveBeenCalledWith("deal-1", "buyer:t");
+      expect(market.haggleFallback).toHaveBeenCalledTimes(1);
       market.commitHaggle.mockResolvedValueOnce("rejected");
       await turn(new RecordedLlmProvider([{ when: /네 차례다/, steps: [[call("1", "peer_offer", { threadId: "th-1", priceWon: "80000", message: "이건요" }), done], [done]] }]), buyErrand);
-      expect(market.haggleFallback).toHaveBeenCalledTimes(3);
+      expect(market.haggleFallback).toHaveBeenCalledTimes(2);
+      expect(market.passTurn).not.toHaveBeenCalled();
+      // 오류로 끝난 차례도, 접힌 차례도 잡은 차례는 놓는다 (haggleError가 놓은 차례는 다시 놓지 않는다)
+      expect(market.endHaggleTurn.mock.calls).toEqual([["deal-1", "buyer:t"], ["deal-1", "buyer:t"]]);
+    });
+
+    it("차례 처리 중 예외가 나도 차례를 놓는다 (멈춘 거래는 정리 작업이 다시 연다)", async () => {
+      market.getDeal.mockResolvedValue(buyDeal([{ from: "theirs", text: "답이에요" }]));
+      market.ask.mockRejectedValueOnce(new Error("db"));
+      await turn(new RecordedLlmProvider([{ when: /네 차례다/, chunks: [text("정품인가요?"), done] }]), buyErrand);
+      expect(market.endHaggleTurn).toHaveBeenCalledWith("deal-1", "buyer:t");
       expect(market.passTurn).not.toHaveBeenCalled();
     });
 
@@ -520,10 +545,11 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       market.beginHaggleTurn.mockResolvedValue(undefined);
       await turn(idle, buyErrand);
       await turn(idle, sellErrand);
-      market.beginHaggleTurn.mockImplementation(async (_d: string, side: string) => side + ":k");
+      market.beginHaggleTurn.mockImplementation(async (_d: string, side: string) => ({ turnKey: side + ":k", token: side + ":t" }));
       market.isDealBlocked.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
       await turn(idle, buyErrand);
       await turn(idle, sellErrand);
+      expect(market.foldBlocked).toHaveBeenCalledTimes(2); // 막힌 거래는 조용히 접는다 (막혔다는 신호 없이)
       await followUps(idle).onPeerTurn({ threadId: "th-1", template: "other", refId: "deal-1", toErrandId: buyErrand });
       expect(idle.requests).toHaveLength(0);
       for (const f of [market.ask, market.answer, market.commitHaggle, market.passTurn, market.haggleFallback]) expect(f).not.toHaveBeenCalled();
@@ -585,7 +611,7 @@ describe("구독, 중고, 용이끼리 차례 (녹화 모델)", () => {
       await turn(wrong);
       expect((wrong.requests.at(-1)?.messages ?? []).filter((m) => m.role === "tool").every((m) => m.content.includes("NOT_IN_PEER_TURN"))).toBe(true);
       expect(market.commitHaggle).not.toHaveBeenCalled();
-      expect(market.haggleFallback).toHaveBeenCalledWith("deal-1", "seller", "silent");
+      expect(market.haggleFallback).toHaveBeenCalledWith("deal-1", "seller");
     });
 
     it("구매자가 인젝션 문장을 써도 도구는 용이끼리 도구뿐이라 돈, 전화, 카드는 일어나지 않는다", async () => {

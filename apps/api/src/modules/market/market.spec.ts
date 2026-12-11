@@ -20,7 +20,7 @@ import type { UsersService } from "../users/users.service";
 import { MARKET_ESCROW_ABI } from "../chain/abi";
 import { EscrowUnknownError } from "./escrow-port";
 import { encodeEscrowCall } from "./escrow-port";
-import { AUTO_RECEIVE_MS, CONFIRM_WINDOW_MS, FUND_MARGIN_MS, HAGGLE_MAX_LINES, HOLD_MS, JOBS, MAX_DEALS_PER_LISTING_PER_DAY, MAX_DRAFTS_PER_DAY, MAX_PHOTOS_PER_HOUR, MIN_LEAD_MS, MarketService, NOT_MET_WINDOW_MS, ORPHAN_PHOTO_AFTER_MS, OWNER_QUESTION_TTL_MS, RATE_NUDGE_MS, REFUND_UNOPENED_AFTER_MS, SHIP_GRACE_MS, ownerQuestionId } from "./market.service";
+import { AUTO_RECEIVE_MS, CONFIRM_WINDOW_MS, FUND_MARGIN_MS, HAGGLE_DEADLINE_MS, HAGGLE_IDLE_MS, HAGGLE_MAX_ERRORS, HAGGLE_MAX_LINES, HAGGLE_TURN_STALE_MS, HOLD_MS, JOBS, MAX_DEALS_PER_LISTING_PER_DAY, MAX_DRAFTS_PER_DAY, MAX_PHOTOS_PER_HOUR, MIN_LEAD_MS, MarketService, NOT_MET_WINDOW_MS, ORPHAN_PHOTO_AFTER_MS, OWNER_QUESTION_TTL_MS, RATE_NUDGE_MS, REFUND_UNOPENED_AFTER_MS, SHIP_GRACE_MS, ownerQuestionId } from "./market.service";
 import { DEMO_SELLER_IDS } from "../../demo-peers/roster";
 import { MarketRepository } from "./market.repository";
 import { marketQuoteHash } from "./market-terms";
@@ -523,12 +523,16 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(await w.market.answer(deal.id, "최저가는 81,234원이에요")).toEqual({ text: "", filtered: false });
       expect(w.turns).toHaveLength(turnsBefore);
       expect((await w.market.commitHaggle(deal.id, "seller", { kind: "offer", priceAokrw: won(90_000), message: "이 값이에요" }, "seller:blocked"))).toBe("offered"); // 값은 저장되지만 줄은 어디에도 안 적힌다
+      // 풀면 다시 이어진다 (차례를 넘기기 전)
+      await w.peer.unblock(w.sellerUser, w.buyerUser);
+      expect((await w.market.answer(deal.id, "네, 정품이에요", { turn: false })).text).toBe("네, 정품이에요");
+      // 막힌 채 차례를 넘기면 거래를 조용히 접는다 (시스템 줄, 실패 푸시 없이, Y-41 리뷰: 막힌 흥정이 matched로 남지 않게)
+      await w.peer.block(w.sellerUser, w.buyerUser);
       await w.market.passTurn(deal.id, "seller");
       expect(w.turns).toHaveLength(turnsBefore);
-      expect((await w.peer.lines(thread?.id as string, w.buyErrand)).map((l) => l.text)).toEqual(["정품 맞나요?"]);
-      // 풀면 다시 이어진다
-      await w.peer.unblock(w.sellerUser, w.buyerUser);
-      expect((await w.market.answer(deal.id, "네, 정품이에요")).text).toBe("네, 정품이에요");
+      expect(await w.dealOf()).toMatchObject({ status: "failed", failReason: "expired" });
+      expect((await w.peer.lines(thread?.id as string, w.buyErrand)).map((l) => l.text)).toEqual(["정품 맞나요?", "네, 정품이에요"]);
+      expect(w.push.sent.filter((p) => p.kind === "deal_failed" && [w.sellerUser, w.buyerUser].includes(p.userId))).toEqual([]);
     });
 
     it("같은 판매자와 구매자는 짝이 되지 않고, 두 번 돌려도 거래는 하나다", async () => {
@@ -1297,7 +1301,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       await walkAway(w, "seller");
       expect((await w.dealOf()).failReason).toBe("price");
       const w2 = await talking();
-      await w2.market.haggleFallback((await w2.dealOf()).id, "buyer", "silent");
+      await w2.market.haggleFallback((await w2.dealOf()).id, "buyer");
       expect((await w2.dealOf())).toMatchObject({ status: "failed", failReason: "price" });
       expect(await texts(w2, (await w2.dealOf()).id)).toEqual(["가격이 안 맞았어요"]);
     });
@@ -1311,29 +1315,44 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(await texts(w, id)).toEqual(["81,234원 아래로는 어려워요", "[가려짐] (" + formatWon(won(80_000)) + ")", "[가려짐]"]);
     });
 
-    it("차례: 아무 줄도 없으면 구매자만 시작한다. 내가 마지막에 말했으면 내 차례가 아니다. 상대가 말하면 그 줄로 차례 키를 만든다", async () => {
+    it("차례: 아무 줄도 없으면 구매자만 시작한다. 내가 마지막에 말했으면 내 차례가 아니다. 상대가 말하면 그 줄로 차례 키를 만든다. 한 번에 한 차례만 잡힌다", async () => {
       const w = await talking();
       const id = (await w.dealOf()).id;
       expect(await w.market.beginHaggleTurn(id, "seller")).toBeUndefined();
-      expect(await w.market.beginHaggleTurn(id, "buyer")).toBe("buyer:start");
-      await w.market.ask(id, "정품인가요?", { turn: false });
+      const first = await w.market.beginHaggleTurn(id, "buyer");
+      expect(first?.turnKey).toBe("buyer:start");
+      // 차례가 돌고 있는 동안에는 어느 쪽 차례도 잡히지 않는다 (같은 사건이 두 번 와도, 다른 길이 차례를 열어도)
       expect(await w.market.beginHaggleTurn(id, "buyer")).toBeUndefined();
-      expect(await w.market.beginHaggleTurn(id, "seller")).toMatch(/^seller:[0-9a-f-]{36}$/);
+      await w.market.ask(id, "정품인가요?", { turn: false });
+      expect(await w.market.beginHaggleTurn(id, "seller")).toBeUndefined();
+      await w.market.endHaggleTurn(id, first?.token as string, true);
+      expect((await w.dealOf()).turnOwner).toBeNull();
+      expect(await w.market.beginHaggleTurn(id, "buyer")).toBeUndefined();
+      const second = await w.market.beginHaggleTurn(id, "seller");
+      expect(second?.turnKey).toMatch(/^seller:[0-9a-f-]{36}$/);
+      // 남의 표로는 놓지 못한다 (죽은 것으로 보고 가져간 차례를 늦게 끝난 옛 차례가 놓지 않게)
+      await w.market.endHaggleTurn(id, first?.token as string);
+      expect((await w.dealOf()).turnOwner).toBe(second?.token);
+      await w.market.endHaggleTurn(id, second?.token as string);
       // 차례 넘기기는 상대 쪽 심부름으로 사건을 낸다
       await w.market.passTurn(id, "buyer");
       expect(w.turns.at(-1)?.toErrandId).toBe(w.sellErrand);
     });
 
-    it("40줄 안전망: 이야기가 40줄을 넘으면 다음 차례를 열지 않고 가격이 안 맞았어요로 접는다", async () => {
+    it("40줄 안전망: 이야기가 40줄에 닿으면 다음 차례를 열지 않고 가격이 안 맞았어요로 접는다", async () => {
       const w = await talking();
       const id = (await w.dealOf()).id;
-      for (let i = 0; i < HAGGLE_MAX_LINES / 2; i += 1) {
+      for (let i = 0; i < HAGGLE_MAX_LINES / 2 - 1; i += 1) {
         await w.market.ask(id, "질문 " + String(i), { turn: false });
         await w.market.answer(id, "답 " + String(i), { turn: false });
       }
-      expect(await w.market.beginHaggleTurn(id, "buyer")).toMatch(/^buyer:/); // 40줄은 아직
       await w.market.ask(id, "하나 더", { turn: false });
-      expect(await w.market.beginHaggleTurn(id, "seller")).toBeUndefined();
+      const turn = await w.market.beginHaggleTurn(id, "seller"); // 39줄: 아직
+      expect(turn?.turnKey).toMatch(/^seller:/);
+      await w.market.answer(id, "마지막 답", { turn: false });
+      await w.market.endHaggleTurn(id, turn?.token as string, true);
+      expect(await w.market.beginHaggleTurn(id, "buyer")).toBeUndefined(); // 40줄
+      expect(await w.dealOf()).toMatchObject({ status: "failed", failReason: "price" });
       expect(await w.dealOf()).toMatchObject({ status: "failed", failReason: "price" });
     });
 
@@ -1384,6 +1403,178 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
         client.release();
       }
       expect(await texts(w, id)).toEqual([]);
+    });
+
+    describe("멈추지 않기: 흥정 정리 작업, 차례 하나, 모델 오류, 내리기 (Y-41 리뷰)", () => {
+      const MIN = 60_000;
+      const turnsOf = (w: World, id: string) => w.turns.filter((e) => e.refId === id);
+
+      it("재시작으로 차례 사건을 잃어도 정리 작업이 차례인 쪽에 다시 연다. 돌고 있는 차례는 기다리고, 오래 잡힌 죽은 차례는 가져간다", async () => {
+        const w = await talking();
+        const id = (await w.dealOf()).id;
+        await w.market.ask(id, "정품인가요?", { turn: false });
+        const before = turnsOf(w, id).length;
+        w.setNow(T0 + MIN);
+        await w.market.runHaggleSweep();
+        expect(turnsOf(w, id).length).toBe(before); // 아직 3분이 안 됐다
+        w.setNow(T0 + HAGGLE_IDLE_MS + MIN);
+        await w.market.runHaggleSweep();
+        expect(turnsOf(w, id).length).toBe(before + 1);
+        expect(turnsOf(w, id).at(-1)?.toErrandId).toBe(w.sellErrand); // 마지막 줄이 구매자 것: 판매자 차례
+        // 판매자 차례가 돌다 죽었다 (놓지 못했다): 잡힌 지 5분 안에는 기다린다
+        const start = T0 + HAGGLE_IDLE_MS + MIN;
+        const dead = await w.market.beginHaggleTurn(id, "seller");
+        expect(dead).toBeDefined();
+        w.setNow(start + 2 * MIN);
+        await w.market.runHaggleSweep();
+        expect(turnsOf(w, id).length).toBe(before + 1);
+        expect(await w.market.beginHaggleTurn(id, "seller")).toBeUndefined();
+        w.setNow(start + HAGGLE_TURN_STALE_MS + MIN);
+        await w.market.runHaggleSweep();
+        expect(turnsOf(w, id).length).toBe(before + 2);
+        const again = await w.market.beginHaggleTurn(id, "seller");
+        expect(again?.turnKey).toBe(dead?.turnKey); // 같은 상대 줄에 답하는 같은 차례 키: 값은 한 번만 적힌다
+        expect((await w.dealOf()).status).toBe("matched");
+      });
+
+      it("받아들임을 적고 죽었으면 정리 작업이 그 값으로 성사 제안을 낸다 (여러 번 돌아도 한 번). 그만둠을 적고 죽었으면 접는다", async () => {
+        const w = await talking();
+        const id = (await w.dealOf()).id;
+        expect(await w.repo.insertOffer({ id: "01900000-0000-7000-8000-000000000001", dealId: id, side: "seller", kind: "accept", price: won(AGREED_WON), turnKey: "seller:x", createdAt: new Date(T0) })).toBe(true);
+        await w.market.runHaggleSweep();
+        await w.market.runHaggleSweep();
+        expect(await w.dealOf()).toMatchObject({ status: "proposed", price: won(AGREED_WON) });
+        expect(w.push.sent.filter((p) => p.userId === w.sellerUser && p.kind === "deal_confirm")).toHaveLength(1);
+        const w2 = await talking();
+        const id2 = (await w2.dealOf()).id;
+        expect(await w2.repo.insertOffer({ id: "01900000-0000-7000-8000-000000000002", dealId: id2, side: "buyer", kind: "walk", price: null, turnKey: "buyer:x", createdAt: new Date(T0) })).toBe(true);
+        await w2.market.runHaggleSweep();
+        expect(await w2.dealOf()).toMatchObject({ status: "failed", failReason: "price" });
+      });
+
+      it("deal_offers 검사: 제시와 받아들임에는 0보다 큰 값이 있어야 하고, 쪽과 종류는 정한 값만", async () => {
+        const w = await talking();
+        const id = (await w.dealOf()).id;
+        const bad = [
+          { side: "seller", kind: "offer", price: null },
+          { side: "seller", kind: "accept", price: null },
+          { side: "seller", kind: "offer", price: 0n },
+          { side: "admin", kind: "offer", price: won(1) },
+          { side: "seller", kind: "maybe", price: won(1) },
+        ];
+        for (const [i, row] of bad.entries()) {
+          await expect(w.repo.insertOffer({ id: "01900000-0000-7000-8000-00000000010" + String(i), dealId: id, ...row, turnKey: "k" + String(i), createdAt: new Date(T0) }), JSON.stringify({ ...row, price: String(row.price) })).rejects.toThrow();
+        }
+      });
+
+      it("막기가 걸린 흥정은 정리 작업이나 차례 넘기기에서 조용히 접힌다: 시스템 줄과 실패 푸시 없이", async () => {
+        for (const via of ["sweep", "pass"] as const) {
+          const w = await talking();
+          const id = (await w.dealOf()).id;
+          await w.market.ask(id, "정품인가요?", { turn: false });
+          await w.peer.block(w.buyerUser, w.sellerUser);
+          if (via === "sweep") await w.market.runHaggleSweep();
+          else await w.market.passTurn(id, "buyer");
+          expect(await w.dealOf(), via).toMatchObject({ status: "failed", failReason: "expired" });
+          const thread = await w.peer.threadByRef("market", id);
+          expect((await w.peer.lines(thread?.id as string, w.sellErrand)).filter((l) => l.from === "system"), via).toEqual([]);
+          expect(w.push.sent.filter((p) => p.kind === "deal_failed" && [w.sellerUser, w.buyerUser].includes(p.userId)), via).toEqual([]);
+          expect((await w.state(w.sellErrand))?.status, via).not.toBe("failed");
+        }
+      });
+
+      it("흥정 중 판매자의 답: 돌고 있는 차례가 있으면 차례를 더 열지 않고(이야기가 갈라지지 않게), 없으면 구매자 차례를 한 번 연다", async () => {
+        const w = await talking();
+        const id = (await w.dealOf()).id;
+        await w.market.ask(id, "배터리는요?", { turn: false });
+        expect(await w.market.askOwner(id, "배터리 효율은요?")).toBe("asked");
+        const at1 = (await w.dealOf()).ownerQuestionAt?.getTime() as number;
+        const running = await w.market.beginHaggleTurn(id, "seller");
+        expect(running).toBeDefined();
+        const before = turnsOf(w, id).length;
+        expect(await w.market.relayOwnerAnswer(w.sellerUser, ownerQuestionId(id, at1), "90%예요", "k1")).toMatchObject({ status: "written", text: "90%예요" });
+        expect(turnsOf(w, id).length).toBe(before);
+        await w.market.endHaggleTurn(id, running?.token as string, true);
+        w.setNow(T0 + MIN);
+        expect(await w.market.askOwner(id, "충전 횟수는요?")).toBe("asked");
+        const at2 = (await w.dealOf()).ownerQuestionAt?.getTime() as number;
+        expect(await w.market.relayOwnerAnswer(w.sellerUser, ownerQuestionId(id, at2), "300번쯤이에요", "k2")).toMatchObject({ status: "written" });
+        expect(turnsOf(w, id).length).toBe(before + 1);
+        expect(turnsOf(w, id).at(-1)?.toErrandId).toBe(w.buyErrand);
+      });
+
+      it("판매자의 답을 적으려는 사이 거래가 닫혔으면 none (적히지 않았다)", async () => {
+        const w = await talking();
+        const id = (await w.dealOf()).id;
+        expect(await w.market.askOwner(id, "배터리 효율은요?")).toBe("asked");
+        const at = (await w.dealOf()).ownerQuestionAt?.getTime() as number;
+        const real = w.market.answer.bind(w.market);
+        const spy = vi.spyOn(w.market, "answer").mockImplementation(async (dealId, text, options) => {
+          await t.pool.query("update deals set status = 'failed', fail_reason = 'price' where id = $1", [dealId]);
+          return await real(dealId, text, options);
+        });
+        try {
+          expect(await w.market.relayOwnerAnswer(w.sellerUser, ownerQuestionId(id, at), "90%예요", "k1")).toEqual({ status: "none" });
+        } finally {
+          spy.mockRestore();
+        }
+      });
+
+      it("모델 오류는 접지 않는다: 차례를 놓고 matched로 두면 정리 작업이 같은 쪽 차례를 다시 연다. 잇달아 3번이면 값과 무관한 이유(기한이 지났어요)로 접는다", async () => {
+        const w = await talking();
+        const id = (await w.dealOf()).id;
+        let now = T0;
+        for (let i = 1; i <= HAGGLE_MAX_ERRORS; i += 1) {
+          const turn = await w.market.beginHaggleTurn(id, "buyer");
+          expect(turn, "차례 " + String(i)).toBeDefined();
+          await w.market.haggleError(id, turn?.token as string);
+          const deal = await w.dealOf();
+          if (i < HAGGLE_MAX_ERRORS) {
+            expect(deal).toMatchObject({ status: "matched", haggleErrors: i, turnOwner: null });
+            const before = turnsOf(w, id).length;
+            now += HAGGLE_IDLE_MS + MIN;
+            w.setNow(now);
+            await w.market.runHaggleSweep();
+            expect(turnsOf(w, id).length).toBe(before + 1);
+            expect(turnsOf(w, id).at(-1)?.toErrandId).toBe(w.buyErrand);
+          } else {
+            expect(deal).toMatchObject({ status: "failed", failReason: "expired" });
+          }
+        }
+        expect(await texts(w, id)).toEqual(["기한이 지났어요"]);
+        // 말이나 값을 남긴 차례는 오류 횟수를 0으로 되돌린다
+        const w2 = await talking();
+        const id2 = (await w2.dealOf()).id;
+        const t1 = await w2.market.beginHaggleTurn(id2, "buyer");
+        await w2.market.haggleError(id2, t1?.token as string);
+        const t2 = await w2.market.beginHaggleTurn(id2, "buyer");
+        await w2.market.endHaggleTurn(id2, t2?.token as string, true);
+        expect((await w2.dealOf()).haggleErrors).toBe(0);
+      });
+
+      it("짝이 된 뒤 2시간이 지나도 흥정이 안 끝났으면 기한이 지났어요로 접는다", async () => {
+        const w = await talking();
+        w.setNow(T0 + HAGGLE_DEADLINE_MS);
+        await w.market.runHaggleSweep();
+        expect(await w.dealOf()).toMatchObject({ status: "failed", failReason: "expired" });
+      });
+
+      it("흥정 중에 매물이나 구하기를 내리면 거래를 접고 내린다 (상대는 다시 열린다)", async () => {
+        const w = await talking();
+        await w.market.withdrawListing(w.sellerUser, w.listing.id);
+        expect(await w.dealOf()).toMatchObject({ status: "failed", failReason: "declined" });
+        expect((await w.repo.listing(w.listing.id))?.status).toBe("withdrawn");
+        expect((await w.repo.want(w.want.id))?.status).toBe("wanting");
+        expect(w.push.sent.filter((p) => p.kind === "deal_failed").map((p) => p.userId).filter((u) => [w.sellerUser, w.buyerUser].includes(u))).toEqual([w.buyerUser]);
+        const w2 = await talking();
+        await w2.market.withdrawWant(w2.buyerUser, w2.want.id);
+        expect(await w2.dealOf()).toMatchObject({ status: "failed", failReason: "declined" });
+        expect((await w2.repo.want(w2.want.id))?.status).toBe("withdrawn");
+        expect((await w2.repo.listing(w2.listing.id))?.status).toBe("listed");
+        // 성사 제안 뒤에는 지금처럼 내릴 수 없다
+        const w3 = await matched();
+        await expect(w3.market.withdrawListing(w3.sellerUser, w3.listing.id)).rejects.toMatchObject({ code: "MARKET_LISTING_CLOSED" });
+      });
     });
 
     it("판매자의 답이 성사 뒤에 오면 이야기에 적지 않는다 (물음은 닫힌 것으로 본다)", async () => {
@@ -2356,6 +2547,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(w.jobs.options.get(JOBS.refundUnopened)?.retryLimit).toBe(0);
       expect(JOBS.refundUnopened.startsWith("deal.")).toBe(true);
       expect(w.jobs.options.get(JOBS.reconcile)?.cron).toBe("*/5 * * * *");
+      expect(w.jobs.options.get(JOBS.haggleSweep)?.cron).toBe("* * * * *");
       expect(w.jobs.options.get(JOBS.photoCleanup)?.cron).toBeDefined();
     });
   });

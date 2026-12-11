@@ -12,9 +12,6 @@ export type DealRow = typeof deals.$inferSelect;
 export type DisputeRow = typeof dealDisputes.$inferSelect;
 export type OfferRow = typeof dealOffers.$inferSelect;
 
-/** 진행이 끝난 거래 상태 (부분 유니크가 빠지는 상태). */
-export const CLOSED_DEAL_STATUSES = ["failed", "released", "refunded"] as const;
-
 /** 쿼리만 (structure.md). 업무 규칙과 한계 가격 복호화는 service 몫. */
 @Injectable()
 export class MarketRepository {
@@ -157,6 +154,48 @@ export class MarketRepository {
     return await this.db.select().from(dealOffers).where(eq(dealOffers.dealId, dealId)).orderBy(asc(dealOffers.id));
   }
 
+  /** 받아들임 또는 그만둠 줄 (거래에 하나뿐, 부분 유니크). 정리 작업이 적힌 뒤 멈춘 거래를 마저 잇는다. */
+  async endOffer(dealId: string): Promise<OfferRow | undefined> {
+    const [row] = await this.db.select().from(dealOffers).where(and(eq(dealOffers.dealId, dealId), sql`${dealOffers.kind} <> 'offer'`)).limit(1);
+    return row;
+  }
+
+  /** 아직 흥정 중(matched)인 거래 (흥정 정리 작업). */
+  async matchedDeals(): Promise<DealRow[]> {
+    return await this.db.select().from(deals).where(eq(deals.status, "matched")).orderBy(asc(deals.createdAt));
+  }
+
+  /**
+   * 흥정 차례를 잡는다 (비교 후 바꾸기): 이야기 중(matched)이고 돌고 있는 차례가 없을 때만 (`staleBefore`보다 먼저 잡힌 차례는 죽은 것으로 본다).
+   * 한 거래에 한 번에 한 차례만 돈다. 잡았으면 true. `token`은 놓을 때 이 차례인지 가른다.
+   */
+  async claimHaggleTurn(dealId: string, token: string, at: Date, staleBefore: Date): Promise<boolean> {
+    const rows = await this.db
+      .update(deals)
+      .set({ turnOwner: token, turnStartedAt: at })
+      .where(and(eq(deals.id, dealId), eq(deals.status, "matched"), or(sql`${deals.turnOwner} is null`, lt(deals.turnStartedAt, staleBefore))))
+      .returning({ id: deals.id });
+    return rows.length > 0;
+  }
+
+  /** 잡은 차례를 놓는다 (이 차례일 때만: 죽은 것으로 보고 다른 차례가 가져갔으면 그대로 둔다). `ok`면 모델 오류 횟수를 0으로 되돌린다. 시작 시각은 남긴다 (정리 작업이 멈춤을 잰다). */
+  async releaseHaggleTurn(dealId: string, token: string, ok: boolean): Promise<void> {
+    await this.db
+      .update(deals)
+      .set(ok ? { turnOwner: null, haggleErrors: 0 } : { turnOwner: null })
+      .where(and(eq(deals.id, dealId), eq(deals.turnOwner, token)));
+  }
+
+  /** 모델 오류로 끝난 차례: 차례를 놓고 오류 횟수를 하나 올린다 (이 차례일 때만). 올린 뒤 횟수, 이 차례가 아니었으면 undefined. */
+  async failHaggleTurn(dealId: string, token: string): Promise<number | undefined> {
+    const [row] = await this.db
+      .update(deals)
+      .set({ turnOwner: null, haggleErrors: sql`${deals.haggleErrors} + 1` })
+      .where(and(eq(deals.id, dealId), eq(deals.turnOwner, token)))
+      .returning({ errors: deals.haggleErrors });
+    return row?.errors;
+  }
+
   /** 이 거래가 아직 용이끼리 이야기 중(matched)인가를 줄 적기와 같은 문장 안에서 보는 조건 (peer.say의 onlyIf). 행을 for share로 잠가 상태 바꾸기와 경합하지 않는다. */
   talkOpenSql(dealId: string): SQL {
     return sql`exists (select 1 from deals where id = ${dealId}::uuid and status = 'matched' for share)`;
@@ -178,14 +217,14 @@ export class MarketRepository {
   }
 
   /**
-   * 판매자 용이의 물음을 열어 둔다: 이 거래에 열린 물음이 없을 때만 (한 거래에 하나, `expiredBefore`보다 오래된 물음은 닫힌 것으로 본다), 끝난 거래가 아닐 때만.
+   * 판매자 용이의 물음을 열어 둔다: 이 거래에 열린 물음이 없을 때만 (한 거래에 하나, `expiredBefore`보다 오래된 물음은 닫힌 것으로 본다), 아직 이야기 중(matched)일 때만 (같은 문장에서 본다).
    * 이긴 한 번만 true.
    */
   async claimOwnerQuestion(id: string, question: string, at: Date, expiredBefore: Date): Promise<boolean> {
     const rows = await this.db
       .update(deals)
       .set({ ownerQuestion: question, ownerQuestionAt: at, ownerAnswerKey: null, updatedAt: new Date() })
-      .where(and(eq(deals.id, id), or(sql`${deals.ownerQuestion} is null`, lt(deals.ownerQuestionAt, expiredBefore)), notInArray(deals.status, [...CLOSED_DEAL_STATUSES])))
+      .where(and(eq(deals.id, id), or(sql`${deals.ownerQuestion} is null`, lt(deals.ownerQuestionAt, expiredBefore)), eq(deals.status, "matched")))
       .returning({ id: deals.id });
     return rows.length > 0;
   }

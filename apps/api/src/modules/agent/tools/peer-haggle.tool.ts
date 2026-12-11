@@ -6,7 +6,7 @@ import type { ToolContext, ToolDeps, ToolOutput } from "./tool";
 
 /**
  * 용이끼리 흥정 도구 셋 (Y-41): peer_offer(값 부르기), peer_accept(상대의 마지막 값 받아들이기), peer_walk_away(그만두기).
- * 용이끼리 차례(peer turn)에서만, 그 이야기(threadId) 하나에만 쓴다. 사용자 말의 차례에는 주지 않는다 (agent.service PEER_ONLY_TOOLS).
+ * 용이끼리 차례(peer turn)에서만, 그 이야기(threadId) 하나에만 쓴다. 사용자 말의 차례에는 주지 않는다 (tool-names PEER_ONLY_TOOLS).
  * 이 도구들은 돈을 옮기지 않고, 전화를 걸지 않고, 결제 카드를 내지 않는다 (CLAUDE.md 3): 서버 규칙으로 검사만 하고 차례 상태에 남긴다.
  * 적기(값 저장, 이야기 줄)와 그 뒤(받아들이면 지금까지의 성사 제안 길, 그만두면 "가격이 안 맞았어요")는 차례가 끝날 때 market.commitHaggle이 한다.
  * 한계 가격 검사는 서버가 한다 (판매자 최저가 이상 공개 가격 이하, 구매자 최고가 이하): 거절 글은 그 쪽이 이미 아는 것만 말한다.

@@ -27,6 +27,7 @@ import { buildPeerBuyerPrompt, buildPeerSellerPrompt, PEER_LINE_SOURCE } from ".
 import { buildSystemPrompt } from "./prompts/system.ko";
 import { AgentToolRegistry } from "./tools/registry";
 import { activityOfTool } from "./tools/tool-activity";
+import { PEER_HAGGLE_TOOLS, PEER_ONLY_TOOLS } from "./tools/tool-names";
 import { wrapData } from "./tools/tool";
 import type { PeerTurnState } from "./tools/tool";
 
@@ -34,8 +35,6 @@ import type { PeerTurnState } from "./tools/tool";
 /** `images`: 이 말에 붙은 사용자 사진 (Y-35, 서버 사본만). 사용자 말의 차례에만 간다. */
 /** 끝난 거래: 용이끼리 이야기를 더 잇지 않는다 */
 /** 용이끼리 차례에서만 쓰는 도구 (사용자 말의 차례에는 주지 않는다) */
-const PEER_HAGGLE_TOOLS = ["peer_offer", "peer_accept", "peer_walk_away"] as const;
-const PEER_ONLY_TOOLS: ReadonlySet<string> = new Set(["peer_answer", "peer_ask_owner", ...PEER_HAGGLE_TOOLS]);
 /** 용이끼리 차례의 마지막 사용자 몫 글 (서버가 쓴다). */
 const PEER_TURN_START = "흥정을 시작할 차례다. 판매자 용이에게 물을 것을 묻거나 값을 불러 줘.";
 const PEER_TURN_NEXT = "네 차례다. 상대 말에 답하고, 질문이나 값 부르기, 받아들이기, 그만두기 중 하나로 이어 가.";

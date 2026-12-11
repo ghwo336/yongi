@@ -2,6 +2,7 @@ import { z } from "zod";
 import { LLM_PROVIDERS, REASONING_EFFORTS } from "../../../config/env";
 import { OpenAiLlmProvider } from "../llm/openai-llm.provider";
 import { AgentToolRegistry } from "../tools/registry";
+import { PEER_ONLY_TOOLS } from "../tools/tool-names";
 import { buildAgentTools } from "../tools";
 import type { ToolDeps } from "../tools/tool";
 import { formatBench, runBench } from "./llm-bench";
@@ -32,7 +33,7 @@ if (missing.length > 0 || env.LLM_API_KEY === undefined || env.LLM_MODEL === und
 // 도구 정의만 필요하다 (실행하지 않는다): 서버 모듈 없이 이름, 설명, 입력 스키마만 읽는다
 const registry = new AgentToolRegistry();
 for (const tool of buildAgentTools({} as ToolDeps)) registry.register(tool);
-const tools = registry.defs(new Set(registry.names().filter((name) => name !== "peer_answer" && name !== "peer_ask_owner")));
+const tools = registry.defs(new Set(registry.names().filter((name) => !PEER_ONLY_TOOLS.has(name))));
 
 console.log(`llm:bench: 모델 ${env.LLM_MODEL}, 사례 여섯, 실제 호출 (돈, 전화, DB, 체인에 닿지 않는다)`);
 const llm = new OpenAiLlmProvider({ apiKey: env.LLM_API_KEY, model: env.LLM_MODEL, reasoningEffort: env.LLM_REASONING_EFFORT, maxOutputTokens: env.LLM_MAX_OUTPUT_TOKENS });

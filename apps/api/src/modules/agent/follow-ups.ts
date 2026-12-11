@@ -84,12 +84,14 @@ export class AgentFollowUps {
 
   /**
    * 용이끼리 이야기의 차례 (peer, market이 낸다, Y-41 흥정). 한 차례:
-   * 1. market.beginHaggleTurn: 거래가 이야기 중(matched)이고 이 쪽 차례이고 40줄을 넘지 않았을 때만 (넘으면 거기서 "가격이 안 맞았어요"로 접힌다). 닫힌 거래에는 모델을 부르지 않는다.
+   * 1. market.beginHaggleTurn: 거래가 이야기 중(matched)이고 이 쪽 차례이고 40줄에 닿지 않았을 때만 (닿으면 거기서 "가격이 안 맞았어요"로 접힌다).
+   *    차례는 거래 행에서 비교 후 바꾸기로 잡는다: 한 거래에 한 번에 한 차례만 돈다. 닫힌 거래에는 모델을 부르지 않는다.
    * 2. 그 쪽 용이를 한 차례 돌린다. 판매자 용이는 peer_answer, peer_ask_owner로 줄을 적고, 양쪽 모두 값은 peer_offer, peer_accept, peer_walk_away로 차례 상태에 남긴다.
-   *    구매자 용이의 질문은 모델 글로 받아 market.ask로 적는다 (거르기를 거친다). 값 도구를 쓴 차례의 글은 물음(?)일 때만 적는다 (도구를 썼다는 군말이 줄로 남지 않게).
+   *    구매자 용이의 질문은 모델 글로 받아 market.ask로 적는다 (거르기를 거친다). 값 도구를 쓴 차례의 글은 물음 문장(? 또는 ？로 끝나는)만 적는다 (군말이 줄로 남지 않게).
    * 3. 값 행동을 market.commitHaggle로 적는다 (받아들이면 성사 제안, 그만두면 접기). 같은 차례가 두 번 돌아도 한 번만 적힌다.
-   * 4. 아무것도 적지 않은 차례(말도 값도 없음)와 모델 오류는 서버가 정해진 대로 그만둔 것으로 본다 (멈춘 채 남지 않게). 아니면 상대 차례를 한 번 연다.
-   * 막기가 걸린 거래는 차례를 돌리지 않는다 (어느 쪽에도 막혔다고 알리지 않는다). 그 밖의 실패는 적고 넘긴다.
+   * 4. 아무것도 적지 않은 차례(말도 값도 없음)는 서버가 정해진 대로 그만둔 것으로 본다. 아니면 차례를 놓고 상대 차례를 한 번 연다.
+   * 모델 오류(429 등)는 값 때문이 아니라 접지 않는다: 차례를 놓고 matched로 두면 흥정 정리 작업이 다시 연다 (잇달아 3번이면 "기한이 지났어요").
+   * 막기가 걸린 거래는 차례를 돌리지 않고 조용히 접는다 (어느 쪽에도 막혔다고 알리지 않는다). 그 밖의 실패는 적고 넘긴다 (차례는 놓는다, 멈추면 정리 작업이 잇는다).
    */
   @OnEvent(EVENTS.peerTurn)
   async onPeerTurn(event: PeerTurnEvent): Promise<void> {
@@ -99,38 +101,43 @@ export class AgentFollowUps {
     const side = errand.kind === "sell" ? "seller" : "buyer";
     const dealId = event.refId;
     const market = this.deps.market;
+    let token: string | undefined;
     try {
-      if (await market.isDealBlocked(dealId)) return;
-      const turnKey = await market.beginHaggleTurn(dealId, side);
-      if (turnKey === undefined) return;
+      if (await market.isDealBlocked(dealId)) return await market.foldBlocked(dealId);
+      const turn = await market.beginHaggleTurn(dealId, side);
+      if (turn === undefined) return;
+      token = turn.token;
       const state: PeerTurnState = { threadId: event.threadId, dealId, side };
       let text = "";
       try {
         for await (const e of this.agent.runTurn(errand.userId, { kind: "peer_turn", side, threadId: event.threadId, dealId, state }, [])) if (e.type === "token") text += e.text;
       } catch (e) {
         this.logger.warn("용이끼리 차례에서 모델을 부르지 못했다 thread=" + event.threadId + " " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
-        await market.haggleFallback(dealId, side, "error");
+        token = undefined;
+        await market.haggleError(dealId, turn.token);
         return;
       }
       if (side === "buyer") {
-        const question = text.replace(/\s+/g, " ").trim().slice(0, 300);
-        if (question !== "" && (state.action === undefined || question.includes("?"))) {
-          if ((await market.ask(dealId, question, { turn: false })).text !== "") state.wrote = true;
-        }
+        const question = buyerQuestion(text, state.action !== undefined);
+        if (question !== "" && (await market.ask(dealId, question, { turn: false })).text !== "") state.wrote = true;
       }
       if (state.action !== undefined) {
-        const out = await market.commitHaggle(dealId, side, state.action, turnKey);
+        const out = await market.commitHaggle(dealId, side, state.action, turn.turnKey);
         // 합의, 그만둠은 거래가 끝났다. duplicate는 같은 차례가 이미 적혀 그쪽이 차례를 넘긴다
         if (out === "agreed" || out === "walked" || out === "duplicate") return;
         if (out === "offered") state.wrote = true;
       }
       if (state.wrote !== true) {
-        await market.haggleFallback(dealId, side, "silent");
+        await market.haggleFallback(dealId, side);
         return;
       }
+      token = undefined;
+      await market.endHaggleTurn(dealId, turn.token, true);
       await market.passTurn(dealId, side);
     } catch (e) {
       this.logger.warn("용이끼리 차례를 돌리지 못했다 thread=" + event.threadId + " " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
+    } finally {
+      if (token !== undefined) await market.endHaggleTurn(dealId, token).catch(() => undefined);
     }
   }
 
@@ -154,4 +161,15 @@ export class AgentFollowUps {
     const out = await hook.call(this.deps.errandActions, parent.userId, parent.id).catch(() => undefined);
     if (out !== undefined) this.publish(parent.userId, { type: "confirm_card", card: out.card });
   }
+}
+
+/**
+ * 구매자 용이 차례의 모델 글에서 이야기에 적을 질문. 값 도구를 쓰지 않은 차례는 글 전체(질문이나 말),
+ * 값 도구를 쓴 차례는 물음 문장(? 또는 ？로 끝나는)만 모은다 (여러 번 돈 모델 글이 이어 붙은 군말이 줄로 남지 않게). 300자까지.
+ */
+export function buyerQuestion(text: string, acted: boolean): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (!acted) return flat.slice(0, 300);
+  const asked = flat.match(/[^.!?。？]*[?？]/g) ?? [];
+  return [...new Set(asked.map((q) => q.trim()).filter((q) => q.length > 1))].join(" ").slice(0, 300);
 }
