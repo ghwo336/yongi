@@ -128,6 +128,31 @@ export const deals = pgTable(
   ],
 );
 
+/**
+ * 용이끼리 흥정의 값 (Y-41). 제시(offer), 받아들임(accept), 그만둠(walk) 한 번이 한 행이다. 값은 성사 전 흥정의 기록이고 한계 가격은 여기에 없다.
+ * - `turnKey`: 그 차례가 답한 상대 줄 id에 쪽을 붙인 값. 같은 차례가 두 번 돌아도(사건 재전달, 경합) 값은 한 번만 적힌다.
+ * - 받아들임과 그만둠은 거래에 하나뿐이다 (부분 유니크): 두 쪽이 동시에 받아들여도 한 쪽만 이긴다.
+ * - 가장 나중 행은 id(uuidv7, 시간순)로 고른다.
+ */
+export const dealOffers = pgTable(
+  "deal_offers",
+  {
+    id: uuid("id").primaryKey(),
+    dealId: uuid("deal_id")
+      .notNull()
+      .references(() => deals.id),
+    /** seller, buyer */
+    side: text("side").notNull(),
+    /** offer, accept, walk */
+    kind: text("kind").notNull(),
+    /** 제시가 또는 받아들인 값 (aokrw). 그만둠은 null. */
+    price: aokrw("price"),
+    turnKey: text("turn_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("deal_offers_turn_uniq").on(t.dealId, t.turnKey), uniqueIndex("deal_offers_end_uniq").on(t.dealId).where(sql`kind <> 'offer'`)],
+);
+
 export const dealDisputes = pgTable("deal_disputes", {
   dealId: uuid("deal_id")
     .primaryKey()

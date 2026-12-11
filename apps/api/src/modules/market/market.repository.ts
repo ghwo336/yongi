@@ -1,14 +1,16 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { and, asc, desc, eq, inArray, lt, notInArray, or, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
-import { dealDisputes, deals, listings, marketPhotos, ratings, wants } from "../../db/schema";
+import { dealDisputes, dealOffers, deals, listings, marketPhotos, ratings, wants } from "../../db/schema";
 
 export type PhotoRow = typeof marketPhotos.$inferSelect;
 export type ListingRow = typeof listings.$inferSelect;
 export type WantRow = typeof wants.$inferSelect;
 export type DealRow = typeof deals.$inferSelect;
 export type DisputeRow = typeof dealDisputes.$inferSelect;
+export type OfferRow = typeof dealOffers.$inferSelect;
 
 /** 진행이 끝난 거래 상태 (부분 유니크가 빠지는 상태). */
 export const CLOSED_DEAL_STATUSES = ["failed", "released", "refunded"] as const;
@@ -135,6 +137,29 @@ export class MarketRepository {
   async insertDeal(row: typeof deals.$inferInsert): Promise<boolean> {
     const rows = await this.db.insert(deals).values(row).onConflictDoNothing().returning({ id: deals.id });
     return rows.length > 0;
+  }
+
+  // ---- 흥정 (Y-41)
+  /** 흥정 한 번을 적는다. 같은 차례(turnKey)가 이미 적혔거나, 받아들임과 그만둠이 이미 있으면 적지 않고 false. */
+  async insertOffer(row: typeof dealOffers.$inferInsert): Promise<boolean> {
+    const rows = await this.db.insert(dealOffers).values(row).onConflictDoNothing().returning({ id: dealOffers.id });
+    return rows.length > 0;
+  }
+
+  /** 이 쪽의 가장 나중 제시 (받아들임, 그만둠은 빼고). */
+  async latestOffer(dealId: string, side: string): Promise<OfferRow | undefined> {
+    const [row] = await this.db.select().from(dealOffers).where(and(eq(dealOffers.dealId, dealId), eq(dealOffers.side, side), eq(dealOffers.kind, "offer"))).orderBy(desc(dealOffers.id)).limit(1);
+    return row;
+  }
+
+  /** 거래의 흥정 기록 (오래된 것부터). */
+  async offersOf(dealId: string): Promise<OfferRow[]> {
+    return await this.db.select().from(dealOffers).where(eq(dealOffers.dealId, dealId)).orderBy(asc(dealOffers.id));
+  }
+
+  /** 이 거래가 아직 용이끼리 이야기 중(matched)인가를 줄 적기와 같은 문장 안에서 보는 조건 (peer.say의 onlyIf). 행을 for share로 잠가 상태 바꾸기와 경합하지 않는다. */
+  talkOpenSql(dealId: string): SQL {
+    return sql`exists (select 1 from deals where id = ${dealId}::uuid and status = 'matched' for share)`;
   }
 
   async deal(id: string): Promise<DealRow | undefined> {

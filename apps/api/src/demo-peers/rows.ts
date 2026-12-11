@@ -89,6 +89,7 @@ export async function resetDemoPeers(pool: pg.Pool): Promise<DemoResetResult> {
     const threadIds = threads.rows.map((r) => r.id);
     await client.query("delete from peer_lines where thread_id = any($1::uuid[])", [threadIds]);
     await client.query("delete from peer_threads where id = any($1::uuid[])", [threadIds]);
+    await client.query("delete from deal_offers where deal_id = any($1::uuid[])", [dealIds]); // 흥정 값 (Y-41): 거래를 가리키는 외래 키라 먼저
     await client.query("delete from deals where id = any($1::uuid[])", [dealIds]);
 
     // 3. 데모 사용자의 매물, 구하기, 사진

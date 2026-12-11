@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { OnModuleInit } from "@nestjs/common";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
-import { AppError, PEER_QUESTION_TEXT_MAX_CHARS, aokrwToString, errandRefToBytes32, explorer, kstDayStartMs, withParticle } from "@yongi/shared";
+import { AppError, PEER_QUESTION_TEXT_MAX_CHARS, aokrwToString, aokrwToWon, errandRefToBytes32, explorer, kstDayStartMs, withParticle } from "@yongi/shared";
 import type { ChatEvent, DealStatus, DealView, ErrandEvent, ListingView, MarketFold, MarketTerms, NotMetChoice, PhotoRef, Reputation, WantView } from "@yongi/shared";
 import type { Hex } from "viem";
 import { CLOCK } from "../../common/clock";
@@ -30,9 +30,9 @@ import { UsersService } from "../users/users.service";
 import { ESCROW_PORT, EscrowUnknownError } from "./escrow-port";
 import type { EscrowCall, EscrowPort } from "./escrow-port";
 import { isDemoUserId } from "../../demo-peers/roster";
-import { OWNER_ASK_BUBBLE, PEER_SYSTEM_LINES, PUSH, STUCK_FUNDED_LINE, type PushCopy } from "./market-copy";
-import { mentionsAmount } from "./amount-mentions";
-import { priceFor } from "./market-pricing";
+import { HAGGLE_LINE, OWNER_ASK_BUBBLE, PEER_SYSTEM_LINES, PUSH, STUCK_FUNDED_LINE, type PushCopy } from "./market-copy";
+import { amountsMentionedWon, mentionsAmount } from "./amount-mentions";
+import { agreedPriceFits } from "./market-pricing";
 import { parseSlot } from "./market-slots";
 import { listingHash, marketQuoteHash } from "./market-terms";
 import { MarketRepository } from "./market.repository";
@@ -119,6 +119,19 @@ export const MAX_PRICE_AOKRW = 10n ** 30n;
 const PHOTO_URL_TTL_SEC = 300;
 
 type Side = "seller" | "buyer";
+/**
+ * 용이끼리 흥정 (Y-41). 값은 이 셋으로만 움직인다 (agent 도구 peer_offer, peer_accept, peer_walk_away). 돈, 카드, 전화를 움직이지 않는다:
+ * 받아들임은 지금까지와 같은 성사 길(propose: 판매자 "이대로 팔래" 카드)로 이어질 뿐이다. `message`는 용이의 짧은 말 (걸러서 적힌다).
+ */
+export type HaggleAction = { kind: "offer"; priceAokrw: bigint; message: string } | { kind: "accept"; message: string } | { kind: "walk"; message: string };
+/** 흥정 검사의 결과. 거절 글은 그 쪽이 이미 아는 것(자기 한계 가격이 있다는 것)만 말한다: 한계 값도 상대 값도 넣지 않는다. */
+export type HaggleCheck = { ok: true; settlesAt?: bigint } | { ok: false; error: string; message: string };
+/** 흥정 차례에 모델에게 주는 사실: 자기 쪽 한계 가격(프롬프트에만), 공개 가격, 서로의 마지막 제시가. 상대 한계 가격은 없다. */
+export type HaggleFacts = { limitAokrw: bigint; priceShownAokrw: bigint; mineAokrw?: bigint; theirsAokrw?: bigint };
+/**
+ * 용이끼리 이야기가 이 줄 수를 넘으면 서버가 "가격이 안 맞았어요"로 접는다 (Y-41 안전망: 두 모델이 끝없이 도는 것만 막는다, 흥정 횟수 제한이 아니다).
+ */
+export const HAGGLE_MAX_LINES = 40;
 type Ctx = { deal: DealRow; listing: ListingRow; want: WantRow; seller: ErrandRecord; buyer: ErrandRecord };
 
 export type ListingDraftInput = { title: string; body: string; photoIds: string[]; priceShownAokrw: bigint; floorAokrw: bigint; area: string; slots: string[]; category: string };
@@ -737,36 +750,167 @@ export class MarketService implements OnModuleInit {
     await this.apply(listing.errandId, { type: "progressed", source: "server", substep: "matched" });
     await this.apply(want.errandId, { type: "progressed", source: "server", substep: "matched" });
     const thread = await this.peer.openThread({ template: "market", refId: dealId, errandIds: [listing.errandId, want.errandId] });
-    // 질문은 서버가 짓지 않는다: 구매자 용이(agent)의 차례를 peer.turn 사건으로 열면 구매자 용이가 조건으로 물어 `ask`로 적는다.
-    this.events.emit(EVENTS.peerTurn, { threadId: thread.id, template: "market", refId: dealId, toErrandId: want.errandId } satisfies PeerTurnEvent);
     await this.push(listing.userId, "market_match", "deal:" + dealId + ":match:seller", PUSH.match(listing.title), listing.errandId);
     await this.push(want.userId, "market_match", "deal:" + dealId + ":match:buyer", PUSH.match(listing.title), want.errandId);
-    await this.propose(dealId);
+    // 값은 여기서 정하지 않는다 (Y-41): 용이끼리 흥정해 한쪽이 받아들일 때 그 값으로 성사 제안이 간다 (commitHaggle -> propose).
+    // 질문도 값도 서버가 짓지 않는다: 구매자 용이(agent)의 차례를 peer.turn 사건으로 연다. 사건은 거래를 다 만든 뒤 맨 끝에 낸다
+    this.events.emit(EVENTS.peerTurn, { threadId: thread.id, template: "market", refId: dealId, toErrandId: want.errandId } satisfies PeerTurnEvent);
     return true;
   }
 
   /**
    * 용이끼리 말에 자기 쪽 한계 가격이 그대로 나오면 줄을 가린다: 판매자 쪽 말은 판매자의 최저가만, 구매자 쪽 말은 구매자의 최고가만 본다.
-   * 상대 쪽 값은 보지 않는다 (가려지는지로 상대 값을 알아맞히는 길을 만들지 않는다). 한계 가격 두 값을 함께 보는 것은 priceFor뿐이다.
+   * 상대 쪽 값은 보지 않는다 (가려지는지로 상대 값을 알아맞히는 길을 만들지 않는다). 한계 가격 두 값을 함께 보는 것은 흥정 검사(checkHaggle, propose)뿐이다.
+   * 흥정 줄(제시, 받아들임)은 이 검사를 그대로 받지 않는다 (sayHaggle): 한계 값 그대로의 제시는 정당한 마지막 제시다 (Y-41).
+   * 용이 줄은 거래가 아직 이야기 중(matched)일 때만 적힌다: 적는 문장 안에서 거래 상태를 함께 본다 (접힌 뒤, 성사 뒤의 늦은 줄이 붙지 않는다, 경합 포함).
    */
   private async sayChecked(dealId: string, side: Side, text: string, options: { turn?: boolean } = {}): Promise<{ text: string; filtered: boolean }> {
     const ctx = await this.ctx(await this.mustDeal(dealId));
-    const thread = await this.peer.threadByRef("market", dealId);
+    const leaks = mentionsAmount(text, this.unseal(side === "seller" ? ctx.listing.floorEnc : ctx.want.ceilingEnc));
+    if (leaks) this.logger.warn("용이 말에 한계 가격이 나와 가렸다 deal=" + dealId);
+    return await this.sayAsYongi(ctx, side, leaks ? MASKED_LINE : text, options, leaks);
+  }
+
+  /** 용이 줄 하나를 적는다 (막힌 이야기, 이야기 중이 아닌 거래는 같은 빈 글로 조용히 끝난다). */
+  private async sayAsYongi(ctx: Ctx, side: Side, text: string, options: { turn?: boolean }, masked = false): Promise<{ text: string; filtered: boolean }> {
+    const thread = await this.peer.threadByRef("market", ctx.deal.id);
     if (thread === undefined) throw new AppError("NOT_FOUND", "이야기가 없다");
     // 막기가 걸린 이야기는 가림 검사까지 가지 않는다: 가려졌는지 여부로도 막혔다는 신호가 새지 않게 같은 빈 글로 끝낸다 (peer.say도 같은 결과)
     if (await this.peer.isThreadBlocked(thread)) return { text: "", filtered: false };
-    const leaks = mentionsAmount(text, this.unseal(side === "seller" ? ctx.listing.floorEnc : ctx.want.ceilingEnc));
-    if (leaks) {
-      this.logger.warn("용이 말에 한계 가격이 나와 가렸다 deal=" + dealId);
-      const masked = await this.peer.say(thread.id, { errandId: side === "seller" ? ctx.seller.id : ctx.buyer.id, role: "yongi" }, MASKED_LINE, options);
-      return { text: masked.text, filtered: true };
-    }
-    return await this.peer.say(thread.id, { errandId: side === "seller" ? ctx.seller.id : ctx.buyer.id, role: "yongi" }, text, options);
+    const said = await this.peer.say(thread.id, { errandId: side === "seller" ? ctx.seller.id : ctx.buyer.id, role: "yongi" }, text, { ...options, onlyIf: this.repo.talkOpenSql(ctx.deal.id) });
+    return masked && said.text !== "" ? { text: said.text, filtered: true } : said;
   }
 
-  /** 구매자 쪽 용이의 질문 (agent 도구). 걸러서 적고, 판매자 쪽 차례를 연다. */
-  async ask(dealId: string, text: string): Promise<{ text: string; filtered: boolean }> {
-    return await this.sayChecked(dealId, "buyer", text);
+  /** 구매자 쪽 용이의 질문 (agent). 걸러서 적고, 판매자 쪽 차례를 연다 (`turn: false`면 열지 않는다: 차례는 흥정 차례가 끝날 때 한 번 연다). */
+  async ask(dealId: string, text: string, options: { turn?: boolean } = {}): Promise<{ text: string; filtered: boolean }> {
+    return await this.sayChecked(dealId, "buyer", text, options);
+  }
+
+  // ============================================================ 흥정 (Y-41)
+  /**
+   * 흥정 차례를 시작해도 되나 (agent의 peer.turn 처리기가 모델을 부르기 전에 본다). 되면 이 차례의 키, 아니면 undefined:
+   * - 거래가 이야기 중(matched)이 아니면 (접힘, 성사 뒤 등) 차례가 없다.
+   * - 이야기가 HAGGLE_MAX_LINES 줄을 넘었으면 "가격이 안 맞았어요"로 접는다 (안전망).
+   * - 마지막 용이 줄이 내 줄이면 내 차례가 아니다 (상대가 아직 답하지 않았다). 아무 줄도 없으면 구매자만 시작한다.
+   * 키는 이 차례가 답하는 상대 줄 id에 쪽을 붙인 값이다: 같은 차례가 두 번 돌아도 흥정 값은 한 번만 적힌다.
+   */
+  async beginHaggleTurn(dealId: string, side: Side): Promise<string | undefined> {
+    const deal = await this.repo.deal(dealId);
+    if (deal === undefined || deal.status !== "matched") return undefined;
+    const thread = await this.peer.threadByRef("market", dealId);
+    if (thread === undefined) return undefined;
+    const rows = await this.peer.lineRefs(thread.id);
+    if (rows.length > HAGGLE_MAX_LINES) {
+      this.logger.warn("용이끼리 이야기가 " + HAGGLE_MAX_LINES + "줄을 넘어 접는다 deal=" + dealId);
+      await this.failDeal(await this.ctx(deal), ["matched"], "price");
+      return undefined;
+    }
+    const mine = side === "seller" ? deal.sellerErrandId : deal.buyerErrandId;
+    const last = rows.filter((r) => r.role !== "system").at(-1);
+    if (last === undefined) return side === "buyer" ? side + ":start" : undefined;
+    if (last.fromErrandId === mine) return undefined;
+    return side + ":" + last.id;
+  }
+
+  /** 흥정 차례의 사실 (프롬프트 재료). 한계 가격은 그 쪽 것 하나뿐이다. 이 값은 프롬프트에만 쓴다: 로그, API 응답, 앱에 내지 않는다. */
+  async haggleFacts(dealId: string, side: Side): Promise<HaggleFacts> {
+    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const other: Side = side === "seller" ? "buyer" : "seller";
+    const [mine, theirs] = await Promise.all([this.repo.latestOffer(dealId, side), this.repo.latestOffer(dealId, other)]);
+    return {
+      limitAokrw: this.unseal(side === "seller" ? ctx.listing.floorEnc : ctx.want.ceilingEnc),
+      priceShownAokrw: ctx.listing.priceShown,
+      ...(mine?.price == null ? {} : { mineAokrw: mine.price }),
+      ...(theirs?.price == null ? {} : { theirsAokrw: theirs.price }),
+    };
+  }
+
+  /**
+   * 흥정 한 번이 서버 규칙 안인가 (서버가 막는다, 체인이 아님). 도구가 모델에 바로 돌려주고, 적을 때(commitHaggle) 한 번 더 본다.
+   * - 판매자 제시: 최저가 이상, 공개 가격 이하. 구매자 제시: 0보다 크고 최고가 이하, 공개 가격 이하.
+   * - 제시가 상대의 마지막 제시와 엇갈리면(판매자가 구매자 제시 이하로, 구매자가 판매자 제시 이상으로) 상대 제시가로 받아들인 것으로 본다 (`settlesAt`).
+   * - 받아들임: 상대의 마지막 제시가 있어야 하고, 그 값이 내 한계 안이어야 한다.
+   */
+  async checkHaggle(dealId: string, side: Side, action: HaggleAction): Promise<HaggleCheck> {
+    const ctx = await this.ctx(await this.mustDeal(dealId));
+    if (ctx.deal.status !== "matched") return { ok: false, error: "DEAL_CLOSED", message: "이 이야기는 끝났다. 더 말하지 않는다" };
+    if (action.kind === "walk") return { ok: true };
+    const limit = this.unseal(side === "seller" ? ctx.listing.floorEnc : ctx.want.ceilingEnc);
+    const shown = ctx.listing.priceShown;
+    const theirs = (await this.repo.latestOffer(dealId, side === "seller" ? "buyer" : "seller"))?.price ?? undefined;
+    const fits = (price: bigint): boolean => price > 0n && price <= shown && (side === "seller" ? price >= limit : price <= limit);
+    if (action.kind === "accept") {
+      if (theirs === undefined) return { ok: false, error: "NO_STANDING_OFFER", message: "상대가 아직 값을 부르지 않았다. 받아들일 값이 없다. peer_offer로 먼저 값을 부른다" };
+      if (!fits(theirs)) return { ok: false, error: "CANNOT_ACCEPT", message: "그 값은 받아들일 수 없다. peer_offer로 다른 값을 부르거나 peer_walk_away로 그만둔다" };
+      return { ok: true, settlesAt: theirs };
+    }
+    const price = action.priceAokrw;
+    if (price <= 0n) return { ok: false, error: "BAD_PRICE", message: "값은 0원보다 커야 한다" };
+    if (price > shown) return { ok: false, error: "ABOVE_PUBLIC_PRICE", message: "공개 가격보다 높게 부를 수 없다. 공개 가격 이하로 부른다" };
+    if (side === "seller" && price < limit) return { ok: false, error: "BELOW_FLOOR", message: "판매자가 정한 최저가보다 낮게는 부를 수 없다. 더 높게 부르거나 peer_walk_away로 그만둔다" };
+    if (side === "buyer" && price > limit) return { ok: false, error: "ABOVE_CEILING", message: "구매자가 정한 최고가보다 높게는 부를 수 없다. 더 낮게 부르거나 peer_walk_away로 그만둔다" };
+    if (theirs !== undefined && (side === "seller" ? price <= theirs : price >= theirs) && fits(theirs)) return { ok: true, settlesAt: theirs };
+    return { ok: true };
+  }
+
+  /**
+   * 흥정 한 번을 적는다 (차례가 끝날 때 agent가 한 번 부른다). 다시 검사하고, 값을 저장하고(같은 차례 키면 한 번만), 이야기에 줄을 적는다 (차례는 열지 않는다: passTurn).
+   * - 받아들임(또는 엇갈린 제시) -> 그 값으로 성사 제안 (propose: 시스템 줄 "값과 약속을 맞췄어요", 판매자 "이대로 팔래" 카드). 만날 시간이 없으면 지금처럼 시간 실패.
+   * - 그만둠 -> "가격이 안 맞았어요"로 접는다.
+   * 결과: `offered`, `agreed`, `walked`, `rejected`(규칙 밖이거나 거래가 끝났다), `duplicate`(이 차례가 이미 적혔다).
+   */
+  async commitHaggle(dealId: string, side: Side, action: HaggleAction, turnKey: string): Promise<"offered" | "agreed" | "walked" | "rejected" | "duplicate"> {
+    const check = await this.checkHaggle(dealId, side, action);
+    if (!check.ok) return "rejected";
+    const ctx = await this.ctx(await this.mustDeal(dealId));
+    const kind = action.kind === "walk" ? "walk" : check.settlesAt !== undefined ? "accept" : "offer";
+    const price = kind === "walk" ? null : (check.settlesAt ?? (action as { priceAokrw: bigint }).priceAokrw);
+    if (!(await this.repo.insertOffer({ id: uuidv7(), dealId, side, kind, price, turnKey, createdAt: new Date(this.clock.nowMs()) }))) return "duplicate";
+    await this.sayHaggle(ctx, side, action.message, price);
+    if (kind === "walk") {
+      await this.failDeal(ctx, ["matched"], "price");
+      return "walked";
+    }
+    if (kind === "accept") {
+      await this.propose(dealId, price as bigint);
+      return "agreed";
+    }
+    return "offered";
+  }
+
+  /**
+   * 흥정 줄: 용이의 짧은 말 + 값 (HAGGLE_LINE). 값 자리는 서버가 쓴다. 자기 한계 가격이 말에 나오면 가리는 검사는 말 부분에만, 그 값이 이 제시가와 다를 때만 건다
+   * (한계 값 그대로 부르는 제시는 정당하다, Y-41. 다른 값을 부르면서 한계를 말로 흘리는 것은 가린다). 값 자리는 가리지 않는다.
+   */
+  private async sayHaggle(ctx: Ctx, side: Side, message: string, price: bigint | null): Promise<void> {
+    const limit = this.unseal(side === "seller" ? ctx.listing.floorEnc : ctx.want.ceilingEnc);
+    const leaks = (price === null || price !== limit) && mentionsAmount(message, limit);
+    if (leaks) this.logger.warn("흥정 말에 한계 가격이 나와 말 부분을 가렸다 deal=" + ctx.deal.id);
+    const said = leaks ? MASKED_LINE : message;
+    const text = price === null ? said : HAGGLE_LINE(said, price, !leaks && amountsMentionedWon(said).has(aokrwToWon(price)));
+    await this.sayAsYongi(ctx, side, text, { turn: false }, leaks);
+  }
+
+  /** 흥정 차례가 끝났다: 거래가 아직 이야기 중이면 상대 쪽 차례를 연다 (한 차례에 한 번). */
+  async passTurn(dealId: string, from: Side): Promise<void> {
+    const deal = await this.repo.deal(dealId);
+    if (deal === undefined || deal.status !== "matched") return;
+    const thread = await this.peer.threadByRef("market", dealId);
+    if (thread === undefined) return;
+    if (await this.peer.isThreadBlocked(thread)) return;
+    const to = from === "seller" ? deal.buyerErrandId : deal.sellerErrandId;
+    this.events.emit(EVENTS.peerTurn, { threadId: thread.id, template: "market", refId: dealId, toErrandId: to } satisfies PeerTurnEvent);
+  }
+
+  /**
+   * 차례가 아무 일 없이 끝났거나(말도 값도 없음) 모델을 부르지 못했다: 서버가 정해진 대로 그 쪽이 그만둔 것으로 본다 ("가격이 안 맞았어요").
+   * 이야기가 소리 없이 멈춰 매물과 구하기가 묶인 채 남지 않게 한다 (Y-41 "멈추지 않는다").
+   */
+  async haggleFallback(dealId: string, side: Side, why: "silent" | "error"): Promise<void> {
+    const deal = await this.repo.deal(dealId);
+    if (deal === undefined || deal.status !== "matched") return;
+    this.logger.warn("흥정 차례가 " + (why === "silent" ? "아무 일 없이" : "오류로") + " 끝나 접는다 deal=" + dealId + " side=" + side);
+    await this.failDeal(await this.ctx(deal), ["matched"], "price");
   }
 
   /** 판매자 쪽 용이의 답 (agent 도구). 상대 한계 가격은 이 길로 지나가지 않는다. */
@@ -806,7 +950,8 @@ export class MarketService implements OnModuleInit {
     if (parsed === undefined) return "closed";
     const deal = await this.repo.deal(parsed.dealId);
     if (deal === undefined || deal.ownerQuestion === null || deal.ownerQuestionAt === null) return "closed";
-    if (deal.ownerQuestionAt.getTime() !== parsed.at || deal.ownerQuestionAt < this.ownerQuestionSince() || CLOSED_DEAL_STATUSES.includes(deal.status as never)) return "closed";
+    // 이야기 중(matched)이 아닌 거래(접힘, 성사 뒤)의 물음은 닫혔다: 그 뒤의 답은 이야기에 적히지 않는다
+    if (deal.ownerQuestionAt.getTime() !== parsed.at || deal.ownerQuestionAt < this.ownerQuestionSince() || deal.status !== "matched") return "closed";
     return "open";
   }
 
@@ -821,7 +966,7 @@ export class MarketService implements OnModuleInit {
    */
   async askOwner(dealId: string, question: string): Promise<"asked" | "already_open" | "unavailable"> {
     const ctx = await this.ctx(await this.mustDeal(dealId));
-    if (isDemoUserId(ctx.seller.userId)) return "unavailable";
+    if (isDemoUserId(ctx.seller.userId) || ctx.deal.status !== "matched") return "unavailable";
     const oneLine = question.replace(/[\r\n\t<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
     const checked = filterLine(oneLine);
     if (oneLine === "" || checked.filtered || checked.text === "" || OWNER_FORBIDDEN_TOPIC.test(oneLine)) return "unavailable";
@@ -855,7 +1000,7 @@ export class MarketService implements OnModuleInit {
     const ctx = await this.ctx(deal);
     if (ctx.seller.userId !== userId) return { status: "unknown" };
     if (deal.ownerAnswerKey === answerKey) return { status: "already" };
-    if (deal.ownerQuestion === null || deal.ownerQuestionAt === null || deal.ownerQuestionAt < this.ownerQuestionSince() || CLOSED_DEAL_STATUSES.includes(deal.status as never)) return { status: "none" };
+    if (deal.ownerQuestion === null || deal.ownerQuestionAt === null || deal.ownerQuestionAt < this.ownerQuestionSince() || deal.status !== "matched") return { status: "none" };
     const at = deal.ownerQuestionAt;
     if (at.getTime() !== parsed.at) return { status: "changed" };
     // 먼저 닫는다: 같은 답이 두 번 가지 않게, 그 사이 열린 새 물음을 닫지 않게 (열린 때가 같을 때만 닫힌다)
@@ -869,13 +1014,14 @@ export class MarketService implements OnModuleInit {
   }
 
   // ============================================================ 성사가와 카드
-  /** 가격이 겹치는지 한 번 본다. 겹치면 판매자 성사 카드, 아니면 양쪽을 다시 연다. */
-  private async propose(dealId: string): Promise<void> {
+  /**
+   * 흥정에서 합의한 값으로 성사 제안 (Y-41: 받아들인 값이 성사가). 두 한계 가격과 공개 가격 안인지 한 번 더 보고, 만날 시각을 고르고, 판매자 성사 카드를 낸다.
+   * 값이 한계 밖(그 사이 매물이 바뀜 등)이면 "가격이 안 맞았어요", 시각이 없으면 "만날 시간을 못 맞췄어요"로 접는다.
+   */
+  private async propose(dealId: string, agreedAokrw: bigint): Promise<void> {
     const ctx = await this.ctx(await this.mustDeal(dealId));
-    const floor = this.unseal(ctx.listing.floorEnc);
-    const ceiling = this.unseal(ctx.want.ceilingEnc);
-    const result = priceFor(floor, ceiling, ctx.listing.priceShown);
-    if (!result.overlap) return await this.failDeal(ctx, ["matched"], "price");
+    if (!agreedPriceFits(agreedAokrw, this.unseal(ctx.listing.floorEnc), this.unseal(ctx.want.ceilingEnc), ctx.listing.priceShown)) return await this.failDeal(ctx, ["matched"], "price");
+    const result = { price: agreedAokrw };
     const meetAt = this.pickSlot(ctx.listing.slotsJson as string[]);
     if (meetAt === null) return await this.failDeal(ctx, ["matched"], "time");
     const shipBy = new Date(meetAt.getTime() + SHIP_GRACE_MS);

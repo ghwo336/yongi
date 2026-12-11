@@ -67,6 +67,12 @@ export const PUSH = {
 /** 대화 안 안내 한 줄 (DR-46). 거래 대화의 용이 말로 낸다. */
 export const STUCK_FUNDED_LINE = "거래가 늦게 열렸어용. 기한이 지나면 돈은 자동으로 돌아와용.";
 
+/**
+ * 흥정 줄 (Y-41): 용이의 짧은 말 뒤에 서버가 값 자리를 붙인다 ("박스가 없어서 조금만 깎아 주세요 (80,000원)"). 말에 같은 금액이 이미 있으면 붙이지 않는다.
+ * 시안에 없는 모양이라 임시다 (DR-109 대기).
+ */
+export const HAGGLE_LINE = (message: string, priceAokrw: bigint, alreadySaid: boolean): string => (alreadySaid ? message.trim() : message.trim() + " (" + formatWon(priceAokrw) + ")");
+
 /** 용이끼리 이야기 안 시스템 줄 (DR-44, 사람 말이 아니다). */
 export const PEER_SYSTEM_LINES = {
   priceMismatch: "가격이 안 맞았어요",

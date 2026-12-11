@@ -20,7 +20,7 @@ import type { UsersService } from "../users/users.service";
 import { MARKET_ESCROW_ABI } from "../chain/abi";
 import { EscrowUnknownError } from "./escrow-port";
 import { encodeEscrowCall } from "./escrow-port";
-import { AUTO_RECEIVE_MS, CONFIRM_WINDOW_MS, FUND_MARGIN_MS, HOLD_MS, JOBS, MAX_DEALS_PER_LISTING_PER_DAY, MAX_DRAFTS_PER_DAY, MAX_PHOTOS_PER_HOUR, MIN_LEAD_MS, MarketService, NOT_MET_WINDOW_MS, ORPHAN_PHOTO_AFTER_MS, OWNER_QUESTION_TTL_MS, RATE_NUDGE_MS, REFUND_UNOPENED_AFTER_MS, SHIP_GRACE_MS, ownerQuestionId } from "./market.service";
+import { AUTO_RECEIVE_MS, CONFIRM_WINDOW_MS, FUND_MARGIN_MS, HAGGLE_MAX_LINES, HOLD_MS, JOBS, MAX_DEALS_PER_LISTING_PER_DAY, MAX_DRAFTS_PER_DAY, MAX_PHOTOS_PER_HOUR, MIN_LEAD_MS, MarketService, NOT_MET_WINDOW_MS, ORPHAN_PHOTO_AFTER_MS, OWNER_QUESTION_TTL_MS, RATE_NUDGE_MS, REFUND_UNOPENED_AFTER_MS, SHIP_GRACE_MS, ownerQuestionId } from "./market.service";
 import { DEMO_SELLER_IDS } from "../../demo-peers/roster";
 import { MarketRepository } from "./market.repository";
 import { marketQuoteHash } from "./market-terms";
@@ -37,7 +37,11 @@ const txHash = (n: number): `0x${string}` => ("0x" + n.toString(16).padStart(64,
 const FLOOR_WON = 81_234;
 const CEILING_WON = 91_357;
 const SHOWN_WON = 95_000;
-const MIDDLE_WON = 86_295; // (81234 + 91357) / 2 = 86295.5 -> 원 단위 내림
+const MIDDLE_WON = 86_295;
+/** 시험 흥정의 합의가 (두 한계 사이, 다른 값과 겹치지 않는다). 성사가는 이 값이다 (Y-41: 가운데 값 계산은 없앴다). */
+const AGREED_WON = MIDDLE_WON;
+const OFFER_LINE = "이 값이면 살게요 (" + formatWon(won(AGREED_WON)) + ")";
+const ACCEPT_LINE = "좋아요 (" + formatWon(won(AGREED_WON)) + ")";
 
 describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
   let t: TestDb;
@@ -114,11 +118,28 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
 
   const dealCount = async (w: World): Promise<number> => (await t.pool.query("select count(*)::int as n from deals where listing_id = $1", [w.listing.id])).rows[0].n as number;
 
-  /** 짝을 지어 판매자 성사 카드까지 간다. */
-  async function matched(opts: Parameters<typeof makeWorld>[0] = {}): Promise<World> {
+  /** 짝만 짓는다: 거래는 용이끼리 이야기 중(matched)이고 값은 아직 없다 (Y-41). */
+  async function talking(opts: Parameters<typeof makeWorld>[0] = {}): Promise<World> {
     const w = await makeWorld(opts);
     await w.market.runMatch(); // 다른 시험이 남긴 짝도 같이 맞춰질 수 있어 이 세계의 거래 수로 본다
     expect(await dealCount(w)).toBe(1);
+    return w;
+  }
+  /** 흥정으로 합의한다 (구매자가 부르고 판매자가 받아들인다, Y-41). 차례 키는 시험마다 다르게. */
+  async function haggleAgree(w: World, at: number = AGREED_WON): Promise<void> {
+    const deal = await w.dealOf();
+    expect(await w.market.commitHaggle(deal.id, "buyer", { kind: "offer", priceAokrw: won(at), message: "이 값이면 살게요" }, "buyer:start")).toBe("offered");
+    expect(await w.market.commitHaggle(deal.id, "seller", { kind: "accept", message: "좋아요" }, "seller:agree")).toBe("agreed");
+  }
+  /** 흥정을 그만둔다 (가격이 안 맞았어요). */
+  async function walkAway(w: World, side: "seller" | "buyer" = "buyer"): Promise<void> {
+    const deal = await w.dealOf();
+    expect(await w.market.commitHaggle(deal.id, side, { kind: "walk", message: "이번엔 어렵겠어요" }, side + ":walk")).toBe("walked");
+  }
+  /** 짝을 지어 흥정으로 합의하고 판매자 성사 카드까지 간다. */
+  async function matched(opts: Parameters<typeof makeWorld>[0] = {}): Promise<World> {
+    const w = await talking(opts);
+    await haggleAgree(w);
     return w;
   }
   async function agreed(opts: Parameters<typeof makeWorld>[0] = {}): Promise<World> {
@@ -250,6 +271,8 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(await facts()).toContain("매물이 열려 있다");
       expect((await w.market.stateFacts(w.buyerUser, [w.buyErrand])).get(w.buyErrand)?.fact).toContain("구하기가 걸려 있다");
       await w.market.runMatch();
+      expect(await facts()).toContain("사려는 사람의 용이와 이야기 중이다"); // 흥정 중 (Y-41)
+      await haggleAgree(w);
       expect(await facts()).toContain("이대로 팔래를 누르기를 기다린다");
       expect((await w.market.stateFacts(w.buyerUser, [w.buyErrand])).get(w.buyErrand)?.fact).toContain("판매자가 확인하기를 기다린다");
       await w.market.agree(w.sellErrand);
@@ -285,6 +308,8 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       await w.market.confirmPeer(w.buyErrand); // 걸어 둬
       expect(await w.state(w.sellErrand)).toEqual({ status: "waiting_external", substep: "listed" });
       await w.market.runMatch();
+      expect(await w.market.peerRef(w.sellErrand)).toBe(w.listing.id); // 흥정 중에는 아직 매물 (Y-41)
+      await haggleAgree(w);
       const deal = await w.dealOf();
       expect(await w.market.peerRef(w.sellErrand)).toBe(deal.id);
       await w.market.confirmPeer(w.sellErrand); // 이대로 팔래
@@ -306,7 +331,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
   // ------------------------------------------------------------ 짝 찾기와 성사가
   describe("짝 찾기와 성사가", () => {
     it("용이끼리 말이 오가면 양쪽 대화의 짧은 진행 카드가 threadId와 상대 종, 마지막 말 하나로 바뀐다 (한계 가격은 없다, DR-88)", async () => {
-      const w = await matched();
+      const w = await talking();
       const deal = await w.dealOf();
       const thread = await w.peer.threadByRef("market", deal.id);
       const published: { userId: string; event: { type: string; live?: { errandId: string; title: string; state: string; market?: Record<string, unknown> } } }[] = [];
@@ -321,7 +346,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const lives = published.filter((p) => p.event.type === "live_card");
       const last = (userId: string) => lives.filter((p) => p.userId === userId).at(-1)?.event.live;
       expect(last(w.buyerUser)).toMatchObject({ errandId: w.buyErrand, state: "waiting", title: "꽃용이와 이야기 중", market: { dealId: deal.id, threadId: thread?.id, peerName: "꽃용이", peerSpecies: "flower", lines: [{ from: "theirs", text: "네, 정품이에요" }] } });
-      expect(last(w.sellerUser)).toBeUndefined(); // 판매자는 성사 제안(확인 카드)이 와 있는 동안 이야기 줄을 받지 않는다 (DR-98)
+      expect(last(w.sellerUser)).toMatchObject({ errandId: w.sellErrand, market: { lines: [{ from: "mine", text: "네, 정품이에요" }] } }); // 흥정 중에는 판매자도 이야기 줄을 받는다 (성사 제안 뒤에는 받지 않는다, DR-98)
       expect((last(w.buyerUser)?.market?.lines as unknown[]).length).toBe(1);
       expect(dump(lives)).not.toMatch(new RegExp(String(FLOOR_WON) + "|" + String(CEILING_WON)));
       // 쓰는 모양(원 표기)으로도 없다
@@ -338,31 +363,50 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(published).toEqual([]);
     });
 
-    it("짝이 생기면 용이끼리 이야기를 열고(질문은 구매자 용이 차례로 연다, 서버가 글을 짓지 않는다), 성사가는 가운데 값, 판매자에게 성사 카드가 간다", async () => {
-      const w = await matched();
+    it("짝이 생기면 용이끼리 이야기를 열고(구매자 용이 차례로 연다, 서버가 글도 값도 짓지 않는다), 흥정해 받아들인 값이 성사가이고 판매자에게 성사 카드가 간다 (Y-41)", async () => {
+      const w = await talking();
       const deal = await w.dealOf();
-      expect(deal.status).toBe("proposed");
-      expect(deal.price).toBe(won(MIDDLE_WON));
-      expect(deal.meetAt?.getTime()).toBe(SLOT_MS);
-      expect(deal.shipBy?.getTime()).toBe(SLOT_MS + SHIP_GRACE_MS);
-      expect(deal.place).toBe("합정");
-      expect(await w.state(w.sellErrand)).toEqual({ status: "awaiting_confirm", substep: null }); // 성사 카드를 기다린다
+      // 짝만 지어진 때: 값도 약속도 없고 성사 카드, 확인 기한도 없다 (흥정 중)
+      expect(deal.status).toBe("matched");
+      expect(deal.price).toBeNull();
+      expect(w.cards.seen.find((x) => x.card === "dealSeller")).toBeUndefined();
+      expect(w.jobs.enqueued.find((j) => j.name === JOBS.confirmTimeout)).toBeUndefined();
       expect(await w.state(w.buyErrand)).toEqual({ status: "waiting_external", substep: "matched" });
       const thread = await w.peer.threadByRef("market", deal.id);
-      expect((await w.peer.lines(thread?.id as string, w.buyErrand)).map((l) => [l.from, l.text])).toEqual([["system", "값과 약속을 맞췄어요"]]); // 사람 말은 서버가 짓지 않는다, 시스템 줄만 있다
+      expect(await w.peer.lines(thread?.id as string, w.buyErrand)).toEqual([]); // 사람 말은 서버가 짓지 않는다
       expect(w.turns).toEqual([{ threadId: thread?.id, template: "market", refId: deal.id, toErrandId: w.buyErrand }]);
-      // 구매자 용이가 물으면(ask) 판매자 쪽 차례가 열리고, 판매자 용이가 답한다(answer)
-      await w.market.ask(deal.id, "정품 맞나요?");
-      await w.market.answer(deal.id, "네, 정품이에요");
-      expect((await w.peer.lines(thread?.id as string, w.buyErrand)).map((l) => [l.from, l.text])).toEqual([["system", "값과 약속을 맞췄어요"], ["mine", "정품 맞나요?"], ["theirs", "네, 정품이에요"]]);
-      expect(w.turns.map((x) => x.toErrandId)).toEqual([w.buyErrand, w.sellErrand, w.buyErrand]);
-      const sellerCard = w.cards.seen.find((s) => s.card === "dealSeller")?.data as { priceAokrw: bigint; peer: { yongiName: string } };
-      expect(sellerCard.priceAokrw).toBe(won(MIDDLE_WON));
+      // 물건 질문과 흥정이 한 이야기에 섞인다
+      await w.market.ask(deal.id, "정품 맞나요?", { turn: false });
+      await w.market.answer(deal.id, "네, 정품이에요", { turn: false });
+      expect(await w.market.commitHaggle(deal.id, "buyer", { kind: "offer", priceAokrw: won(80_000), message: "박스가 없으니 조금 깎아 주세요" }, "buyer:1")).toBe("offered");
+      expect(await w.market.commitHaggle(deal.id, "seller", { kind: "offer", priceAokrw: won(90_000), message: "상태가 좋아서 이 정도는 받고 싶어요" }, "seller:2")).toBe("offered");
+      expect(await w.market.commitHaggle(deal.id, "buyer", { kind: "offer", priceAokrw: won(AGREED_WON), message: "이 값이면 살게요" }, "buyer:3")).toBe("offered");
+      expect((await w.dealOf()).status).toBe("matched");
+      expect(await w.market.commitHaggle(deal.id, "seller", { kind: "accept", message: "좋아요" }, "seller:4")).toBe("agreed");
+      const done = await w.dealOf();
+      expect(done.status).toBe("proposed");
+      expect(done.price).toBe(won(AGREED_WON));
+      expect(done.meetAt?.getTime()).toBe(SLOT_MS);
+      expect(done.shipBy?.getTime()).toBe(SLOT_MS + SHIP_GRACE_MS);
+      expect(done.place).toBe("합정");
+      expect(await w.state(w.sellErrand)).toEqual({ status: "awaiting_confirm", substep: null }); // 성사 카드를 기다린다
+      expect((await w.peer.lines(thread?.id as string, w.buyErrand)).map((l) => [l.from, l.text])).toEqual([
+        ["mine", "정품 맞나요?"],
+        ["theirs", "네, 정품이에요"],
+        ["mine", "박스가 없으니 조금 깎아 주세요 (" + formatWon(won(80_000)) + ")"],
+        ["theirs", "상태가 좋아서 이 정도는 받고 싶어요 (" + formatWon(won(90_000)) + ")"],
+        ["mine", OFFER_LINE],
+        ["theirs", ACCEPT_LINE],
+        ["system", "값과 약속을 맞췄어요"],
+      ]);
+      expect(w.turns).toHaveLength(1); // 줄 적기(turn: false)와 흥정 적기는 차례를 열지 않는다: 차례는 passTurn이 한 번 연다
+      const sellerCard = w.cards.seen.find((x) => x.card === "dealSeller")?.data as { priceAokrw: bigint; peer: { yongiName: string } };
+      expect(sellerCard.priceAokrw).toBe(won(AGREED_WON));
       expect(sellerCard.peer.yongiName).toBe("별용이");
       expect(w.push.sent.filter((p) => [w.sellerUser, w.buyerUser].includes(p.userId)).map((p) => [p.kind, p.userId])).toEqual([["market_match", w.sellerUser], ["market_match", w.buyerUser], ["deal_confirm", w.sellerUser]]);
       // 푸시 글은 DR-44 표대로: 짝 생김은 양쪽, 성사 제안은 판매자에게 물건과 가격
       expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "market_match")).toMatchObject({ title: "짝을 찾았어요", body: "에어팟 프로 2세대 거래를 맞춰 보고 있어요." });
-      expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "deal_confirm")).toMatchObject({ title: "팔래요?", body: "에어팟 프로 2세대 " + formatWon(won(MIDDLE_WON)) + "에 거래가 맞았어요. 2시간 안에 정해 주세요." });
+      expect(w.push.sent.find((p) => p.userId === w.sellerUser && p.kind === "deal_confirm")).toMatchObject({ title: "팔래요?", body: "에어팟 프로 2세대 " + formatWon(won(AGREED_WON)) + "에 거래가 맞았어요. 2시간 안에 정해 주세요." });
       const timeout = w.jobs.enqueued.find((j) => j.name === JOBS.confirmTimeout);
       expect(timeout?.runAt?.getTime()).toBe(T0 + CONFIRM_WINDOW_MS);
     });
@@ -394,6 +438,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const published: { event: { type: string; live?: { market?: { ended?: { reason: string; text: string } } } } }[] = [];
       w.emitter.on(EVENTS.chatPublish, (e: (typeof published)[number]) => published.push(e));
       await w.market.runMatch();
+      await walkAway(w);
       const mismatch = published.filter((p) => p.event.type === "live_card").map((p) => p.event.live?.market?.ended);
       expect(mismatch).toEqual([{ reason: "mismatch", text: "가격이 안 맞아 이야기를 마쳤어요" }, { reason: "mismatch", text: "가격이 안 맞아 이야기를 마쳤어요" }]);
       const w2 = await matched();
@@ -406,14 +451,19 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(lives2.map((p) => (p.event.live as { fold?: { status: string } } | undefined)?.fold?.status)).toEqual(["안 팔기로 했어요", "꽃용이와 이야기 끝"]);
     });
 
-    it("가운데 값이 공개 가격을 넘으면 공개 가격까지", async () => {
-      const w = await matched({ highest: 200_000 });
+    it("최고가가 공개 가격보다 높아도 공개 가격보다 높게는 부를 수 없고, 공개 가격에 합의할 수 있다", async () => {
+      const w = await talking({ highest: 200_000 });
+      const deal = await w.dealOf();
+      expect(await w.market.checkHaggle(deal.id, "buyer", { kind: "offer", priceAokrw: won(SHOWN_WON + 1), message: "더 드릴게요" })).toMatchObject({ ok: false, error: "ABOVE_PUBLIC_PRICE" });
+      await haggleAgree(w, SHOWN_WON);
       expect((await w.dealOf()).price).toBe(won(SHOWN_WON));
     });
 
-    it("가격이 안 겹치면 거래를 접고 양쪽을 다시 연다 (가격이 안 맞았어요)", async () => {
+    it("한쪽이 그만두면(peer_walk_away) 거래를 접고 양쪽을 다시 연다 (가격이 안 맞았어요)", async () => {
       const w = await makeWorld({ highest: 70_000 });
       await w.market.runMatch();
+      expect((await w.dealOf()).status).toBe("matched"); // 한계가 안 겹쳐도 짝 순간에는 접지 않는다: 흥정이 판가름한다 (Y-41)
+      await walkAway(w);
       const deal = await w.dealOf();
       expect(deal.status).toBe("failed");
       expect(await w.state(w.sellErrand)).toEqual({ status: "waiting_external", substep: "listed" });
@@ -425,17 +475,19 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(failed).toHaveLength(2);
       expect(failed.every((p) => p.title === "이번엔 안 맞았어요" && p.body === "가격이 맞지 않아 이번 거래는 접었어요.")).toBe(true); // 양쪽에 같은 글
       const failThread = await w.peer.threadByRef("market", (await w.dealOf()).id);
-      expect((await w.peer.lines(failThread?.id as string, w.buyErrand)).map((l) => [l.from, l.text])).toEqual([["system", "가격이 안 맞았어요"]]);
+      expect((await w.peer.lines(failThread?.id as string, w.buyErrand)).map((l) => [l.from, l.text])).toEqual([["mine", "이번엔 어렵겠어요"], ["system", "가격이 안 맞았어요"]]);
       // 접힌 짝은 다시 맞추지 않는다 (성사 실패면 다음, 같은 짝으로 반복해 떠보지 못한다)
       await w.market.runMatch();
       await w.market.runMatch();
       expect(await dealCount(w)).toBe(1);
     });
 
-    it("만날 시간이 없으면(지난 시각만) 거래를 접는다", async () => {
-      const w = await makeWorld({ slots: ["2026-12-02T10:00:00.000Z"] });
-      await w.market.runMatch();
+    it("만날 시간이 없으면(지난 시각만) 합의 때 거래를 접는다", async () => {
+      const w = await talking({ slots: ["2026-12-02T10:00:00.000Z"] });
+      expect((await w.dealOf()).status).toBe("matched");
+      await haggleAgree(w);
       expect((await w.dealOf()).status).toBe("failed");
+      expect((await w.dealOf()).failReason).toBe("time");
     });
 
     it("분류가 다르거나 동네가 안 겹치거나 막은 사람이면 짝이 되지 않는다", async () => {
@@ -457,7 +509,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("이미 열린 거래도 한쪽이 막으면 용이끼리 말이 끊긴다: ask, answer 모두 빈 글, 차례 사건 없음, 막혔다는 신호 없음", async () => {
-      const w = await matched();
+      const w = await talking();
       const deal = await w.dealOf();
       const thread = await w.peer.threadByRef("market", deal.id);
       await w.market.ask(deal.id, "정품 맞나요?");
@@ -470,7 +522,10 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       expect(await w.market.answer(deal.id, "네, 정품이에요")).toEqual({ text: "", filtered: false });
       expect(await w.market.answer(deal.id, "최저가는 81,234원이에요")).toEqual({ text: "", filtered: false });
       expect(w.turns).toHaveLength(turnsBefore);
-      expect((await w.peer.lines(thread?.id as string, w.buyErrand)).map((l) => l.text)).toEqual(["값과 약속을 맞췄어요", "정품 맞나요?"]);
+      expect((await w.market.commitHaggle(deal.id, "seller", { kind: "offer", priceAokrw: won(90_000), message: "이 값이에요" }, "seller:blocked"))).toBe("offered"); // 값은 저장되지만 줄은 어디에도 안 적힌다
+      await w.market.passTurn(deal.id, "seller");
+      expect(w.turns).toHaveLength(turnsBefore);
+      expect((await w.peer.lines(thread?.id as string, w.buyErrand)).map((l) => l.text)).toEqual(["정품 맞나요?"]);
       // 풀면 다시 이어진다
       await w.peer.unblock(w.sellerUser, w.buyerUser);
       expect((await w.market.answer(deal.id, "네, 정품이에요")).text).toBe("네, 정품이에요");
@@ -850,6 +905,9 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
         await w.market.createWantDraft(u, e, { summary: "에어팟 프로", conditions: [], ceilingAokrw: won(10_000 + i), area: "합정", category });
         await w.market.open(e);
         await w.market.runMatch();
+        // 흥정이 그만둠으로 끝난다 (짝 순간에는 값을 보지 않는다, Y-41)
+        const open = (await t.pool.query("select id from deals where listing_id = $1 and status = 'matched'", [w.listing.id])).rows[0] as { id: string } | undefined;
+        if (open !== undefined) expect(await w.market.commitHaggle(open.id, "buyer", { kind: "walk", message: "어렵겠어요" }, "buyer:walk")).toBe("walked");
       }
       expect(await dealCount(w)).toBe(MAX_DEALS_PER_LISTING_PER_DAY);
     });
@@ -857,6 +915,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     it("남의 매물은 접힌 거래의 상대에게는 보이지 않는다 (진행 중 거래의 상대만)", async () => {
       const w = await makeWorld({ highest: 10_000 });
       await w.market.runMatch();
+      await walkAway(w);
       expect((await w.dealOf()).status).toBe("failed");
       await expect(w.market.getListing(w.buyerUser, w.listing.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
     });
@@ -920,7 +979,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("용이 말에 자기 쪽 한계 가격이 그대로 나오면 가린다 (판매자의 최저가, 구매자의 최고가, 여러 꼴). 다른 금액과 일반 말은 그대로", async () => {
-      const w = await matched();
+      const w = await talking();
       const id = (await w.dealOf()).id;
       const thread = await w.peer.threadByRef("market", id);
       for (const leak of ["최저가는 81,234원이에요", "81234원까지 가능해요", "8만1천2백34원이요", "팔만 천이백삼십사 원이에요"]) {
@@ -964,7 +1023,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     };
 
     it("물음을 열면 판매자에게 푸시(물음 글은 여기에만)와 판매 심부름에 묶인 용이 말풍선(고정 글과 매물 제목뿐)이 가고, 한 거래에 열린 물음은 하나다", async () => {
-      const w = await matched();
+      const w = await talking();
       const id = (await w.dealOf()).id;
       const said = say(w);
       expect(await w.market.askOwner(id, "배터리 효율이  몇 퍼센트인가요?\n")).toBe("asked");
@@ -993,7 +1052,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("물음 상태 (DR-105): 열려 있으면 open, 답한 말이 있으면 answered, 24시간이 지나거나 다른 물음으로 바뀌었거나 거래가 끝났으면 closed", async () => {
-      const w = await matched();
+      const w = await talking();
       const id = (await w.dealOf()).id;
       await w.market.askOwner(id, "박스도 있나요?");
       const q = await qid(w, id);
@@ -1016,7 +1075,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("물음 글이 거르기에 걸리거나(연락처) 가격, 한계, 연락처를 묻는 글이면 열지 않는다 (unavailable). 용량 같은 숫자 질문은 연다", async () => {
-      const w = await matched();
+      const w = await talking();
       const id = (await w.dealOf()).id;
       for (const bad of ["전화번호 010-1234-5678 알려 주세요", "더 깎아 주나요?", "최저가가 얼마예요?", "8만 원에 안 될까요?", "카톡 아이디 알려 주세요"]) {
         expect(await w.market.askOwner(id, bad), bad).toBe("unavailable");
@@ -1027,7 +1086,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("판매자가 답하면 그 답이 이야기에 거르기를 거쳐 적히고 (구매자 용이 차례가 열린다) 물음이 닫힌다. 같은 답이 두 번 가지 않고, 남의 거래에는 못 쓴다", async () => {
-      const w = await matched();
+      const w = await talking();
       const id = (await w.dealOf()).id;
       await w.market.askOwner(id, "박스도 있나요?");
       const q = await qid(w, id);
@@ -1047,7 +1106,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("답 잇기는 물음의 questionId가 맞을 때만: 그 사이 새 물음이 열렸으면 QUESTION_CHANGED(changed)이고 아무것도 적지 않고 새 물음을 닫지 않는다", async () => {
-      const w = await matched();
+      const w = await talking();
       const id = (await w.dealOf()).id;
       await w.market.askOwner(id, "박스도 있나요?");
       const q1 = await qid(w, id);
@@ -1065,7 +1124,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("없는 거래, 남의 거래, 모양이 틀린 questionId는 unknown (있는지 알리지 않는다). 아무것도 닫지 않는다", async () => {
-      const w = await matched();
+      const w = await talking();
       const id = (await w.dealOf()).id;
       await w.market.askOwner(id, "박스도 있나요?");
       const q = await qid(w, id);
@@ -1076,13 +1135,13 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("UUID 모양이 아닌 거래 id(\"abc.1\")는 던지지 않고 unknown이다", async () => {
-      const w = await matched();
+      const w = await talking();
       expect(await relay(w, w.sellerUser, "abc.1", "네")).toEqual({ status: "unknown" });
       expect(await relay(w, w.sellerUser, "not-a-uuid-at-all-0000000000000000000.123", "네")).toEqual({ status: "unknown" });
     });
 
     it("같은 키(clientMessageId)로 다시 오면 다시 전하지 않고 already다. 닫힌 뒤 다른 키는 none, 새 물음이 열려도 옛 키는 already가 아니다", async () => {
-      const w = await matched();
+      const w = await talking();
       const id = (await w.dealOf()).id;
       await w.market.askOwner(id, "박스도 있나요?");
       const q = await qid(w, id);
@@ -1098,7 +1157,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("답에 판매자의 최저가나 연락처가 나오면 가려서 적는다 (한계 가격 말하기 막기가 그대로)", async () => {
-      const w = await matched();
+      const w = await talking();
       const id = (await w.dealOf()).id;
       await w.market.askOwner(id, "상태는요?");
       expect(await relay(w, w.sellerUser, await qid(w, id), "최저가는 81,234원이에요")).toEqual({ status: "written", text: "[가려짐]", filtered: true });
@@ -1111,7 +1170,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("24시간 지난 물음은 닫힌 것으로 본다 (모델에 알리지 않고 새 물음을 열 수 있다). 막기가 걸린 거래의 물음은 알리지 않는다", async () => {
-      const w = await matched();
+      const w = await talking();
       const id = (await w.dealOf()).id;
       await w.market.askOwner(id, "박스도 있나요?");
       const q = await qid(w, id);
@@ -1123,13 +1182,13 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("끝난 거래에는 물음을 열지 않는다. 개발 데모 판매자는 사람이 없어서 묻지도, 답을 지어내지도 않는다 (물음도 푸시도 말풍선도 없다)", async () => {
-      const w = await matched();
+      const w = await talking();
       const id = (await w.dealOf()).id;
       await t.pool.query("update deals set status = 'failed' where id = $1", [id]);
       expect(await w.market.askOwner(id, "상태는요?")).toBe("unavailable");
       expect(await w.market.ownerQuestionOf(id)).toBeUndefined();
 
-      const demo = await matched();
+      const demo = await talking();
       const demoId = (await demo.dealOf()).id;
       const demoSeller = DEMO_SELLER_IDS[0] as string;
       await insertUser(t.db, { id: demoSeller });
@@ -1142,7 +1201,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("확인 중 줄은 구매자 차례를 열지 않는다 (answer의 turn: false). 판매자의 답만 연다", async () => {
-      const w = await matched();
+      const w = await talking();
       const id = (await w.dealOf()).id;
       const before = w.turns.length;
       await w.market.answer(id, "판매자에게 확인해 볼게요", { turn: false });
@@ -1153,6 +1212,192 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
   });
 
   // ------------------------------------------------------------ 체인이 원본 (맞추기)
+  // ------------------------------------------------------------ 흥정 (Y-41)
+  describe("용이끼리 흥정 (Y-41)", () => {
+    const offer = (n: number, message = "이 값이요") => ({ kind: "offer" as const, priceAokrw: won(n), message });
+    const rows = async (dealId: string) => (await t.pool.query("select side, kind, price::text as price from deal_offers where deal_id = $1 order by id", [dealId])).rows as { side: string; kind: string; price: string | null }[];
+    const texts = async (w: World, dealId: string): Promise<string[]> => {
+      const thread = await w.peer.threadByRef("market", dealId);
+      return (await w.peer.lines(thread?.id as string, w.buyErrand)).map((l) => l.text);
+    };
+
+    it("한계 밖 제시는 서버가 거절한다: 판매자는 최저가 밑과 공개 가격 위, 구매자는 최고가 위와 공개 가격 위, 0원. 거절 글에 한계 값이 없고 아무것도 적히지 않는다", async () => {
+      const w = await talking();
+      const id = (await w.dealOf()).id;
+      const cases: [Parameters<MarketService["checkHaggle"]>[1], number, string][] = [
+        ["seller", FLOOR_WON - 1, "BELOW_FLOOR"],
+        ["seller", SHOWN_WON + 1, "ABOVE_PUBLIC_PRICE"],
+        ["buyer", CEILING_WON + 1, "ABOVE_CEILING"],
+        ["buyer", SHOWN_WON + 1, "ABOVE_PUBLIC_PRICE"],
+        ["buyer", 0, "BAD_PRICE"],
+      ];
+      for (const [side, price, error] of cases) {
+        const check = await w.market.checkHaggle(id, side, offer(price));
+        expect(check, side + " " + String(price)).toMatchObject({ ok: false, error });
+        expect(dump(check)).not.toMatch(new RegExp(String(FLOOR_WON) + "|" + String(CEILING_WON) + "|81,234|91,357"));
+        expect(await w.market.commitHaggle(id, side, offer(price), side + ":" + String(price))).toBe("rejected");
+      }
+      expect(await rows(id)).toEqual([]);
+      expect(await texts(w, id)).toEqual([]);
+      // 한계 값 그대로는 된다 (경계)
+      expect(await w.market.checkHaggle(id, "seller", offer(FLOOR_WON))).toEqual({ ok: true });
+      expect(await w.market.checkHaggle(id, "buyer", offer(CEILING_WON))).toEqual({ ok: true });
+    });
+
+    it("받아들임은 상대의 마지막 제시가 있어야 한다 (내 제시만으로는 안 된다). 받아들이면 그 값으로 성사, 다시 검사한다", async () => {
+      const w = await talking();
+      const id = (await w.dealOf()).id;
+      expect(await w.market.checkHaggle(id, "seller", { kind: "accept", message: "좋아요" })).toMatchObject({ ok: false, error: "NO_STANDING_OFFER" });
+      expect(await w.market.commitHaggle(id, "seller", { kind: "accept", message: "좋아요" }, "seller:x")).toBe("rejected");
+      expect(await w.market.commitHaggle(id, "seller", offer(93_000), "seller:1")).toBe("offered");
+      expect(await w.market.checkHaggle(id, "seller", { kind: "accept", message: "좋아요" })).toMatchObject({ ok: false, error: "NO_STANDING_OFFER" }); // 내 값은 받아들일 수 없다
+      // 판매자 값이 구매자 최고가 위면 구매자는 받아들일 수 없다 (한계 값은 알리지 않는다)
+      const check = await w.market.checkHaggle(id, "buyer", { kind: "accept", message: "좋아요" });
+      expect(check).toMatchObject({ ok: false, error: "CANNOT_ACCEPT" });
+      expect(dump(check)).not.toContain(String(CEILING_WON));
+      expect(await w.market.commitHaggle(id, "seller", offer(88_000), "seller:2")).toBe("offered");
+      expect(await w.market.commitHaggle(id, "buyer", { kind: "accept", message: "그 값에 할게요" }, "buyer:3")).toBe("agreed");
+      const deal = await w.dealOf();
+      expect(deal.status).toBe("proposed");
+      expect(deal.price).toBe(won(88_000));
+      expect(await rows(id)).toEqual([
+        { side: "seller", kind: "offer", price: won(93_000).toString() },
+        { side: "seller", kind: "offer", price: won(88_000).toString() },
+        { side: "buyer", kind: "accept", price: won(88_000).toString() },
+      ]);
+      expect((await texts(w, id)).slice(-2)).toEqual(["그 값에 할게요 (" + formatWon(won(88_000)) + ")", "값과 약속을 맞췄어요"]);
+      // 끝난 뒤의 흥정은 받지 않는다
+      expect(await w.market.commitHaggle(id, "seller", offer(90_000), "seller:late")).toBe("rejected");
+    });
+
+    it("엇갈린 제시(구매자가 판매자 값 이상을 부름)는 판매자 값으로 받아들인 것으로 본다", async () => {
+      const w = await talking();
+      const id = (await w.dealOf()).id;
+      expect(await w.market.commitHaggle(id, "seller", offer(85_000), "seller:1")).toBe("offered");
+      expect(await w.market.checkHaggle(id, "buyer", offer(86_000))).toEqual({ ok: true, settlesAt: won(85_000) });
+      expect(await w.market.commitHaggle(id, "buyer", offer(86_000), "buyer:2")).toBe("agreed");
+      expect((await w.dealOf()).price).toBe(won(85_000));
+    });
+
+    it("같은 차례 키로 다시 적으면 한 번만 적힌다 (duplicate). 받아들임, 그만둠은 거래에 하나뿐이다", async () => {
+      const w = await talking();
+      const id = (await w.dealOf()).id;
+      expect(await w.market.commitHaggle(id, "buyer", offer(80_000), "buyer:start")).toBe("offered");
+      expect(await w.market.commitHaggle(id, "buyer", offer(80_000), "buyer:start")).toBe("duplicate");
+      expect((await rows(id)).length).toBe(1);
+      expect((await texts(w, id)).length).toBe(1);
+      // 받아들임과 그만둠이 동시에 와도 하나만 이긴다
+      const [a, b] = await Promise.all([w.market.commitHaggle(id, "seller", { kind: "accept", message: "좋아요" }, "seller:a"), w.market.commitHaggle(id, "seller", { kind: "walk", message: "그만할게요" }, "seller:b")]);
+      expect([a, b].filter((x) => x === "agreed" || x === "walked")).toHaveLength(1);
+      expect((await rows(id)).filter((r) => r.kind !== "offer")).toHaveLength(1);
+    });
+
+    it("그만두면 가격이 안 맞았어요로 접힌다. 아무 일 없이 끝난 차례(haggleFallback)도 같다", async () => {
+      const w = await talking();
+      await walkAway(w, "seller");
+      expect((await w.dealOf()).failReason).toBe("price");
+      const w2 = await talking();
+      await w2.market.haggleFallback((await w2.dealOf()).id, "buyer", "silent");
+      expect((await w2.dealOf())).toMatchObject({ status: "failed", failReason: "price" });
+      expect(await texts(w2, (await w2.dealOf()).id)).toEqual(["가격이 안 맞았어요"]);
+    });
+
+    it("제시 줄은 한계 값 그대로여도 가리지 않는다. 다른 값을 부르며 말로 한계를 흘리면 말 부분만 가리고 값은 남긴다. 그냥 말(답, 질문)은 그대로 가린다", async () => {
+      const w = await talking();
+      const id = (await w.dealOf()).id;
+      expect(await w.market.commitHaggle(id, "seller", offer(FLOOR_WON, "81,234원 아래로는 어려워요"), "seller:1")).toBe("offered");
+      expect(await w.market.commitHaggle(id, "buyer", offer(80_000, "제 최고가는 91,357원이지만 이 값이면 좋겠어요"), "buyer:2")).toBe("offered");
+      expect(await w.market.answer(id, "최저가는 81,234원이에요", { turn: false })).toEqual({ text: "[가려짐]", filtered: true });
+      expect(await texts(w, id)).toEqual(["81,234원 아래로는 어려워요", "[가려짐] (" + formatWon(won(80_000)) + ")", "[가려짐]"]);
+    });
+
+    it("차례: 아무 줄도 없으면 구매자만 시작한다. 내가 마지막에 말했으면 내 차례가 아니다. 상대가 말하면 그 줄로 차례 키를 만든다", async () => {
+      const w = await talking();
+      const id = (await w.dealOf()).id;
+      expect(await w.market.beginHaggleTurn(id, "seller")).toBeUndefined();
+      expect(await w.market.beginHaggleTurn(id, "buyer")).toBe("buyer:start");
+      await w.market.ask(id, "정품인가요?", { turn: false });
+      expect(await w.market.beginHaggleTurn(id, "buyer")).toBeUndefined();
+      expect(await w.market.beginHaggleTurn(id, "seller")).toMatch(/^seller:[0-9a-f-]{36}$/);
+      // 차례 넘기기는 상대 쪽 심부름으로 사건을 낸다
+      await w.market.passTurn(id, "buyer");
+      expect(w.turns.at(-1)?.toErrandId).toBe(w.sellErrand);
+    });
+
+    it("40줄 안전망: 이야기가 40줄을 넘으면 다음 차례를 열지 않고 가격이 안 맞았어요로 접는다", async () => {
+      const w = await talking();
+      const id = (await w.dealOf()).id;
+      for (let i = 0; i < HAGGLE_MAX_LINES / 2; i += 1) {
+        await w.market.ask(id, "질문 " + String(i), { turn: false });
+        await w.market.answer(id, "답 " + String(i), { turn: false });
+      }
+      expect(await w.market.beginHaggleTurn(id, "buyer")).toMatch(/^buyer:/); // 40줄은 아직
+      await w.market.ask(id, "하나 더", { turn: false });
+      expect(await w.market.beginHaggleTurn(id, "seller")).toBeUndefined();
+      expect(await w.dealOf()).toMatchObject({ status: "failed", failReason: "price" });
+    });
+
+    it("흥정 사실은 그 쪽 한계 가격 하나와 서로의 마지막 제시가만 준다", async () => {
+      const w = await talking();
+      const id = (await w.dealOf()).id;
+      await w.market.commitHaggle(id, "buyer", offer(80_000), "buyer:1");
+      expect(await w.market.haggleFacts(id, "seller")).toEqual({ limitAokrw: won(FLOOR_WON), priceShownAokrw: won(SHOWN_WON), theirsAokrw: won(80_000) });
+      expect(await w.market.haggleFacts(id, "buyer")).toEqual({ limitAokrw: won(CEILING_WON), priceShownAokrw: won(SHOWN_WON), mineAokrw: won(80_000) });
+      // 거래 보기(앱 응답)에는 한계 가격도 흥정 값 기록도 따로 없다 (줄 글뿐)
+      const view = dump(await w.market.getDeal(w.buyerUser, id));
+      expect(view).not.toMatch(new RegExp(String(FLOOR_WON) + "|" + String(CEILING_WON)));
+    });
+
+    it("닫힌 거래(접힘, 성사 뒤)에는 어떤 용이 차례도 돌지 않고 어떤 용이 줄도 적히지 않는다", async () => {
+      for (const close of ["failed", "proposed"] as const) {
+        const w = await talking();
+        const id = (await w.dealOf()).id;
+        await w.market.ask(id, "정품인가요?", { turn: false });
+        if (close === "failed") await walkAway(w, "seller");
+        else await haggleAgree(w);
+        const before = await texts(w, id);
+        const turns = w.turns.length;
+        expect(await w.market.beginHaggleTurn(id, "buyer"), close).toBeUndefined();
+        expect(await w.market.beginHaggleTurn(id, "seller"), close).toBeUndefined();
+        expect(await w.market.ask(id, "늦은 질문", { turn: false })).toEqual({ text: "", filtered: false });
+        expect(await w.market.answer(id, "그건 확인하지 못했어요")).toEqual({ text: "", filtered: false });
+        expect(await w.market.commitHaggle(id, "buyer", offer(80_000), "buyer:late")).toBe("rejected");
+        expect(await w.market.askOwner(id, "배터리는요?")).toBe("unavailable");
+        await w.market.passTurn(id, "buyer");
+        expect(w.turns.length, close).toBe(turns);
+        expect(await texts(w, id), close).toEqual(before);
+      }
+    });
+
+    it("경합: 줄을 적는 순간 거래가 접히는 중이면(행 잠금) 접힌 뒤의 값을 보고 적지 않는다", async () => {
+      const w = await talking();
+      const id = (await w.dealOf()).id;
+      const client = await t.pool.connect();
+      try {
+        await client.query("begin");
+        await client.query("update deals set status = 'failed', fail_reason = 'price' where id = $1", [id]);
+        const late = w.market.answer(id, "그건 확인하지 못했어요", { turn: false }); // 적기 직전 검사는 지났고 적는 문장이 잠금을 기다린다
+        await new Promise((r) => setTimeout(r, 150));
+        await client.query("commit");
+        expect(await late).toEqual({ text: "", filtered: false });
+      } finally {
+        client.release();
+      }
+      expect(await texts(w, id)).toEqual([]);
+    });
+
+    it("판매자의 답이 성사 뒤에 오면 이야기에 적지 않는다 (물음은 닫힌 것으로 본다)", async () => {
+      const w = await talking();
+      const id = (await w.dealOf()).id;
+      expect(await w.market.askOwner(id, "배터리 효율은요?")).toBe("asked");
+      const at = (await w.dealOf()).ownerQuestionAt?.getTime() as number;
+      await haggleAgree(w);
+      expect(await w.market.ownerQuestionStatus(ownerQuestionId(id, at), false)).toBe("closed");
+      expect(await w.market.relayOwnerAnswer(w.sellerUser, ownerQuestionId(id, at), "90%예요", "k1")).toEqual({ status: "none" });
+      expect(await texts(w, id)).not.toContain("90%예요");
+    });
+  });
+
   describe("체인 맞추기 (reconcile)", () => {
     const alerts: string[] = [];
     const spy = vi.spyOn(Logger.prototype, "error").mockImplementation((m: unknown) => void alerts.push(String(m)));
@@ -1550,11 +1795,11 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("약속 시각은 지금부터 확인 2시간 + 결제 2시간 + 1시간 뒤여야 한다", async () => {
-      const early = await makeWorld({ slots: [new Date(T0 + MIN_LEAD_MS - 1000).toISOString()] });
-      await early.market.runMatch();
+      const early = await talking({ slots: [new Date(T0 + MIN_LEAD_MS - 1000).toISOString()] });
+      await haggleAgree(early);
       expect((await early.dealOf()).status).toBe("failed");
-      const ok = await makeWorld({ slots: [new Date(T0 + MIN_LEAD_MS).toISOString()] });
-      await ok.market.runMatch();
+      const ok = await talking({ slots: [new Date(T0 + MIN_LEAD_MS).toISOString()] });
+      await haggleAgree(ok);
       expect((await ok.dealOf()).status).toBe("proposed");
       // 확인과 결제를 끝까지 써도 건넬 기한이 남는다
       expect((await ok.dealOf()).shipBy?.getTime()).toBe(T0 + MIN_LEAD_MS + SHIP_GRACE_MS);
@@ -1768,6 +2013,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     it("가격이 안 맞아 접힌 거래는 끝남 탭의 안 맞았어요 (공개 가격, 안 맞음)", async () => {
       const w = await makeWorld({ highest: 70_000 });
       await w.market.runMatch();
+      await walkAway(w);
       const done = (await w.peer.listThreads(w.buyerUser, "done", undefined)).threads.filter((x) => x.errandId === w.buyErrand);
       expect(done).toMatchObject([{ status: "mismatch", kindLabel: "중고 · 안 맞음" }]);
       expect((await w.dealOf()).failReason).toBe("price");
@@ -1794,7 +2040,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("말은 보는 사람의 눈으로 (mine, theirs, system), 오래된 것부터. 마지막 말이 목록 줄에 온다", async () => {
-      const w = await matched();
+      const w = await talking();
       const deal = await w.dealOf();
       const thread = (await w.peer.threadByRef("market", deal.id)) as { id: string };
       await w.market.ask(deal.id, "케이스 흠집은 어느 정도예요?");
@@ -1876,6 +2122,7 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
       const deal = await w.dealOf();
       const thread = await w.peer.threadByRef("market", deal.id);
       await w.market.ask(deal.id, "정품 맞나요?");
+      await haggleAgree(w);
       await w.market.publishTalk(thread?.id as string);
       // 판매자는 성사 제안(눌러야 할 확인 카드)이 와 있어 이야기 줄을 받지 않는다 (그 카드가 가려지지 않게). 구매자는 받는다
       expect(folds(published, w.sellerUser)).toEqual([]);
@@ -2059,10 +2306,10 @@ describe("MarketService (실제 Postgres, 가짜 체인과 저장소)", () => {
     });
 
     it("시간이 안 맞아 접히면 \"안 맞았어요\", 구매자 결제 시간이 지나면 판매자 줄도 \"안 맞았어요\"", async () => {
-      const w = await makeWorld({ slots: ["2026-12-03T01:00:00.000Z"] }); // 확인과 결제 시간을 못 주는 만날 시각
+      const w = await talking({ slots: ["2026-12-03T01:00:00.000Z"] }); // 확인과 결제 시간을 못 주는 만날 시각
       const published: Pub[] = [];
       w.emitter.on(EVENTS.chatPublish, (e: Pub) => published.push(e));
-      await w.market.runMatch();
+      await haggleAgree(w); // 합의 때 만날 시각을 고르다 접힌다
       expect(folds(published, w.sellerUser)).toEqual(["꽃용이와 이야기 끝 · 안 맞았어요"].map((t) => t.replace("꽃용이", "별용이")));
 
       const w2 = await agreed();
