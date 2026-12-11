@@ -12,3 +12,4 @@ export * from "./routes-internal";
 export * from "./routes-market";
 export * from "./routes-writes";
 export * from "./views";
+export * from "./media";
