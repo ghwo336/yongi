@@ -1,9 +1,10 @@
-import { formatKstDate, formatWon, withParticle } from "@yongi/shared";
+import { formatKstDate, formatKstDayTime, formatWon, withParticle } from "@yongi/shared";
 
 /**
  * 중고 푸시 글 (제목과 본문). 정본은 design/_incoming/2026-12-07/DECISIONS.md DR-44, DR-46 표.
  * 글이 바뀌면 이 한 곳만 고친다. 예시 값이 아니라 거래의 실제 물건, 가격, 동네, 금액을 넣는다.
- * 표에 글이 없는 사건(건넸어요, 시간 못 맞춤, 판정 환불, 거래를 접음)은 표의 말투를 따라 임시로 지었다 (design-requests 대기).
+ * 표에 글이 없는 사건(건넸어요, 시간 못 맞춤, 판정 환불)은 표의 말투를 따라 임시로 지었다 (design-requests 대기).
+ * 판매자 못 만났어(Y-40)의 글은 정본이 2026-12-11b DECISIONS 6절 (DR-108)이다.
  */
 export interface PushCopy {
   title: string;
@@ -49,14 +50,18 @@ export const PUSH = {
   handed: (): PushCopy => ({ title: "건넸대요", body: '판매자가 건넸다고 눌렀어요. 받았으면 "받았어"를 눌러 주세요.' }),
   /** 판매자 노쇼 환불, 구매자에게. */
   refundedNoShow: (amountAokrw: bigint): PushCopy => ({ title: "돌려받았어요", body: "판매자가 건네지 않아 " + formatWon(amountAokrw) + "을 돌려받았어요." }),
-  /** 판매자가 못 만났다며 거래를 접거나, 새 날이 48시간 안에 안 잡혀 접었다. 구매자에게 (표에 없음, 임시, Y-40). */
-  refundedSellerCancel: (amountAokrw: bigint): PushCopy => ({ title: "돌려받았어요", body: "판매자와 만나지 못해 거래를 접고 " + formatWon(amountAokrw) + "을 돌려받았어요." }),
-  /** 새 날이 48시간 안에 안 잡혀 접었다. 판매자에게 (표에 없음, 임시, Y-40). */
-  notMetExpired: (): PushCopy => ({ title: "거래를 접었어요", body: "새 날이 잡히지 않아 거래를 접고 돈은 구매자에게 돌려줬어요." }),
-  /** 판매자가 못 만났다고 해서 용이끼리 새 날을 맞추는 중. 구매자에게 (표에 없음, 임시, Y-40). */
-  notMet: (): PushCopy => ({ title: "못 만났대요", body: "용이가 새 날을 맞춰 볼게요. 돈은 그대로 맡겨 둬요." }),
-  /** 새 날이 잡힘. 구매자에게 (표에 없음, 임시, Y-40). */
-  rescheduled: (meetAtMs: number, area: string): PushCopy => ({ title: "새 날이 잡혔어요", body: formatKstDate(meetAtMs) + " " + placeOf(area) + "만나요. 돈은 그대로 맡겨 둬요." }),
+  /** 판매자가 못 만났어 > 거래 접기로 접었다. 구매자에게 (Y-40, 2026-12-11b DECISIONS 6절 DR-108): "거래가 접혔어요 / {금액}을 돌려받았어요" */
+  refundedSellerCancel: (amountAokrw: bigint): PushCopy => ({ title: "거래가 접혔어요", body: withParticle(formatWon(amountAokrw), "을/를") + " 돌려받았어요" }),
+  /** 새 날이 48시간 안에 안 잡혀 접었다. 양쪽 (DR-108): 구매자 "{금액}을 돌려받았어요", 판매자 "{상대}에게 {금액}을 돌려줬어요" (상대 = 구매자 용이) */
+  notMetExpiredBuyer: (amountAokrw: bigint): PushCopy => ({ title: "새 날이 안 잡혀 거래를 접었어요", body: withParticle(formatWon(amountAokrw), "을/를") + " 돌려받았어요" }),
+  notMetExpiredSeller: (peerName: string, amountAokrw: bigint): PushCopy => ({ title: "새 날이 안 잡혀 거래를 접었어요", body: peerName + "에게 " + withParticle(formatWon(amountAokrw), "을/를") + " 돌려줬어요" }),
+  /** 판매자가 못 만났다고 해서 새 날을 맞추는 중. 구매자에게 (DR-108): "{판매자 용이}가 못 만났다고 했어요 / {내 용이}가 새 날을 맞춰 볼게용. 맡긴 {금액}은 그대로예요" */
+  notMet: (sellerYongi: string, myYongi: string, amountAokrw: bigint): PushCopy => ({
+    title: withParticle(sellerYongi, "이/가") + " 못 만났다고 했어요",
+    body: withParticle(myYongi, "이/가") + " 새 날을 맞춰 볼게용. 맡긴 " + withParticle(formatWon(amountAokrw), "은/는") + " 그대로예요",
+  }),
+  /** 새 날이 잡힘. 양쪽 (DR-108): "새 날이 잡혔어요 / {날짜} {시각}, {곳}" */
+  rescheduled: (meetAtMs: number, place: string): PushCopy => ({ title: "새 날이 잡혔어요", body: formatKstDayTime(meetAtMs) + (place.trim() === "" ? "" : ", " + place.trim()) }),
   /** 운영자 판정으로 구매자에게 환불 (표에 없음, 임시). */
   refundedResolved: (amountAokrw: bigint): PushCopy => ({ title: "돌려받았어요", body: "운영자가 확인해서 " + formatWon(amountAokrw) + "을 돌려받았어요." }),
   /** 열리지 않은 거래의 결제 환불. */

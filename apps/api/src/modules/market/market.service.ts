@@ -14,7 +14,7 @@ import { APP_CONFIG } from "../../config/config";
 import type { AppConfig } from "../../config/config";
 import type { ErrandRecord } from "../cards/errand-record";
 import { CardsService } from "../cards/cards.service";
-import { FOLD_TEXT, buildTakedownCard, foldBuyerAgreed, foldDeal, foldDone, foldFunded, foldListed, foldSellerAgreed, foldTalking, rateQuestion, slotsLabelOf } from "../cards/market-cards";
+import { FOLD_TEXT, buildTakedownCard, foldBuyerAgreed, foldDeal, foldDone, foldFunded, foldListed, foldNewDate, foldRefundedAmount, foldSellerAgreed, rateQuestion, slotsLabelOf } from "../cards/market-cards";
 import type { PeerSummary } from "../cards/market-cards";
 import { ceilingText, daysLabel, daysSinceOpened } from "../cards/market-view";
 import type { MarketErrandFacts, MarketStage } from "../cards/market-view";
@@ -1845,7 +1845,9 @@ export class MarketService implements OnModuleInit {
     if (marked === undefined) return;
     await this.publishNotMetTalk(ctx);
     await this.sayNewDate(ctx);
-    await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + deal.id + ":notmet:" + String(deal.rescheduleCount), PUSH.notMet(), ctx.buyer.id);
+    const sellerYongi = (await this.peer.peerView(ctx.seller.userId, "market")).yongiName;
+    const buyerYongi = (await this.peer.peerView(ctx.buyer.userId, "market")).yongiName;
+    await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + deal.id + ":notmet:" + String(deal.rescheduleCount), PUSH.notMet(sellerYongi, buyerYongi, deal.price ?? 0n), ctx.buyer.id);
     await this.jobs.enqueue(JOBS.notMetExpire, "deal:" + deal.id + ":notmet:" + String(now), { dealId: deal.id }, new Date(now + NOT_MET_WINDOW_MS));
   }
 
@@ -1855,11 +1857,11 @@ export class MarketService implements OnModuleInit {
     this.publish(ctx.seller.userId, { type: "say", messageId: uuidv7(), text: withParticle(peerName, "과/와") + " 새 날을 맞춰 볼게용.", errandId: ctx.seller.id });
   }
 
-  /** 양쪽 대화에 "{상대}와 이야기 중" 줄 (같은 물건의 옛 줄 자리에 선다). */
+  /** 양쪽 대화에 "새 날 맞추는 중 · {상대}" 줄 (DR-108, 같은 물건의 옛 줄 자리에 선다). */
   private async publishNotMetTalk(ctx: Ctx): Promise<void> {
     for (const [mine, other, side] of [[ctx.seller, ctx.buyer, "seller"], [ctx.buyer, ctx.seller, "buyer"]] as const) {
       const name = (await this.peer.peerView(other.userId, "market")).yongiName;
-      await this.publishFold(mine, this.itemOf(ctx, side, { ...foldTalking(name), deal: true }, true));
+      await this.publishFold(mine, this.itemOf(ctx, side, foldNewDate(name), true));
     }
   }
 
@@ -1908,7 +1910,10 @@ export class MarketService implements OnModuleInit {
       await this.sayNewDate(ctx);
     }
     await this.publishFoldBoth(next, foldFunded(meetAtMs, ctx.listing.area));
-    await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + ctx.deal.id + ":rescheduled" + roundTail(round), PUSH.rescheduled(meetAtMs, ctx.listing.area), ctx.buyer.id);
+    // 새 날 잡힘 푸시는 양쪽 (DR-108). 곳은 거래 날 카드와 같은 값 (거래의 곳, 없으면 매물 동네)
+    const rescheduled = PUSH.rescheduled(meetAtMs, ctx.deal.place ?? ctx.listing.area);
+    await this.push(ctx.buyer.userId, "deal_meet_soon", "deal:" + ctx.deal.id + ":rescheduled" + roundTail(round), rescheduled, ctx.buyer.id);
+    await this.push(ctx.seller.userId, "deal_meet_soon", "deal:" + ctx.deal.id + ":rescheduled:seller" + roundTail(round), rescheduled, ctx.seller.id);
   }
 
   /** 새 날을 기다린 지 48시간: 아직 funded이고 기다리는 중이면 접고 구매자에게 환불한다 (cancelBySeller). 작업이 일찍 돌았으면(옛 누름의 작업) 건너뛴다. */
@@ -1962,6 +1967,8 @@ export class MarketService implements OnModuleInit {
       const errand = await this.mustErrand(side === "seller" ? ctx.seller.id : ctx.buyer.id);
       const thumb = (await this.photoRefs((ctx.listing.photoIds as string[]).slice(0, 1)))[0];
       const peerName = side === "buyer" && !handed ? (await this.peer.peerView(ctx.seller.userId, "market")).yongiName : undefined;
+      // 판매자 "못 만났어" 글자 버튼 (Y-40, DR-107): 배포된 에스크로가 다시 잡기와 거래 접기를 알 때만. 읽지 못하면 싣는다 (누르면 서버 not-met이 다시 보고 막는다)
+      const notMet = side === "seller" ? await this.chain.escrow.supportsNotMet().catch(() => true) : false;
       const live = this.cards.dealDayLive(errand, {
         side,
         itemKey: side === "seller" ? ctx.listing.id : ctx.want.id,
@@ -1972,6 +1979,7 @@ export class MarketService implements OnModuleInit {
         meetAtMs: deal.meetAt.getTime(),
         nowMs: this.clock.nowMs(),
         ...(handed ? { handed } : {}),
+        ...(notMet ? { notMet } : {}),
         ...(peerName === undefined ? {} : { peerName }),
         ...(thumb === undefined ? {} : { thumb }),
       });
@@ -2045,15 +2053,20 @@ export class MarketService implements OnModuleInit {
     await this.repo.setWantStatus(ctx.want.id, ["matched"], "withdrawn");
     await this.apply(ctx.seller.id, { type: "market_closed", source: "job" });
     const byNotMet = why === "sellerCancel" || why === "notMetExpired";
-    if (byNotMet) {
-      // 판매자 줄은 "거래를 접었어요 · 돌려줬어요" (Y-40), 구매자 줄은 보통 환불 줄
-      await this.publishFold(ctx.seller, this.itemOf(ctx, "seller", foldDeal(FOLD_TEXT.cancelledBySeller)));
-      await this.publishFold(ctx.buyer, this.itemOf(ctx, "buyer", foldDeal(FOLD_TEXT.refunded)));
-    } else await this.publishFoldBoth(ctx, foldDeal(FOLD_TEXT.refunded));
     const amount = ctx.deal.price ?? 0n;
-    const buyerPush = why === "noShow" ? PUSH.refundedNoShow(amount) : byNotMet ? PUSH.refundedSellerCancel(amount) : PUSH.refundedResolved(amount);
+    if (byNotMet) {
+      // DR-108: 판매자 줄 "거래를 접었어요 · 돌려줬어요", 구매자 줄 "환불됐어요 · {금액}" (거래 접기, 48시간 지나 접기 둘 다)
+      await this.publishFold(ctx.seller, this.itemOf(ctx, "seller", foldDeal(FOLD_TEXT.cancelledBySeller)));
+      await this.publishFold(ctx.buyer, this.itemOf(ctx, "buyer", foldRefundedAmount(amount)));
+    } else await this.publishFoldBoth(ctx, foldDeal(FOLD_TEXT.refunded));
+    const buyerPush = why === "noShow" ? PUSH.refundedNoShow(amount) : why === "sellerCancel" ? PUSH.refundedSellerCancel(amount) : why === "notMetExpired" ? PUSH.notMetExpiredBuyer(amount) : PUSH.refundedResolved(amount);
     await this.push(ctx.buyer.userId, "deal_refunded", "deal:" + ctx.deal.id + ":refunded", buyerPush, ctx.buyer.id);
-    if (why === "notMetExpired") await this.push(ctx.seller.userId, "deal_refunded", "deal:" + ctx.deal.id + ":refunded:seller", PUSH.notMetExpired(), ctx.seller.id);
+    if (why === "notMetExpired") {
+      // 환불은 이미 끝났다: 상대 이름을 못 읽어도 이 길이 오류로 끝나지 않게 판매자 푸시만 건너뛴다
+      const buyerYongi = await this.peer.peerView(ctx.buyer.userId, "market").then((view) => view.yongiName, () => undefined);
+      if (buyerYongi !== undefined) await this.push(ctx.seller.userId, "deal_refunded", "deal:" + ctx.deal.id + ":refunded:seller", PUSH.notMetExpiredSeller(buyerYongi, amount), ctx.seller.id);
+      else this.logger.warn("48시간 접기 판매자 푸시를 건너뛴다 (상대 이름을 못 읽었다) deal=" + ctx.deal.id);
+    }
   }
 
   private async onAutoReceive(dealId: string): Promise<void> {
