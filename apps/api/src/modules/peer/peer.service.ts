@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
+import type { SQL } from "drizzle-orm";
 import { AppError, formatDayLabel } from "@yongi/shared";
 import type { PeerLine, PeerListTab, PeerMessageView, PeerTemplateId, PeerThreadDetail, PeerThreadView, PeerThreadsResponse, PeerView, Species } from "@yongi/shared";
 import { APP_CONFIG } from "../../config/config";
@@ -88,15 +89,18 @@ export class PeerService {
    * 한 줄을 적는다. 반드시 filterLine을 거친다 (원문은 저장하지 않는다).
    * 용이의 말이면 상대 쪽 차례를 `peer.turn` 사건으로 연다 (`turn: false`로 끌 수 있다).
    * 두 사용자 사이에 막기가 걸려 있으면 말은 어디에도 적지 않고 차례도 열지 않는다. 어느 쪽에도 막혔다고 알리지 않고 빈 글로 조용히 끝난다.
+   * `onlyIf`: 템플릿 모듈이 준 조건 (예: 거래가 아직 이야기 중). 적는 문장 안에서 함께 보고, 거짓이면 적지도 차례를 열지도 않고 빈 글로 끝난다 (닫힌 이야기에 늦은 줄이 붙지 않게).
    */
-  async say(threadId: string, from: SayFrom, text: string, options: { turn?: boolean } = {}): Promise<{ text: string; filtered: boolean }> {
+  async say(threadId: string, from: SayFrom, text: string, options: { turn?: boolean; onlyIf?: SQL } = {}): Promise<{ text: string; filtered: boolean }> {
     const thread = await this.thread(threadId);
     if (from.errandId !== null && !thread.errandIds.includes(from.errandId)) throw new AppError("FORBIDDEN", "이 이야기에 참여한 심부름이 아니다");
     if (await this.isThreadBlocked(thread)) return { text: "", filtered: false };
     const result = this.filterLine(text);
     if (result.text === "") return { text: "", filtered: false };
     const lineId = uuidv7();
-    await this.repo.insertLine({ id: lineId, threadId, fromErrandId: from.errandId, role: from.role, text: result.text, filtered: result.filtered });
+    const row = { id: lineId, threadId, fromErrandId: from.errandId, role: from.role, text: result.text, filtered: result.filtered };
+    if (options.onlyIf === undefined) await this.repo.insertLine(row);
+    else if (!(await this.repo.insertLineIf(row, options.onlyIf))) return { text: "", filtered: false };
     this.events.emit(EVENTS.peerLine, { threadId, lineId } satisfies PeerLineEvent);
     const turn = options.turn ?? from.role === "yongi";
     if (turn && from.errandId !== null) {
@@ -107,6 +111,11 @@ export class PeerService {
       }
     }
     return { text: result.text, filtered: result.filtered };
+  }
+
+  /** 줄의 id와 누가 적었나만 (글 없이, 오래된 것부터). 템플릿 모듈이 차례를 가를 때 쓴다. */
+  async lineRefs(threadId: string): Promise<{ id: string; fromErrandId: string | null; role: string }[]> {
+    return (await this.repo.lines(threadId)).map((r) => ({ id: r.id, fromErrandId: r.fromErrandId, role: r.role }));
   }
 
   /** 한 심부름의 눈으로 본 줄들: mine, theirs, system. */

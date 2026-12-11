@@ -23,19 +23,24 @@ import { LLM_PROVIDER } from "./llm/llm-provider";
 import { PHOTO_PLACEHOLDER_RE } from "./llm/llm-provider";
 import type { LlmImage, LlmMessage, LlmProvider, LlmToolCall } from "./llm/llm-provider";
 import { DashFilter } from "./output-filter";
-import { buildPeerBuyerPrompt, buildPeerSellerPrompt, PEER_BUYER_DONE, PEER_BUYER_MAX_QUESTIONS } from "./prompts/peer.ko";
+import { buildPeerBuyerPrompt, buildPeerSellerPrompt, PEER_LINE_SOURCE } from "./prompts/peer.ko";
 import { buildSystemPrompt } from "./prompts/system.ko";
 import { AgentToolRegistry } from "./tools/registry";
 import { activityOfTool } from "./tools/tool-activity";
+import { PEER_HAGGLE_TOOLS, PEER_ONLY_TOOLS } from "./tools/tool-names";
+import { wrapData } from "./tools/tool";
+import type { PeerTurnState } from "./tools/tool";
 
 /** 에이전트 차례를 여는 이유 (agent-runtime.md "확장 지점"). 지금은 사용자 말 하나. 사건 trigger는 뒤 단계가 더한다. */
 /** `images`: 이 말에 붙은 사용자 사진 (Y-35, 서버 사본만). 사용자 말의 차례에만 간다. */
 /** 끝난 거래: 용이끼리 이야기를 더 잇지 않는다 */
 /** 용이끼리 차례에서만 쓰는 도구 (사용자 말의 차례에는 주지 않는다) */
-const PEER_ONLY_TOOLS: ReadonlySet<string> = new Set(["peer_answer", "peer_ask_owner"]);
-const PEER_CLOSED_DEAL: ReadonlySet<string> = new Set(["failed", "released", "refunded"]);
+/** 용이끼리 차례의 마지막 사용자 몫 글 (서버가 쓴다). */
+const PEER_TURN_START = "흥정을 시작할 차례다. 판매자 용이에게 물을 것을 묻거나 값을 불러 줘.";
+const PEER_TURN_NEXT = "네 차례다. 상대 말에 답하고, 질문이나 값 부르기, 받아들이기, 그만두기 중 하나로 이어 가.";
 
-export type AgentTrigger = { kind: "user_message"; text: string; images?: readonly LlmImage[] } | { kind: "peer_turn"; side: "seller" | "buyer"; threadId: string; dealId: string };
+/** `state`: 용이끼리 차례의 상태 (도구가 채우고 부른 쪽이 차례 뒤에 읽는다, Y-41). 없으면 새로 만든다. */
+export type AgentTrigger = { kind: "user_message"; text: string; images?: readonly LlmImage[] } | { kind: "peer_turn"; side: "seller" | "buyer"; threadId: string; dealId: string; state?: PeerTurnState };
 /** 차례가 내보내는 것: 글 조각, 서버가 만든 확인 카드 (chat이 confirm_card 사건으로 저장하고 보낸다). */
 export type AgentTurnEvent = { type: "token"; text: string } | { type: "activity"; kind: ActivityKind } | { type: "card"; card: ConfirmCard } | { type: "write_card"; card: WriteCard } | { type: "connect_card"; card: ConnectCard } | { type: "ask"; options: AskOption[] };
 
@@ -112,54 +117,31 @@ export class AgentService {
     let system: string;
     let messages: LlmMessage[];
     let allowed: ReadonlySet<string>;
-    let peer: { threadId: string; dealId: string } | undefined;
+    let peer: PeerTurnState | undefined;
     if (trigger.kind === "peer_turn") {
-      // 용이끼리 차례: 판매자 용이가 구매자 용이의 질문에 답한다. 입력은 매물 공개 정보와 이야기뿐이고 도구는 peer_answer 하나다 (한계 가격은 이 길에 없다)
+      // 용이끼리 차례 (Y-41 흥정): 입력은 매물 공개 정보, 이야기, 이 쪽 한계 가격 하나, 서로의 마지막 제시가뿐이다 (상대 한계 가격은 이 길에 없다).
+      // 상대 용이의 줄은 믿지 않는 자료라 data 칸으로 감싼다. 차례를 시작해도 되는지(거래 상태, 누구 차례, 40줄)는 부르는 쪽(follow-ups)이 먼저 본다
       const deal = await this.market.getDeal(userId, trigger.dealId);
+      const haggle = await this.market.haggleFacts(trigger.dealId, trigger.side);
+      const offers = { ...(haggle.mineAokrw === undefined ? {} : { mine: formatWon(haggle.mineAokrw) }), ...(haggle.theirsAokrw === undefined ? {} : { theirs: formatWon(haggle.theirsAokrw) }) };
+      const said = deal.lines.filter((l) => l.from !== "system");
+      const turns: LlmMessage[] = said.map((l) => (l.from === "theirs" ? { role: "user" as const, content: wrapData({ source: PEER_LINE_SOURCE, text: l.text }, 400) } : { role: "assistant" as const, content: l.text }));
+      const listing = { title: deal.listing.title, body: deal.listing.body, priceShown: formatWon(BigInt(deal.listing.priceShown)), area: deal.listing.area, slots: deal.listing.slots, threadId: trigger.threadId };
       if (trigger.side === "buyer") {
-        // 구매자 용이의 차례: 질문은 PEER_BUYER_MAX_QUESTIONS번까지, 처음이거나 판매자 용이가 답한 뒤에만 묻는다. 도구 없이 질문 글 하나를 쓰고, 적는 것은 호출한 쪽이 market.ask로 한다.
-        // 더 물을 것이 없으면 모델이 PEER_BUYER_DONE만 쓰고, 호출한 쪽은 적지 않는다 (이야기가 거기서 끝난다)
-        if (PEER_CLOSED_DEAL.has(deal.status)) return;
-        const said = deal.lines.filter((l) => l.from !== "system");
-        if (said.filter((l) => l.from === "mine").length >= PEER_BUYER_MAX_QUESTIONS) return;
-        if (said.at(-1)?.from === "mine") return;
         // 이 거래에 묶인 구하기 (맞춘 것이 먼저)
         const wants = (await this.market.mine(userId)).wants;
         const want = wants.find((w) => w.status === "matched") ?? wants.find((w) => w.status === "wanting");
-        system = buildPeerBuyerPrompt(user.yongiName ?? "용이", {
-          wantSummary: want?.summary ?? deal.listing.title,
-          wantConditions: want?.conditions ?? [],
-          title: deal.listing.title,
-          body: deal.listing.body,
-          priceShown: formatWon(BigInt(deal.listing.priceShown)),
-          area: deal.listing.area,
-          slots: deal.listing.slots,
-        });
-        // 지난 이야기: 내 질문은 assistant, 판매자 용이의 답은 user (판매자 쪽 길과 같은 꼴). 마지막에 다음 질문을 청한다
-        const asked = said.filter((l) => l.from === "mine").length;
-        messages = [
-          ...said.map((l) => ({ role: l.from === "theirs" ? ("user" as const) : ("assistant" as const), content: l.text })),
-          {
-            role: "user",
-            content:
-              asked === 0
-                ? "판매자 용이에게 할 질문을 써 줘."
-                : "판매자 용이의 답을 들었어. 구하는 조건 중 아직 확인 안 된 것이 있으면 다음 질문을 써 줘 (" + (PEER_BUYER_MAX_QUESTIONS - asked) + "번 남음). 더 물을 것이 없으면 \"" + PEER_BUYER_DONE + "\"만 써.",
-          },
-        ];
-        allowed = new Set();
-        peer = undefined;
+        system = buildPeerBuyerPrompt(user.yongiName ?? "용이", { wantSummary: want?.summary ?? deal.listing.title, wantConditions: want?.conditions ?? [], ...listing, ceiling: formatWon(haggle.limitAokrw), ...offers });
+        allowed = new Set(PEER_HAGGLE_TOOLS);
       } else {
-      const turns: LlmMessage[] = deal.lines.filter((l) => l.from !== "system").map((l) => ({ role: l.from === "theirs" ? ("user" as const) : ("assistant" as const), content: l.text }));
-      // 마지막이 상대의 말이 아니면 답할 것이 없다
-      if (turns.at(-1)?.role !== "user") return;
-      // 판매자에게 이미 물어 답을 기다리는 물음이 있으면 또 묻지 않는다 (한 거래에 하나): 그 도구는 이번 차례에 주지 않는다
-      const openOwnerQuestion = await this.market.ownerQuestionOf(trigger.dealId);
-      system = buildPeerSellerPrompt(user.yongiName ?? "용이", { title: deal.listing.title, body: deal.listing.body, priceShown: formatWon(BigInt(deal.listing.priceShown)), area: deal.listing.area, slots: deal.listing.slots, threadId: trigger.threadId, ...(openOwnerQuestion === undefined ? {} : { openOwnerQuestion }) });
-      messages = turns;
-      allowed = new Set(openOwnerQuestion === undefined ? ["peer_answer", "peer_ask_owner"] : ["peer_answer"]);
-      peer = { threadId: trigger.threadId, dealId: trigger.dealId }; // 차례마다 새 객체 (도구가 asked를 켠다)
+        // 판매자에게 이미 물어 답을 기다리는 물음이 있으면 또 묻지 않는다 (한 거래에 하나): 그 도구는 이번 차례에 주지 않는다. 흥정은 그대로 이어진다
+        const openOwnerQuestion = await this.market.ownerQuestionOf(trigger.dealId);
+        system = buildPeerSellerPrompt(user.yongiName ?? "용이", { ...listing, floor: formatWon(haggle.limitAokrw), ...offers, ...(openOwnerQuestion === undefined ? {} : { openOwnerQuestion }) });
+        allowed = new Set([...(openOwnerQuestion === undefined ? ["peer_answer", "peer_ask_owner"] : ["peer_answer"]), ...PEER_HAGGLE_TOOLS]);
       }
+      messages = [...turns, { role: "user", content: turns.length === 0 ? PEER_TURN_START : PEER_TURN_NEXT }];
+      // 차례마다 새 상태 (도구가 asked, wrote, action을 켠다). 부르는 쪽이 준 상태가 있으면 그것을 쓴다: 차례가 끝난 뒤 읽는다
+      peer = trigger.state ?? { threadId: trigger.threadId, dealId: trigger.dealId, side: trigger.side };
     } else {
       system = buildSystemPrompt({ yongiName: user.yongiName, species: user.species as "forest" | "water" | "flower" | "star" | null });
       messages = [...history, { role: "user", content: trigger.text, ...(trigger.images === undefined || trigger.images.length === 0 ? {} : { images: trigger.images }) }];
@@ -323,7 +305,7 @@ export class AgentService {
   }
 
   /** 도구 호출 하나: 허용 목록과 등록부, 상한, 입력 검사 순서로 거르고 실행한다. 어떤 실패도 모델에게 오류 결과로 돌려주고 차례는 계속된다. */
-  private async runTool(userId: string, call: LlmToolCall, counters: Counters, maxCalls: number, userTexts: readonly string[], allowed: ReadonlySet<string>, peer?: { threadId: string; dealId: string }, hasPhotos = false): Promise<ToolRun> {
+  private async runTool(userId: string, call: LlmToolCall, counters: Counters, maxCalls: number, userTexts: readonly string[], allowed: ReadonlySet<string>, peer?: PeerTurnState, hasPhotos = false): Promise<ToolRun> {
     counters.toolCalls += 1;
     if (counters.toolCalls > maxCalls) return { content: json({ error: "TOOL_LIMIT", message: "도구는 한 메시지에 " + maxCalls + "번까지다. 지금까지 알아낸 것으로 말로 답한다" }) };
     const tool = allowed.has(call.name) ? this.registry.get(call.name) : undefined;

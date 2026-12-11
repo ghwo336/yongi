@@ -10,9 +10,9 @@ import { StoredCallSchema, TrainPickContextSchema } from "../cards/errand-record
 import { AgentService } from "./agent.service";
 import { StoredPickSchema } from "./tools/pick";
 import { AgentToolsRegistrar } from "./tools/register";
-import { PEER_BUYER_DONE } from "./prompts/peer.ko";
 import { reserve } from "./tools/reservation-flow";
 import { wrapData } from "./tools/tool";
+import type { PeerTurnState } from "./tools/tool";
 
 /** 전화 심부름이 끝난 뒤 이어갈 예약을 되살리는 errand-actions의 길 (아직 없을 수 있다: 없으면 이어가지 않고 알린다). */
 type AfterCall = { draftReservationAfterCall?: (userId: string, errandId: string) => Promise<{ card: ConfirmCard } | undefined> };
@@ -83,30 +83,61 @@ export class AgentFollowUps {
   }
 
   /**
-   * 용이끼리 이야기의 차례 (peer가 낸다): 구매자 용이가 물었고 지금 판매자 용이의 차례이면 판매자 용이를 한 차례 돌린다.
-   * 답은 peer_answer 도구로만 이야기에 적힌다 (거르기를 거쳐서). 구매자 쪽 차례나 중고가 아닌 이야기는 모델을 부르지 않는다. 실패는 적고 넘긴다.
+   * 용이끼리 이야기의 차례 (peer, market이 낸다, Y-41 흥정). 한 차례:
+   * 1. market.beginHaggleTurn: 거래가 이야기 중(matched)이고 이 쪽 차례이고 40줄에 닿지 않았을 때만 (닿으면 거기서 "가격이 안 맞았어요"로 접힌다).
+   *    차례는 거래 행에서 비교 후 바꾸기로 잡는다: 한 거래에 한 번에 한 차례만 돈다. 닫힌 거래에는 모델을 부르지 않는다.
+   * 2. 그 쪽 용이를 한 차례 돌린다. 판매자 용이는 peer_answer, peer_ask_owner로 줄을 적고, 양쪽 모두 값은 peer_offer, peer_accept, peer_walk_away로 차례 상태에 남긴다.
+   *    구매자 용이의 질문은 모델 글로 받아 market.ask로 적는다 (거르기를 거친다). 값 도구를 쓴 차례의 글은 물음 문장(? 또는 ？로 끝나는)만 적는다 (군말이 줄로 남지 않게).
+   * 3. 값 행동을 market.commitHaggle로 적는다 (받아들이면 성사 제안, 그만두면 접기). 같은 차례가 두 번 돌아도 한 번만 적힌다.
+   * 4. 아무것도 적지 않은 차례(말도 값도 없음)는 서버가 정해진 대로 그만둔 것으로 본다. 아니면 차례를 놓고 상대 차례를 한 번 연다.
+   * 모델 오류(429 등)는 값 때문이 아니라 접지 않는다: 차례를 놓고 matched로 두면 흥정 정리 작업이 다시 연다 (잇달아 3번이면 "기한이 지났어요").
+   * 막기가 걸린 거래는 차례를 돌리지 않고 조용히 접는다 (어느 쪽에도 막혔다고 알리지 않는다). 그 밖의 실패는 적고 넘긴다 (차례는 놓는다, 멈추면 정리 작업이 잇는다).
    */
   @OnEvent(EVENTS.peerTurn)
   async onPeerTurn(event: PeerTurnEvent): Promise<void> {
     if (event.template !== "market") return;
     const errand = await this.deps.errands.find(event.toErrandId);
     if (errand === null || (errand.kind !== "sell" && errand.kind !== "buy")) return;
+    const side = errand.kind === "sell" ? "seller" : "buyer";
+    const dealId = event.refId;
+    const market = this.deps.market;
+    let token: string | undefined;
     try {
-      // 막기가 걸린 거래: 차례를 돌리지 않는다 (모델도 안 부른다). 어느 쪽에도 막혔다고 알리지 않는다
-      if (await this.deps.market.isDealBlocked(event.refId)) return;
-      if (errand.kind === "sell") {
-        for await (const _ of this.agent.runTurn(errand.userId, { kind: "peer_turn", side: "seller", threadId: event.threadId, dealId: event.refId }, [])) void _;
+      if (await market.isDealBlocked(dealId)) return await market.foldBlocked(dealId);
+      const turn = await market.beginHaggleTurn(dealId, side);
+      if (turn === undefined) return;
+      token = turn.token;
+      const state: PeerTurnState = { threadId: event.threadId, dealId, side };
+      let text = "";
+      try {
+        for await (const e of this.agent.runTurn(errand.userId, { kind: "peer_turn", side, threadId: event.threadId, dealId, state }, [])) if (e.type === "token") text += e.text;
+      } catch (e) {
+        this.logger.warn("용이끼리 차례에서 모델을 부르지 못했다 thread=" + event.threadId + " " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
+        token = undefined;
+        await market.haggleError(dealId, turn.token);
         return;
       }
-      // 구매자 용이의 차례: 모델이 쓴 질문 글 하나를 market.ask로 적는다 (거르기를 거친다, 구매자의 최고가는 이 길에 없다).
-      // 허용 목록에 구매자 쪽 도구가 없어 도구가 아니라 이 처리기가 적는다 (모델 글만 쓴다)
-      let question = "";
-      for await (const e of this.agent.runTurn(errand.userId, { kind: "peer_turn", side: "buyer", threadId: event.threadId, dealId: event.refId }, [])) if (e.type === "token") question += e.text;
-      const trimmed = question.replace(/\s+/g, " ").trim().slice(0, 300);
-      // 더 물을 것이 없다는 글(끝)이면 적지 않는다: 이야기가 거기서 끝난다
-      if (trimmed !== "" && trimmed.replace(/[.!\s"]/g, "") !== PEER_BUYER_DONE) await this.deps.market.ask(event.refId, trimmed);
+      if (side === "buyer") {
+        const question = buyerQuestion(text, state.action !== undefined);
+        if (question !== "" && (await market.ask(dealId, question, { turn: false })).text !== "") state.wrote = true;
+      }
+      if (state.action !== undefined) {
+        const out = await market.commitHaggle(dealId, side, state.action, turn.turnKey);
+        // 합의, 그만둠은 거래가 끝났다. duplicate는 같은 차례가 이미 적혀 그쪽이 차례를 넘긴다
+        if (out === "agreed" || out === "walked" || out === "duplicate") return;
+        if (out === "offered") state.wrote = true;
+      }
+      if (state.wrote !== true) {
+        await market.haggleFallback(dealId, side);
+        return;
+      }
+      token = undefined;
+      await market.endHaggleTurn(dealId, turn.token, true);
+      await market.passTurn(dealId, side);
     } catch (e) {
-      this.logger.warn("판매자 용이의 차례를 돌리지 못했다 thread=" + event.threadId + " " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
+      this.logger.warn("용이끼리 차례를 돌리지 못했다 thread=" + event.threadId + " " + (e instanceof AppError ? e.code : e instanceof Error ? e.name : "unknown"));
+    } finally {
+      if (token !== undefined) await market.endHaggleTurn(dealId, token).catch(() => undefined);
     }
   }
 
@@ -130,4 +161,15 @@ export class AgentFollowUps {
     const out = await hook.call(this.deps.errandActions, parent.userId, parent.id).catch(() => undefined);
     if (out !== undefined) this.publish(parent.userId, { type: "confirm_card", card: out.card });
   }
+}
+
+/**
+ * 구매자 용이 차례의 모델 글에서 이야기에 적을 질문. 값 도구를 쓰지 않은 차례는 글 전체(질문이나 말),
+ * 값 도구를 쓴 차례는 물음 문장(? 또는 ？로 끝나는)만 모은다 (여러 번 돈 모델 글이 이어 붙은 군말이 줄로 남지 않게). 300자까지.
+ */
+export function buyerQuestion(text: string, acted: boolean): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (!acted) return flat.slice(0, 300);
+  const asked = flat.match(/[^.!?。？]*[?？]/g) ?? [];
+  return [...new Set(asked.map((q) => q.trim()).filter((q) => q.length > 1))].join(" ").slice(0, 300);
 }

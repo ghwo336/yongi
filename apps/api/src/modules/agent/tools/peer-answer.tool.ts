@@ -15,7 +15,7 @@ const PROMISES_TO_CHECK = /(판매자|주인|올린\s*분)[^.!?]{0,12}(확인|�
 export function peerAnswerTool(deps: ToolDeps) {
   return defineTool({
     name: "peer_answer",
-    description: "구매자 용이의 질문에 판매자 용이로 짧게 답한다. 매물 정보 안에서만 답하고, 모르면 모른다고 한다. 가격 얘기, 연락처, 링크는 말하지 않는다.",
+    description: "구매자 용이의 물건 질문에 판매자 용이로 짧게 답한다. 매물 정보 안에서만 답한다. 값은 이 도구로 내지 않는다(peer_offer). 한계 가격, 연락처, 링크는 말하지 않는다.",
     input: z.object({ threadId: z.string().min(1).max(80), text: z.string().min(1).max(300) }),
     emitsCard: false,
     async run(args, ctx) {
@@ -23,7 +23,6 @@ export function peerAnswerTool(deps: ToolDeps) {
         return { result: { error: "NOT_IN_PEER_TURN", message: "지금 이 이야기의 차례가 아니다" } };
       }
       let text = args.text;
-      let turn = true;
       if (PROMISES_TO_CHECK.test(text)) {
         // 이 차례에 이미 묻고 확인 중 줄을 적었다 (peer_ask_owner): 같은 약속을 또 적지 않는다
         if (ctx.peer.asked === true) return { result: { ok: true, note: "이미 판매자에게 물었다" } };
@@ -34,14 +33,13 @@ export function peerAnswerTool(deps: ToolDeps) {
           if (outcome === "unavailable") text = PEER_UNKNOWN_LINE;
           else {
             text = outcome === "asked" ? PEER_HOLDING_LINE : PEER_STILL_CHECKING_LINE;
-            turn = false; // 확인 중 줄은 구매자 차례를 열지 않는다
             ctx.peer.asked = true;
           }
         }
       }
-      // 이미 확인 중이라는 줄도 구매자 차례를 열지 않는다 (질문 세 번 한도를 쓰지 않는다)
-      if (text.includes(PEER_STILL_CHECKING_LINE)) turn = false;
-      const written = turn ? await deps.market.answer(ctx.peer.dealId, text) : await deps.market.answer(ctx.peer.dealId, text, { turn: false });
+      // 줄은 차례를 열지 않는다: 다음 차례는 흥정 차례가 끝날 때 한 번 열린다 (Y-41, agent follow-ups)
+      const written = await deps.market.answer(ctx.peer.dealId, text, { turn: false });
+      if (written.text !== "") ctx.peer.wrote = true;
       return { result: { ok: true, ...(written.filtered ? { note: "일부 말은 걸러서 가려졌다" } : {}) } };
     },
   });

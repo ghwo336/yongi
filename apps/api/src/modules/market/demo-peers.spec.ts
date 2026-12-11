@@ -92,6 +92,12 @@ describe("데모 상대 (개발 전용)", () => {
     return { userId, errandId, listingId: listing.id };
   }
 
+  /** 용이끼리 흥정 (Y-41): 데모 용이도 진짜 용이와 같은 agent 길(peer.turn -> 흥정 도구 -> commitHaggle)로 값을 낸다. 여기서는 그 끝의 적기만 대신 부른다. */
+  async function haggle(w: World, dealId: string, wonAmount: bigint): Promise<void> {
+    expect(await w.market.commitHaggle(dealId, "buyer", { kind: "offer", priceAokrw: wonToAokrw(wonAmount), message: "이 값이면 살게요" }, "buyer:demo")).toBe("offered");
+    expect(await w.market.commitHaggle(dealId, "seller", { kind: "accept", message: "좋아요" }, "seller:demo")).toBe("agreed");
+  }
+
   const count = async (sql: string, args: unknown[] = []): Promise<number> => (await t.pool.query(sql, args)).rows[0].n as number;
 
   describe("스위치: 꺼져 있으면 아무것도 하지 않는다", () => {
@@ -181,6 +187,8 @@ describe("데모 상대 (개발 전용)", () => {
       const mine = await realListing(w, "스윙칩 새것");
       expect(await w.driver.tick()).toMatchObject({ wants: 3 });
       expect(await w.market.runMatch()).toBe(1);
+      expect((await w.repo.dealBySellerErrand(mine.errandId))?.status).toBe("matched"); // 흥정 중
+      await haggle(w, (await w.repo.dealBySellerErrand(mine.errandId))?.id as string, 1050n);
       expect((await w.repo.dealBySellerErrand(mine.errandId))?.status).toBe("proposed");
       const beforeReal = {
         listings: await count("select count(*)::int as n from listings where user_id = any($1::uuid[])", [[mine.userId, sellerA.userId]]),
@@ -272,7 +280,11 @@ describe("데모 상대 (개발 전용)", () => {
       expect(w.turns.some((e) => e.toErrandId === deal?.buyerErrandId && e.refId === deal?.id)).toBe(true);
       expect((await t.pool.query("select count(*)::int as n from peer_lines where thread_id = $1 and role = 'yongi'", [thread?.id])).rows[0].n).toBe(0);
       // 서로 맞는 가격이면 내가 "이대로 팔래"를 누를 차례: 거래는 proposed
-      expect(deal?.status).toBe("proposed"); // 첫 구매자의 최고가는 보여 준 가격의 105%라 겹친다
+      expect(deal?.status).toBe("matched"); // 짝 순간에는 값을 정하지 않는다: 용이끼리 흥정한다 (Y-41)
+      // 데모 구매자 용이도 자기 최고가 하나만 안다 (보여 준 가격의 105%, 100원 단위). 판매자 최저가는 그 쪽에 없다
+      expect(await w.market.haggleFacts(deal?.id as string, "buyer")).toMatchObject({ limitAokrw: wonToAokrw(ceilingWonFor(1100n, DEMO_BUYERS[0]?.ceilingPercent ?? 0n)), priceShownAokrw: won(1100) });
+      await haggle(w, deal?.id as string, 1050n);
+      expect((await w.repo.deal(deal?.id as string))?.status).toBe("proposed");
 
       // 결제와 에스크로: 아무것도 보내지 않았다. 데모 사용자에게는 지갑이 없다
       expect(w.escrow.attempts).toBe(0);
@@ -287,7 +299,8 @@ describe("데모 상대 (개발 전용)", () => {
       await w.driver.tick();
       await w.market.runMatch();
       const deal = await w.repo.dealBySellerErrand(mine.errandId);
-      expect(deal?.status).toBe("proposed");
+      expect(deal?.status).toBe("matched");
+      await haggle(w, deal?.id as string, 1050n);
       await w.market.agree(mine.errandId); // 내가 카드에서 이대로 팔래를 누른 것
       expect((await w.repo.deal(deal?.id as string))?.status).toBe("seller_agreed");
       // 내 쪽: 구매자 결제를 기다린다. 데모 구매자 쪽: 결제 카드가 나왔고 아무도 누르지 않는다
@@ -315,7 +328,9 @@ describe("데모 상대 (개발 전용)", () => {
       await w.market.open(wantErrand);
       expect(await w.market.runMatch()).toBe(1);
       const deal = await w.repo.dealByBuyerErrand(wantErrand);
-      expect(deal?.status).toBe("proposed");
+      expect(deal?.status).toBe("matched");
+      expect((await w.market.haggleFacts(deal?.id as string, "seller")).limitAokrw).toBe(wonToAokrw(DEMO_SELLERS[0]?.floorWon ?? 0n)); // 데모 판매자 용이는 자기 최저가 하나만
+      await haggle(w, deal?.id as string, 135_000n);
       const sellerUser = (await t.pool.query("select user_id from errands where id = $1", [deal?.sellerErrandId])).rows[0].user_id as string;
       expect(DEMO_SELLER_IDS).toContain(sellerUser);
       // 몇 번을 더 돌려도 합의로 가지 않는다: 구동기에 합의를 누르는 길이 없다

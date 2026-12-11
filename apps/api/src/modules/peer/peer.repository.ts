@@ -1,5 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import { DB } from "../../db/db.module";
 import type { Db } from "../../db/db.module";
 import { peerBlocks, peerLines, peerRefs, peerThreads } from "../../db/schema";
@@ -65,6 +66,17 @@ export class PeerRepository {
     const [saved] = await this.db.insert(peerLines).values(row).returning();
     if (saved === undefined) throw new Error("이야기 줄을 저장하지 못했다");
     return saved;
+  }
+
+  /**
+   * `onlyIf`(템플릿 모듈이 준 SQL 조건)가 참일 때만 한 줄을 적는다. 조건과 적기가 한 문장이라 그 사이에 상태가 바뀌는 경합이 없다
+   * (조건이 `for share`로 행을 잠그면 동시에 도는 상태 바꾸기는 이 문장이 끝날 때까지 기다리고, 먼저 바뀌었으면 바뀐 값으로 다시 본다). 적었으면 true.
+   */
+  async insertLineIf(row: { id: string; threadId: string; fromErrandId: string | null; role: string; text: FilteredText; filtered: boolean }, onlyIf: SQL): Promise<boolean> {
+    const result = await this.db.execute(
+      sql`insert into peer_lines (id, thread_id, from_errand_id, role, text, filtered) select ${row.id}::uuid, ${row.threadId}::uuid, ${row.fromErrandId}::uuid, ${row.role}, ${row.text}, ${row.filtered} where ${onlyIf} returning id`,
+    );
+    return result.rows.length > 0;
   }
 
   async lines(threadId: string): Promise<LineRow[]> {
