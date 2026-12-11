@@ -52,6 +52,17 @@ describe("BlockButton", () => {
     expect(screen.getByRole("button", { name: "주문하기" })).toHaveStyle({ shadowOpacity: 0, backgroundColor: color.skeleton });
   });
 
+  test("inverse는 흰 바탕 ink 글, inverseOutline은 흰 테두리 1.5 (0.7) 흰 글 (DR-113)", async () => {
+    await render(<BlockButton label="가" kind="inverse" onPress={() => undefined} />);
+    expect(button()).toHaveStyle({ backgroundColor: color.bg });
+    expect(screen.getByText("가")).toHaveStyle({ color: color.ink });
+    expect(screen.queryByTestId("block-outline")).toBeNull();
+    await render(<BlockButton label="나" kind="inverseOutline" onPress={() => undefined} />);
+    expect(screen.getByRole("button", { name: "나" })).toHaveStyle({ backgroundColor: "transparent" });
+    expect(screen.getByText("나")).toHaveStyle({ color: color.bg });
+    expect(screen.getByTestId("block-outline")).toHaveStyle({ borderWidth: 1.5, borderColor: color.bg, opacity: 0.7 });
+  });
+
   test("leading 그림은 글 왼쪽에 놓이고 버튼 이름은 글만", async () => {
     await render(<BlockButton label="복사했어요" leading={<Text testID="lead">v</Text>} onPress={() => undefined} />);
     expect(screen.getByTestId("lead")).toBeTruthy();

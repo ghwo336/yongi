@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 
 /**
@@ -78,6 +79,11 @@ const shape = {
     PHOTO_STORE_BUCKET: blank,
     PHOTO_STORE_ACCESS_KEY: blank,
     PHOTO_STORE_SECRET_KEY: blank,
+    /** [선택] 용이 소개 영상 MP4의 이 컴퓨터 안 절대 경로 (DR-113). 비면 소개 영상 경로는 404. 상대 경로면 뜨지 않는다. */
+    INTRO_VIDEO_FILE: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+      z.string().refine((v) => isAbsolute(v), { error: "절대 경로여야 한다" }).optional(),
+    ),
     /** [조건 필수] 중고 거래(단계 7)를 켤 때. apps/api/escrow.env.example (.env.escrow). 테스트넷 전용 새 키 (Y-17). */
     ESCROW_OPERATOR_PRIVATE_KEY: blank, // verify-allow: R2 중고 에스크로 운영자 키의 환경 변수 이름 (Y-17, 이 이름은 이 파일과 config 둘뿐)
     /** apps/api/pouchi.env.example (.env.pouchi). POUCHI_ADAPTER=beta8일 때만 필수. */

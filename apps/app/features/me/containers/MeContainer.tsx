@@ -4,8 +4,10 @@ import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { introVideo as introCopy } from "../../../copy/IntroVideo";
 import { me as copy } from "../../../copy/Me";
 import { fill } from "../../../lib/fill";
+import { INTRO_VIDEO_DURATION_SEC } from "../../../lib/intro-video";
 import { useServices } from "../../../lib/services";
 import { ReadState } from "../../layout/ReadState";
 import { useTabRepress } from "../../layout/tab-press";
@@ -18,6 +20,7 @@ import { useMe } from "../hooks/use-me";
 /**
  * 나 탭 (me.md, me-new.md): 용이 프로필, 지갑, 본인 인증, 설정으로 가는 목록. 읽기는 `GET /me`, `/errands/stats`, `/wallet` 셋 (같은 캐시).
  * 다녀온 심부름이 0이면 처음 글, 인증이 안 되었으면 "아직 안 했어요"(꽃색). 글은 서버가 준 값 그대로 (이름, 잔액, 인증 방법).
+ * 알림 묶음과 연결된 서비스 묶음 사이에 "용이 소개 보기" 한 줄 묶음 (MeIntroRow 보드, DR-113): 값은 영상 길이, 누르면 재생 화면.
  * 본인 인증 줄은 안 됨일 때만 쌓이는 `/verify-identity`로 간다 (me.md, 됨이면 아무 일도 하지 않는다). 로그아웃은 확인 창 없이 Start로.
  */
 export function MeContainer() {
@@ -82,6 +85,9 @@ export function MeContainer() {
                 <MenuRow icon="swap" label={copy.species} value={user.yongiName} onPress={() => router.push("/me/species")} />
                 <MenuRow icon="bell" label={copy.alerts} onPress={() => router.push("/me/alerts")} />
                 <MenuRow icon="link" label={copy.explorer} onPress={() => void links.openExternal(explorer.address(wallet.data.address))} />
+              </ListGroup>
+              <ListGroup>
+                <MenuRow icon="play" label={introCopy.row} value={fill(introCopy.durationTemplate, { sec: String(INTRO_VIDEO_DURATION_SEC) })} onPress={() => router.push("/me/intro-video")} />
               </ListGroup>
               <ListGroup>
                 <MenuRow icon="plug" label={copy.services} onPress={() => router.push("/me/services")} />

@@ -287,6 +287,13 @@ export const ICON_PATHS: Record<IconName, () => ReactElement> = {
     </>
   ),
   close: () => <Path d="M7 7l10 10M17 7L7 17" />,
+  play: () => <Path d="M8 5.5v13l10.5-6.5z" />,
+  volume: () => (
+    <>
+      <Path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" />
+      <Path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" />
+    </>
+  ),
   reply: () => (
     <>
       <Path d="M10 7 5 12l5 5" />

@@ -45,6 +45,7 @@ describe("루트 틀: 저장된 세션으로 앱을 켠다", () => {
       clipboard: { copy: async () => undefined },
       links: { openExternal: async () => undefined, openTel: async () => undefined },
       photos: { pick: async () => [], capture: async () => ({ status: "canceled" }) },
+      introVideoUrl: "",
     };
     await render(
       <AppRoot services={services} queryClient={createQueryClient()}>

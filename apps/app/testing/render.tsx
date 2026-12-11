@@ -18,6 +18,8 @@ import { createMockApi } from "./mock-api";
 import type { MockApi, MockHandler } from "./mock-api";
 
 export const FAKE_CHAIN = 7;
+/** 시험의 소개 영상 주소 (가짜, 재생기는 목이라 받지 않는다) */
+export const INTRO_VIDEO_TEST_URL = "https://api.test/api/media/intro.mp4";
 
 export function memoryStorage(initial: Record<string, string> = {}): SecureStorage {
   const data = { ...initial };
@@ -73,6 +75,7 @@ export function createTestApp(overrides: { handlers?: Record<string, MockHandler
     clipboard,
     links,
     photos,
+    introVideoUrl: INTRO_VIDEO_TEST_URL,
   };
   return { mockApi, session, pouchi, services, push, kyc, google, haptics, clipboard, links, photos, onAuthRequired };
 }

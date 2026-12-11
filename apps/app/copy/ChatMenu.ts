@@ -4,5 +4,5 @@ export const chatMenu = {
   services: "연결된 서비스",
   perms: "내 권한",
   stopAll: "모두 멈추기",
-  help: "도움말",
+  // 넷째 줄 "용이 소개 보기"는 copy/IntroVideo.ts (나 탭과 같은 글, DR-113에서 "도움말" 자리를 바꿈)
 } as const;

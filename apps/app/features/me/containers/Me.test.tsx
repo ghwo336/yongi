@@ -99,6 +99,17 @@ describe("나 탭 (Me, MeNew)", () => {
     expect(app.links.openExternal).toHaveBeenCalledWith(expect.stringContaining("/address/" + address));
   });
 
+  it("용이 소개 보기 줄 (DR-113): 알림 묶음과 연결된 서비스 묶음 사이 한 줄, 값은 영상 길이, 누르면 재생 화면", async () => {
+    await renderMe();
+    await waitFor(() => expect(screen.getByText("용이 소개 보기")).toBeTruthy());
+    expect(screen.getByText("52초")).toBeTruthy();
+    expect(screen.getByTestId("icon-play", { includeHiddenElements: true })).toBeTruthy();
+    const texts = screen.getAllByText(/^(알림|마루 체인 기록|용이 소개 보기|연결된 서비스)$/).map((node) => node.props.children as string);
+    expect(texts).toEqual(["알림", "마루 체인 기록", "용이 소개 보기", "연결된 서비스"]);
+    await fireEvent.press(screen.getByRole("button", { name: /용이 소개 보기/ }));
+    expect(mockRouter.push).toHaveBeenCalledWith("/me/intro-video");
+  });
+
   it("로그아웃은 확인 창 없이 Start로", async () => {
     const { app } = await renderMe({ "POST /api/auth/logout": { status: 204 } });
     await waitFor(() => expect(screen.getByRole("button", { name: /로그아웃/ })).toBeTruthy());

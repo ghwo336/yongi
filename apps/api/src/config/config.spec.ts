@@ -153,6 +153,17 @@ describe("loadConfig", () => {
     expect(cfg.pouchi.environment).toBeUndefined();
   });
 
+  it("INTRO_VIDEO_FILE: 비면 없고, 절대 경로만 받는다 (DR-113)", () => {
+    expect(loadConfig({ ...GOOD, INTRO_VIDEO_FILE: "" })).not.toHaveProperty("introVideoFile");
+    expect(loadConfig({ ...GOOD, INTRO_VIDEO_FILE: "/srv/yongi/intro.mp4" }).introVideoFile).toBe("/srv/yongi/intro.mp4");
+    try {
+      loadConfig({ ...GOOD, INTRO_VIDEO_FILE: "intro.mp4" });
+      expect.unreachable("던져야 한다");
+    } catch (e) {
+      expect((e as ConfigError).names).toEqual(["INTRO_VIDEO_FILE"]);
+    }
+  });
+
   it("mock이면 파우치 값을 읽지 않아도 된다", () => {
     expect(loadConfig({ ...GOOD, POUCHI_ADAPTER: "mock" }).pouchi.tenantId).toBeUndefined();
   });

@@ -18,7 +18,8 @@ import { DOT_GAP, styles } from "./PulseDots.styles";
 export type PulseDotsProps = {
   size: 4 | 6 | 8;
   count: 1 | 3;
-  tone: "accent" | "muted" | "ink";
+  /** inverse: 흰 점 (검정 바탕 위, 용이 소개 영상 불러오는 중, DR-113) */
+  tone: "accent" | "muted" | "ink" | "inverse";
   animate?: boolean;
 };
 
@@ -59,7 +60,7 @@ function Dot({ size, background, index, moving }: DotProps) {
 export function PulseDots({ size, count, tone, animate = true }: PulseDotsProps) {
   const theme = useYongiTheme();
   const reduced = useReducedMotion();
-  const background = tone === "accent" ? theme.accent : tone === "ink" ? color.ink : color.muted;
+  const background = tone === "accent" ? theme.accent : tone === "ink" ? color.ink : tone === "inverse" ? color.bg : color.muted;
   const moving = animate && !reduced;
   return (
     <View

@@ -92,6 +92,8 @@ export default function RootLayout() {
             <Stack.Screen name="chat/photo-source" options={SHEET} />
             <Stack.Screen name="chat/photo-camera-denied" options={SHEET} />
             <Stack.Screen name="chat/photo/[messageId]" options={{ presentation: "fullScreenModal" }} />
+            {/* DR-113: 용이 소개 영상. iOS 아래로 쓸어 닫기는 화면이 한다 (fullScreenModal은 OS 쓸기가 없다), 안드로이드 뒤로는 기본 */}
+            <Stack.Screen name="me/intro-video" options={{ presentation: "fullScreenModal" }} />
           </Stack>
         </AppRoot>
       </SafeAreaProvider>

@@ -12,6 +12,10 @@ export const RADIUS = { md: size.blockSheetHeight / 2, sheet: size.blockSheetHei
 
 export const DOT_OPACITY = [0.9, 0.6, 0.3] as const;
 
+/** inverseOutline 테두리: 흰 0.7, 굵기 1.5 (IntroVideoStates 보드). 흰색은 tokens의 bg, 0.7은 opacity로 준다 (PhotoViewer와 같은 방식) */
+export const OUTLINE_OPACITY = 0.7;
+export const OUTLINE_WIDTH = 1.5;
+
 /** 시안 ComponentStates: 기본 primary는 0 2 10 rgba(30,35,32,.06) 그림자. 비활성은 없음 */
 const SHADOW = {
   shadowColor: shadow.input.color,
@@ -25,6 +29,10 @@ export const styles = StyleSheet.create({
   base: { alignSelf: "stretch", flexDirection: "row", alignItems: "center", justifyContent: "center" },
   primary: { backgroundColor: color.ink, ...SHADOW },
   danger: { backgroundColor: color.danger },
+  inverse: { backgroundColor: color.bg },
+  inverseOutline: { backgroundColor: "transparent" },
+  outline: { ...StyleSheet.absoluteFill, borderWidth: OUTLINE_WIDTH, borderColor: color.bg, opacity: OUTLINE_OPACITY },
+  labelInverse: { color: color.ink },
   label: { fontSize: fontSize.block, fontWeight: weight.semibold, color: color.bg },
   /** DR-104: 꺼진 채운 버튼 바탕 #E9EBEE (PillButton과 같다), 흐린 글, 그림자 없음 */
   disabled: { backgroundColor: color.skeleton, ...NO_SHADOW },

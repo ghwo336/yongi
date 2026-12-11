@@ -35,6 +35,7 @@
       "expo-notifications",
       "@yongi/pouchi-native",
       "expo-web-browser",
+      "expo-video",
       [
         "expo-image-picker",
         {

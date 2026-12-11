@@ -10,6 +10,8 @@ export const mockRouter = {
   canGoBack: jest.fn(() => true),
   canDismiss: jest.fn(() => true),
   dismissAll: jest.fn(),
+  /** 시트나 모달 하나 닫기 (대화 메뉴 시트) */
+  dismiss: jest.fn(),
 };
 
 /** 실제 라우터처럼 화면을 지우는 동작은 막고 있는 화면의 `usePreventRemove`를 거친다 (스스로 닫는 화면이 release 없이 back을 부르면 시험이 잡는다). */
@@ -69,7 +71,7 @@ export const routerMock = {
 };
 
 export function resetRouter(): void {
-  for (const fn of [mockRouter.push, mockRouter.navigate, mockRouter.replace, mockRouter.back, mockRouter.dismissAll]) fn.mockReset();
+  for (const fn of [mockRouter.push, mockRouter.navigate, mockRouter.replace, mockRouter.back, mockRouter.dismissAll, mockRouter.dismiss]) fn.mockReset();
   mockRouter.canGoBack.mockReset();
   mockRouter.canGoBack.mockReturnValue(true);
   mockRouter.canDismiss.mockReset();

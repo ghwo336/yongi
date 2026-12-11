@@ -69,5 +69,8 @@ export const ICON_NAMES = [
   "edit",
   // 2026-12-09f (DR-102): 상대 물음에 답하기
   "reply",
+  // 2026-12-11 (DR-113): 용이 소개 영상. play는 DECISIONS 4절, volume은 IntroVideoPlayer 보드의 소리 버튼
+  "play",
+  "volume",
 ] as const;
 export type IconName = (typeof ICON_NAMES)[number];

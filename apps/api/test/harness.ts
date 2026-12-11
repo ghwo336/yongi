@@ -41,6 +41,8 @@ export function configModule(config: AppConfig): Type<unknown> {
 export async function startApp(
   metadata: ModuleMetadata & { config?: Partial<AppConfig> },
   customize?: (builder: ReturnType<typeof Test.createTestingModule>) => void,
+  /** listen 전에 express에 직접 붙일 것 (main.ts가 Nest 경로보다 먼저 붙이는 것과 같은 자리) */
+  beforeListen?: (app: NestExpressApplication) => void,
 ): Promise<TestApp> {
   const { config, imports = [], ...rest } = metadata;
   const builder = Test.createTestingModule({
@@ -51,6 +53,7 @@ export async function startApp(
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ rawBody: true, logger: false });
   app.setGlobalPrefix("api");
+  beforeListen?.(app);
   await app.listen(0, "127.0.0.1");
   const url = await app.getUrl();
   return {

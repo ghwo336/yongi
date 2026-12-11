@@ -29,6 +29,8 @@ import { verify, verifyExpired, verifyForm, verifyTaken, verifyWait } from "./Ve
 import { wake } from "./Wake";
 import { write } from "./Write";
 import { waking } from "./Waking";
+import { introVideo } from "./IntroVideo";
+import { chatMenu } from "./ChatMenu";
 
 const EM = String.fromCharCode(0x2014);
 const EN = String.fromCharCode(0x2013);
@@ -42,7 +44,7 @@ function strings(value: unknown): string[] {
 
 describe("copy", () => {
   it("글에 em dash, en dash가 없다 (CLAUDE.md 1)", () => {
-    for (const text of strings([common, home, login, notify, pick, start, verify, verifyForm, verifyWait, verifyTaken, verifyExpired, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, refundReceipt, offline, offlinePaid, call, callInterject, refundHandoff, deleteAccount, alerts, alertsOff, services, serviceDisconnect, me, speciesScreen, perms, permsEmpty, paused, pausedHalf, topUp, wallet, write, chatWait, peerQuote])) {
+    for (const text of strings([common, home, login, notify, pick, start, verify, verifyForm, verifyWait, verifyTaken, verifyExpired, wake, waking, cardStates, detail, errands, grant, pouchiSign, receipt, refundReceipt, offline, offlinePaid, call, callInterject, refundHandoff, deleteAccount, alerts, alertsOff, services, serviceDisconnect, me, speciesScreen, perms, permsEmpty, paused, pausedHalf, topUp, wallet, write, chatWait, peerQuote, introVideo, chatMenu])) {
       expect(text).not.toContain(EM);
       expect(text).not.toContain(EN);
     }

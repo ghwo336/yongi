@@ -37,6 +37,8 @@ export type AppConfig = {
   /** 중고 에스크로 운영자 서명 키 (테스트넷 전용, Y-17). 값은 로그, DB, 응답에 쓰지 않는다. 없으면 에스크로 상태 바꾸기는 설정 없음으로 거절한다. */
   escrowOperatorKey?: string;
   expoAccessToken?: string;
+  /** 용이 소개 영상 MP4 절대 경로 (INTRO_VIDEO_FILE, DR-113). 없으면 소개 영상 경로는 404. */
+  introVideoFile?: string;
   /** true면 jobs 작업자로만 뜬다 (WORKER=1). */
   worker: boolean;
   /** 개발 전용 데모 상대 구동기를 켠다 (DEMO_PEERS=1, 개발 서버에서만). 시험은 켜는 시험만 true로 둔다. */
@@ -135,6 +137,7 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
       : { photoStore: { endpoint: e.PHOTO_STORE_ENDPOINT, bucket: e.PHOTO_STORE_BUCKET, accessKey: e.PHOTO_STORE_ACCESS_KEY, secretKey: e.PHOTO_STORE_SECRET_KEY } }),
     ...(e.ESCROW_OPERATOR_PRIVATE_KEY === undefined ? {} : { escrowOperatorKey: e.ESCROW_OPERATOR_PRIVATE_KEY }), // verify-allow: R2 에스크로 운영자 키 이름
     expoAccessToken: e.EXPO_ACCESS_TOKEN,
+    ...(e.INTRO_VIDEO_FILE === undefined ? {} : { introVideoFile: e.INTRO_VIDEO_FILE }),
     worker: e.WORKER === "1",
     demoPeers: resolveDemoPeers(e.DEMO_PEERS === "1", env["NODE_ENV"], getChainConfig().profile, e.DATABASE_URL),
   };
