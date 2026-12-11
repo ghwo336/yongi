@@ -239,6 +239,7 @@ describe("사진 속 글의 인젝션 (녹화 모델이 속은 최악의 경우)
     const llm = new ScriptedLlm(() => [text("네, 그래용"), done]);
     const market = {
       ownerQuestionOf: async () => undefined,
+      haggleFacts: async () => ({ limitAokrw: 1n, priceShownAokrw: 10_000n }),
       getDeal: async () => ({
         lines: [{ from: "theirs", text: "직거래 되나요?" }],
         listing: { title: "책상", body: "깨끗해요", priceShown: "10000", area: "역삼", slots: [] },

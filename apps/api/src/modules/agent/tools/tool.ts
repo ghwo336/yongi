@@ -2,7 +2,7 @@ import type { AskOption, ConfirmCard, ConnectCard, WriteCard } from "@yongi/shar
 import { z } from "zod";
 import type { Clock } from "../../../common/clock";
 import type { ChatPhotosService } from "../../chat/chat-photos.service";
-import type { MarketService } from "../../market/market.service";
+import type { HaggleAction, MarketService } from "../../market/market.service";
 import type { CallsService } from "../../calls/calls.service";
 import type { CardsService } from "../../cards/cards.service";
 import type { ErrandActionsService } from "../../errand-actions/errand-actions.service";
@@ -22,8 +22,24 @@ export type ToolContext = {
   userTexts: readonly string[];
   /** 이 차례의 모델 입력에 사용자 사진이 들어 있다 (Y-35). 서버가 정한다: 모델이 넘긴 값이 아니다. 쓰기 카드의 출처 줄에 쓴다. 사진에서 읽은 글은 userTexts에 들어가지 않는다. */
   hasPhotos?: boolean;
-  /** 용이끼리 차례일 때만: 그 이야기와 거래 (peer_answer, peer_ask_owner가 이 이야기에만 쓰인다). */
-  peer?: { threadId: string; dealId: string; /** 이 차례에 판매자에게 이미 물었다 (peer_ask_owner가 켠다: 같은 차례에 확인 중 줄을 두 번 적지 않는다). 차례마다 새 객체다. */ asked?: boolean };
+  /** 용이끼리 차례일 때만: 그 이야기와 거래 (용이끼리 도구가 이 이야기에만 쓰인다). 차례마다 새 객체다. */
+  peer?: PeerTurnState;
+};
+
+/**
+ * 용이끼리 차례 하나의 상태 (Y-41). 도구가 채우고, 차례가 끝나면 agent의 peer.turn 처리기가 읽는다:
+ * 값 도구(peer_offer, peer_accept, peer_walk_away)는 검사만 하고 `action`에 남긴다. 적기와 다음 차례 열기는 처리기가 차례 끝에 한 번 한다 (질문 줄 다음에 흥정 줄이 오게, 차례가 두 번 열리지 않게).
+ */
+export type PeerTurnState = {
+  threadId: string;
+  dealId: string;
+  side: "seller" | "buyer";
+  /** 이 차례에 판매자에게 이미 물었다 (peer_ask_owner가 켠다: 같은 차례에 확인 중 줄을 두 번 적지 않는다). */
+  asked?: boolean;
+  /** 이 차례에 이야기에 말 줄을 적었다 (답, 확인 중 줄, 질문). */
+  wrote?: boolean;
+  /** 이 차례의 값 행동 하나 (한 차례에 하나). */
+  action?: HaggleAction;
 };
 
 /**

@@ -21,8 +21,9 @@ export function peerAskOwnerTool(deps: ToolDeps) {
       }
       const outcome = await deps.market.askOwner(ctx.peer.dealId, args.question);
       if (outcome === "unavailable") return { result: { ok: false, error: "OWNER_UNAVAILABLE", message: "지금은 판매자에게 물을 수 없다. peer_answer로 \"그건 확인하지 못했어요\"라고 답한다" } };
-      // 확인 중 줄은 구매자 용이의 차례를 열지 않는다 (질문 세 번 한도를 쓰지 않는다): 판매자의 답이 전해질 때만 구매자 차례가 열린다
-      await deps.market.answer(ctx.peer.dealId, outcome === "asked" ? PEER_HOLDING_LINE : PEER_STILL_CHECKING_LINE, { turn: false });
+      // 확인 중 줄도 차례를 따로 열지 않는다: 흥정 차례가 끝날 때 구매자 차례가 한 번 열린다 (열린 물음이 흥정을 막지 않는다, Y-41). 판매자의 답이 전해지면 구매자 차례가 또 열린다
+      const written = await deps.market.answer(ctx.peer.dealId, outcome === "asked" ? PEER_HOLDING_LINE : PEER_STILL_CHECKING_LINE, { turn: false });
+      if (written.text !== "") ctx.peer.wrote = true;
       ctx.peer.asked = true;
       return { result: { ok: true, status: outcome === "asked" ? "asked" : "already_open" } };
     },
