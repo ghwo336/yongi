@@ -25,6 +25,8 @@ export type AppServices = {
   clipboard: ClipboardAdapter;
   links: LinksAdapter;
   photos: PhotosAdapter;
+  /** 용이 소개 영상 주소 (DR-113, `lib/intro-video.ts`). 비면 재생 화면은 바로 실패 모양. */
+  introVideoUrl: string;
 };
 
 const ServicesContext = createContext<AppServices | null>(null);

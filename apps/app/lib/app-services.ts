@@ -5,6 +5,7 @@ import { createGoogleAuth } from "./google-auth";
 import { createMarooKyc } from "./maroo-kyc";
 import type { MarooKycClient } from "./maroo-kyc";
 import type * as KycMock from "./maroo-kyc-mock";
+import { introVideoUrl } from "./intro-video";
 import { photos } from "./photos";
 import { pouchi } from "./pouchi";
 import { push } from "./push";
@@ -35,5 +36,6 @@ export function createAppServices(config: AppConfig, onAuthRequired: () => void)
     clipboard,
     links,
     photos,
+    introVideoUrl: introVideoUrl(config.apiUrl),
   };
 }
